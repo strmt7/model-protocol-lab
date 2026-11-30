@@ -9,6 +9,8 @@
 # proven by digest arithmetic against the CI-reported value).
 examples/sample-report/* binary
 tests/data/* binary
+# The CPU campaign records the SHA-256 of its JSON inputs.
+docs/evidence/2026-11-30-rr13/*.json text eol=lf
 # Generated/large artifacts: collapsed by default in diff views, but
 # still expandable — the byte-identical golden test, not diff review,
 # is what guards the sample report's contents.

@@ -1,0 +1,284 @@
+{
+  "source_sha": "eb673e4f933af29c7a4300d067a686a0e198ec29",
+  "executed_date": "2026-11-30",
+  "checkpoint": "HuggingFaceTB/SmolLM-360M-Instruct",
+  "checkpoint_revision": "f208704b329bb362d3df06b0da251075b17ab7b0",
+  "checkpoint_license": "Apache-2.0",
+  "checkpoint_files": [
+    {
+      "file": "config.json",
+      "sha256": "f69621f6439de2576bcf22374385ea4455b69b4d5a967f91e49289493bf62b7f"
+    },
+    {
+      "file": "generation_config.json",
+      "sha256": "4170e608b2f3a437a8620bcb815ca8e0fcf932812c4681a2e0b199a377cd804e"
+    },
+    {
+      "file": "model.safetensors",
+      "sha256": "7f841de9bf656ea5af3c8d89e5647ee0f39121b28adf4202d1eec02f69619c5e"
+    },
+    {
+      "file": "special_tokens_map.json",
+      "sha256": "33725cb94317e674e9dad3007c35cedecf5928a4d3c9533598d9d3add76838a8"
+    },
+    {
+      "file": "tokenizer.json",
+      "sha256": "9ca9acddb6525a194ec8ac7a87f24fbba7232a9a15ffa1af0c1224fcd888e47c"
+    },
+    {
+      "file": "tokenizer_config.json",
+      "sha256": "75668bda11eb0d5ece137b4eb3fb2ad679f847fd19846b726369a26d92f9f28e"
+    }
+  ],
+  "host": {
+    "os": "Linux",
+    "machine": "x86_64",
+    "python": "3.12.14",
+    "device": "cpu",
+    "dtype": "float32",
+    "threads": 2,
+    "packages": {
+      "torch": "2.15.0",
+      "transformers": "5.22.1",
+      "tokenizers": "0.23.3",
+      "safetensors": "0.8.0"
+    }
+  },
+  "inputs": {
+    "rr13-demo-fixtures.json": "23c8b70c6cd320a698e75f983549fc19a4edfc397ce159d812b04541f8f8d01a",
+    "rr13-demo-protocol.json": "1fa494d76cbcf9b0132bdd71131841353aeb76c10856ea640cf451f82fb24468",
+    "rr13-fixtures.json": "98018409dc3aa00e1469c56362ede7932e618d886c1ff084eaa565d8103ad646",
+    "rr13-protocol.json": "89bdcf15792402963aff2f74bc99c6ca6f86cb60ad9252a3bc6fb0bf2786a7da",
+    "rr13-tie-fixtures.json": "9cec7e654540d413bd7b020218af05b4bddd6d514bddce0c5734ab51f8b7e6e0"
+  },
+  "native_prompt_token_counts": {
+    "single_turn": [
+      19,
+      27,
+      27,
+      32
+    ],
+    "multi_turn": [
+      51,
+      61,
+      56,
+      58
+    ]
+  },
+  "runs": [
+    {
+      "arm": "native-positive-control",
+      "decision": "no_candidate",
+      "cli_exit": 2,
+      "configuration_digest": "sha256:3906c737dba7bf163c66c995256131edea6421da7b3f24fb0da02ee865f33151",
+      "backend_fingerprint": "sha256:29473dbb79e4e065e9e434c4bda55a268b8ec0d68a77fa1a317acb45d47f6aaf",
+      "result_sha256": "544923b5e9fec7c5b8fafc9c4043f5d3752bd845c7da4df7ed8bd93a8bbeda07",
+      "html_sha256": "8f3851a65b06ca5319c4e5e11a01917d238200cf3161a3107b3f2ed6eb2beb02",
+      "search": [
+        {
+          "candidate": "chatml",
+          "passed": 0,
+          "attempted": 2
+        }
+      ],
+      "held_out": null,
+      "cells_executed": 2,
+      "artifact_verification": {
+        "bundle_digest": "57be538e5a429267e90297fe8cbb97b1a49200d8f7b1ebe6330a9e8692a08305",
+        "zip_sha256": "adbb5e3267243606392a25bbf15bc04b6dab518844752f8281e0993dd85dc5c0",
+        "bundle_verdict": "ok",
+        "checks": {
+          "passed": 15
+        }
+      }
+    },
+    {
+      "arm": "native-mutation-comparison",
+      "decision": "no_candidate",
+      "cli_exit": 2,
+      "configuration_digest": "sha256:7a686d79867718e637366880cf356d16dab6ba22520085d5e04d53a10051200a",
+      "backend_fingerprint": "sha256:29473dbb79e4e065e9e434c4bda55a268b8ec0d68a77fa1a317acb45d47f6aaf",
+      "result_sha256": "9f0ff18f87d92d8001308e5e27f182e46bc1a310564803bd8647dd99c12b09a1",
+      "html_sha256": "047778b973c590871f9fab980fc7a53fd1a51013454b32dd72900f37db45dfdb",
+      "search": [
+        {
+          "candidate": "chatml",
+          "passed": 0,
+          "attempted": 2
+        },
+        {
+          "candidate": "chatml/prefix-newline",
+          "passed": 0,
+          "attempted": 2
+        },
+        {
+          "candidate": "chatml/prefix-trim",
+          "passed": 0,
+          "attempted": 2
+        }
+      ],
+      "held_out": null,
+      "cells_executed": 6,
+      "artifact_verification": {
+        "bundle_digest": "3e3e09633c479ec2b1ed9487ab507e722d87377dc980f0c3f5f94347f24c41d1",
+        "zip_sha256": "7f66097910eb65427f95b447b6f15c9ed36150b07031ce17355a0389a312ce0f",
+        "bundle_verdict": "ok",
+        "checks": {
+          "passed": 15
+        }
+      }
+    },
+    {
+      "arm": "non-native-negative-control",
+      "decision": "no_candidate",
+      "cli_exit": 2,
+      "configuration_digest": "sha256:7f74d66c4225dcf9433762e24e93d6ca6f55812d89c94cb13a73c85c7836d8cc",
+      "backend_fingerprint": "sha256:29473dbb79e4e065e9e434c4bda55a268b8ec0d68a77fa1a317acb45d47f6aaf",
+      "result_sha256": "76f860eca24b3de981a57a663a6f2ad99ba3f231e813e4cf68a16b3502fd1062",
+      "html_sha256": "0a5717075b27f4015c020618857e7cf978a4dd1bbdaa87c4e55199241ca81368",
+      "search": [
+        {
+          "candidate": "llama3",
+          "passed": 0,
+          "attempted": 2
+        }
+      ],
+      "held_out": null,
+      "cells_executed": 2,
+      "artifact_verification": {
+        "bundle_digest": "0612baa67746744399c509b6c48ed454c96901bd0c0bb59de1b430ab8585a8b2",
+        "zip_sha256": "0abe44a664d7e44e0fd03f1fc3c685ba9f5187e4675a3efcd4416c353b34a33a",
+        "bundle_verdict": "ok",
+        "checks": {
+          "passed": 15
+        }
+      }
+    },
+    {
+      "arm": "demo-native-positive-control",
+      "decision": "compatible_on_fixture_set",
+      "cli_exit": 0,
+      "configuration_digest": "sha256:db3ca845edd21229086e58c4ff3f56858d6379b1f44e018ae9bba4aaf24a5586",
+      "backend_fingerprint": "sha256:29473dbb79e4e065e9e434c4bda55a268b8ec0d68a77fa1a317acb45d47f6aaf",
+      "result_sha256": "ccf88a63b45f7e0387c0b2c02e938b3164d6b34e7fca795454a12c648910cc54",
+      "html_sha256": "ddfdc10e635e1d7361b8d25609e8187f4a7304516bcfa7598e64bbfbbb09d3cb",
+      "search": [
+        {
+          "candidate": "chatml",
+          "passed": 2,
+          "attempted": 2
+        }
+      ],
+      "held_out": {
+        "candidate": "chatml",
+        "passed": 2,
+        "attempted": 2
+      },
+      "cells_executed": 4,
+      "artifact_verification": {
+        "bundle_digest": "ef443f4055332f941d73c47bba21c874d4111ba8d3b7e4f8ca5a7ff55c324e75",
+        "zip_sha256": "5062fe55d2d0c8e0a479950433315f4fe2f03cb32f5acca27275940d6524f716",
+        "bundle_verdict": "ok",
+        "checks": {
+          "passed": 15
+        }
+      }
+    },
+    {
+      "arm": "demo-native-mutation-comparison",
+      "decision": "compatible_on_fixture_set",
+      "cli_exit": 0,
+      "configuration_digest": "sha256:20aaef627d3932a6d7df24caffe04a219e9cf9ee2d0974e0ae988ee144e1e3e8",
+      "backend_fingerprint": "sha256:29473dbb79e4e065e9e434c4bda55a268b8ec0d68a77fa1a317acb45d47f6aaf",
+      "result_sha256": "8b00965e3373c3edd65a2b6b52970d18409e038e51a62ec53bfbacc73af38c94",
+      "html_sha256": "c0d9e5c2c5d9bf53db7d6664fd149b5edf38a4d2f3829defd7abfe687a2c1f64",
+      "search": [
+        {
+          "candidate": "chatml",
+          "passed": 2,
+          "attempted": 2
+        },
+        {
+          "candidate": "chatml/prefix-newline",
+          "passed": 1,
+          "attempted": 2
+        },
+        {
+          "candidate": "chatml/prefix-trim",
+          "passed": 1,
+          "attempted": 2
+        }
+      ],
+      "held_out": {
+        "candidate": "chatml",
+        "passed": 2,
+        "attempted": 2
+      },
+      "cells_executed": 8,
+      "artifact_verification": {
+        "bundle_digest": "ade5551aa7f6cd9a0a9a0fe507662d93b258b66e39a45add9480f5d1e2389f06",
+        "zip_sha256": "3d985754100843b4c7b8f873a096d97d5ab9cee0e9f6477b9abc8a79aacac01d",
+        "bundle_verdict": "ok",
+        "checks": {
+          "passed": 15
+        }
+      }
+    },
+    {
+      "arm": "demo-tie-control",
+      "decision": "ambiguous",
+      "cli_exit": 2,
+      "configuration_digest": "sha256:fddf178274c04aa84c9cf2def22f9cd26731f978aa3f4457ca8a590f5cf9791c",
+      "backend_fingerprint": "sha256:29473dbb79e4e065e9e434c4bda55a268b8ec0d68a77fa1a317acb45d47f6aaf",
+      "result_sha256": "4fde8d9f2146c87f21750c115ed9cd185fb42c6b35f325271c09e37b8675348a",
+      "html_sha256": "38b2796b903b2957f3a5d9621dda5b230aba35f7f47f266c5c8a6e525978f442",
+      "search": [
+        {
+          "candidate": "chatml",
+          "passed": 1,
+          "attempted": 1
+        },
+        {
+          "candidate": "chatml/prefix-newline",
+          "passed": 0,
+          "attempted": 1
+        },
+        {
+          "candidate": "chatml/prefix-trim",
+          "passed": 1,
+          "attempted": 1
+        }
+      ],
+      "held_out": null,
+      "cells_executed": 3,
+      "artifact_verification": {
+        "bundle_digest": "fd71322b8dca8b27156394167f1013401a3464bd5a4d259fb386b4cad944a52f",
+        "zip_sha256": "738a56e901467a2ae4d6f3f2ad211a60c16f9450d3871ddcf252e0fbdbe3eff1",
+        "bundle_verdict": "ok",
+        "checks": {
+          "passed": 15
+        }
+      }
+    }
+  ],
+  "tie_fixture": "w6-demo-search-copy",
+  "budget_refusal": {
+    "cli_exit": 1,
+    "failure_code": "run_budget_exceeded_preflight",
+    "complete_report": false
+  },
+  "replay": {
+    "scope": "search observations",
+    "reproduced": 6,
+    "attempted": 6,
+    "cells_digest": "fa92679b762f1dc2981ce17ba778c2879b8a4e66f82be27207b8a9a6a9a5a3ab"
+  },
+  "replication": {
+    "initial_protocol_digests": {
+      "rr13-protocol.json": "96ff7d860620b02034c39f5961960e78f1a845742349a6ad218f2d85bb237e97",
+      "rr13-demo-protocol.json": "571643b67c4e2f1456d29d5329cd4503eeb0d75d1370143cfa4a037812c30303"
+    },
+    "identical_report_pairs": 6,
+    "metadata_change": "Checkpoint checksums were represented as file-and-digest entries before replication."
+  }
+}

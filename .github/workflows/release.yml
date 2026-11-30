@@ -3,10 +3,11 @@
 # Creating the tag is the owner's decision (see AGENTS.md); this workflow
 # never creates one. Before anything is built, the readiness job runs
 # the RR-06 verifier (tools/release_policy.py) against the tagged
-# commit: a tag publishes only a commit whose CI, Secret scan and
-# CodeQL evidence for that exact SHA completed successfully and whose
-# tree carries the tag's version — any gap stops the run before the
-# build starts. It builds the artifacts with the pinned reproducible
+# commit. The candidate must be reachable from main and have
+# successful workflow and job evidence at that exact SHA, including
+# Findings guard, the portable Windows suite, and cross-OS smoke.
+# Any gap or version mismatch stops the run before the build starts.
+# It builds the artifacts with the pinned reproducible
 # procedure (tools/release_build.py: SOURCE_DATE_EPOCH-normalized, built
 # twice, identical SHA-256 required), publishes to PyPI through Trusted
 # Publishing (OIDC — no long-lived PyPI token exists in CI; PEP 740
@@ -56,16 +57,9 @@ jobs:
       # RR-06 (wired in the W8 follow-up cycle): until this step
       # accepts, nothing is built and nothing publishes — the
       # build job needs this job, and the publish job needs the
-      # build. The verifier fetches the CI, Secret scan and
-      # CodeQL evidence for the exact tagged commit from the
-      # GitHub API and accepts only when every run completed
-      # successfully, the dependency and static security audit
-      # job inside the CI run succeeded, and the tree at that
-      # commit carries the tag's version. Every gap rejects with
-      # a named reason (exit 1); unobtainable evidence fails
-      # closed (exit 2). The JSON it prints is the readiness
-      # receipt the audit named; --out keeps a copy as this
-      # run's release-receipt artifact.
+      # build. The verifier checks the required Actions runs, jobs,
+      # ancestry and version through the GitHub API. A rejected
+      # candidate exits 1. Unreadable evidence exits 2.
       - name: Verify the exact-SHA readiness receipt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -20,7 +20,18 @@ What sets it apart: it measures checkpoints on token sequences their own chat te
 
 ## Status
 
-**Tested extensively; not yet release-ready.** The package installs cleanly, the full test suite passes (10550 tests collected by pytest; 10544 run under the exact CI command) at 95.63% combined line-and-branch coverage (CI gate: 95%), `ruff` and `mypy` are clean, and the optional Hugging Face adapter is integration-tested against a locally generated tiny GPT-2 checkpoint. See [VALIDATION.md](VALIDATION.md) for the exact commands, counts, dates and environment — and for what is still *not* established (browser rendering checks; real-model evidence is scoped in [docs/REAL_CHECKPOINT_VALIDATION.md](docs/REAL_CHECKPOINT_VALIDATION.md) — the GPT-2 battery and the TinyLlama chatml row are complete; the TinyLlama llama3 row is still pending). No benchmark-superiority or unique-invention claim is made. CI tests Linux x86-64 for the full suite; a separate cross-OS smoke workflow verifies install plus the offline CLI on macOS and Windows, and a Windows portable workflow installs the hashed dev-hf lock on Windows itself and collects and runs the base test layer there (the manifest-defined base layer under pytest — the full suite and its coverage floor still run on Linux), while the MCP server's SIGALRM budget and doctor's resource fallbacks still degrade there; checkpoint-template rendering does not — it runs in an owned worker process whose per-render deadline is enforced on every platform.
+**Stable release remains pending.** CI tests Linux x86-64 with the full suite
+and a 95% combined line-and-branch coverage gate. Cross-OS smoke checks
+installation and the offline CLI on macOS and Windows. The Windows lane
+installs the hashed HF test stack and runs the manifest's base layer.
+Checkpoint template rendering uses a worker deadline on all three
+platforms. Some MCP and doctor resource limits depend on OS capabilities.
+[Validation commands, counts and support limits](VALIDATION.md)
+
+A CPU run with SmolLM-360M selected native ChatML against two prefix
+variants and passed two independently authored held-out fixtures.
+The evidence record includes the exact-token replay and the tie and
+abstention controls. [Real-checkpoint validation](docs/REAL_CHECKPOINT_VALIDATION.md)
 
 ## Contents
 

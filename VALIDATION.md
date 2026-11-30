@@ -18,9 +18,6 @@ degrade there (checkpoint-template rendering does not: since
 W4/RR-10 it runs in an owned worker process whose deadline the
 parent enforces on every platform).
 
-- `python -m pytest -q -p no:cacheprovider` — **10550 tests collected**
-  (measured 2026-11-24, release-policy hardening gate). Subtests numbered in the 73k+
-  range in recent cycles.
 - `python -m unittest discover -s tests -t .` — **8281 tests (cycle 207,
   2026-10-25; both runners agree exactly). Cycle 106 closed the pytest-only gap: 9 test files that
   unittest silently skipped (2533 pytest-style test executions) were
@@ -840,18 +837,21 @@ reproducible from the repository root in a fresh virtual environment.
   tools, 29 catalog families, 65 report sections (57 dispatched + 8
   undispatched-with-reasons; the W0 audit's "62" was the count at
   that head).
-- `python tools/artifact_manifest.py verify --dist dist --source .` — the
-  release readiness receipt: the build job emits `dist/artifact-manifest.json`
-  and `dist/sbom.cdx.json` (attested with the artifacts), binding the
+- `python tools/artifact_manifest.py verify --dist dist --source .`
+  checks the manifest of the built distributions. The build job emits
+  `dist/artifact-manifest.json` and `dist/sbom.cdx.json` and the publish
+  job attests them with the distributions. The manifest binds the
   double-build record, the census result and the origin-smoke and
   sdist-scope results — each bound to the artifact hash it ran
   against — to the artifacts' SHA-256 digests, with per-member
-  digests for both archives. The SBOM's license inventory is
+  digests for both archives. The sdist evidence must record executed tests.
+  The SBOM's license inventory is
   enumerated from PyPI JSON at generation time (dev closure exactly
   `pylock.toml`; hf closure walked from `requires_dist`); a license
   the primary source does not state unambiguously is `NOASSERTION`
-  in the SBOM and named in the manifest. `verify` re-checks every
-  claim from the artifacts alone and names the failing one.
+  in the SBOM and named in the manifest. The verifier checks the saved
+  bindings and source digest. The test tools and GitHub attestations
+  provide execution evidence and provenance.
 - `python tools/artifact_manifest.py rebuild-check --dist dist --epoch <SOURCE_DATE_EPOCH>` — the
   from-sdist rebuild, run in the release workflow: the sdist is
   extracted with tarfile's `data` filter, the extracted tree's
@@ -904,29 +904,43 @@ reproducible from the repository root in a fresh virtual environment.
   surveyed harnesses; it is this lab's own discipline, not an industry
   standard.
 
+## Cloud checks (2026-11-30)
+
+- `python -m pytest --collect-only -q -p no:cacheprovider` collected
+  **10,571 tests** with the hashed `dev-hf` lock.
+- Both frozen SmolLM-360M cohorts and the tie control were sealed and
+  verified. The multi-turn comparison selected ChatML and confirmed
+  both held-out fixtures. The six search continuations replayed
+  token for token. [Checkpoint evidence](docs/REAL_CHECKPOINT_VALIDATION.md)
+- After the EOS readback fix, a fresh run on the same checkpoint
+  recorded EOS ID 2, completed the stop-cause and sensitivity
+  sections, and verified. The earlier six search continuations
+  still replayed against the updated adapter.
+- Desktop Chromium rendered the selected and tie reports. The
+  candidate table sorted by pass rate, the held-out link reached
+  its 2/2 summary, and the tie report showed that evaluation was
+  skipped. The report origin emitted no console errors in these checks.
+- The scheduled Linux CI run completed successfully. CI and Windows
+  portable failed on all four open Dependabot PRs.
+  [Scheduled CI](https://github.com/strmt7/model-protocol-lab/actions/runs/46487645342)
+
 ## Not established
 
-- Real (non-synthetic) model runs are established only for the cycle-235 and cycle-240
-  matrix rows recorded in `docs/REAL_CHECKPOINT_VALIDATION.md` (GPT-2 124M,
-  gpt2-medium and gpt2-large full batteries; TinyLlama-1.1B-Chat doctor suite,
-  template probe, smoke run and chatml battery row). Not established: the
-  TinyLlama llama3 generation battery row (six cycle-240 attempts, each killed
-  by a host reboot), the gated Llama-3.2 rows,
-  CPU/GPU parity, and VRAM fit.
-- No browser rendering check of `report.html` (structure/contrast/escaping
-  validated programmatically only).
+- The TinyLlama llama3 generation battery row, the gated Llama-3.2
+  rows, CPU/GPU parity and VRAM fit remain unmeasured. The TinyLlama
+  row was interrupted by six host reboots in cycle 240.
+- Broader browser and viewport coverage for `report.html`.
 - No full-codebase mutation-testing run (scoped cosmic-ray trials on
   `fixtures.py` and `core.py` only; see `docs/RESEARCH_LOG.md` Cycles 3–4);
   no benchmark of any kind.
-- The weekly CI schedule and Dependabot have not yet executed on GitHub.
 - `pre-commit run --all-files` has not executed end-to-end (see above).
 
 ## Important limitations
 
-1. The local adapter's supported architecture and dependency combinations have
-   integration tests only against a synthetic tiny GPT-2 checkpoint.
-   GPT-2/Llama-only loading is intentionally narrow; unsupported configurations
-   should fail closed.
+1. The automated adapter integration tests build a tiny local GPT-2.
+   The CPU case studies cover the exact recorded GPT-2 and Llama
+   checkpoints. Other architecture and dependency combinations
+   require their own conformance evidence.
 2. Exact string fixtures are strict behavioral probes, not general model-quality metrics. Group IDs and exact-duplicate checks do not establish semantic independence.
 3. A unique all-pass search candidate can still be a false selection on an insufficient fixture set. There is no statistical confidence estimate.
 4. The supplied example is only a schema demonstration. Build separate representative search and held-out families before drawing conclusions.

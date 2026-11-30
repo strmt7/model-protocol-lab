@@ -274,7 +274,7 @@ def run_smoke(wheel: Path, source_tree: Path, work: Path) -> list[str]:
         raise SmokeFailure(f"origin probe verdict is malformed: {probe!r}")
     check_origin(files, purelib)
     check_version(str(probe["version"]), expected_version)
-    report.append(f"origin: package, cli and mcp_server resolve under {purelib}")
+    report.append("origin: package, cli and mcp_server resolve in the isolated venv")
     report.append(f"version: installed {probe['version']} == wheel METADATA")
     commands = probe["commands"]
     if not isinstance(commands, list) or not commands:

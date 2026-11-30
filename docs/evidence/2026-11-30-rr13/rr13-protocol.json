@@ -1,0 +1,78 @@
+{
+  "source_sha": "eb673e4f933af29c7a4300d067a686a0e198ec29",
+  "checkpoint": "HuggingFaceTB/SmolLM-360M-Instruct",
+  "checkpoint_revision": "f208704b329bb362d3df06b0da251075b17ab7b0",
+  "device": "cpu",
+  "dtype": "float32",
+  "seed": 0,
+  "torch": "2.15.0",
+  "transformers": "5.22.1",
+  "cpu_threads": 2,
+  "max_context": 256,
+  "max_new_tokens": 12,
+  "max_total_tokens_per_run": 4096,
+  "fixtures": "rr13-fixtures.json",
+  "policy": "Freeze the sole candidate passing all search cases, then require every independently authored held-out case to pass with no selection feedback. An exact answer and the genuine candidate boundary are both required.",
+  "arms": [
+    {
+      "label": "native-positive-control",
+      "family": "chatml",
+      "mutate": false,
+      "boundary_ids": [
+        2
+      ],
+      "goal": "Exercise end-to-end search, freeze, held-out, report, pack and verify. The candidate set consists of the known native template only."
+    },
+    {
+      "label": "native-mutation-comparison",
+      "family": "chatml",
+      "mutate": true,
+      "boundary_ids": [
+        2
+      ],
+      "goal": "Measure the selection or abstention under the same fixtures with the shipped bounded mutations. Retain the outcome either way."
+    },
+    {
+      "label": "non-native-negative-control",
+      "family": "llama3",
+      "mutate": false,
+      "boundary_source": "Pinned tokenizer encoding of the Llama 3 end-of-turn literal <|eot_id|>, with no automatic special tokens.",
+      "goal": "Compare an intentionally non-native family with its own genuine delimiter. Predicted no_candidate, with held-out untouched.",
+      "boundary_ids": [
+        44,
+        108,
+        85,
+        320,
+        79,
+        311,
+        108,
+        46
+      ]
+    },
+    {
+      "label": "budget-refusal-control",
+      "family": "chatml",
+      "mutate": false,
+      "boundary_ids": [
+        2
+      ],
+      "max_total_tokens": 1,
+      "goal": "Refuse at preflight and write no complete report."
+    }
+  ],
+  "fixtures_sha256": "98018409dc3aa00e1469c56362ede7932e618d886c1ff084eaa565d8103ad646",
+  "checkpoint_files": [
+    {
+      "file": "model.safetensors",
+      "sha256": "7f841de9bf656ea5af3c8d89e5647ee0f39121b28adf4202d1eec02f69619c5e"
+    },
+    {
+      "file": "tokenizer.json",
+      "sha256": "9ca9acddb6525a194ec8ac7a87f24fbba7232a9a15ffa1af0c1224fcd888e47c"
+    },
+    {
+      "file": "tokenizer_config.json",
+      "sha256": "75668bda11eb0d5ece137b4eb3fb2ad679f847fd19846b726369a26d92f9f28e"
+    }
+  ]
+}

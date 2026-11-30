@@ -1,13 +1,10 @@
 """Release-policy verifier contracts: exact-SHA evidence or rejection.
 
 The bundles are recorded fixtures in the exact reduced shape the
-GitHub API returns and tools/release_policy.py consumes (workflow
-runs reduced to id/status/conclusion/head_sha/workflow; CI jobs to
-name/status/conclusion/run_id — the workflow file and the job's
-run_id are the bindings the API path itself uses, so a recorded
-bundle must carry them too). No test touches the network: acceptance
-and every rejection mode are decided by the pure evaluation core,
-and the CLI is exercised through its recorded-evidence mode.
+GitHub API returns and tools/release_policy.py consumes. The fixtures
+preserve the repository, workflow, SHA, and run and job identities
+used by the live verifier. The CLI uses these fixtures in recorded
+evidence mode.
 """
 
 import base64
@@ -17,12 +14,42 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from tools import release_policy
 from tools.release_policy import REQUIRED_CI_JOB, evaluate_evidence, main
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
 OTHER_SHA = "fedcba9876543210fedcba9876543210fedcba98"
+REPO = "strmt7/model-protocol-lab"
+
+# Required job display names from the shipped workflows, independent of the verifier tables.
+WORKFLOW_FIXTURES = {
+    "ci": (
+        "ci.yml",
+        (
+            "lint and typecheck (no optional deps)",
+            "dependency and static security audit",
+            "build and twine check",
+            "tests (Python 3.11, hashed dev-hf lock)",
+            "tests (Python 3.12, hashed dev-hf lock)",
+            "tests (Python 3.13, hashed dev-hf lock)",
+        ),
+    ),
+    "secret_scan": ("gitleaks.yml", ("gitleaks (history scan)",)),
+    "codeql": ("codeql.yml", ("CodeQL (Python)",)),
+    "findings_guard": (
+        "findings-guard.yml",
+        ("findings guard (CodeQL + DeepSource thresholds)",),
+    ),
+    "windows": ("windows.yml", ("windows base layer (Python 3.12)",)),
+    "smoke": (
+        "smoke.yml",
+        ("smoke (ubuntu-latest)", "smoke (macos-latest)", "smoke (windows-latest)"),
+    ),
+    "docs": ("docs.yml", ("build site (mkdocs --strict)",)),
+    "scorecard": ("scorecard.yml", ("Scorecard analysis",)),
+}
 
 
 def _run(run_id, conclusion="success", status="completed", head_sha=SHA, workflow="ci.yml"):
@@ -32,27 +59,38 @@ def _run(run_id, conclusion="success", status="completed", head_sha=SHA, workflo
         "conclusion": conclusion,
         "head_sha": head_sha,
         "workflow": workflow,
+        "head_branch": "main",
+        "event": "push",
+        "repository": REPO,
     }
 
 
-def _job(name, run_id=101, conclusion="success", status="completed"):
-    return {"name": name, "status": status, "conclusion": conclusion, "run_id": run_id}
+def _job(name, run_id=101, conclusion="success", status="completed", head_sha=SHA):
+    return {
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "run_id": run_id,
+        "head_sha": head_sha,
+    }
 
 
 def _bundle(**overrides):
+    runs = {}
+    jobs = {}
+    for run_id, (key, (workflow, names)) in enumerate(WORKFLOW_FIXTURES.items(), start=101):
+        runs[key] = _run(run_id, workflow=workflow)
+        jobs[key] = [_job(name, run_id) for name in names]
     bundle = {
         "sha": SHA,
+        "repository": REPO,
+        "main_merge_base_sha": SHA,
         "expected_version": "0.2.0",
         "version_at_sha": "0.2.0",
-        "runs": {
-            "ci": _run(101),
-            "secret_scan": _run(102, workflow="gitleaks.yml"),
-            "codeql": _run(103, workflow="codeql.yml"),
-        },
-        "ci_jobs": [
-            _job("lint and typecheck (no optional deps)"),
-            _job(REQUIRED_CI_JOB),
-        ],
+        "project_version_at_sha": "0.2.0",
+        "runs": runs,
+        "ci_jobs": jobs.pop("ci"),
+        "workflow_jobs": jobs,
     }
     bundle.update(overrides)
     return bundle
@@ -70,6 +108,51 @@ class EvaluateEvidenceTests(unittest.TestCase):
         Inputs: the recorded all-success bundle. Outputs: no reasons.
         """
         self.assertEqual(_reasons(_bundle()), [])
+
+    def test_failed_findings_guard_prevents_acceptance(self):
+        bundle = _bundle()
+        bundle["runs"]["findings_guard"] = _run(
+            104, conclusion="failure", workflow="findings-guard.yml"
+        )
+        self.assertTrue(any("failed: findings_guard" in reason for reason in _reasons(bundle)))
+
+    def test_missing_platform_cell_prevents_acceptance(self):
+        bundle = _bundle()
+        bundle["runs"]["windows"] = None
+        self.assertTrue(any("absent: no windows" in reason for reason in _reasons(bundle)))
+
+    def test_rejects_candidate_outside_current_main_history(self):
+        bundle = _bundle(main_merge_base_sha=OTHER_SHA)
+        self.assertTrue(any(reason.startswith("not-on-main:") for reason in _reasons(bundle)))
+
+    def test_rejects_successful_ci_without_a_required_python_leg(self):
+        bundle = _bundle()
+        required = "tests (Python 3.13, hashed dev-hf lock)"
+        bundle["ci_jobs"] = [job for job in bundle["ci_jobs"] if job["name"] != required]
+        self.assertTrue(any(required in reason for reason in _reasons(bundle)))
+
+    def test_rejects_successful_workflow_with_skipped_required_job(self):
+        bundle = _bundle()
+        bundle["workflow_jobs"]["windows"][0]["conclusion"] = "skipped"
+        self.assertTrue(any("job-not-success: windows" in reason for reason in _reasons(bundle)))
+
+    def test_job_run_and_head_must_match(self):
+        bundle = _bundle()
+        bundle["workflow_jobs"]["docs"][0]["head_sha"] = OTHER_SHA
+        self.assertTrue(any("unbound: docs" in reason for reason in _reasons(bundle)))
+
+    def test_rejects_duplicated_required_job(self):
+        bundle = _bundle()
+        bundle["ci_jobs"].append(bundle["ci_jobs"][1].copy())
+        self.assertTrue(any("duplicate: ci" in reason for reason in _reasons(bundle)))
+
+    def test_old_receipt_inputs_remain_readable_but_are_insufficient(self):
+        bundle = _bundle()
+        for key in ("repository", "main_merge_base_sha", "workflow_jobs"):
+            del bundle[key]
+        bundle["runs"] = {key: bundle["runs"][key] for key in ("ci", "secret_scan", "codeql")}
+        release_policy._validate_bundle_shape(bundle)
+        self.assertTrue(any("absent: no findings_guard" in reason for reason in _reasons(bundle)))
 
     def test_rejects_absent_run(self):
         """Purpose: a workflow with no run for the SHA rejects as absent.
@@ -129,9 +212,7 @@ class EvaluateEvidenceTests(unittest.TestCase):
         Inputs: ci_jobs without REQUIRED_CI_JOB.
         Outputs: an absent reason naming the job.
         """
-        bundle = _bundle(
-            ci_jobs=[{"name": "tests", "status": "completed", "conclusion": "success"}]
-        )
+        bundle = _bundle(ci_jobs=[_job("tests")])
         reasons = _reasons(bundle)
         self.assertTrue(
             any(r.startswith("absent:") and REQUIRED_CI_JOB in r for r in reasons),
@@ -143,11 +224,7 @@ class EvaluateEvidenceTests(unittest.TestCase):
         Inputs: audit job conclusion failure. Outputs: job-not-success.
         """
         bundle = _bundle()
-        bundle["ci_jobs"][1] = {
-            "name": REQUIRED_CI_JOB,
-            "status": "completed",
-            "conclusion": "failure",
-        }
+        bundle["ci_jobs"][1] = _job(REQUIRED_CI_JOB, conclusion="failure")
         self.assertTrue(any(r.startswith("job-not-success:") for r in _reasons(bundle)))
 
     def test_rejects_unavailable_job_list(self):
@@ -163,6 +240,12 @@ class EvaluateEvidenceTests(unittest.TestCase):
         """
         reasons = _reasons(_bundle(version_at_sha="0.1.0"))
         self.assertTrue(any(r.startswith("wrong-version:") for r in reasons), reasons)
+
+    def test_rejects_distribution_metadata_version_mismatch(self):
+        reasons = _reasons(_bundle(project_version_at_sha="0.1.0"))
+        self.assertTrue(
+            any(r.startswith("wrong-version:") and "pyproject.toml" in r for r in reasons)
+        )
 
     def test_rejects_unreadable_version(self):
         """Purpose: an unreadable tree version rejects as absent.
@@ -235,7 +318,9 @@ class CliRecordedEvidenceTests(unittest.TestCase):
             receipt = json.loads(out.getvalue())
             self.assertEqual(receipt["verdict"], "accept")
             self.assertTrue(receipt["evidence_source"].startswith("evidence-file:"))
-            self.assertEqual(receipt["runs"], {"ci": 101, "secret_scan": 102, "codeql": 103})
+            self.assertEqual(
+                receipt["runs"], {key: run["id"] for key, run in _bundle()["runs"].items()}
+            )
 
     def test_cli_rejects_bundle_for_other_sha(self):
         """Purpose: a bundle recorded for another commit rejects.
@@ -373,6 +458,10 @@ class CliMalformedEvidenceTests(unittest.TestCase):
             "run missing workflow": mutated(lambda b: b["runs"]["ci"].pop("workflow")),
             "run workflow wrong type": mutated(lambda b: b["runs"]["ci"].update(workflow=7)),
             "run head_sha wrong type": mutated(lambda b: b["runs"]["ci"].update(head_sha=42)),
+            "run event wrong type": mutated(lambda b: b["runs"]["ci"].update(event=[])),
+            "merge base wrong type": mutated(lambda b: b.update(main_merge_base_sha=0)),
+            "workflow jobs wrong type": mutated(lambda b: b.update(workflow_jobs=[])),
+            "docs jobs wrong type": mutated(lambda b: b["workflow_jobs"].update(docs="done")),
             "ci_jobs wrong type": mutated(lambda b: b.update(ci_jobs={})),
             "job wrong type": mutated(lambda b: b.update(ci_jobs=["audit"])),
             "job missing run_id": mutated(lambda b: b["ci_jobs"][0].pop("run_id")),
@@ -380,6 +469,7 @@ class CliMalformedEvidenceTests(unittest.TestCase):
             "job run_id bool": mutated(lambda b: b["ci_jobs"][0].update(run_id=True)),
             "version_at_sha wrong type": mutated(lambda b: b.update(version_at_sha=2.0)),
             "deeply nested json": "[" * 2000 + "]" * 2000,
+            "oversized json integer": "9" * 5000,
         }
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "evidence.json"
@@ -390,51 +480,47 @@ class CliMalformedEvidenceTests(unittest.TestCase):
 
 
 class BuildBundleTests(unittest.TestCase):
-    """The emit side: build_bundle records the binding fields.
-
-    The GitHub API is replaced by a recorded-payload stub keyed on the
-    URL, so the bundle build_bundle produces can be checked for the
-    workflow identity on every run and the run_id on every CI job —
-    the fields the evaluation core binds recorded evidence with.
-    """
+    """Fetch and bind legitimate exact-SHA workflow and job records."""
 
     def _payloads(self):
-        def run_payload(run_id):
-            return {
+        init_b64 = base64.b64encode(b'__version__ = "0.2.0"\n').decode("ascii")
+        project_b64 = base64.b64encode(b'[project]\nversion = "0.2.0"\n').decode("ascii")
+        payloads = {
+            f"compare/{SHA}...main": {"merge_base_commit": {"sha": SHA}},
+            "contents/model_protocol_lab/__init__.py": {"content": init_b64},
+            "contents/pyproject.toml": {"content": project_b64},
+        }
+        for run_id, (workflow, names) in enumerate(WORKFLOW_FIXTURES.values(), start=101):
+            payloads[f"workflows/{workflow}/runs"] = {
                 "workflow_runs": [
                     {
                         "id": run_id,
                         "status": "completed",
                         "conclusion": "success",
                         "head_sha": SHA,
+                        "head_branch": "main",
+                        "head_repository": {"full_name": REPO},
+                        "path": f".github/workflows/{workflow}",
+                        "event": "push",
                         "created_at": "2026-01-01T00:00:00Z",
                     }
-                ]
+                ],
             }
+            payloads[f"actions/runs/{run_id}/jobs"] = {
+                "total_count": len(names),
+                "jobs": [_job(name, run_id) for name in names],
+            }
+        return payloads
 
-        init_b64 = base64.b64encode(b'__version__ = "0.2.0"\n').decode("ascii")
-        return {
-            "workflows/ci.yml/runs": run_payload(101),
-            "workflows/gitleaks.yml/runs": run_payload(102),
-            "workflows/codeql.yml/runs": run_payload(103),
-            "actions/runs/101/jobs": {
-                "jobs": [
-                    {
-                        "name": "lint and typecheck (no optional deps)",
-                        "status": "completed",
-                        "conclusion": "success",
-                        "run_id": 101,
-                    },
-                    {
-                        "name": REQUIRED_CI_JOB,
-                        "status": "completed",
-                        "conclusion": "success",
-                        "run_id": 101,
-                    },
-                ]
-            },
-            "contents/model_protocol_lab/__init__.py": {"content": init_b64},
-        }
+    def _build_bundle(self, payloads):
+        def fake_api_get(url, token):
+            for marker, payload in payloads.items():
+                if marker in url:
+                    return payload
+            raise AssertionError(f"unexpected API URL: {url}")
+
+        with patch.object(release_policy, "_api_get", fake_api_get):
+            return release_policy.build_bundle(REPO, SHA, "0.2.0", None)
 
     def test_build_bundle_records_bindings_and_evaluates_clean(self):
         """Purpose: build_bundle's output carries the workflow file on
@@ -443,25 +529,54 @@ class BuildBundleTests(unittest.TestCase):
         Inputs: the recorded API payloads above.
         Outputs: workflow/run_id fields present; no rejection reasons.
         """
-        payloads = self._payloads()
-
-        def fake_api_get(url, token):
-            for marker, payload in payloads.items():
-                if marker in url:
-                    return payload
-            raise AssertionError(f"unexpected API URL: {url}")
-
-        original = release_policy._api_get
-        release_policy._api_get = fake_api_get
-        try:
-            bundle = release_policy.build_bundle("owner/repo", SHA, "0.2.0", None)
-        finally:
-            release_policy._api_get = original
+        bundle = self._build_bundle(self._payloads())
         self.assertEqual(bundle["runs"]["ci"]["workflow"], "ci.yml")
         self.assertEqual(bundle["runs"]["secret_scan"]["workflow"], "gitleaks.yml")
         self.assertEqual(bundle["runs"]["codeql"]["workflow"], "codeql.yml")
         self.assertTrue(all(job["run_id"] == 101 for job in bundle["ci_jobs"]))
         self.assertEqual(evaluate_evidence(bundle), [])
+
+    def test_api_ignores_runs_outside_the_main_workflow(self):
+        payloads = self._payloads()
+        runs = payloads["workflows/ci.yml/runs"]["workflow_runs"]
+        push = runs[0]
+        for index, fields in enumerate(
+            (
+                {"head_sha": OTHER_SHA},
+                {"head_branch": "development"},
+                {"head_repository": {"full_name": "example/fork"}},
+                {"event": "pull_request"},
+                {"path": ".github/workflows/other.yml"},
+            ),
+            start=300,
+        ):
+            runs.append({**push, "id": index, "created_at": "2026-01-02T00:00:00Z", **fields})
+        bundle = self._build_bundle(payloads)
+        self.assertEqual(bundle["runs"]["ci"]["id"], push["id"])
+        self.assertEqual(evaluate_evidence(bundle), [])
+
+    def test_latest_main_scheduled_run_is_authoritative_while_pending(self):
+        payloads = self._payloads()
+        runs = payloads["workflows/ci.yml/runs"]["workflow_runs"]
+        runs.append(
+            {
+                **runs[0],
+                "id": 300,
+                "event": "schedule",
+                "created_at": "2026-01-02T00:00:00Z",
+                "status": "in_progress",
+                "conclusion": None,
+            }
+        )
+        bundle = self._build_bundle(payloads)
+        self.assertEqual(bundle["runs"]["ci"]["id"], 300)
+        self.assertTrue(any("incomplete: ci" in reason for reason in _reasons(bundle)))
+
+    def test_api_refuses_incomplete_job_list(self):
+        payloads = self._payloads()
+        payloads["actions/runs/101/jobs"]["jobs"].pop()
+        with self.assertRaisesRegex(release_policy.PolicyError, "incomplete job list"):
+            self._build_bundle(payloads)
 
 
 if __name__ == "__main__":

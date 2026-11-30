@@ -291,12 +291,13 @@ def run_scope(sdist: Path, source_tree: Path, work: Path, phase: str) -> list[st
         label="package origin probe",
     )
     origin = probe.stdout.decode("utf-8").strip().splitlines()[-1]
-    if not Path(origin).is_relative_to(root):
+    source_path = Path(origin)
+    if not source_path.is_relative_to(root):
         raise ScopeFailure(f"package resolved outside the extraction: {origin}")
     report = [
         f"scope: {len(selected)} of {len(in_scope)} dev-layer modules "
         f"({len(checkout_only)} checkout-only, {len(hf)} hf-layer excluded by layer)",
-        f"origin: {origin}",
+        f"origin: {source_path.relative_to(root).as_posix()} inside the extraction",
     ]
     ignores = [f"--ignore=tests/{module}" for module in sorted(excluded)]
     _run(
@@ -349,8 +350,8 @@ def main(argv: list[str] | None = None) -> int:
         "--result-json",
         type=Path,
         default=None,
-        help="on success, write a JSON result bound to the sdist's "
-        "SHA-256 (consumed by tools/artifact_manifest.py)",
+        help="on success, write a JSON result bound to the sdist's SHA-256 "
+        "and the selected phase (the artifact manifest requires run)",
     )
     args = parser.parse_args(argv)
     work = args.work
@@ -372,12 +373,13 @@ def main(argv: list[str] | None = None) -> int:
                 digest.update(chunk)
         result = {
             "tool": "sdist_scope",
+            "phase": args.phase,
             "artifact": {"name": sdist.name, "sha256": digest.hexdigest()},
             "report": report,
             "result": "passed",
         }
         args.result_json.write_text(
-            json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
         )
     return 0
 

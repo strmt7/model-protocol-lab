@@ -231,13 +231,17 @@ class CheckpointJsonDisciplineTests(unittest.TestCase):
 
     def test_read_json_rejects_lone_surrogate(self):
         """Test read json rejects lone surrogate."""
-        with self.assertRaises(ValueError) as ctx:
-            self._read('{"a": "\\ud800"}')
-        self.assertEqual(str(ctx.exception), "invalid_asset_json")
+        for payload in (r'{"a": "\ud800"}', r'{"a": [{"\udfff": "x"}]}'):
+            with (
+                self.subTest(payload=payload),
+                self.assertRaisesRegex(ValueError, "^invalid_asset_json$"),
+            ):
+                self._read(payload)
 
     def test_read_json_wellformed_unchanged(self):
         """Test read json wellformed unchanged."""
         self.assertEqual(self._read('{"a": 1, "b": [1.5, "x"]}'), {"a": 1, "b": [1.5, "x"]})
+        self.assertEqual(self._read(r'{"café": "\ud83d\ude00"}'), {"café": "\U0001f600"})
 
     def _header_check(self, header_text: str) -> dict:
         """Run the weight-header check on a crafted shard."""

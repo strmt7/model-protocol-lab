@@ -58,7 +58,7 @@ ruff format --check model_protocol_lab tests examples
 mypy model_protocol_lab                  # strict; CI also runs mypy --strict
 bandit -r model_protocol_lab -q          # hash-pinned in CI (tools/requirements/audit.txt); exit 0 required
 coverage run -m unittest discover -s tests -t .   # the exact CI test command
-coverage report                          # gate: 95% line coverage
+coverage report --fail-under=95          # combined line and branch coverage
 python -m pytest -q                      # same suite, for iteration only
 ```
 

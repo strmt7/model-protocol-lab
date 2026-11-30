@@ -1,0 +1,50 @@
+{
+  "search": [
+    {
+      "id": "w6-search-copy-blue",
+      "group": "w6-search-copy",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Copy this word exactly, with no punctuation: blue"
+        }
+      ],
+      "expected": "blue"
+    },
+    {
+      "id": "w6-search-add-four",
+      "group": "w6-search-addition",
+      "messages": [
+        {
+          "role": "user",
+          "content": "What is 2 + 2? Reply with only the digit, without punctuation."
+        }
+      ],
+      "expected": "4"
+    }
+  ],
+  "held_out": [
+    {
+      "id": "w6-held-opposite-up",
+      "group": "w6-held-antonyms",
+      "messages": [
+        {
+          "role": "user",
+          "content": "What is the opposite of up? Reply with just the lowercase word, without punctuation."
+        }
+      ],
+      "expected": "down"
+    },
+    {
+      "id": "w6-held-next-letter",
+      "group": "w6-held-alphabet-order",
+      "messages": [
+        {
+          "role": "user",
+          "content": "What letter comes immediately after C in the English alphabet? Reply with just the uppercase letter, without punctuation."
+        }
+      ],
+      "expected": "D"
+    }
+  ]
+}

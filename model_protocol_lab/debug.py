@@ -756,13 +756,14 @@ class DebugShell(cmd.Cmd):
             if existing_bytes > _MAX_SAVE_BYTES:
                 raise ValueError(f"refusing to append to a file over 5MB: {path}")
         text = "".join(self._transcript)
-        text_bytes = len(text.encode("utf-8"))
-        if text_bytes > _MAX_SAVE_BYTES:
+        payload = text.encode("utf-8")
+        if len(payload) > _MAX_SAVE_BYTES:
             raise ValueError("transcript too large to save (over 5MB)")
-        if existing_bytes + text_bytes > _MAX_SAVE_BYTES:
+        if existing_bytes + len(payload) > _MAX_SAVE_BYTES:
             raise ValueError(f"refusing to append: the saved file would exceed 5MB: {path}")
-        with open(path, "a", encoding="utf-8") as handle:
-            handle.write(text)
+        # Text-mode newline translation would change the bytes counted above.
+        with path.open("ab") as handle:
+            handle.write(payload)
         print(f"saved {len(text)} chars of transcript to {_sanitize_display(str(path))}")
         return False
 

@@ -1,6 +1,81 @@
-# Real-checkpoint validation — cycle 235 case studies (2026-11-05), cycle 240 remainder (2026-11-08)
+# Real-checkpoint validation
 
-This page records the lab's first executed runs against real
+## Native ChatML on CPU (2026-11-30)
+
+The lab selected native ChatML from three candidates on a public
+SmolLM-360M-Instruct checkpoint. ChatML passed both search fixtures.
+Each assistant-prefix variant passed one. The run froze ChatML and
+then passed both independently authored held-out fixtures. Every
+fixture in this cohort supplied two short demonstrations in its
+conversation history. The finding covers these fixtures and this
+checkpoint revision on CPU.
+
+The lab ran from `eb673e4f933af29c7a4300d067a686a0e198ec29`
+through its local Hugging Face adapter using float32, PyTorch 2.15.0
+and Transformers 5.22.1 on Linux x86-64. We acquired the
+Apache-2.0 checkpoint separately, pinned revision
+`f208704b329bb362d3df06b0da251075b17ab7b0` and checked the
+safetensors SHA-256 against the upstream LFS digest. For every
+fixture in both cohorts, the shipped ChatML renderer produced the
+same prompt IDs as the checkpoint's own tokenizer template. The
+native end-of-turn token and EOS are both ID 2.
+[Checkpoint revision](https://huggingface.co/HuggingFaceTB/SmolLM-360M-Instruct/tree/f208704b329bb362d3df06b0da251075b17ab7b0)
+
+| Cohort and arm | Search exact answer + boundary | Held-out | Decision |
+| --- | --- | --- | --- |
+| Single turn, native only | ChatML 0/2 | Untouched | `no_candidate` |
+| Single turn, with mutations | 0/2 for each of three candidates | Untouched | `no_candidate` |
+| Single turn, non-native Llama 3 | 0/2 | Untouched | `no_candidate` |
+| Multi-turn, native only | ChatML 2/2 | 2/2 | `compatible_on_fixture_set` |
+| Multi-turn, with mutations | ChatML 2/2, prefix variants 1/2 each | 2/2 | `compatible_on_fixture_set` |
+| Multi-turn tie control | ChatML 1/1, prefix-trim 1/1, prefix-newline 0/1 | Untouched | `ambiguous` |
+
+The tie control reused the first previously measured search fixture
+on which two candidates passed, ordered by fixture ID. A separate
+preflight refusal with a one-token total cap exited 1 with
+`run_budget_exceeded_preflight` and wrote no complete report. Both
+cohorts and their expected answers were frozen before their own
+inference. The first single-turn result remains part of the evidence.
+
+The six completed reports were sealed alongside their fixtures and
+protocols. Each bundle passed all 15 verification checks. A separate
+replay of the multi-turn comparison reproduced all six search
+continuations token for token. Replay covers the stored search
+observations. The held-out record comes from the original confirmation
+stage. The recorded protocols use explicit file-and-digest entries for
+checkpoint checksums. Repeating the campaign with those entries produced
+six byte-identical report pairs.
+[Machine-readable results and digests](evidence/2026-11-30-rr13/rr13-results.json)
+
+### Reproduce the multi-turn comparison
+
+Install the hashed `dev-hf` requirements and use the local checkpoint
+files listed in the results. Set `MPL_MODEL` to the checkpoint directory
+and `MPL_EVIDENCE` to the directory containing the fixture and protocol
+files. Run from the source revision above.
+
+```sh
+OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 python -m model_protocol_lab run \
+  --model "$MPL_MODEL" --dataset "$MPL_EVIDENCE/rr13-demo-fixtures.json" \
+  --family chatml --mutate --boundary-ids 2 --max-context 256 \
+  --max-new-tokens 12 --max-total-tokens 4096 --seed 0 --device cpu \
+  --include-evidence --output rr13-demo
+python -m model_protocol_lab pack rr13-demo --output rr13-demo.bundle.zip \
+  --include "$MPL_EVIDENCE/rr13-demo-fixtures.json" \
+  --include "$MPL_EVIDENCE/rr13-demo-protocol.json"
+python -m model_protocol_lab verify --bundle rr13-demo.bundle.zip \
+  --expect-digest ade5551aa7f6cd9a0a9a0fe507662d93b258b66e39a45add9480f5d1e2389f06
+OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 python -m model_protocol_lab verify rr13-demo \
+  --determinism --model "$MPL_MODEL" --max-context 256 --device cpu
+```
+
+The single-turn and tie inputs use the same adapter and budget. Their
+fixture files and protocol settings are retained with the result.
+[Single-turn fixtures](evidence/2026-11-30-rr13/rr13-fixtures.json) · [Single-turn protocol](evidence/2026-11-30-rr13/rr13-protocol.json) · [Multi-turn fixtures](evidence/2026-11-30-rr13/rr13-demo-fixtures.json) · [Multi-turn protocol](evidence/2026-11-30-rr13/rr13-demo-protocol.json) · [Tie fixtures](evidence/2026-11-30-rr13/rr13-tie-fixtures.json)
+
+## Earlier CPU campaigns (2026-11-05 and 2026-11-08)
+
+This section records the lab's first executed runs against real
 (non-synthetic) checkpoints: what was acquired, what the shipped
 adapter did with it, and what the shipped instruments measured.
 Every number below traces to an executed run record from these

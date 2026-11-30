@@ -1183,7 +1183,7 @@ class CliResumeDispatchTests(unittest.TestCase):
             self.assertEqual((kind, code), ("exit", 2))
             self.assertIn("progress.jsonl", err)
 
-    def _dispatch_resume_flow(self, tmp, *, version_patch):
+    def _dispatch_resume_flow(self, tmp, *, version_patch, eos_discovered_later=False):
         """Dispatch resume flow."""
         fixture = self._fixture_file(tmp)
         output = Path(tmp) / "out"
@@ -1214,6 +1214,7 @@ class CliResumeDispatchTests(unittest.TestCase):
 
         def resume_stub(*args, **kwargs):
             """Resume stub."""
+            self.assertIsNone(kwargs["eos_id"])
             journaled.append(kwargs["resume_observations"])
             return canned
 
@@ -1240,9 +1241,20 @@ class CliResumeDispatchTests(unittest.TestCase):
             (output / "results.json").unlink()
             (output / "report.html").unlink()
             journal.write_text("\n".join(lines[:-1]) + "\n", encoding="utf-8", newline="")
-            with mock.patch.object(cli_module, "run_experiment", resume_stub):
-                kind, code, _ = self._invoke(self._argv(tmp, fixture, output, "--resume"))
-            self.assertEqual((kind, code), ("return", 0))
+            with (
+                mock.patch.object(cli_module, "run_experiment", resume_stub),
+                mock.patch.object(
+                    _DispatchFakeBackend, "eos_token_id", 62 if eos_discovered_later else None
+                ),
+                mock.patch.object(
+                    _DispatchFakeBackend,
+                    "eos_from_model_config",
+                    eos_discovered_later,
+                    create=True,
+                ),
+            ):
+                kind, code, err = self._invoke(self._argv(tmp, fixture, output, "--resume"))
+            self.assertEqual((kind, code), ("return", 0), err)
         finally:
             for patcher in patches:
                 patcher.stop()
@@ -1264,6 +1276,11 @@ class CliResumeDispatchTests(unittest.TestCase):
         """Test cli resume with unavailable package version."""
         with TemporaryDirectory() as tmp:
             self._dispatch_resume_flow(tmp, version_patch=True)
+
+    def test_cli_resume_preserves_legacy_eos_context(self):
+        """An EOS discovered from the config after interruption preserves journal identity."""
+        with TemporaryDirectory() as tmp:
+            self._dispatch_resume_flow(tmp, version_patch=False, eos_discovered_later=True)
 
 
 if __name__ == "__main__":

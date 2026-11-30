@@ -93,6 +93,32 @@ class TinyGPT2AdapterTests(unittest.TestCase):
         ids = self.backend.encode("w1")
         self.assertNotIn(62, ids)
 
+    def test_raw_tokenizer_exposes_only_a_valid_single_checkpoint_eos(self):
+        """The checkpoint may declare an EOS role absent from the raw tokenizer."""
+        from model_protocol_lab.backends import LocalHFBackend
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build_tiny_gpt2(root)
+            path = root / "config.json"
+            config = json.loads(path.read_text(encoding="utf-8"))
+            for declared, expected in (
+                (62, 62),
+                (0, 0),
+                ([62, 63], None),
+                (None, None),
+                (64, None),
+            ):
+                with self.subTest(declared=declared):
+                    config["eos_token_id"] = declared
+                    path.write_text(json.dumps(config), encoding="utf-8")
+                    adapter = LocalHFBackend(root, device="cpu", max_context=64)
+                    try:
+                        self.assertEqual(adapter.eos_token_id, expected)
+                        self.assertEqual(adapter.encode("w1"), (1,))
+                    finally:
+                        adapter.close()
+
     def test_generate_returns_exactly_the_requested_cap(self):
         """Test generate returns exactly the requested cap."""
         event = Event()

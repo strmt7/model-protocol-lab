@@ -86,6 +86,7 @@ class LoadedProgress:
         torn_lines: int,
         valid_bytes: int,
         last_hash: str,
+        used_legacy_digest: bool = False,
     ) -> None:
         """Init."""
         self.observations = observations
@@ -93,6 +94,7 @@ class LoadedProgress:
         self.torn_lines = torn_lines
         self.valid_bytes = valid_bytes
         self.last_hash = last_hash
+        self.used_legacy_digest = used_legacy_digest
 
 
 class ProgressSink:
@@ -233,6 +235,7 @@ def load_progress(
     expected_package_version: str,
     formats: tuple[Format, ...],
     split: Split,
+    legacy_digest: str | None = None,
 ) -> LoadedProgress:
     """Read and fully verify a journal before any cell is reused.
 
@@ -240,7 +243,8 @@ def load_progress(
     content the configuration digest binds), never from the file:
     search records must form an exact prefix of the plan order,
     and held-out records may appear only after a complete,
-    all-completed search stage.
+    all-completed search stage. A caller may also supply the digest
+    it computes for a legacy diagnostic configuration of the same plan.
     """
     raw = Path(path).read_bytes()
     lines = raw.split(b"\n")
@@ -259,7 +263,13 @@ def load_progress(
         raise ValueError("resume_configuration_mismatch")
     if header.get("package_version") != expected_package_version:
         raise ValueError("resume_configuration_mismatch")
-    if header.get("configuration_digest") != expected_digest:
+    actual_digest = header.get("configuration_digest")
+    used_legacy_digest = (
+        actual_digest != expected_digest
+        and legacy_digest is not None
+        and actual_digest == legacy_digest
+    )
+    if actual_digest != expected_digest and not used_legacy_digest:
         raise ValueError("resume_configuration_mismatch")
 
     search_plan = [(fmt.name, case.id) for fmt in formats for case in split.search]
@@ -353,4 +363,5 @@ def load_progress(
         torn_lines=torn_lines,
         valid_bytes=valid_bytes,
         last_hash=last_hash,
+        used_legacy_digest=used_legacy_digest,
     )

@@ -311,48 +311,45 @@ the latest line.
 
 ## Verifying a release
 
-Releases are built reproducibly; when a release is published it
-will carry PEP 740 attestations (see `.github/workflows/release.yml`).
-No release has been published yet. To verify an
-artifact you downloaded:
+The release procedure uses reproducible builds and attaches GitHub
+build provenance to the wheel, sdist, manifest and SBOM. PyPI
+Trusted Publishing supplies PEP 740 attestations for the distributions.
+Verify each downloaded GitHub release asset with the following command.
 
 ```sh
 gh attestation verify <artifact> --repo strmt7/model-protocol-lab
 ```
 
-To reproduce the artifacts yourself, build twice from the tagged
-tree with the tagged commit's timestamp as the epoch and compare
-SHA-256 hashes with the published assets:
+To reproduce the artifacts, check out the tag and install the pinned
+build stack in a fresh virtual environment. The build tool runs twice
+using the tagged commit's timestamp. Compare the resulting SHA-256
+hashes with the published distributions.
 
 ```sh
-EPOCH=$(git log -1 --format=%ct <tag>)
-python tools/release_build.py --source . --output /tmp/mpl-verify-dist --epoch "$EPOCH"
+python -m pip install --require-hashes -r tools/requirements/pip.txt
+python -m pip install --require-hashes -r tools/requirements/pip-setuptools.txt
+python -m pip install --require-hashes -r tools/requirements/build.txt
+EPOCH=$(git log -1 --format=%ct)
+python tools/release_build.py --source . --output dist --epoch "$EPOCH"
 ```
 
-The base wheel installs zero dependencies — check its METADATA:
-every `Requires-Dist` line is gated on an extra (`extra == "hf"`
-or `extra == "dev"`), so a plain `pip install` pulls nothing.
-The `[hf]` extra is declared as version ranges in
-`pyproject.toml`, not a lockfile;
-inventory your resolved set after installing it (for example with
-`pip freeze`) rather than trusting any bill of materials the
-release does not ship.
+The base wheel installs zero dependencies. Its METADATA shows that
+every `Requires-Dist` line is gated on an extra (`hf`, `serve` or `dev`).
 
-### Why no SBOM is shipped (cycle 210 adjudication)
+### Artifact manifest and SBOM
 
-No SPDX/CycloneDX bill of materials is attached to releases, by a
-twice-considered decision (cycle 208 S3, re-adjudicated on the
-procurement merits in cycle 210). A bill of materials for this wheel
-would contain exactly one package — the wheel itself — because it has
-zero runtime dependencies; the inventory information it would carry is
-already inside the artifact as METADATA, verifiable with
-`unzip -p dist/*.whl '*/METADATA'`. A bill of materials for the
-`[hf]` resolved set would be stale on arrival (version ranges) or
-would require the multi-GB CUDA download in the release job. And any
-SBOM step would live in the tag-only release job, which never runs
-until the first real release — adding a blocking third-party step
-there, unexercised, is the wrong trade. This is revisited only at the
-first release rehearsal, once the publish path has actually run.
+The build produces `artifact-manifest.json` and `sbom.cdx.json`.
+The manifest binds the distribution hashes to the reproducibility
+record, the wheel smoke and executed sdist tests. Run
+`python tools/artifact_manifest.py verify --dist dist --source .`
+with the downloaded files and matching checkout to check those bindings.
+Check the GitHub attestations separately to verify their provenance.
+
+The CycloneDX SBOM inventories the application, the locked development
+dependencies and the optional HF dependency metadata available from
+PyPI at build time. For the versions actually installed with `[hf]` or
+`[serve]`, capture the resolved environment with `python -m pip freeze`.
+[Release workflow](https://github.com/strmt7/model-protocol-lab/blob/main/.github/workflows/release.yml)
 
 ### Workflow security and dependency review (cycle 215)
 

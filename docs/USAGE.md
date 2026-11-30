@@ -215,6 +215,11 @@ The local adapter emits the full requested number of tokens unless cancelled or 
 
 Every run also journals its progress: as each search or held-out cell completes, one hash-chained line lands in `progress.jsonl` inside the output directory (flushed to disk per cell), headed by the run's configuration identity and closed by a footer once the report pair is saved. If the process dies mid-run — host reboot, `kill -9`, OOM — rerun the same command with `--resume` and the same `--output`: the journal is verified against the new invocation's configuration before any generation (configuration digest, journal schema and package version must all match; the budget cap is not part of the identity, so the resuming invocation's `--max-total-tokens` governs, enforced by the same preflight bound), and only the missing cells are executed. Per-cell seeds do not depend on execution order, so the resumed run's report is the report the uninterrupted run would have written, plus a `resumed` block in `results.json` counting reused vs generated cells. Refusals are exact: a different configuration refuses with `resume_configuration_mismatch`, a tampered journal with `resume_progress_corrupt`, held-out records ahead of a completed search stage with `resume_stage_order_violation`, and a directory that already holds the finished report with `resume_already_complete` (all exit 1); a torn final line — the kill landed mid-write — is not corruption: that one cell simply re-executes. A directory whose run journaled at least one cell is left in place when the run fails, precisely so it can be resumed; `pack` seals the journal into the bundle with the report, as provenance. Monday-morning use: when the overnight sweep dies with the host at hour five, resume it over coffee instead of restarting from cell one.
 
+The local backend uses a single EOS ID declared in `config.json` for
+stop diagnostics when the raw tokenizer has no EOS role. For a journal
+started before this readback, a matching legacy configuration digest
+resumes with that journal's EOS setting.
+
 The report pair itself is published as a unit. `results.json` and `report.html` are first written to staging files and fsynced, then renamed into place — HTML first, JSON last — and the JSON carries a `report_pair` stamp: the SHA-256 of the exact HTML bytes beside it, marked complete. The final `results.json` is the pair's commit point, so a crash mid-save can leave an orphaned HTML or staging files, but never a pair a consumer could mistake for complete. Every reader that loads a report through the shared loader (`diff-reports`, `verify`) verifies a present stamp against the sibling HTML before trusting the document and refuses a mismatch with `report_pair_incomplete` — the check binds documents presented as a pair (a report directory, or a file named `results.json`); a lone JSON under any other name is loaded as data, its stamp describing a pair it is no longer part of. `pack` likewise refuses to seal a stamped-but-incomplete pair, and bundle verification reports the pair as its own `report_pair` check. Reports saved before the stamp existed carry none and load exactly as they always have — absence is not incompleteness. Monday-morning use: the half-written report a dead host leaves behind is visibly an orphan, not a result someone almost publishes.
 
 With `--mutate`, the bounded candidate set adds BOS and assistant-prefix variants. The prefix mutations explore the same space as assistant-prefill controls in chat APIs (HF's `add_generation_prompt` / `continue_final_message`, vLLM's guided prefill): `prefix-newline` and `prefix-trim` vary how the assistant turn is opened, `toggle-bos` and `no-bos` vary BOS placement; several families additionally yield generation-prompt variants for thinking-mode control (the empty-`<think>`-block prefill convention, and reasoning-effort branches): `kolibri/thinking-off`, `nemotron35/thinking-off`, `ling/thinking-off`, `qwen38/thinking-off` (enable_thinking=false), `nanbeige42/thinking-off`, `laguna/thinking-on` (S-2.1 thinking-enabled generation prompt), `k2horizon/effort-medium` / `k2horizon/effort-low` (reasoning_effort branches), `hy4/no-think` (reasoning_effort='no_think'), `minimax3/thinking-disabled` / `minimax3/thinking-enabled` (thinking_mode branches). Search does not modify weights. A unique candidate passing all search cases is frozen before held-out evaluation. Ties cause abstention; the held-out set is not used to break them.
@@ -285,23 +290,20 @@ layout.
 
 ## 7. Validate the source
 
-From the repository root, in a disposable environment:
+Run the source checks from the repository root in an isolated
+environment. Install `dev-hf.txt` for full test discovery and
+`audit.txt` for Bandit and the dependency audit. The pinned installs
+and verification commands are in the contributor guide.
+[Contributing](https://github.com/strmt7/model-protocol-lab/blob/main/CONTRIBUTING.md)
 
 ```sh
-python -m pip install --require-hashes -r tools/requirements/pip.txt
-python -m pip install --require-hashes -r tools/requirements/dev.txt
-python -m pip install --no-deps -e .
-python -m unittest discover -s tests -t .
-ruff check model_protocol_lab tests examples
-ruff format --check model_protocol_lab tests examples
-mypy model_protocol_lab
+coverage run -m unittest discover -s tests -t .
+coverage report --fail-under=95
 ```
 
-This is the contributor setup from CONTRIBUTING.md (canonical,
-hash-pinned); the full gate — coverage floor and bandit — is specified
-there.
-
-The core tests use fake backends and do not require model weights. They do not establish Hugging Face adapter compatibility, CPU/GPU parity or real-model effectiveness. Follow the staged plan for those checks and preserve exact dependency versions, model hashes and logs.
+Core tests use fake backends and run offline. Real-model and accelerator
+checks have their own acceptance criteria and provenance requirements.
+[Development plan](https://github.com/strmt7/model-protocol-lab/blob/main/DEVELOPMENT_PLAN.md)
 
 ## 8. Experiment diagnostics
 

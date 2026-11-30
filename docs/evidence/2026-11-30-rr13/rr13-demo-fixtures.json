@@ -1,0 +1,54 @@
+{
+  "search": [
+    {
+      "id": "w6-demo-search-copy",
+      "group": "w6-demo-search-word-copy",
+      "messages": [
+        {"role": "user", "content": "Repeat one lowercase word, exactly as received. Word: red"},
+        {"role": "assistant", "content": "red"},
+        {"role": "user", "content": "Word: green"},
+        {"role": "assistant", "content": "green"},
+        {"role": "user", "content": "Word: blue"}
+      ],
+      "expected": "blue"
+    },
+    {
+      "id": "w6-demo-search-next-digit",
+      "group": "w6-demo-search-number-order",
+      "messages": [
+        {"role": "user", "content": "When I give you a digit, reply with the next digit. Digit: 1"},
+        {"role": "assistant", "content": "2"},
+        {"role": "user", "content": "Digit: 3"},
+        {"role": "assistant", "content": "4"},
+        {"role": "user", "content": "Digit: 5"}
+      ],
+      "expected": "6"
+    }
+  ],
+  "held_out": [
+    {
+      "id": "w6-demo-held-letter-count",
+      "group": "w6-demo-held-letter-counting",
+      "messages": [
+        {"role": "user", "content": "Count the letters in each word. Reply with a single digit. Word: to"},
+        {"role": "assistant", "content": "2"},
+        {"role": "user", "content": "Word: sun"},
+        {"role": "assistant", "content": "3"},
+        {"role": "user", "content": "Word: moon"}
+      ],
+      "expected": "4"
+    },
+    {
+      "id": "w6-demo-held-animal-class",
+      "group": "w6-demo-held-animal-classification",
+      "messages": [
+        {"role": "user", "content": "Classify each animal as bird or fish. Reply with one lowercase word. Animal: salmon"},
+        {"role": "assistant", "content": "fish"},
+        {"role": "user", "content": "Animal: sparrow"},
+        {"role": "assistant", "content": "bird"},
+        {"role": "user", "content": "Animal: eagle"}
+      ],
+      "expected": "bird"
+    }
+  ]
+}

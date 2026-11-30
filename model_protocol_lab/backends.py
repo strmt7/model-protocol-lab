@@ -104,6 +104,9 @@ def _unique_asset_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return obj
 
 
+_ASSET_SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
+
+
 def _reject_asset_lone_surrogates(value: Any) -> None:
     """Refuse lone surrogates anywhere in a decoded asset document.
 
@@ -117,7 +120,9 @@ def _reject_asset_lone_surrogates(value: Any) -> None:
     while stack:
         item = stack.pop()
         if type(item) is str:
-            if any(0xD800 <= ord(char) <= 0xDFFF for char in item):
+            # Tokenizer JSON can contain large strings of ASCII. Its
+            # representation already records whether every code point is ASCII.
+            if not item.isascii() and _ASSET_SURROGATE_RE.search(item) is not None:
                 raise ValueError("invalid_asset_json")
         elif type(item) is dict:
             stack.extend(item.keys())
@@ -1234,7 +1239,14 @@ class LocalHFBackend:
             self.declared_dtype = declared_dtype
             self.seed_used_for_selection = False
             raw_eos = tokenizer.eos_token_id
-            self.eos_token_id: int | None = raw_eos if type(raw_eos) is int else None
+            eos_from_config = raw_eos is None
+            if eos_from_config:
+                # The raw tokenizer vocabulary can carry the token without its EOS role.
+                raw_eos = raw_config.get("eos_token_id")
+            self.eos_token_id: int | None = (
+                raw_eos if type(raw_eos) is int and 0 <= raw_eos < vocab_size else None
+            )
+            self.eos_from_model_config = eos_from_config and self.eos_token_id is not None
             self._context_limit, self._vocab_size = max_context, vocab_size
             self._tokenizer_ids, self._tokenizer, self._model = tokenizer_ids, tokenizer, model
             # Byte-space stop-string matching is optional diagnostics: if the

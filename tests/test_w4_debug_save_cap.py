@@ -121,6 +121,25 @@ class DebugSaveCapTests(unittest.TestCase):
             self.assertIn("saved 10 chars of transcript", out)
             self.assertEqual(target.stat().st_size, 100)
 
+    def test_newline_translation_cannot_exceed_the_byte_cap(self):
+        shell, buf = _make_shell()
+        shell._transcript = ["é\n" * 3]
+        payload = "".join(shell._transcript).encode("utf-8")
+        prefix = b"x" * (CAP - len(payload))
+
+        def windows_open(path, mode, **kwargs):
+            if "b" not in mode:
+                kwargs.setdefault("newline", "\r\n")
+            return open(path, mode, **kwargs)
+
+        with TemporaryDirectory() as tmp:
+            target = Path(tmp) / "t.txt"
+            target.write_bytes(prefix)
+            with mock.patch.object(debug_module, "open", windows_open, create=True):
+                out = _run(shell, buf, f".save {target}", ".quit")
+            self.assertIn("saved 6 chars of transcript", out)
+            self.assertEqual(target.read_bytes(), prefix + payload)
+
     def test_truncation_budget_is_byte_denominated(self):
         """Test truncation budget is byte denominated."""
         shell, buf = _make_shell()

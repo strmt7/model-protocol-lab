@@ -2,14 +2,10 @@
 #
 # workflow_dispatch only: no tag triggers, no publish steps, no PyPI
 # environment, no credentials beyond the read-only API token. The job
-# checks out the supplied commit, re-runs the full quality gate there,
-# and then runs tools/release_policy.py, which accepts the commit
-# only if the CI run, the Secret scan run, the CodeQL run and the
-# dependency/static security audit job for that exact SHA all
-# completed successfully and the tree at that SHA carries the
-# supplied version. The output is a readiness receipt, never a
-# release: .github/workflows/release.yml remains the only publish
-# path and is unchanged.
+# checks out the supplied commit and runs the Python 3.12 static,
+# coverage and audit checks before asking tools/release_policy.py
+# for the exact-SHA workflow evidence. The policy decision is
+# retained as a workflow artifact for review.
 name: Release readiness
 
 on:
@@ -27,7 +23,7 @@ on:
 # Least-privilege default: the verifier only reads workflow runs,
 # jobs and file contents through the API.
 permissions:
-  contents: read # checkout the supplied SHA; nothing is published or uploaded
+  contents: read # checkout the supplied SHA and read the candidate version
   actions: read # the verifier reads workflow runs and jobs for the supplied SHA
 
 concurrency:
@@ -43,6 +39,12 @@ jobs:
       CANDIDATE_SHA: ${{ inputs.sha }}
       CANDIDATE_VERSION: ${{ inputs.version }}
     steps:
+      - name: Require a full candidate SHA
+        run: |
+          if [[ ! "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "candidate SHA must be a full 40-character hexadecimal commit SHA" >&2
+            exit 1
+          fi
       # Pinned to SHAs (comments name the tag), matching ci.yml.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,15 +56,37 @@ jobs:
           cache: pip
           cache-dependency-path: "pyproject.toml"
       - run: python -m pip install --require-hashes -r tools/requirements/pip.txt
-      - run: pip install --require-hashes -r tools/requirements/dev.txt
-      - run: pip install --no-deps -e .
+      - run: python -m pip install --require-hashes -r tools/requirements/dev.txt
+      - run: python -m pip install --no-deps -e .
       - run: ruff check model_protocol_lab tests examples
       - run: ruff format --check model_protocol_lab tests examples
       - run: mypy model_protocol_lab
-      - run: bandit -r model_protocol_lab/ -q
+      # Match CI's full-suite environment after static checks have run without HF.
+      - run: python -m pip install --require-hashes -r tools/requirements/dev-hf.txt
       - run: coverage run -m unittest discover -s tests -t .
       - run: coverage report --fail-under=95
+      # The audit lock adjusts overlapping pins, so install it after the suite.
+      - run: python -m pip install --require-hashes -r tools/requirements/pip-setuptools.txt
+      - run: python -m pip install --require-hashes -r tools/requirements/audit.txt
+      - run: pip-audit --desc
+      - run: bandit -r model_protocol_lab/ -q
+      # Use the policy from this workflow's revision for historical candidates.
+      - name: Check out the rehearsal policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .rehearsal-policy
+          persist-credentials: false
       - name: Verify the exact-SHA evidence receipt
+        id: policy
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python tools/release_policy.py --sha "$CANDIDATE_SHA" --version "$CANDIDATE_VERSION"
+        run: |
+          python .rehearsal-policy/tools/release_policy.py --sha "$CANDIDATE_SHA" \
+            --version "$CANDIDATE_VERSION" --out release-receipt.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && (steps.policy.outcome == 'success' || steps.policy.outcome == 'failure') }}
+        with:
+          name: rehearsal-receipt
+          path: release-receipt.json
+          retention-days: 7

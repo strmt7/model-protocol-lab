@@ -4354,16 +4354,19 @@ def main(argv: list[str] | None = None) -> int:
             from .experiments import configuration_digest
             from .runprogress import PROGRESS_SCHEMA, ProgressSink, load_progress
 
-            _digest = configuration_digest(
-                backend,
-                formats,
-                split,
-                boundary=args.boundary_ids,
-                boundary_map=boundary_map,
-                max_new_tokens=args.max_new_tokens,
-                seed=args.seed,
-                eos_id=eos_id,
-            )
+            def _digest_for(eos: int | None) -> str:
+                return configuration_digest(
+                    backend,
+                    formats,
+                    split,
+                    boundary=args.boundary_ids,
+                    boundary_map=boundary_map,
+                    max_new_tokens=args.max_new_tokens,
+                    seed=args.seed,
+                    eos_id=eos,
+                )
+
+            _digest = _digest_for(eos_id)
             try:
                 _package_version = importlib.metadata.version("model-protocol-lab")
             except importlib.metadata.PackageNotFoundError:
@@ -4373,13 +4376,24 @@ def main(argv: list[str] | None = None) -> int:
             if args.resume:
                 if (output_dir / "results.json").exists():
                     raise ValueError("resume_already_complete")
+                # Before the adapter read the model's EOS declaration, these
+                # checkpoints journaled the same plan with unknown EOS.
+                legacy_digest = (
+                    _digest_for(None)
+                    if eos_id is not None
+                    and getattr(backend, "eos_from_model_config", False) is True
+                    else None
+                )
                 _loaded = load_progress(
                     _progress_path,
                     expected_digest=_digest,
                     expected_package_version=_package_version,
                     formats=formats,
                     split=split,
+                    legacy_digest=legacy_digest,
                 )
+                if _loaded.used_legacy_digest:
+                    eos_id = None
                 _sink = ProgressSink.resume(_progress_path, _loaded)
                 _resume_observations = _loaded.observations
             else:

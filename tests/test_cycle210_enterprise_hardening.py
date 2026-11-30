@@ -253,9 +253,12 @@ class TestReadmeSurface(unittest.TestCase):
         self.assertIn("[CONTRIBUTING.md](CONTRIBUTING.md)", readme)
 
     def test_sbom_decision_documented(self):
-        """The no-SBOM adjudication is documented in docs/SECURITY.md."""
+        """The security guide names the manifest and the shipped SBOM format."""
         text = (REPO_ROOT / "docs" / "SECURITY.md").read_text(encoding="utf-8")
-        self.assertIn("Why no SBOM is shipped (cycle 210 adjudication)", text)
+        self.assertIn("### Artifact manifest and SBOM", text)
+        self.assertIn("artifact-manifest.json", text)
+        self.assertIn("sbom.cdx.json", text)
+        self.assertIn("CycloneDX", text)
 
 
 if __name__ == "__main__":

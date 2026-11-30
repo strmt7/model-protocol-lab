@@ -1,4 +1,4 @@
-"""Artifact manifest + SBOM: the release readiness receipt, bound to the artifacts.
+"""Bind reproducibility and installed-artifact checks to the built distributions.
 
 Who uses this on Monday morning: the person verifying a downloaded
 release before installing it. The attestations (PEP 740 and build
@@ -7,8 +7,8 @@ the *evidence* to the same digests — the reproducible double build,
 the archive census, the installed-origin smoke and the sdist-scope
 run, each result naming the artifact hash it ran against — plus a
 CycloneDX SBOM whose license inventory is enumerated from PyPI JSON
-metadata at generation time. ``verify`` re-checks every claim from
-the artifacts alone and names the claim that fails.
+metadata at generation time. ``verify`` checks the recorded bindings
+against the artifacts and, when supplied, the source tree.
 
 License resolution cascade (per package, from the PyPI JSON ``info``
 of the release whose metadata was read):
@@ -600,21 +600,40 @@ def build_sbom(
     return sbom, sorted(unresolved)
 
 
+def _scope_tests_executed(result: dict) -> bool:
+    if "phase" in result:
+        return result["phase"] == "run"
+    # Older result files recorded execution only in the report text.
+    report = result.get("report")
+    return isinstance(report, list) and "run: green" in report
+
+
 def _read_result(path: Path, tool: str, artifact: Path) -> dict:
     """Load a verification tool's result JSON and check its artifact binding."""
     if not path.is_file():
         raise ManifestFailure(f"{tool} result is missing: {path}")
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
+        data = _as_object(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError, RecursionError) as error:
         raise ManifestFailure(f"{tool} result is unreadable: {error}") from error
     if data.get("tool") != tool or data.get("result") != "passed":
         raise ManifestFailure(f"{tool} result does not record a pass: {path}")
-    bound = data.get("artifact") or {}
+    bound = _as_object(data.get("artifact"))
     if bound.get("name") != artifact.name or bound.get("sha256") != _sha256_file(artifact):
         raise ManifestFailure(
             f"{tool} result is bound to a different artifact than {artifact.name}"
         )
+    if tool == "sdist_scope" and not _scope_tests_executed(data):
+        raise ManifestFailure("sdist_scope result must record the executed test suite")
+    # Older result files put the caller's scratch paths in successful origin lines.
+    report = data.get("report")
+    if isinstance(report, list):
+        data["report"] = [
+            "origin: verified in the isolated artifact environment"
+            if isinstance(line, str) and line.startswith("origin: ")
+            else line
+            for line in report
+        ]
     return data
 
 
@@ -871,6 +890,7 @@ def verify_manifest(
                 or block_data.get("result") != "passed"
                 or bound.get("name") != artifact.name
                 or bound.get("sha256") != artifacts[artifact.name].get("sha256")
+                or (tool == "sdist_scope" and not _scope_tests_executed(block_data))
             ):
                 bindings_ok = False
         claim("verification-bindings", bindings_ok)

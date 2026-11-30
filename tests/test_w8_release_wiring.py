@@ -26,11 +26,11 @@ WORKFLOW = WORKFLOW_PATH.read_text(encoding="utf-8")
 _SENTINEL = object()
 
 
-def _load_workflow():
-    """Parse release.yml with yaml.safe_load (the cycle-215 idiom)."""
+def _load_workflow(content=WORKFLOW):
+    """Parse a workflow with yaml.safe_load (the cycle-215 idiom)."""
     import yaml
 
-    return yaml.safe_load(WORKFLOW)
+    return yaml.safe_load(content)
 
 
 def _needs(job):
@@ -112,6 +112,67 @@ class ReleaseReceiptWiringTests(unittest.TestCase):
         ]
         self.assertEqual(len(checkouts), 1)
         self.assertIs(checkouts[0]["with"]["persist-credentials"], False)
+
+
+class ReadinessRehearsalWiringTests(unittest.TestCase):
+    """The manual rehearsal provisions each gate and retains its decision."""
+
+    def setUp(self) -> None:
+        path = WORKFLOW_PATH.with_name("release-readiness.yml")
+        self.doc = _load_workflow(path.read_text(encoding="utf-8"))
+        self.job = self.doc["jobs"]["readiness"]
+
+    def test_quality_checks_use_the_matching_locks(self) -> None:
+        runs = [step["run"] for step in self.job["steps"] if "run" in step]
+        required = [
+            "python -m pip install --require-hashes -r tools/requirements/pip.txt",
+            "python -m pip install --require-hashes -r tools/requirements/dev.txt",
+            "mypy model_protocol_lab",
+            "python -m pip install --require-hashes -r tools/requirements/dev-hf.txt",
+            "coverage run -m unittest discover -s tests -t .",
+            "coverage report --fail-under=95",
+            "python -m pip install --require-hashes -r tools/requirements/pip-setuptools.txt",
+            "python -m pip install --require-hashes -r tools/requirements/audit.txt",
+            "pip-audit --desc",
+            "bandit -r model_protocol_lab/ -q",
+        ]
+        for command in required:
+            self.assertIn(command, runs)
+        positions = [runs.index(command) for command in required]
+        self.assertEqual(positions, sorted(positions))
+
+    def test_policy_rejection_can_be_retrieved_as_an_artifact(self) -> None:
+        step = _verifier_step(self.job)
+        self.assertIsNot(step, _SENTINEL)
+        self.assertIn('--sha "$CANDIDATE_SHA"', step["run"])
+        self.assertIn('--version "$CANDIDATE_VERSION"', step["run"])
+        self.assertIn("--out release-receipt.json", step["run"])
+        uploads = [
+            s
+            for s in self.job["steps"]
+            if str(s.get("uses", "")).startswith("actions/upload-artifact@")
+        ]
+        self.assertEqual(len(uploads), 1)
+        self.assertEqual(uploads[0]["with"]["path"], "release-receipt.json")
+        self.assertIn(f"steps.{step['id']}.outcome", uploads[0]["if"])
+        self.assertFalse(step.get("continue-on-error", False))
+
+    def test_rehearsal_is_manual_and_read_only(self) -> None:
+        # PyYAML treats an unquoted YAML 1.1 'on' as a boolean key.
+        self.assertEqual(set(self.doc.get("on", self.doc.get(True, {}))), {"workflow_dispatch"})
+        self.assertEqual(self.doc["permissions"], {"contents": "read", "actions": "read"})
+        self.assertNotIn("permissions", self.job)
+        self.assertNotIn("environment", self.job)
+        checkouts = [
+            s for s in self.job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")
+        ]
+        self.assertEqual(len(checkouts), 2)
+        self.assertEqual(checkouts[0]["with"]["ref"], "${{ inputs.sha }}")
+        self.assertEqual(checkouts[1]["with"]["ref"], "${{ github.workflow_sha }}")
+        policy_checkout = checkouts[1]["with"]["path"]
+        self.assertIn(f"{policy_checkout}/tools/release_policy.py", _verifier_step(self.job)["run"])
+        for checkout in checkouts:
+            self.assertIs(checkout["with"]["persist-credentials"], False)
 
 
 if __name__ == "__main__":

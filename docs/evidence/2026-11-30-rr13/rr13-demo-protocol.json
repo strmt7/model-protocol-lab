@@ -1,0 +1,52 @@
+{
+  "source_sha": "eb673e4f933af29c7a4300d067a686a0e198ec29",
+  "checkpoint": "HuggingFaceTB/SmolLM-360M-Instruct",
+  "checkpoint_revision": "f208704b329bb362d3df06b0da251075b17ab7b0",
+  "device": "cpu",
+  "dtype": "float32",
+  "seed": 0,
+  "torch": "2.15.0",
+  "transformers": "5.22.1",
+  "cpu_threads": 2,
+  "max_context": 256,
+  "max_new_tokens": 12,
+  "max_total_tokens_per_run": 4096,
+  "fixtures": "rr13-demo-fixtures.json",
+  "policy": "Freeze the sole candidate passing all search cases, then require every independently authored held-out case to pass with no selection feedback. An exact answer and the genuine candidate boundary are both required.",
+  "arms": [
+    {
+      "label": "demo-native-positive-control",
+      "family": "chatml",
+      "mutate": false,
+      "boundary_ids": [
+        2
+      ],
+      "goal": "Exercise end-to-end search, freeze, held-out, report, pack and verify. The candidate set consists of the known native template only."
+    },
+    {
+      "label": "demo-native-mutation-comparison",
+      "family": "chatml",
+      "mutate": true,
+      "boundary_ids": [
+        2
+      ],
+      "goal": "Measure the selection or abstention under the same fixtures with the shipped bounded mutations. Retain the outcome either way."
+    }
+  ],
+  "fixtures_sha256": "23c8b70c6cd320a698e75f983549fc19a4edfc397ce159d812b04541f8f8d01a",
+  "design": "Separate multi-turn cohort with two user/assistant demonstrations per fixture. Two held-out tasks were independently authored. The original single-turn results remain part of the evidence.",
+  "checkpoint_files": [
+    {
+      "file": "model.safetensors",
+      "sha256": "7f841de9bf656ea5af3c8d89e5647ee0f39121b28adf4202d1eec02f69619c5e"
+    },
+    {
+      "file": "tokenizer.json",
+      "sha256": "9ca9acddb6525a194ec8ac7a87f24fbba7232a9a15ffa1af0c1224fcd888e47c"
+    },
+    {
+      "file": "tokenizer_config.json",
+      "sha256": "75668bda11eb0d5ece137b4eb3fb2ad679f847fd19846b726369a26d92f9f28e"
+    }
+  ]
+}

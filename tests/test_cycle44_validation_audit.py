@@ -522,8 +522,7 @@ class ValidationHonestyTests(unittest.TestCase):
     """Validation honesty tests."""
 
     def test_no_browser_automation_dependencies(self):
-        # Doc: "No browser rendering check of report.html". The repo must
-        # not depend on browser automation at all.
+        # The repository's runtime and test stack remain browser-independent.
         """No browser automation dependencies."""
         tree = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8").lower()
         for dep in ("selenium", "playwright", "pyppeteer"):
@@ -558,34 +557,25 @@ class ValidationHonestyTests(unittest.TestCase):
         text = (REPO_ROOT / "VALIDATION.md").read_text(encoding="utf-8")
         section = text.split("## Not established", 1)[1].split("## Important limitations", 1)[0]
         for item in (
-            # Cycle 235 superseded the previous first item ("No real
-            # (non-synthetic) model run has been performed") with
-            # executed evidence; the pin now guards the scoped
-            # replacement, which still lists what is not established.
-            # Cycle 240 extended the established rows to the
-            # cycle-240 battery remainder; the pin tracks the
-            # widened scope string, and the section still names
-            # the one battery row that remains not established.
-            "Real (non-synthetic) model runs are established only for the cycle-235 and cycle-240",
-            "CPU/GPU parity, and VRAM fit",
-            "No browser rendering check",
+            "TinyLlama llama3 generation battery row",
+            "gated Llama-3.2",
+            "CPU/GPU parity and VRAM fit",
+            "Broader browser and viewport coverage",
             "No full-codebase mutation-testing run",
-            "not yet executed on GitHub",
             "has not executed end-to-end",
         ):
             self.assertIn(item, section)
 
     def test_weekly_schedule_and_dependabot_exist(self):
-        # The honest framing ("schedule and Dependabot have not yet
-        # executed on GitHub") requires the infrastructure to exist.
+        # VALIDATION.md records runs from both configured schedules.
         """Weekly schedule and dependabot exist."""
         ci = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertIn("schedule:", ci)
         self.assertTrue((REPO_ROOT / ".github" / "dependabot.yml").exists())
 
     def test_suite_count_meets_documented_floor(self):
-        # The doc's "1001 tests" is a floor the grown suite must exceed;
-        # the exact pin lives in test_cycle4.py against the README.
+        # The historical "1001 tests" is a floor. test_cycle4.py checks
+        # the current collection count in VALIDATION.md.
         """Suite count meets documented floor."""
         proc = subprocess.run(
             [

@@ -143,6 +143,7 @@ import sys
 import tempfile
 import unicodedata
 import unittest
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -26091,19 +26092,14 @@ class _FuzzNeedleBackend:
         )
 
 
-def _fuzz_needle_section(rng: random.Random) -> dict[str, Any]:
-    # Coherent payloads come from the real stage + analysis over
-    # a scripted backend; hostile mutations then try to break
-    # them, and oracle and implementation must agree on every
-    # rejection. A coherent foreign backend fingerprint exercises
-    # backend drift rather than corruption.
-    """Fuzz needle section."""
+@lru_cache(maxsize=6)
+def _needle_fuzz_baseline(mode: str, seed: int) -> dict[str, Any]:
+    """Build one pristine payload for each scripted mode and seed."""
     formats = (
         Format(name="fz-alpha", bos="", user_prefix="u:", assistant_prefix="a:", turn_end="</s>"),
         Format(name="fz-beta", bos="", user_prefix="U>", assistant_prefix="A>", turn_end="<e>"),
     )
-    backend = _FuzzNeedleBackend(rng.choice(["perfect", "midfail"]))
-    seed = rng.choice([0, 1, 2])
+    backend = _FuzzNeedleBackend(mode)
     stage = experiments.needle_stage(
         backend,
         formats,
@@ -26111,7 +26107,16 @@ def _fuzz_needle_section(rng: random.Random) -> dict[str, Any]:
         max_context=65536,
         seed=seed,
     )
-    payload = experiments.needle_analysis(stage, tuple(fmt.name for fmt in formats))
+    return experiments.needle_analysis(stage, tuple(fmt.name for fmt in formats))
+
+
+def _fuzz_needle_section(rng: random.Random) -> dict[str, Any]:
+    """Fuzz a fresh copy of an executed needle payload."""
+    mode = rng.choice(["perfect", "midfail"])
+    seed = rng.choice([0, 1, 2])
+    # The scripted stage has only six distinct inputs. Copy before mutating
+    # so every trial starts with the original data and its own RNG draws.
+    payload = copy.deepcopy(_needle_fuzz_baseline(mode, seed))
     available = [
         entry
         for entry in payload.get("candidates", {}).values()
@@ -26283,19 +26288,14 @@ class _FuzzRotationBackend:
         )
 
 
-def _fuzz_rotation_section(rng: random.Random) -> dict[str, Any]:
-    # Coherent payloads come from the real stage + analysis over
-    # a scripted backend; hostile mutations then try to break
-    # them, and oracle and implementation must agree on every
-    # rejection. A coherent foreign backend fingerprint exercises
-    # backend drift rather than corruption.
-    """Fuzz rotation section."""
+@lru_cache(maxsize=6)
+def _rotation_fuzz_baseline(mode: str, seed: int) -> dict[str, Any]:
+    """Build one pristine payload for each scripted mode and seed."""
     formats = (
         Format(name="fz-alpha", bos="", user_prefix="u:", assistant_prefix="a:", turn_end="</s>"),
         Format(name="fz-beta", bos="", user_prefix="U>", assistant_prefix="A>", turn_end="<e>"),
     )
-    backend = _FuzzRotationBackend(rng.choice(["perfect", "slot_fail"]))
-    seed = rng.choice([0, 1, 2])
+    backend = _FuzzRotationBackend(mode)
     stage = experiments.rotation_stage(
         backend,
         formats,
@@ -26303,7 +26303,14 @@ def _fuzz_rotation_section(rng: random.Random) -> dict[str, Any]:
         max_context=65536,
         seed=seed,
     )
-    payload = experiments.rotation_analysis(stage, tuple(fmt.name for fmt in formats))
+    return experiments.rotation_analysis(stage, tuple(fmt.name for fmt in formats))
+
+
+def _fuzz_rotation_section(rng: random.Random) -> dict[str, Any]:
+    """Fuzz a fresh copy of an executed rotation payload."""
+    mode = rng.choice(["perfect", "slot_fail"])
+    seed = rng.choice([0, 1, 2])
+    payload = copy.deepcopy(_rotation_fuzz_baseline(mode, seed))
     available = [
         entry
         for entry in payload.get("candidates", {}).values()
@@ -26371,13 +26378,9 @@ class _FuzzChoiceAuditBackend:
         return logits
 
 
-def _fuzz_choiceaudit_section(rng: random.Random) -> dict[str, Any]:
-    # Coherent payloads come from the real stage + analysis over
-    # a scripted backend; hostile mutations then try to break
-    # them, and oracle and implementation must agree on every
-    # rejection. A coherent foreign backend fingerprint exercises
-    # backend drift rather than corruption.
-    """Fuzz choiceaudit section."""
+@lru_cache(maxsize=2)
+def _choiceaudit_fuzz_baseline(mode: str) -> dict[str, Any]:
+    """Build one pristine payload for each scripted scoring mode."""
     formats = (
         Format(name="fz-alpha", bos="", user_prefix="u:", assistant_prefix="a:", turn_end="</s>"),
         Format(name="fz-beta", bos="", user_prefix="U>", assistant_prefix="A>", turn_end="<e>"),
@@ -26402,7 +26405,7 @@ def _fuzz_choiceaudit_section(rng: random.Random) -> dict[str, Any]:
             ]
         )
     )
-    backend = _FuzzChoiceAuditBackend(rng.choice(["echo", "flat"]))
+    backend = _FuzzChoiceAuditBackend(mode)
     search = []
     for name in ("fz-alpha", "fz-beta"):
         observations = []
@@ -26424,9 +26427,14 @@ def _fuzz_choiceaudit_section(rng: random.Random) -> dict[str, Any]:
             }
         )
     stage = experiments.choiceaudit_stage(backend, formats, cases, search)
-    payload = experiments.choiceaudit_analysis(
+    return experiments.choiceaudit_analysis(
         stage, "compatible_on_fixture_set", "fz-alpha", tuple(fmt.name for fmt in formats)
     )
+
+
+def _fuzz_choiceaudit_section(rng: random.Random) -> dict[str, Any]:
+    """Fuzz a fresh copy of an executed choice-audit payload."""
+    payload = copy.deepcopy(_choiceaudit_fuzz_baseline(rng.choice(["echo", "flat"])))
     available = [
         entry
         for entry in payload.get("candidates", {}).values()

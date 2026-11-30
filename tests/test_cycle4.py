@@ -78,14 +78,18 @@ class RunStdoutReportPathsTests(unittest.TestCase):
 
 
 class ReadmeConsistencyTests(unittest.TestCase):
-    def test_readme_test_count_matches_discovered_suite(self):
-        text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-        match = re.search(r"full test suite passes \((\d+) tests", text)
-        self.assertIsNotNone(match, "README status line lost its test-count claim")
-        readme_count = int(match.group(1))
-        # Count via pytest collection (the suite's actual runner). unittest
-        # discovery alone misses pytest-style function tests, so it
-        # undercounts once such files exist in the suite.
+    def test_validation_collection_count_matches_discovered_suite(self):
+        readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("](VALIDATION.md)", readme)
+        text = (REPO_ROOT / "VALIDATION.md").read_text(encoding="utf-8")
+        match = re.search(
+            r"pytest --collect-only[^\n]*` collected\s+\*\*([\d,]+) tests\*\*",
+            text,
+        )
+        self.assertIsNotNone(match, "VALIDATION.md needs a current pytest collection count")
+        documented_count = int(match.group(1).replace(",", ""))
+        # This is a collection claim. Pytest also counts any test functions
+        # that unittest discovery cannot find.
         # The collection subprocess is shared with
         # test_ci_portability_guard via tests/_collect_cache.py (one
         # ~30-60s spawn per session instead of two).
@@ -96,9 +100,9 @@ class ReadmeConsistencyTests(unittest.TestCase):
         except RuntimeError as exc:
             self.fail(str(exc))
         self.assertEqual(
-            readme_count,
+            documented_count,
             collected,
-            f"README claims {readme_count} tests but pytest collected {collected}",
+            f"VALIDATION.md records {documented_count} tests but pytest collected {collected}",
         )
 
 

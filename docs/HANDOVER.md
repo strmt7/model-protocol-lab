@@ -3,6 +3,8 @@
 ## Read first
 
 This handover is for `strmt7/model-protocol-lab`, not a sibling repository.
+For current finding dispositions and the CPU checkpoint evidence, start
+with the [stable-release ledger](STABLE_RELEASE_LEDGER.md).
 Read [the audit entry point](audit/2026-11-10/README.md),
 [REPORT.md](audit/2026-11-10/REPORT.md),
 [SUBSYSTEMS.md](audit/2026-11-10/SUBSYSTEMS.md), and

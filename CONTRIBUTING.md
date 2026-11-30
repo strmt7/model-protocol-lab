@@ -98,9 +98,10 @@ ruff format --check model_protocol_lab tests examples
 mypy model_protocol_lab
 bandit -r model_protocol_lab -q
 coverage run -m unittest discover -s tests -t .
-coverage report        # the gate is 95% line coverage
+coverage report --fail-under=95
 ```
 
+`coverage report` measures combined line and branch coverage.
 `python -m pytest -q` runs the same suite and is fine for iteration,
 but the coverage invocation above is the exact CI command and the one
 whose verdict counts. The full suite is thorough rather than quick

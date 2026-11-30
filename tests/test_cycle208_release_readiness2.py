@@ -161,7 +161,8 @@ class DocsPolicyTests(unittest.TestCase):
 
     def test_platform_statement_in_readme_and_validation(self) -> None:
         """Test platform statement in readme and validation."""
-        # S2: CI tests Linux x86-64; other platforms untested.
+        # The full coverage gate runs on Linux. The documented smoke and
+        # portable jobs cover separate parts of the macOS and Windows surface.
         self.assertIn("CI tests Linux x86-64", README)
         top = VALIDATION.split("\n## ")[1]
         self.assertIn("CI tests Linux x86-64", top)

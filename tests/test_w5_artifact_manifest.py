@@ -283,15 +283,16 @@ def _sha256(path: Path) -> str:
 
 def _result_json(path: Path, tool: str, artifact: Path) -> Path:
     """Write a result json."""
+    data = {
+        "tool": tool,
+        "artifact": {"name": artifact.name, "sha256": _sha256(artifact)},
+        "report": [f"{tool}: synthetic report line"],
+        "result": "passed",
+    }
+    if tool == "sdist_scope":
+        data.update(phase="run", report=["collection: zero errors", "run: green"])
     path.write_text(
-        json.dumps(
-            {
-                "tool": tool,
-                "artifact": {"name": artifact.name, "sha256": _sha256(artifact)},
-                "report": [f"{tool}: synthetic report line"],
-                "result": "passed",
-            }
-        ),
+        json.dumps(data),
         encoding="utf-8",
     )
     return path
@@ -434,6 +435,30 @@ class EmitTests(_Fixture):
         self.scope_result.unlink()
         with self.assertRaises(manifest.ManifestFailure):
             self.emit()
+
+    def test_emit_requires_an_executed_sdist_suite(self) -> None:
+        run = json.loads(self.scope_result.read_text(encoding="utf-8"))
+        collected = {**run, "report": ["collection: zero errors"]}
+        for records in (
+            {**collected, "phase": "collect"},
+            {key: value for key, value in collected.items() if key != "phase"},
+        ):
+            with self.subTest(records=records):
+                self.scope_result.write_text(json.dumps(records), encoding="utf-8")
+                with self.assertRaisesRegex(manifest.ManifestFailure, "executed"):
+                    self.emit()
+
+    def test_emit_accepts_legacy_scope_receipt_with_run_marker(self) -> None:
+        legacy = json.loads(self.scope_result.read_text(encoding="utf-8"))
+        legacy.pop("phase")
+        scratch_path = self.dist.parent / "extraction" / "model_protocol_lab" / "__init__.py"
+        legacy["report"].insert(0, f"origin: {scratch_path}")
+        self.scope_result.write_text(json.dumps(legacy), encoding="utf-8")
+        path = self.emit()
+        manifest_data = json.loads(path.read_text(encoding="utf-8"))
+        report = manifest_data["verification"]["sdist_scope"]["report"]
+        self.assertNotIn(str(scratch_path), "\n".join(report))
+        self.assertEqual(self.failed_claims(self.verify()), [])
 
     def test_emit_refuses_mismatch_build_record(self) -> None:
         """Test emit refuses mismatch build record."""
@@ -665,6 +690,14 @@ class VerificationBindingTests(_Fixture):
         path = self.emit()
         data = json.loads(path.read_text(encoding="utf-8"))
         data["verification"]["origin_smoke"]["artifact"]["name"] = "other.whl"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertIn("verification-bindings", self.failed_claims(self.verify()))
+
+    def test_embedded_collect_only_scope_fails_bindings(self) -> None:
+        path = self.emit()
+        data = json.loads(path.read_text(encoding="utf-8"))
+        result = data["verification"]["sdist_scope"]
+        result.update(phase="collect", report=["collection: zero errors"])
         path.write_text(json.dumps(data), encoding="utf-8")
         self.assertIn("verification-bindings", self.failed_claims(self.verify()))
 

@@ -1,7 +1,7 @@
 """Shared memoized ``pytest --collect-only`` for the suite's self-checks.
 
-``test_cycle4.test_readme_test_count_matches_discovered_suite`` (README
-count pin) and
+``test_cycle4.test_validation_collection_count_matches_discovered_suite``
+(validation count pin) and
 ``test_ci_portability_guard.test_every_test_file_collected_by_pytest``
 (every file contributes tests) each spawned a full collection
 subprocess (~30-60s each). Both run in the same pytest/unittest session

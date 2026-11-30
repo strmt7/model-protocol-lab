@@ -6,6 +6,28 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cloud release-readiness follow-up, 2026-11-30)
+
+- The release policy checks main ancestry, both version declarations
+  and the required jobs for eight exact-commit workflows. Failed,
+  skipped or missing jobs block the receipt, including Findings guard.
+  The manual rehearsal installs the test and audit locks and retains
+  the policy decision as an artifact. Linux CI keeps runs for each SHA.
+- The artifact manifest requires an executed sdist test result. Wheel
+  and sdist receipts omit local scratch paths, and existing receipts
+  with execution evidence remain readable.
+- Debugger transcripts append the counted UTF-8 bytes on every platform,
+  preserving the byte cap when a transcript contains newlines.
+- Stop diagnostics use a valid single EOS ID declared in the local
+  checkpoint's model config when the raw tokenizer lacks an EOS role.
+  A matching legacy journal retains its recorded diagnostic setting.
+- Checkpoint JSON validation checks large metadata strings without
+  iterating over each code point in Python. It still rejects unpaired
+  surrogates in property names and values.
+- A frozen SmolLM-360M CPU campaign verified native ChatML prompt IDs,
+  selection against prefix variants, independent held-out confirmation
+  and real tie and abstention controls.
+
 ### Added (Windows portable cell runs the base test layer — RR-18 closed, 2026-11-24)
 
 - **`.github/workflows/windows.yml` now executes the base test
