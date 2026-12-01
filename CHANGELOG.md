@@ -6,11 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (artifact source binding, 2026-12-01)
+
+- The release build and manifest share a source fingerprint that excludes
+  generated test state. The manifest checks the source fingerprint and epoch
+  from the build record. The release workflow keeps intermediate receipts
+  outside the source tree.
+
 ### Fixed (release evidence, 2026-12-01)
 
 - Findings guard waits for GitHub to process the exact commit's Python
   CodeQL analysis before counting open alerts on `main`. Release policy
   requires the step that checks processing.
+- Findings guard uploads its timestamped CodeQL observation even when the
+  DeepSource check fails. The local rehearsal can authenticate the original
+  archive against the exact GitHub Actions attempt.
 - The local rehearsal records the failed sdist stage and frees its
   temporary environment once that check exits.
 

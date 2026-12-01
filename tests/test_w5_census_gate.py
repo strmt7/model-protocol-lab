@@ -257,9 +257,15 @@ class TestSourceTreeCensus(unittest.TestCase):
         self.assertIn("model_protocol_lab/subpkg", findings[0])
         self.assertIn("symlink", findings[0])
 
-    def test_excluded_names_match_release_build(self) -> None:
-        """Test excluded names match release build."""
-        self.assertEqual(artifact_census._EXCLUDED_NAMES, release_build._EXCLUDED_NAMES)
+    def test_census_matches_release_build_for_generated_files(self) -> None:
+        (self.source / "model_protocol_lab" / ".coverage").write_bytes(b"data")
+        target = self.tmp / "copy"
+        release_build._copy_tree(self.source, target)
+        self.assertFalse((target / "model_protocol_lab" / ".coverage").exists())
+        self.assertEqual(artifact_census.check_source_tree(self.source), [])
+        self.assertEqual(
+            artifact_census._package_files(self.source), artifact_census._package_files(target)
+        )
 
 
 class TestWheelCensus(unittest.TestCase):

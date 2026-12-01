@@ -506,7 +506,15 @@ The runner checks eight lanes in a disposable checkout:
 5. `analyzers` checks the exact CodeQL workflow job and replays a
    retained DeepSource capture supplied with `--deepsource-inventory`.
    A missing capture produces `blocked`. DeepSource remains parked
-   under RR-05.
+   under RR-05. To include a historical CodeQL observation, download
+   the original `codeql-receipt-<attempt>` ZIP from the latest eligible
+   Findings guard run for the commit and pass its path to `--codeql-archive`.
+   The workflow keeps the archive for seven days. The local receipt checks
+   the exact attempt and the ZIP's GitHub-recorded digest, then records
+   the original observation time, open count and advisory threshold result.
+   The integrity check works with Actions read access. The `security` lane
+   still requires a separate live alert read, and `ci-readback` requires
+   the full Findings guard result.
 6. `artifacts` builds the wheel and sdist twice at the commit timestamp,
    checks both digests, runs Twine, and smoke-tests the isolated wheel.
    It executes the sdist test scope, emits and verifies the manifest and
@@ -515,7 +523,9 @@ The runner checks eight lanes in a disposable checkout:
    the failed stage if the scope reports one. Set `PIP_CACHE_DIR` to
    reuse downloaded packages across rehearsals. The scope verifies
    package hashes during installation. The release workflow handles
-   signed provenance.
+   signed provenance. The copies, build record and manifest use the same
+   source fingerprint. Generated test caches are excluded, and the
+   workflow writes its build, smoke and scope receipts outside the checkout.
 7. `platforms` checks the named Linux full suite jobs, Windows portable
    base layer, three cross-OS smoke jobs, and scheduled or dispatched
    Fuzz job for the exact commit.

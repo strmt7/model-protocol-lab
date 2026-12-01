@@ -68,7 +68,6 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
-import importlib.util
 import io
 import json
 import os
@@ -80,36 +79,28 @@ import tempfile
 import tomllib
 import zipfile
 from pathlib import Path
-from types import ModuleType
 from typing import BinaryIO
 
-_EXCLUDED_NAMES = {
-    ".git",
-    ".venv",
-    "venv",
-    "dist",
-    "build",
-    "__pycache__",
-    ".pytest_cache",
-    ".mypy_cache",
-    ".ruff_cache",
-    ".coverage",
-    ".tox",
-}
-
-
-def _ignore(_directory: str, names: list[str]) -> list[str]:
-    """Return the ignore."""
-    ignored = []
-    for name in names:
-        if name in _EXCLUDED_NAMES or name.endswith(".egg-info"):
-            ignored.append(name)
-    return ignored
+if __package__:
+    from . import artifact_census
+    from .release_tree import MAX_SOURCE_DATE_EPOCH, excluded, tree_digest
+else:
+    import artifact_census
+    from release_tree import MAX_SOURCE_DATE_EPOCH, excluded, tree_digest
 
 
 def _copy_tree(source: Path, dest: Path) -> None:
-    """Copy tree."""
-    shutil.copytree(source, dest, ignore=_ignore)
+    """Copy only the inputs covered by the source fingerprint."""
+
+    def ignore(location: str, names: list[str]) -> list[str]:
+        directory = Path(location)
+        return [
+            name
+            for name in names
+            if excluded(name, at_root=directory == source, directory=(directory / name).is_dir())
+        ]
+
+    shutil.copytree(source, dest, ignore=ignore)
 
 
 def _find_symlinks(source: Path) -> list[Path]:
@@ -123,9 +114,14 @@ def _find_symlinks(source: Path) -> list[Path]:
     """
     found: list[Path] = []
     for root, dirs, files in os.walk(source):
-        dirs[:] = [d for d in dirs if d not in _EXCLUDED_NAMES and not d.endswith(".egg-info")]
-        for name in dirs + files:
-            path = Path(root) / name
+        directory = Path(root)
+        at_root = directory == source
+        dirs[:] = [name for name in dirs if not excluded(name, at_root=at_root, directory=True)]
+        included_files = [
+            name for name in files if not excluded(name, at_root=at_root, directory=False)
+        ]
+        for name in dirs + included_files:
+            path = directory / name
             if path.is_symlink():
                 found.append(path)
     return sorted(found)
@@ -139,23 +135,6 @@ def _package_version(source: Path) -> str:
     if type(version) is not str or not version:
         raise SystemExit("release build failed: pyproject.toml has no project.version")
     return version
-
-
-def _load_census() -> ModuleType:
-    """Load tools/artifact_census.py regardless of invocation mode.
-
-    release_build.py runs both as a script (``python
-    tools/release_build.py``, where sys.path[0] is tools/) and as
-    ``tools.release_build`` (tests), so a plain sibling import works
-    in neither mode reliably; a file-location load works in both.
-    """
-    path = Path(__file__).with_name("artifact_census.py")
-    spec = importlib.util.spec_from_file_location("artifact_census", path)
-    if spec is None or spec.loader is None:
-        raise SystemExit("release build failed: cannot load tools/artifact_census.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def _first(paths: object, label: str) -> Path:
@@ -322,10 +301,12 @@ def _report_mismatch(label: str, first: Path, second: Path) -> None:
             print(f"  differing member: {name}", file=sys.stderr)
 
 
-def _build_once(source: Path, work: Path, epoch: int) -> tuple[Path, Path]:
+def _build_once(source: Path, work: Path, epoch: int, expected_tree: str) -> tuple[Path, Path]:
     """Build once."""
     tree = work / "tree"
     _copy_tree(source, tree)
+    if tree_digest(tree) != expected_tree:
+        raise SystemExit("release build refused: copied source tree differs from the build input")
     _normalize_mtimes(tree, epoch)
     dist = work / "dist"
     dist.mkdir(parents=True)
@@ -393,10 +374,10 @@ def main(argv: list[str] | None = None) -> int:
         "tools/artifact_manifest.py)",
     )
     args = parser.parse_args(argv)
-    if not 0 <= args.epoch <= 253402300799:
+    if not 0 <= args.epoch <= MAX_SOURCE_DATE_EPOCH:
         # os.utime raises a raw OverflowError for absurd epochs; the
         # CLI contract is a clean usage failure instead (cycle 202).
-        parser.error("--epoch must be between 0 and 253402300799")
+        parser.error(f"--epoch must be between 0 and {MAX_SOURCE_DATE_EPOCH}")
     source = args.source.resolve()
     symlinks = _find_symlinks(source)
     if symlinks:
@@ -412,16 +393,23 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
-    census = _load_census()
-    source_findings = census.check_source_tree(source)
+    source_findings = artifact_census.check_source_tree(source)
     if source_findings:
         for finding in source_findings:
             print(f"release build refused: {finding}", file=sys.stderr)
         return 2
+    source_tree_digest = tree_digest(source)
     results: list[tuple[Path, Path]] = []
     with tempfile.TemporaryDirectory(prefix="mpl_release_") as tmp:
         for run in (1, 2):
-            results.append(_build_once(source, Path(tmp) / f"run{run}", args.epoch))
+            results.append(
+                _build_once(source, Path(tmp) / f"run{run}", args.epoch, source_tree_digest)
+            )
+        if tree_digest(source) != source_tree_digest:
+            print(
+                "release build refused: the source tree changed during the build", file=sys.stderr
+            )
+            return 2
         (sdist_a, wheel_a), (sdist_b, wheel_b) = results
         ok = True
         if _sha256(sdist_a) != _sha256(sdist_b):
@@ -435,6 +423,7 @@ def main(argv: list[str] | None = None) -> int:
                 "tool": "release_build",
                 "version": _package_version(source),
                 "epoch": args.epoch,
+                "source_tree_digest": source_tree_digest,
                 "sdist": {
                     "name": sdist_a.name,
                     "sha256_run1": _sha256(sdist_a),
@@ -452,7 +441,9 @@ def main(argv: list[str] | None = None) -> int:
             )
         if not ok:
             return 1
-        archive_findings = census.check_wheel(wheel_a, source) + census.check_sdist(sdist_a, source)
+        archive_findings = artifact_census.check_wheel(
+            wheel_a, source
+        ) + artifact_census.check_sdist(sdist_a, source)
         if archive_findings:
             for finding in archive_findings:
                 print(f"release build refused: {finding}", file=sys.stderr)
@@ -468,4 +459,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except (OSError, UnicodeError) as error:
+        print(f"release build refused: {error}", file=sys.stderr)
+        raise SystemExit(2) from None

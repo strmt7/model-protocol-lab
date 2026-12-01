@@ -12308,3 +12308,22 @@ unchanged across the branch-scoped alert read. A fixture replayed the
 prior zero-alert pass without a matching analysis. The updated guard
 rejects that case and retains the processed analysis identity with a
 valid observation. [Code scanning API](https://docs.github.com/en/rest/code-scanning/code-scanning?apiVersion=2022-11-28) · [Pinned action polling](https://github.com/github/codeql-action/blob/33d7b85da1a04171e211befe2c739303b9a4c066/src/upload-lib.ts#L849-L957)
+
+At `a62597b`, the hosted guard observed zero open alerts after GitHub
+processed the exact Python analysis. The cloud rehearsal's direct
+code-scanning analysis read returned HTTP 403. The original Actions ZIP
+and the GitHub-recorded digest provide an independent way to verify
+the guard's observation with Actions read access. The run ID stays
+the same on a rerun, so the verifier binds the archive name, the job's
+attempt and the receipt itself to the latest eligible attempt. The
+recorded count describes the inventory at its observation time.
+[Hosted guard](https://github.com/strmt7/model-protocol-lab/actions/runs/46657785995) · [Artifact REST API](https://docs.github.com/en/rest/actions/artifacts#list-workflow-run-artifacts) · [Run attempt jobs API](https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run-attempt)
+
+The saved `a62597b` manifest verified against a clean copy of all 567
+tracked files. After the suite ran, a second copy with identical tracked
+files failed its `source-tree` claim because it contained 142 Hypothesis
+cache files. Hypothesis uses `.hypothesis/examples` by default, while
+Coverage.py can write both `.coverage` and `.coverage.*`. The new build
+and source check share the generated-file exclusions, with a regression
+test that still rejects a changed `.coveragerc`.
+[Hypothesis example database](https://hypothesis.readthedocs.io/en/latest/reference/api.html#hypothesis.database.DirectoryBasedExampleDatabase) · [Coverage.py parallel data files](https://coverage.readthedocs.io/en/latest/config.html#run-parallel)

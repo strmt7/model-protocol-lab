@@ -221,6 +221,68 @@ class CodeQLInventoryTests(unittest.TestCase):
         self.assertEqual(report["deepsource_state"], "not-configured")
         self.assertFalse(report["pass"])
 
+    def test_receipt_is_available_during_the_independent_deepsource_check(self):
+        api = _github([[_analysis()], [_analysis()]], [[_open_alert(i) for i in range(1, 4)]])
+        env = {
+            "GITHUB_TOKEN": "fixture",
+            "GITHUB_SHA": COMMIT,
+            "GITHUB_REPOSITORY": REPO,
+            "GITHUB_REF": MAIN_REF,
+            "GITHUB_RUN_ID": "1473",
+            "GITHUB_RUN_ATTEMPT": "2",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt = Path(tmp) / "codeql-receipt.json"
+
+            def unavailable(*_args):
+                self.assertTrue(receipt.is_file())
+                return "not-configured", None
+
+            with (
+                patch.dict("os.environ", env, clear=True),
+                patch.object(guard, "_github_get", api),
+                patch.object(guard, "deepsource_status", side_effect=unavailable),
+                redirect_stdout(io.StringIO()),
+                redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(guard.main(["--codeql-receipt", str(receipt)]), 1)
+            data = json.loads(receipt.read_bytes())
+        self.assertEqual(data["schema"], guard.CODEQL_RECEIPT_SCHEMA)
+        self.assertEqual((data["run_id"], data["run_attempt"], data["open_alerts"]), (1473, 2, 3))
+        self.assertEqual(data["analysis"]["commit_sha"], COMMIT)
+        self.assertEqual(data["analysis"]["processing_status"], "complete")
+        self.assertNotIn("codeql_rules", data)
+        self.assertNotIn("deepsource_state", data)
+
+    def test_receipt_requires_the_exact_actions_context(self):
+        api = _github([[_analysis()], [_analysis()]], [[]])
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict("os.environ", {"GITHUB_TOKEN": "fixture", "GITHUB_SHA": COMMIT}, clear=True),
+            patch.object(guard, "_github_get", api),
+            patch.object(guard, "deepsource_status") as inventory,
+            redirect_stderr(io.StringIO()) as stderr,
+        ):
+            receipt = Path(tmp) / "codeql-receipt.json"
+            self.assertEqual(guard.main(["--codeql-receipt", str(receipt)]), 2)
+            self.assertFalse(receipt.exists())
+            self.assertIn("requires the exact GitHub Actions run context", stderr.getvalue())
+            inventory.assert_not_called()
+
+    def test_receipt_write_failure_keeps_the_findings_verdict(self):
+        api = _github([[_analysis()], [_analysis()]], [[]])
+        with (
+            patch.dict("os.environ", {"GITHUB_TOKEN": "fixture", "GITHUB_SHA": COMMIT}, clear=True),
+            patch.object(guard, "_github_get", api),
+            patch.object(guard, "_write_codeql_receipt", side_effect=PermissionError),
+            patch.object(guard, "deepsource_status", return_value=("ok", 0)),
+            redirect_stdout(io.StringIO()) as stdout,
+            redirect_stderr(io.StringIO()) as stderr,
+        ):
+            self.assertEqual(guard.main(["--codeql-receipt", "receipt.json"]), 0)
+        self.assertTrue(json.loads(stdout.getvalue())["pass"])
+        self.assertIn("could not save the CodeQL receipt", stderr.getvalue())
+
 
 def _fetch(pages):
     """Build a paginated fetch stub returning the given pages and recording its calls."""

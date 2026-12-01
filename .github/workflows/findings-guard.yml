@@ -58,7 +58,19 @@ jobs:
       # discipline). An absent DEEPSOURCE_TOKEN secret yields an
       # empty value, which the script reports as NOT-CONFIGURED.
       - name: enforce findings thresholds after CodeQL processing
+        id: guard
         env:
           GITHUB_TOKEN: ${{ github.token }}
           DEEPSOURCE_TOKEN: ${{ secrets.DEEPSOURCE_TOKEN }}
-        run: python tools/findings_guard.py --wait-for-analysis 720
+        run: |
+          python tools/findings_guard.py --wait-for-analysis 720 \
+            --codeql-receipt "$RUNNER_TEMP/codeql-receipt.json"
+      - name: Upload the CodeQL observation
+        if: ${{ !cancelled() && (steps.guard.outcome == 'success' || steps.guard.outcome == 'failure') }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: codeql-receipt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/codeql-receipt.json
+          if-no-files-found: warn
+          retention-days: 7

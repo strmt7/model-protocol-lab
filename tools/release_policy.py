@@ -245,7 +245,8 @@ def read_candidate_run(
         token,
     )
     runs = _api_rows(payload, "workflow_runs")
-    if payload.get("total_count", len(runs)) != len(runs):
+    total = payload.get("total_count")
+    if type(total) is not int or total != len(runs):
         raise PolicyError(f"GitHub API returned an incomplete run list for {workflow_file}")
     run = _latest_candidate_run(runs, sha, repo, workflow_file)
     if run is not None and (

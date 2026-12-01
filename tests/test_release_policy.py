@@ -528,6 +528,7 @@ class BuildBundleTests(unittest.TestCase):
                 "created_at": "2026-01-01T00:00:00Z",
             }
             payloads[f"workflows/{workflow}/runs"] = {
+                "total_count": 1,
                 "workflow_runs": [run],
             }
             payloads[f"actions/runs/{run_id}/jobs"] = {
@@ -581,6 +582,7 @@ class BuildBundleTests(unittest.TestCase):
             start=300,
         ):
             runs.append({**push, "id": index, "created_at": "2026-01-02T00:00:00Z", **fields})
+        payloads["workflows/ci.yml/runs"]["total_count"] = len(runs)
         bundle = self._build_bundle(payloads)
         self.assertEqual(bundle["runs"]["ci"]["id"], push["id"])
         self.assertEqual(evaluate_evidence(bundle), [])
@@ -598,6 +600,7 @@ class BuildBundleTests(unittest.TestCase):
                 "conclusion": None,
             }
         )
+        payloads["workflows/ci.yml/runs"]["total_count"] = len(runs)
         bundle = self._build_bundle(payloads)
         self.assertEqual(bundle["runs"]["ci"]["id"], 300)
         self.assertTrue(any("incomplete: ci" in reason for reason in _reasons(bundle)))

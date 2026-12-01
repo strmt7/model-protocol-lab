@@ -114,7 +114,7 @@ jobs:
           python tools/release_build.py --source . --output dist \
             --epoch "$SOURCE_DATE_EPOCH" \
             --expect-version "${GITHUB_REF_NAME#v}" \
-            --build-record build-record.json
+            --build-record "$RUNNER_TEMP/build-record.json"
           python -m twine check dist/*
       - name: Install the wheel and smoke-test the published artifact
         # Cycle 208 (M1): the pipeline used to publish artifacts it
@@ -133,14 +133,18 @@ jobs:
         # an empty external directory, and asserts the imported
         # package resolves under that venv's site-packages at
         # the wheel's own version before any output is trusted.
-        run: python tools/artifact_smoke.py --wheel dist/*.whl --source-tree . --result-json smoke-result.json
+        run: |
+          python tools/artifact_smoke.py --wheel dist/*.whl --source-tree . \
+            --result-json "$RUNNER_TEMP/smoke-result.json"
       # RR-12: the sdist ships the test suite minus a declared
       # checkout-only scope (tests/CHECKOUT_ONLY). The runner
       # executes the declared scope from the sdist alone — a module
       # that gains a checkout dependency without joining the
       # manifest fails here, at release time at the latest.
       - name: Verify the sdist test scope
-        run: python tools/sdist_scope.py --sdist dist/*.tar.gz --source-tree . --result-json scope-result.json
+        run: |
+          python tools/sdist_scope.py --sdist dist/*.tar.gz --source-tree . \
+            --result-json "$RUNNER_TEMP/scope-result.json"
       # W5-5 (RR-11 receipt): bind the readiness evidence to the
       # artifacts' hashes. The manifest records the double-build
       # record, the census result and the smoke/scope results (each
@@ -154,9 +158,9 @@ jobs:
         run: |
           python tools/artifact_manifest.py emit --dist dist --source . \
             --commit "$GITHUB_SHA" --epoch "$SOURCE_DATE_EPOCH" \
-            --build-record build-record.json \
-            --smoke-result smoke-result.json \
-            --scope-result scope-result.json
+            --build-record "$RUNNER_TEMP/build-record.json" \
+            --smoke-result "$RUNNER_TEMP/smoke-result.json" \
+            --scope-result "$RUNNER_TEMP/scope-result.json"
       # W5-6: the from-sdist rebuild under the declared conditions
       # (tarfile data-filter extraction, epoch-normalized mtimes,
       # epoch-stamped build) must reproduce the wheel byte-for-byte;

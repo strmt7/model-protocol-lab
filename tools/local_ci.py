@@ -26,17 +26,18 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 if __package__:
-    from . import coverage_gate, findings_guard, release_policy, sdist_scope
+    from . import coverage_gate, findings_guard, hosted_codeql, release_policy, sdist_scope
     from . import local_ci_checks as checks
 else:
     import coverage_gate
     import findings_guard
+    import hosted_codeql
     import local_ci_checks as checks
     import release_policy
     import sdist_scope
 
 REPOSITORY = release_policy.DEFAULT_REPO
-TOOL_VERSION = 2
+TOOL_VERSION = 3
 LANES = (
     "static",
     "suite",
@@ -889,6 +890,16 @@ def _analyzers(
     lane.add("DeepSource", "pass" if healthy else "fail", **evidence)
 
 
+def _archived_codeql(lane: Lane, archive: Path, token: str | None) -> None:
+    check = "archived CodeQL observation integrity"
+    try:
+        evidence = hosted_codeql.read_archive(archive, lane.sha, token)
+    except (hosted_codeql.ArchiveEvidenceError, release_policy.PolicyError) as error:
+        lane.add(check, "missing", reason=str(error))
+        return
+    lane.add(check, "pass", **evidence)
+
+
 def _ci_readback(lane: Lane, bundle: dict[str, Any] | None) -> None:
     if bundle is None:
         lane.add(
@@ -911,7 +922,13 @@ def _ci_readback(lane: Lane, bundle: dict[str, Any] | None) -> None:
     )
 
 
-def _remote(runner: Runner, lanes: dict[str, Lane], version: str, capture: Path | None) -> None:
+def _remote(
+    runner: Runner,
+    lanes: dict[str, Lane],
+    version: str,
+    capture: Path | None,
+    codeql_archive: Path | None = None,
+) -> None:
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     _codeql_inventory(lanes["security"], token)
     print("[ci-readback] read exact-commit GitHub evidence", file=sys.stderr, flush=True)
@@ -922,6 +939,8 @@ def _remote(runner: Runner, lanes: dict[str, Lane], version: str, capture: Path 
     except release_policy.PolicyError:
         bundle = None
     _analyzers(runner, lanes["analyzers"], bundle, capture)
+    if codeql_archive is not None:
+        _archived_codeql(lanes["analyzers"], codeql_archive, token)
     _platforms(lanes["platforms"], bundle, token)
     _ci_readback(lanes["ci-readback"], bundle)
 
@@ -940,7 +959,9 @@ def _readiness_receipt(sha: str, tree: str, version: str, lanes: dict[str, Lane]
     }
 
 
-def _run_readiness(origin: Path, sha: str, tree: str, capture: Path | None) -> dict[str, Any]:
+def _run_readiness(
+    origin: Path, sha: str, tree: str, capture: Path | None, codeql_archive: Path | None = None
+) -> dict[str, Any]:
     lanes = {key: Lane(key, sha) for key in LANES}
     with tempfile.TemporaryDirectory(prefix="mpl-local-ci-") as directory:
         work = Path(directory).resolve()
@@ -975,7 +996,7 @@ def _run_readiness(origin: Path, sha: str, tree: str, capture: Path | None) -> d
                 action(runner, lanes[key])
         _artifacts(runner, lanes["artifacts"], version)
         _suite(runner, lanes["suite"])
-        _remote(runner, lanes, version, capture)
+        _remote(runner, lanes, version, capture, codeql_archive)
     if source_identity(origin, sha) != tree:
         raise SourceError("checkout source identity changed during the rehearsal")
     return _readiness_receipt(sha, tree, version, lanes)
@@ -1024,6 +1045,11 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="directory of a separately collected complete DeepSource inventory for this commit",
     )
+    parser.add_argument(
+        "--codeql-archive",
+        type=Path,
+        help="original ZIP from the exact Findings guard attempt, for historical CodeQL evidence",
+    )
     args = parser.parse_args(argv)
     if not SHA_PATTERN.fullmatch(args.sha):
         parser.error("--sha must be a full lowercase 40-character commit SHA")
@@ -1037,7 +1063,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         tree = source_identity(source, args.sha)
         dest = _receipt_destination(source, args.json_out) if args.json_out is not None else None
-        result = _run_readiness(source, args.sha, tree, args.deepsource_inventory)
+        result = _run_readiness(
+            source, args.sha, tree, args.deepsource_inventory, args.codeql_archive
+        )
         payload = json.dumps(result, indent=2, allow_nan=False) + "\n"
         if dest is not None:
             _write_receipt(_receipt_destination(source, dest), payload)

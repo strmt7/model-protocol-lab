@@ -845,6 +845,10 @@ reproducible from the repository root in a fresh virtual environment.
   sdist-scope results — each bound to the artifact hash it ran
   against — to the artifacts' SHA-256 digests, with per-member
   digests for both archives. The sdist evidence must record executed tests.
+  The verifier checks the build epoch and, for new manifests, the source
+  fingerprint recorded by the double build. Generated Hypothesis and
+  Coverage.py data do not change the fingerprint. Earlier manifests keep
+  their recorded digest and can still be checked.
   The SBOM's license inventory is
   enumerated from PyPI JSON at generation time (dev closure exactly
   `pylock.toml`; hf closure walked from `requires_dist`); a license
@@ -907,7 +911,7 @@ reproducible from the repository root in a fresh virtual environment.
 ## Cloud checks (2026-12-01)
 
 - `python -m pytest --collect-only -q -p no:cacheprovider` collected
-  **10,617 tests** with the hashed `dev-hf` lock.
+  **10,635 tests** with the hashed `dev-hf` lock.
 - The frozen TinyLlama Llama 3 CPU row completed 60 search cells and
   returned `no_candidate`. The report pair and redacted bundle verified.
   [Checkpoint evidence](docs/REAL_CHECKPOINT_VALIDATION.md#frozen-tinyllama-llama-3-battery-on-cpu-2026-12-01)

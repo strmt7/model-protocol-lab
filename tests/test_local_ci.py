@@ -8,12 +8,21 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
 from tests.test_cycle217_deepsource_inventory import COMMIT, REPOSITORY, page
 from tests.test_release_policy import _bundle, _job, _run
-from tools import coverage_gate, deepsource_inventory, local_ci, local_ci_checks, release_policy
+from tools import (
+    coverage_gate,
+    deepsource_inventory,
+    findings_guard,
+    hosted_codeql,
+    local_ci,
+    local_ci_checks,
+    release_policy,
+)
 
 SHA = "a" * 40
 OTHER = "b" * 40
@@ -377,6 +386,205 @@ class DependencyEvidenceTests(unittest.TestCase):
         )
 
 
+class CodeQLArchiveTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.path = Path(scratch.name) / "observation.zip"
+        repo = {"id": 838, "full_name": local_ci.REPOSITORY}
+        time = "2026-12-01T10:01:14Z"
+        self.run = {
+            "id": 748,
+            "run_attempt": 2,
+            "head_sha": SHA,
+            "head_branch": "main",
+            "event": "push",
+            "status": "completed",
+            "conclusion": "failure",
+            "created_at": time,
+            "path": ".github/workflows/findings-guard.yml",
+            "repository": repo,
+            "head_repository": repo,
+        }
+        self.job = {
+            "id": 481,
+            "name": release_policy.FINDINGS_GUARD_JOB,
+            "status": "completed",
+            "conclusion": "failure",
+            "run_id": 748,
+            "run_attempt": 2,
+            "head_sha": SHA,
+            "steps": [
+                {
+                    "name": release_policy.FINDINGS_GUARD_STEP,
+                    "status": "completed",
+                    "conclusion": "failure",
+                    "started_at": "2026-12-01T10:00:00Z",
+                    "completed_at": time,
+                },
+                {
+                    "name": "Upload the CodeQL observation",
+                    "status": "completed",
+                    "conclusion": "success",
+                },
+            ],
+        }
+        self.artifact = {
+            "id": 198,
+            "name": "codeql-receipt-2",
+            "created_at": time,
+            "expired": False,
+            "workflow_run": {
+                "id": 748,
+                "head_sha": SHA,
+                "head_branch": "main",
+                "repository_id": 838,
+                "head_repository_id": 838,
+            },
+        }
+        self.receipt = {
+            "schema": findings_guard.CODEQL_RECEIPT_SCHEMA,
+            "repository": local_ci.REPOSITORY,
+            "commit": SHA,
+            "run_id": 748,
+            "run_attempt": 2,
+            "open_alerts": 3,
+            "observed_at": "2026-12-01T10:01:14.512+00:00",
+            "analysis": {
+                "id": 71,
+                "commit_sha": SHA,
+                "ref": findings_guard.MAIN_REF,
+                "category": None,
+                "analysis_key": findings_guard.CODEQL_ANALYSIS_KEY,
+                "sarif_id": "419eff89-42a3",
+                "error": "",
+                "processing_status": "complete",
+            },
+        }
+        self.root = f"https://api.github.com/repos/{local_ci.REPOSITORY}/actions"
+        self.runs_url = (
+            f"{self.root}/workflows/findings-guard.yml/runs?branch=main&head_sha={SHA}&per_page=100"
+        )
+        self.responses = {
+            self.runs_url: {"workflow_runs": [self.run], "total_count": 1},
+            f"{self.root}/runs/748/attempts/2/jobs?per_page=100": {
+                "jobs": [self.job],
+                "total_count": 1,
+            },
+            f"{self.root}/runs/748/artifacts?name=codeql-receipt-2&per_page=100": {
+                "artifacts": [self.artifact],
+                "total_count": 1,
+            },
+        }
+        self.write_zip(json.dumps(self.receipt))
+        api_patch = patch.object(release_policy, "_api_get", side_effect=self.api)
+        self.addCleanup(api_patch.stop)
+        self.read = api_patch.start()
+
+    def write_zip(self, payload, *, extra=False):
+        with zipfile.ZipFile(self.path, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("codeql-receipt.json", payload)
+            if extra:
+                archive.writestr("another.json", "{}")
+        raw = self.path.read_bytes()
+        self.artifact["size_in_bytes"] = len(raw)
+        self.artifact["digest"] = f"sha256:{hashlib.sha256(raw).hexdigest()}"
+
+    def api(self, url, token):
+        self.assertEqual(token, "fixture")
+        return self.responses[url]
+
+    def test_authenticates_the_observation_of_a_failed_guard(self):
+        lane = local_ci.Lane("analyzers", SHA)
+        local_ci._archived_codeql(lane, self.path, "fixture")
+        self.assertEqual(
+            [call.args[0] for call in self.read.call_args_list], [*self.responses, self.runs_url]
+        )
+        evidence = lane.evidence[0]
+        self.assertEqual(
+            (evidence["status"], evidence["artifact_id"], evidence["guard_job_id"]),
+            ("pass", 198, 481),
+        )
+        self.assertEqual(evidence["archive_sha256"], self.artifact["digest"])
+        self.assertEqual(evidence["observed_at"], self.receipt["observed_at"])
+        self.assertEqual(evidence["open_alerts"], 3)
+        self.assertFalse(evidence["within_limit"])
+
+    def test_tampered_zip_has_no_authenticated_observation(self):
+        raw = self.path.read_bytes()
+        self.path.write_bytes(bytes([raw[0] ^ 1]) + raw[1:])
+        lane = local_ci.Lane("analyzers", SHA)
+        local_ci._archived_codeql(lane, self.path, "fixture")
+        self.assertEqual(lane.receipt()["status"], "missing")
+        self.assertIn("size and digest", lane.evidence[0]["reason"])
+        self.assertNotIn("open_alerts", lane.evidence[0])
+
+    def test_refuses_bad_archive_members_or_json(self):
+        for payload, extra, reason in (
+            (json.dumps(self.receipt), True, "single CodeQL receipt"),
+            ('{"run_id":1,"run_id":2}', False, "unreadable"),
+            (" " * (17 * 1024), False, "bounded regular"),
+        ):
+            with self.subTest(reason=reason):
+                self.write_zip(payload, extra=extra)
+                with self.assertRaisesRegex(hosted_codeql.ArchiveEvidenceError, reason):
+                    hosted_codeql.read_archive(self.path, SHA, "fixture")
+
+    def test_refuses_inconsistent_analysis_count_or_observation_time(self):
+        for change, reason in (
+            ({"commit": OTHER}, "exact guard attempt"),
+            ({"open_alerts": True}, "exact guard attempt"),
+            (
+                {"analysis": {**self.receipt["analysis"], "processing_status": "pending"}},
+                "processed candidate",
+            ),
+            ({"observed_at": "2026-12-01T10:01:15Z"}, "outside the guard step"),
+        ):
+            with self.subTest(change=change):
+                self.write_zip(json.dumps({**self.receipt, **change}))
+                with self.assertRaisesRegex(hosted_codeql.ArchiveEvidenceError, reason):
+                    hosted_codeql.read_archive(self.path, SHA, "fixture")
+
+    def test_refuses_job_from_an_earlier_attempt(self):
+        self.job["run_attempt"] = 1
+        with self.assertRaisesRegex(hosted_codeql.ArchiveEvidenceError, "job does not match"):
+            hosted_codeql.read_archive(self.path, SHA, "fixture")
+
+    def test_refuses_expired_duplicate_or_foreign_artifact(self):
+        for change, reason in (
+            ({"expired": True}, "expired"),
+            (
+                {"workflow_run": {**self.artifact["workflow_run"], "head_repository_id": 1}},
+                "different workflow run",
+            ),
+        ):
+            with (
+                self.subTest(change=change),
+                patch.dict(self.artifact, change),
+                self.assertRaisesRegex(hosted_codeql.ArchiveEvidenceError, reason),
+            ):
+                hosted_codeql.read_archive(self.path, SHA, "fixture")
+        self.responses[f"{self.root}/runs/748/artifacts?name=codeql-receipt-2&per_page=100"][
+            "total_count"
+        ] = 2
+        with self.assertRaisesRegex(hosted_codeql.ArchiveEvidenceError, "no unique CodeQL archive"):
+            hosted_codeql.read_archive(self.path, SHA, "fixture")
+
+    def test_refuses_a_guard_attempt_superseded_during_readback(self):
+        runs = iter((self.run, {**self.run, "run_attempt": 3}))
+
+        def recheck(url, token):
+            if url == self.runs_url:
+                return {"workflow_runs": [next(runs)], "total_count": 1}
+            return self.api(url, token)
+
+        self.read.side_effect = recheck
+        with self.assertRaisesRegex(
+            hosted_codeql.ArchiveEvidenceError, "changed during verification"
+        ):
+            hosted_codeql.read_archive(self.path, SHA, "fixture")
+
+
 class RemoteEvidenceTests(unittest.TestCase):
     def test_job_from_another_run_or_commit_is_missing(self):
         run = _run(101, head_sha=SHA)
@@ -400,13 +608,15 @@ class RemoteEvidenceTests(unittest.TestCase):
         self.assertTrue(any("findings_guard" in reason for reason in lane.evidence[0]["reasons"]))
 
     def test_partial_run_inventory_is_refused(self):
-        with (
-            patch.object(
-                release_policy, "_api_get", return_value={"workflow_runs": [], "total_count": 1}
-            ),
-            self.assertRaisesRegex(release_policy.PolicyError, "incomplete run list"),
-        ):
-            release_policy.read_candidate_run(local_ci.REPOSITORY, SHA, "ci.yml", None)
+        for inventory in ({}, {"total_count": False}, {"total_count": 1}):
+            with (
+                self.subTest(inventory=inventory),
+                patch.object(
+                    release_policy, "_api_get", return_value={"workflow_runs": [], **inventory}
+                ),
+                self.assertRaisesRegex(release_policy.PolicyError, "incomplete run list"),
+            ):
+                release_policy.read_candidate_run(local_ci.REPOSITORY, SHA, "ci.yml", None)
 
     def test_alert_inventory_remains_missing_without_exact_analysis(self):
         lane = local_ci.Lane("security", SHA)

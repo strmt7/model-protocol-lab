@@ -469,6 +469,18 @@ class EmitTests(_Fixture):
             self.emit()
         self.assertIn("reproducibility", str(caught.exception))
 
+    def test_emit_refuses_an_epoch_different_from_the_build(self) -> None:
+        with self.assertRaisesRegex(manifest.ManifestFailure, "epoch"):
+            self.emit(epoch=_EPOCH + 1)
+
+    def test_emit_refuses_a_source_changed_after_the_build(self) -> None:
+        record = json.loads(self.build_record.read_bytes())
+        record["source_tree_digest"] = manifest._tree_digest(self.source)
+        self.build_record.write_text(json.dumps(record), encoding="utf-8")
+        (self.source / "README.md").write_text("Edited after the build\n", encoding="utf-8")
+        with self.assertRaisesRegex(manifest.ManifestFailure, "source tree"):
+            self.emit()
+
     def test_emit_refuses_version_disagreement(self) -> None:
         """Test emit refuses version disagreement."""
         bad_metadata = "Metadata-Version: 2.4\nName: model-protocol-lab\nVersion: 9.9.9\n"
@@ -486,6 +498,54 @@ class VerifyTests(_Fixture):
         self.emit()
         claims = self.verify()
         self.assertEqual(self.failed_claims(claims), [], claims)
+
+    def test_verify_ignores_generated_state_while_checking_source_bytes(self) -> None:
+        self.emit()
+        cache = self.source / ".hypothesis" / "examples"
+        cache.mkdir(parents=True)
+        (cache / "fixture").write_bytes(b"generated test state")
+        (self.source / ".git").write_text("gitdir: worktree-pointer\n", encoding="utf-8")
+        for name in (".coverage", ".coverage.fixture-host.123.Xabcde"):
+            (self.source / name).write_bytes(b"generated coverage data")
+        self.assertEqual(self.failed_claims(self.verify()), [])
+        (self.source / ".coveragerc").write_text("[run]\nbranch = True\n", encoding="utf-8")
+        self.assertEqual(self.failed_claims(self.verify()), ["source-tree"])
+
+    def test_legacy_verification_preserves_ordinary_files_with_build_output_names(self) -> None:
+        self.emit()
+        for name in ("dist", "tests/build", "release-input.egg-info"):
+            with self.subTest(name=name):
+                added = self.source / name
+                added.write_text("source input\n", encoding="utf-8")
+                self.assertEqual(self.failed_claims(self.verify()), ["source-tree"])
+                added.unlink()
+
+    def test_verify_refuses_an_unreadable_source_tree(self) -> None:
+        self.emit()
+        with mock.patch("tools.release_tree.os.scandir", side_effect=PermissionError("unreadable")):
+            claim = next(row for row in self.verify() if row[0] == "source-tree")
+        self.assertFalse(claim[1])
+        self.assertIn("unreadable source", claim[2])
+
+    def test_verify_rejects_conflicting_reproducibility_epoch(self) -> None:
+        path = self.emit()
+        data = json.loads(path.read_bytes())
+        data["reproducibility"]["epoch"] += 1
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(self.failed_claims(self.verify()), ["reproducibility-binding"])
+
+    def test_verify_binds_versioned_source_digest_to_both_builds(self) -> None:
+        record = json.loads(self.build_record.read_bytes())
+        record["source_tree_digest"] = manifest._tree_digest(self.source)
+        self.build_record.write_text(json.dumps(record), encoding="utf-8")
+        path = self.emit()
+        data = json.loads(path.read_bytes())
+        self.assertEqual(data["source"]["tree_digest_version"], 2)
+        self.assertEqual(data["source"]["tree_digest"], record["source_tree_digest"])
+        self.assertEqual(self.failed_claims(self.verify()), [])
+        data["reproducibility"]["source_tree_digest"] = "sha256:" + "a" * 64
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(self.failed_claims(self.verify()), ["reproducibility-binding"])
 
     def test_verify_rejects_wrong_version(self) -> None:
         """Test verify rejects wrong version."""
@@ -857,6 +917,15 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("--result-json", text)
         self.assertIn("artifact-manifest.json", text)
         self.assertIn("gh attestation verify", text)
+
+    def test_release_evidence_stays_outside_the_source_checkout(self) -> None:
+        text = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        self.assertEqual(text.count('--build-record "$RUNNER_TEMP/build-record.json"'), 2)
+        for check in ("smoke", "scope"):
+            with self.subTest(check=check):
+                path = f'"$RUNNER_TEMP/{check}-result.json"'
+                self.assertIn(f"--result-json {path}", text)
+                self.assertIn(f"--{check}-result {path}", text)
 
 
 if __name__ == "__main__":

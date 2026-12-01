@@ -126,7 +126,15 @@ class WorkflowPinningTests(unittest.TestCase):
         steps = doc["jobs"]["findings-guard"]["steps"]
         gate = [step for step in steps if step.get("name") == FINDINGS_GUARD_STEP]
         self.assertEqual(len(gate), 1)
-        self.assertEqual(gate[0]["run"], "python tools/findings_guard.py --wait-for-analysis 720")
+        self.assertIn("python tools/findings_guard.py --wait-for-analysis 720", gate[0]["run"])
+        self.assertIn('--codeql-receipt "$RUNNER_TEMP/codeql-receipt.json"', gate[0]["run"])
+        upload = next(step for step in steps if step.get("name") == "Upload the CodeQL observation")
+        self.assertIn(f"steps.{gate[0]['id']}.outcome == 'failure'", upload["if"])
+        self.assertIn("!cancelled()", upload["if"])
+        self.assertIs(upload["continue-on-error"], True)
+        self.assertTrue(upload["uses"].startswith("actions/upload-artifact@"))
+        self.assertEqual(upload["with"]["name"], "codeql-receipt-${{ github.run_attempt }}")
+        self.assertEqual(upload["with"]["path"], "${{ runner.temp }}/codeql-receipt.json")
 
     def test_fuzz_workflow_shape(self):
         """Fuzz job keeps its schedule and bounded atheris run."""

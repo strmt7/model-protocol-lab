@@ -19,10 +19,8 @@ checks classes, not a frozen member list):
   it. Entries are judged by type as well as name: a symlink, FIFO,
   socket or device in the package tree is named as non-regular and
   refused, so the build's refusal vocabulary is never escaped by a
-  special file dying inside the copy. Build-excluded directories
-  (``__pycache__`` and the rest of
-  ``release_build._EXCLUDED_NAMES``, pinned equal by test) do not
-  count.
+  special file dying inside the copy. The census uses the same
+  generated-file exclusions as the build copy.
 - Wheel: members are the package ``.py`` files + ``py.typed`` + the
   six dist-info files (``METADATA``, ``WHEEL``, ``RECORD``,
   ``entry_points.txt``, ``top_level.txt``,
@@ -73,23 +71,10 @@ import tomllib
 import zipfile
 from pathlib import Path
 
-# Twin of release_build._EXCLUDED_NAMES: the directories the build
-# copy prunes, so the source check sees the same tree the build
-# would copy. Kept in sync by test (test_w5_census_gate) instead of
-# by import, so this module stays runnable as a plain script.
-_EXCLUDED_NAMES = {
-    ".git",
-    ".venv",
-    "venv",
-    "dist",
-    "build",
-    "__pycache__",
-    ".pytest_cache",
-    ".mypy_cache",
-    ".ruff_cache",
-    ".coverage",
-    ".tox",
-}
+if __package__:
+    from .release_tree import excluded
+else:
+    from release_tree import excluded
 
 _PACKAGE = "model_protocol_lab"
 _DIST_FILES = (
@@ -141,9 +126,10 @@ def _pruned_walk(root: Path) -> list[Path]:
     """Files under root, with build-excluded directories pruned."""
     found: list[Path] = []
     for current, dirs, files in os.walk(root):
-        dirs[:] = [d for d in dirs if d not in _EXCLUDED_NAMES and not d.endswith(".egg-info")]
+        dirs[:] = [name for name in dirs if not excluded(name, at_root=False, directory=True)]
         for name in files:
-            found.append(Path(current) / name)
+            if not excluded(name, at_root=False, directory=False):
+                found.append(Path(current) / name)
     return sorted(found)
 
 
@@ -180,8 +166,10 @@ def _package_entries(source: Path) -> list[Path]:
         return []
     found: list[Path] = []
     for current, dirs, files in os.walk(package):
-        dirs[:] = [d for d in dirs if d not in _EXCLUDED_NAMES and not d.endswith(".egg-info")]
-        for name in dirs + files:
+        dirs[:] = [name for name in dirs if not excluded(name, at_root=False, directory=True)]
+        for name in dirs + [
+            name for name in files if not excluded(name, at_root=False, directory=False)
+        ]:
             found.append(Path(current) / name)
     return sorted(found)
 

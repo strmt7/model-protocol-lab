@@ -56,7 +56,6 @@ from __future__ import annotations
 import argparse
 import ast
 import hashlib
-import importlib.util
 import json
 import os
 import re
@@ -69,29 +68,23 @@ import urllib.request
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
-from types import ModuleType
 from typing import BinaryIO
+
+if __package__:
+    from . import artifact_census
+    from .release_tree import DIGEST_VERSION, MAX_SOURCE_DATE_EPOCH
+    from .release_tree import tree_digest as _tree_digest
+else:
+    import artifact_census
+    from release_tree import DIGEST_VERSION, MAX_SOURCE_DATE_EPOCH
+    from release_tree import tree_digest as _tree_digest
 
 _SCHEMA = "artifact-manifest-1"
 _SBOM_NAME = "sbom.cdx.json"
 _REPOSITORY = "strmt7/model-protocol-lab"
 _PYPI_BASE = "https://pypi.org"
 _MAX_WALK = 512
-
-_TREE_EXCLUDED = {
-    ".git",
-    ".venv",
-    "venv",
-    "dist",
-    "build",
-    "site",
-    "__pycache__",
-    ".pytest_cache",
-    ".mypy_cache",
-    ".ruff_cache",
-    ".tox",
-    ".coverage",
-}
+_TREE_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 _SPDX_IDS = {
     "0BSD",
@@ -300,38 +293,6 @@ def _sdist_identity(sdist: Path) -> tuple[str, str]:
                     fields = _metadata_fields(text)
                     return fields.get("Name", ""), fields.get("Version", "")
     raise ManifestFailure(f"sdist carries no top-level PKG-INFO: {sdist.name}")
-
-
-def _tree_digest(source: Path) -> str:
-    """Content digest of the source tree (generated dirs excluded).
-
-    sha256 over the sorted lines ``<file sha256>  <relative path>``
-    for every regular file outside the excluded generated/vendored
-    directories — reproducible from any identical tree, e.g. a fresh
-    checkout of the bound commit.
-    """
-    lines: list[str] = []
-    for root, dirs, files in os.walk(source):
-        dirs[:] = sorted(d for d in dirs if d not in _TREE_EXCLUDED and not d.endswith(".egg-info"))
-        for name in sorted(files):
-            path = Path(root) / name
-            if path.is_symlink() or not path.is_file():
-                continue
-            relative = path.relative_to(source).as_posix()
-            lines.append(f"{_sha256_file(path)}  {relative}")
-    lines.sort()
-    return "sha256:" + _sha256_bytes(("\n".join(lines) + "\n").encode("utf-8"))
-
-
-def _load_census() -> ModuleType:
-    """Load tools/artifact_census.py by file location (as release_build does)."""
-    path = Path(__file__).with_name("artifact_census.py")
-    spec = importlib.util.spec_from_file_location("artifact_census", path)
-    if spec is None or spec.loader is None:
-        raise ManifestFailure("cannot load tools/artifact_census.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def _pinned_requirements(source: Path) -> dict[str, list[str]]:
@@ -642,6 +603,10 @@ def _dump(data: dict) -> bytes:
     return (json.dumps(data, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
 
+def _valid_epoch(value: object) -> bool:
+    return type(value) is int and 0 <= value <= MAX_SOURCE_DATE_EPOCH
+
+
 def emit_manifest(
     *,
     dist: Path,
@@ -681,12 +646,17 @@ def emit_manifest(
         raise ManifestFailure(f"build record is unreadable: {error}") from error
     if not isinstance(record, dict):
         raise ManifestFailure("build record is not a JSON object")
+    if record.get("tool") != "release_build" or record.get("version") != tree_version:
+        raise ManifestFailure("build record tool or package version does not match the source")
+    record_epoch = record.get("epoch")
+    if not (_valid_epoch(epoch) and _valid_epoch(record_epoch) and record_epoch == epoch):
+        raise ManifestFailure("build record epoch does not match the manifest epoch")
     if record.get("verdict") != "identical":
         raise ManifestFailure(
             "build record does not record the reproducibility verdict 'identical'"
         )
     for label, artifact in (("wheel", wheel), ("sdist", sdist)):
-        entry = record.get(label) or {}
+        entry = _as_object(record.get(label))
         digest = _sha256_file(artifact)
         if (
             entry.get("name") != artifact.name
@@ -696,19 +666,24 @@ def emit_manifest(
             raise ManifestFailure(
                 f"build record's {label} hashes do not match the artifact in dist"
             )
+    bound_source = "source_tree_digest" in record
+    source_digest = _tree_digest(source, legacy=not bound_source)
+    if bound_source and record["source_tree_digest"] != source_digest:
+        raise ManifestFailure("build record source tree digest does not match the source")
     smoke = _read_result(smoke_result_path, "artifact_smoke", wheel)
     scope = _read_result(scope_result_path, "sdist_scope", sdist)
-    census = _load_census()
     findings = (
-        census.check_source_tree(source)
-        + census.check_wheel(wheel, source)
-        + census.check_sdist(sdist, source)
+        artifact_census.check_source_tree(source)
+        + artifact_census.check_wheel(wheel, source)
+        + artifact_census.check_sdist(sdist, source)
     )
     if findings:
         raise ManifestFailure(f"artifact census failed: {'; '.join(findings)}")
     wheel_members = _member_digests(wheel)
     sdist_members = _member_digests(sdist)
     sbom, unresolved = build_sbom(source, tree_version, fetch)
+    if _tree_digest(source, legacy=not bound_source) != source_digest:
+        raise ManifestFailure("source tree changed during manifest generation")
     sbom_bytes = _dump(sbom)
     (dist / _SBOM_NAME).write_bytes(sbom_bytes)
     manifest = {
@@ -734,7 +709,8 @@ def emit_manifest(
             "repository": _REPOSITORY,
             "commit": commit,
             "source_date_epoch": epoch,
-            "tree_digest": _tree_digest(source),
+            "tree_digest": source_digest,
+            **({"tree_digest_version": DIGEST_VERSION} if bound_source else {}),
         },
         "builder": {
             "tool": "tools/release_build.py",
@@ -747,6 +723,7 @@ def emit_manifest(
             "epoch": epoch,
             "wheel_sha256": record["wheel"]["sha256_run1"],
             "sdist_sha256": record["sdist"]["sha256_run1"],
+            **({"source_tree_digest": source_digest} if bound_source else {}),
             "conditions": (
                 "two builds from independent copies of the same tree on one host, "
                 "SOURCE_DATE_EPOCH-normalized (tools/release_build.py); "
@@ -820,6 +797,12 @@ def verify_manifest(
     claim("manifest-readable", True)
     claim("schema", data.get("schema") == _SCHEMA, str(data.get("schema")))
     package = _as_object(data.get("package"))
+    source_record = _as_object(data.get("source"))
+    source_epoch = source_record.get("source_date_epoch")
+    source_digest = source_record.get("tree_digest")
+    legacy = "tree_digest_version" not in source_record
+    digest_version = source_record.get("tree_digest_version")
+    current = type(digest_version) is int and digest_version == DIGEST_VERSION
     raw_artifacts = data.get("artifacts")
     artifacts: dict[str, dict] = {}
     entries_malformed = not isinstance(raw_artifacts, list)
@@ -895,9 +878,22 @@ def verify_manifest(
                 bindings_ok = False
         claim("verification-bindings", bindings_ok)
         reproducibility = _as_object(data.get("reproducibility"))
+        built_epoch = reproducibility.get("epoch")
+        source_bound = (
+            "source_tree_digest" not in reproducibility
+            if legacy
+            else current
+            and isinstance(source_digest, str)
+            and _TREE_DIGEST.fullmatch(source_digest) is not None
+            and reproducibility.get("source_tree_digest") == source_digest
+        )
         claim(
             "reproducibility-binding",
             reproducibility.get("verdict") == "identical"
+            and _valid_epoch(source_epoch)
+            and _valid_epoch(built_epoch)
+            and source_epoch == built_epoch
+            and source_bound
             and reproducibility.get("wheel_sha256") == artifacts[wheel.name].get("sha256")
             and reproducibility.get("sdist_sha256") == artifacts[sdist.name].get("sha256"),
         )
@@ -918,10 +914,15 @@ def verify_manifest(
     else:
         claim("sbom-digest", False, f"missing {sbom_path.name}")
     if source is not None:
-        claim(
-            "source-tree",
-            _as_object(data.get("source")).get("tree_digest") == _tree_digest(source),
-        )
+        try:
+            matches = (legacy or current) and source_digest == _tree_digest(source, legacy=legacy)
+            if legacy and not matches:
+                # Keep the older file selection apart from known checkout state.
+                matches = source_digest == _tree_digest(source, legacy=True, ignore_test_state=True)
+        except (OSError, UnicodeError) as error:
+            claim("source-tree", False, f"unreadable source: {error}")
+        else:
+            claim("source-tree", matches)
     return claims
 
 
@@ -1078,7 +1079,7 @@ def main(argv: list[str] | None = None) -> int:
                 scope_result_path=args.scope_result,
                 fetch=_pypi_fetch,
             )
-        except ManifestFailure as error:
+        except (ManifestFailure, OSError, UnicodeError) as error:
             print(f"artifact manifest refused: {error}", file=sys.stderr)
             return 2
         print(f"{_sha256_file(path)}  {path}")

@@ -45,6 +45,7 @@ CODEQL_LIMIT = 2
 REPOSITORY = "strmt7/model-protocol-lab"
 MAIN_REF = "refs/heads/main"
 CODEQL_ANALYSIS_KEY = ".github/workflows/codeql.yml:analyze"
+CODEQL_RECEIPT_SCHEMA = "codeql-observation-1"
 _PAGE_SIZE = 100
 _MAX_PAGES = 1000
 _MAX_WAIT_SECONDS = 900
@@ -414,12 +415,50 @@ def _evaluate_inventory(
     }
 
 
+def _write_codeql_receipt(
+    path: Path,
+    repo: str,
+    commit: str,
+    analysis: dict[str, Any],
+    open_alerts: int,
+    observed_at: str,
+) -> None:
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
+    if (
+        os.environ.get("GITHUB_REPOSITORY") != repo
+        or os.environ.get("GITHUB_REF") != MAIN_REF
+        or os.environ.get("GITHUB_SHA") != commit
+        or not re.fullmatch(r"[1-9][0-9]{0,19}", run_id)
+        or not re.fullmatch(r"[1-9][0-9]{0,19}", attempt)
+    ):
+        raise CodeQLEvidenceError(
+            "the CodeQL receipt requires the exact GitHub Actions run context"
+        )
+    receipt = {
+        "schema": CODEQL_RECEIPT_SCHEMA,
+        "repository": repo,
+        "commit": commit,
+        "run_id": int(run_id),
+        "run_attempt": int(attempt),
+        "observed_at": observed_at,
+        "analysis": analysis,
+        "open_alerts": open_alerts,
+    }
+    path.write_text(json.dumps(receipt, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
     """Evaluate the audited commit; print the report; exit 0 iff pass."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository", default=REPOSITORY)
     parser.add_argument("--commit", default=os.environ.get("GITHUB_SHA", ""))
     parser.add_argument("--output-root", type=Path, default=Path("out/findings-guard"))
+    parser.add_argument(
+        "--codeql-receipt",
+        type=Path,
+        help="save the CodeQL observation for this GitHub Actions run",
+    )
     parser.add_argument(
         "--wait-for-analysis",
         type=int,
@@ -443,6 +482,21 @@ def main(argv: list[str] | None = None) -> int:
             wait_seconds=args.wait_for_analysis,
         )
         observed_at = datetime.now(UTC).isoformat()
+        if args.codeql_receipt is not None:
+            try:
+                _write_codeql_receipt(
+                    args.codeql_receipt,
+                    args.repository,
+                    args.commit,
+                    analysis,
+                    len(alerts),
+                    observed_at,
+                )
+            except OSError as error:
+                print(
+                    f"findings-guard: could not save the CodeQL receipt ({type(error).__name__})",
+                    file=sys.stderr,
+                )
         report = _evaluate_inventory(args.repository, args.commit, alerts, args.output_root)
     except (ValueError, OSError, subprocess.TimeoutExpired) as error:
         print(f"findings-guard: {error}", file=sys.stderr)
