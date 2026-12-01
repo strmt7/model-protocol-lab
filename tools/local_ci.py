@@ -1,0 +1,1091 @@
+#!/usr/bin/env python3
+"""Rehearse release readiness for one clean commit on Linux.
+
+Maintainers use the receipt to see which local and hosted evidence still
+blocks a release candidate. See the stable release ledger for tool setup.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import tomllib
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, BinaryIO
+
+if __package__:
+    from . import coverage_gate, findings_guard, release_policy
+    from . import local_ci_checks as checks
+else:
+    import coverage_gate
+    import findings_guard
+    import local_ci_checks as checks
+    import release_policy
+
+REPOSITORY = release_policy.DEFAULT_REPO
+TOOL_VERSION = 1
+LANES = (
+    "static",
+    "suite",
+    "docs",
+    "security",
+    "analyzers",
+    "artifacts",
+    "platforms",
+    "ci-readback",
+)
+STATUS_ORDER = {"pass": 0, "missing": 1, "blocked": 2, "fail": 3}
+SHA_PATTERN = re.compile(r"[0-9a-f]{40}")
+LOCK_ROOT = Path("tools/requirements")
+FULL_SUITE_TIMEOUT = 3 * 60 * 60
+OUTPUT_LIMIT = 4 * 1024 * 1024
+GIT_LOCAL_OVERRIDES = frozenset(
+    {
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_CONFIG",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_DIR",
+        "GIT_GRAFT_FILE",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_PREFIX",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_SHALLOW_FILE",
+        "GIT_WORK_TREE",
+    }
+)
+TEST_SCRIPTS = ("model-protocol-lab", "model-protocol-lab-mcp")
+DOCS_TESTS = (
+    "tests.test_cycle87_docs_coherence_audit",
+    "tests.test_cycle133_docs_coherence_audit",
+    "tests.test_cycle178_docs_currency",
+    "tests.test_cycle214_docs_site",
+)
+
+_ENV_PROBE = """
+import json
+import platform
+from importlib.metadata import distributions
+from packaging.markers import default_environment
+from packaging.utils import canonicalize_name
+from packaging.version import Version
+
+packages = {}
+for distribution in distributions():
+    name = distribution.metadata.get("Name")
+    if name:
+        packages.setdefault(canonicalize_name(name), []).append(str(Version(distribution.version)))
+print(json.dumps({
+    "python": platform.python_version(),
+    "markers": default_environment(),
+    "packages": packages,
+}))
+"""
+
+_SUITE_PROBE = """
+import json
+import shutil
+import sys
+
+import model_protocol_lab
+
+print(json.dumps({
+    "origin": model_protocol_lab.__file__,
+    "scripts": {name: shutil.which(name) for name in sys.argv[1:]},
+}))
+"""
+
+
+class SourceError(ValueError):
+    """Local source identity could not be established."""
+
+
+@dataclass
+class Lane:
+    """Record each check even when another check has already failed."""
+
+    id: str
+    sha: str
+    evidence: list[dict[str, Any]] = field(default_factory=list)
+
+    def add(self, check: str, status: str, **details: Any) -> None:
+        """Record a scoped observation and its disposition."""
+        self.evidence.append({"check": check, "status": status, **details})
+
+    def receipt(self) -> dict[str, Any]:
+        """Combine the check statuses for this lane."""
+        status = max(
+            (row["status"] for row in self.evidence),
+            key=STATUS_ORDER.__getitem__,
+            default="missing",
+        )
+        return {"id": self.id, "sha": self.sha, "status": status, "evidence": self.evidence}
+
+
+def _git_environment() -> dict[str, str]:
+    return {
+        **{key: value for key, value in os.environ.items() if key not in GIT_LOCAL_OVERRIDES},
+        "GIT_NO_REPLACE_OBJECTS": "1",
+    }
+
+
+def _git(source: Path, *args: str) -> str:
+    try:
+        run = subprocess.run(
+            ["git", "-C", str(source), *args],
+            env=_git_environment(),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise SourceError(f"Git could not verify the checkout ({type(error).__name__})") from None
+    return run.stdout.strip()
+
+
+def source_identity(source: Path, sha: str) -> str:
+    """Require the requested revision and an unmodified checkout."""
+    if _git(source, "rev-parse", "--show-toplevel") != source.as_posix():
+        raise SourceError("run from the checkout root")
+    if _git(source, "rev-parse", "HEAD") != sha:
+        raise SourceError("checkout HEAD differs from the requested commit")
+    if _git(source, "status", "--porcelain=v1", "--untracked-files=normal"):
+        raise SourceError("checkout has tracked or untracked changes")
+    return _git(source, "rev-parse", "HEAD^{tree}")
+
+
+def _capture(stream: BinaryIO) -> tuple[bytes, dict[str, Any]]:
+    digest = hashlib.sha256()
+    stream.seek(0)
+    prefix = stream.read(OUTPUT_LIMIT)
+    digest.update(prefix)
+    size = len(prefix)
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        digest.update(chunk)
+        size += len(chunk)
+    # Test summaries are at the end. Complete JSON evidence is checked separately.
+    if size > OUTPUT_LIMIT:
+        stream.seek(-OUTPUT_LIMIT, os.SEEK_END)
+        prefix = stream.read(OUTPUT_LIMIT)
+    return prefix, {"sha256": digest.hexdigest(), "bytes": size}
+
+
+def _kill_group(pid: int) -> bool:
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+@dataclass
+class Runner:
+    """Execute fixed commands in the disposable tree and hash their output."""
+
+    source: Path
+    work: Path
+    sha: str
+    environment: dict[str, str]
+
+    def command(
+        self,
+        lane: Lane,
+        label: str,
+        args: list[str],
+        *,
+        timeout: int = 900,
+        cwd: Path | None = None,
+        env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[bytes] | None:
+        print(f"[{lane.id}] {label}", file=sys.stderr, flush=True)
+        display = [Path(args[0]).name, *[arg.replace(str(self.work), "$WORK") for arg in args[1:]]]
+        if "-c" in display[:3]:
+            display[display.index("-c") + 1] = "<probe>"
+        with (
+            tempfile.TemporaryFile(dir=self.work) as stdout,
+            tempfile.TemporaryFile(dir=self.work) as stderr,
+        ):
+            try:
+                process = subprocess.Popen(
+                    args,
+                    cwd=cwd or self.source,
+                    env={**self.environment, **(env or {})},
+                    stdin=subprocess.DEVNULL,
+                    stdout=stdout,
+                    stderr=stderr,
+                    start_new_session=True,
+                )
+            except OSError as error:
+                lane.add(label, "missing", command=display, reason=type(error).__name__)
+                return None
+            try:
+                try:
+                    returncode = process.wait(timeout=timeout)
+                finally:
+                    leftovers = _kill_group(process.pid)
+            except (subprocess.TimeoutExpired, KeyboardInterrupt) as error:
+                process.wait()
+                if isinstance(error, KeyboardInterrupt):
+                    raise
+                lane.add(label, "missing", command=display, reason="timed out", timeout=timeout)
+                return None
+            if leftovers:
+                lane.add(label, "missing", command=display, reason="command left a process group")
+                return None
+            output, stdout_record = _capture(stdout)
+            errors, stderr_record = _capture(stderr)
+        lane.add(
+            label,
+            "pass" if returncode == 0 else "fail",
+            command=display,
+            exit_code=returncode,
+            stdout=stdout_record,
+            stderr=stderr_record,
+        )
+        return subprocess.CompletedProcess(args, returncode, output, errors)
+
+    def require_clean(self, lane: Lane) -> bool:
+        """Check that the previous command left the candidate source intact."""
+        try:
+            source_identity(self.source, self.sha)
+        except SourceError as error:
+            lane.add("source identity", "fail", reason=str(error))
+            return False
+        return True
+
+
+def _environment(source: Path, work: Path) -> dict[str, str]:
+    # Inherited selection or import settings would change what the suite measures.
+    excluded = {
+        "PYTHONHOME",
+        "PYTHONPATH",
+        "PYTHONOPTIMIZE",
+        "PYTHONPYCACHEPREFIX",
+        "PYTEST_ADDOPTS",
+        "PYTEST_PLUGINS",
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "DEEPSOURCE_TOKEN",
+        "GITLEAKS_CONFIG",
+        "GITLEAKS_CONFIG_TOML",
+    }
+    return {
+        **{
+            key: value
+            for key, value in _git_environment().items()
+            if key not in excluded and not key.startswith("COVERAGE_")
+        },
+        "PYTHONPATH": str(source),
+        "PYTHONNOUSERSITE": "1",
+        "PATH": os.pathsep.join(
+            (str(Path(sys.executable).absolute().parent), os.environ.get("PATH", os.defpath))
+        ),
+        "TMPDIR": str(work / "tmp"),
+        "XDG_CACHE_HOME": str(work / "cache"),
+    }
+
+
+def _tool_python(role: str) -> str:
+    configured = os.environ.get(f"MPL_{role}_PYTHON")
+    # The venv interpreter is often a symlink. Resolving it loses the venv.
+    return str(Path(configured).absolute()) if configured else sys.executable
+
+
+def _toolchain(runner: Runner, lane: Lane, python: str, locks: list[Path]) -> bool:
+    paths = [runner.source / lock for lock in [LOCK_ROOT / "pip.txt", *locks]]
+    probe = runner.command(lane, "inspect toolchain", [python, "-c", _ENV_PROBE])
+    if probe is None or probe.returncode:
+        return False
+    try:
+        data = checks.json_object(probe.stdout)
+        expected = checks.installed_pins(paths, data)
+        packages = data["packages"]
+        differences = sorted(
+            name for name, version in expected.items() if set(packages.get(name, [])) != {version}
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        lane.add(
+            "locked environment", "missing", reason="could not read installed versions or pins"
+        )
+        return False
+    lane.add(
+        "locked environment",
+        "missing" if differences else "pass",
+        python=data["python"],
+        platform=data["markers"]["sys_platform"],
+        provenance="installed versions",
+        locks={path.relative_to(runner.source).as_posix(): checks.sha256(path) for path in paths},
+        expected_distributions=len(expected),
+        mismatched_distributions=differences,
+    )
+    return not differences
+
+
+def _static(runner: Runner, lane: Lane) -> None:
+    python = _tool_python("STATIC")
+    if _toolchain(runner, lane, python, [LOCK_ROOT / "dev.txt"]):
+        scope = ["model_protocol_lab", "tests", "examples"]
+        for label, args in (
+            ("CI lint", ["ruff", "check", *scope]),
+            ("CI format", ["ruff", "format", "--check", *scope]),
+            ("checkout lint", ["ruff", "check", "."]),
+            ("checkout format", ["ruff", "format", "--check", "."]),
+            ("type check", ["mypy", "model_protocol_lab"]),
+            ("strict type check", ["mypy", "--strict", "model_protocol_lab"]),
+        ):
+            runner.command(lane, label, [python, "-m", *args])
+    audit = _tool_python("AUDIT")
+    if _toolchain(runner, lane, audit, [LOCK_ROOT / "audit.txt"]):
+        runner.command(lane, "Bandit", [audit, "-m", "bandit", "-r", "model_protocol_lab/", "-q"])
+
+
+def _test_result(
+    lane: Lane,
+    label: str,
+    run: subprocess.CompletedProcess[bytes] | None,
+    parse: Callable[[bytes], dict[str, int]],
+) -> dict[str, int] | None:
+    if run is None or run.returncode:
+        return None
+    try:
+        output = run.stdout + b"\n" + run.stderr if parse is checks.unittest_counts else run.stdout
+        result = parse(output)
+    except checks.EvidenceError as error:
+        lane.add(label, "missing", reason=str(error))
+        return None
+    lane.add(label, "pass", **result)
+    return result
+
+
+def _docs(runner: Runner, lane: Lane) -> None:
+    python = _tool_python("DOCS")
+    if _toolchain(runner, lane, python, [Path("requirements-docs.txt")]):
+        runner.command(
+            lane,
+            "strict MkDocs",
+            [python, "-m", "mkdocs", "build", "--strict", "-d", str(runner.work / "site")],
+        )
+    tests = runner.command(lane, "docs coherence", [sys.executable, "-m", "unittest", *DOCS_TESTS])
+    _test_result(lane, "docs test counts", tests, checks.unittest_counts)
+
+
+def _suite(runner: Runner, lane: Lane) -> None:
+    if not runner.require_clean(lane) or not _toolchain(
+        runner, lane, sys.executable, [LOCK_ROOT / "dev-hf.txt"]
+    ):
+        return
+    probe = runner.command(
+        lane,
+        "test import and launcher probe",
+        [sys.executable, "-c", _SUITE_PROBE, *TEST_SCRIPTS],
+        cwd=runner.work / "tmp",
+    )
+    if probe is None or probe.returncode:
+        return
+    try:
+        installation = checks.json_object(probe.stdout)
+        origin = Path(installation["origin"]).resolve()
+    except (ValueError, KeyError, TypeError):
+        lane.add("test installation", "missing", reason="invalid subprocess probe")
+        return
+    expected = runner.source / "model_protocol_lab/__init__.py"
+    if origin != expected:
+        lane.add("test installation", "fail", reason="child process imports a different checkout")
+        return
+    bin_dir = Path(sys.executable).absolute().parent
+    if installation.get("scripts") != {name: str(bin_dir / name) for name in TEST_SCRIPTS}:
+        lane.add("test installation", "missing", reason="install both launchers in the test venv")
+        return
+    for name, flag in zip(TEST_SCRIPTS, ("--version", "--self-test"), strict=True):
+        launch = runner.command(
+            lane, f"test launcher {name}", [str(bin_dir / name), flag], cwd=runner.work / "tmp"
+        )
+        if launch is None or launch.returncode:
+            return
+    lane.add("test installation", "pass", scripts=list(TEST_SCRIPTS))
+    pytest = runner.command(
+        lane,
+        "full pytest",
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "--color=no",
+            "--disable-plugin-autoload",
+            "-p",
+            "no:cacheprovider",
+            "-p",
+            "_hypothesis_pytestplugin",
+            "-p",
+            "anyio.pytest_plugin",
+        ],
+        timeout=FULL_SUITE_TIMEOUT,
+    )
+    _test_result(lane, "pytest test counts", pytest, checks.pytest_counts)
+    clean = runner.require_clean(lane)
+    if pytest is None or not clean:
+        return
+    coverage = [sys.executable, "-m", "coverage"]
+    environment = {"COVERAGE_FILE": str(runner.work / "coverage.data")}
+    unittest = runner.command(
+        lane,
+        "coverage unittest",
+        [*coverage, "run", "-m", "unittest", "discover", "-s", "tests", "-t", "."],
+        timeout=FULL_SUITE_TIMEOUT,
+        env=environment,
+    )
+    result = _test_result(lane, "unittest test counts", unittest, checks.unittest_counts)
+    clean = runner.require_clean(lane)
+    if result is None or not clean:
+        return
+    runner.command(
+        lane, "CI coverage floor", [*coverage, "report", "--fail-under=95"], env=environment
+    )
+    path = runner.work / "coverage.json"
+    report = runner.command(
+        lane, "coverage JSON", [*coverage, "json", "-o", str(path)], env=environment
+    )
+    if report is None or report.returncode:
+        return
+    try:
+        totals = coverage_gate.CoverageTotals.from_report(path.read_bytes())
+    except (OSError, ValueError, RecursionError):
+        lane.add(
+            "precise coverage floor", "missing", reason="invalid branch and statement evidence"
+        )
+        return
+    lane.add(
+        "precise coverage floor",
+        "pass" if totals.passes else "fail",
+        minimum=coverage_gate.MINIMUM,
+        percent_covered=100 * totals.covered / totals.total,
+        coverage_sha256=checks.sha256(path),
+        **asdict(totals),
+    )
+
+
+def _scanner(runner: Runner, lane: Lane) -> None:
+    binary = os.environ.get("MPL_GITLEAKS_BIN") or shutil.which("gitleaks")
+    if not binary or not Path(binary).absolute().is_file():
+        lane.add("Gitleaks", "missing", reason="the pinned scanner is unavailable")
+        return
+    binary = str(Path(binary).absolute())
+    controls = runner.command(
+        lane,
+        "Gitleaks sensitivity",
+        [sys.executable, "-m", "unittest", "tests.test_gitleaks_sensitivity", "-v"],
+        env={"MPL_GITLEAKS_BIN": binary},
+    )
+    result = _test_result(lane, "Gitleaks control counts", controls, checks.unittest_counts)
+    if result != {"tests": 6, "skipped": 0}:
+        lane.add("Gitleaks sensitivity", "missing", reason="six executed controls are required")
+        return
+    if _git(runner.source, "rev-parse", "--is-shallow-repository") != "false":
+        lane.add("Gitleaks history", "missing", reason="the checkout has shallow history")
+        return
+    lane.add("Gitleaks binary", "pass", sha256=checks.sha256(Path(binary)))
+    runner.command(
+        lane,
+        "Gitleaks history",
+        [binary, "git", "--redact", "--config", ".gitleaks.toml", f"--log-opts={runner.sha}", "."],
+    )
+
+
+def _audit(runner: Runner, lane: Lane) -> None:
+    python = _tool_python("AUDIT")
+    if not _toolchain(runner, lane, python, [LOCK_ROOT / "audit.txt"]):
+        return
+    try:
+        manifests, pins = checks.dependency_inventory(runner.source)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        lane.add("dependency manifest inventory", "missing", reason=type(error).__name__)
+        return
+    lane.add("dependency manifest inventory", "pass", manifests=manifests, version_pairs=len(pins))
+    # pip-audit keys requirements by name. Give it one version per name in
+    # each input so that overlapping locks cannot hide a version.
+    groups: dict[str, list[str]] = {}
+    for name, version in sorted(pins):
+        groups.setdefault(name, []).append(version)
+    for index in range(max(map(len, groups.values()))):
+        expected = {
+            (name, versions[index]) for name, versions in groups.items() if index < len(versions)
+        }
+        path = runner.work / f"audit-{index + 1}.txt"
+        path.write_text(
+            "".join(f"{name}=={version}\n" for name, version in sorted(expected)), encoding="utf-8"
+        )
+        result = runner.command(
+            lane,
+            f"audit version set {index + 1}",
+            [
+                python,
+                "-m",
+                "pip_audit",
+                "--disable-pip",
+                "--no-deps",
+                "--strict",
+                "--format",
+                "json",
+                "--progress-spinner",
+                "off",
+                "-r",
+                str(path),
+            ],
+        )
+        if result is None:
+            continue
+        try:
+            findings = checks.audit_findings(result.stdout, expected)
+        except (ValueError, RecursionError):
+            lane.add(
+                "audit version coverage", "missing", reason="dependency inventory is incomplete"
+            )
+            continue
+        lane.add(
+            "audit version coverage",
+            "fail" if findings or result.returncode else "pass",
+            requirements_sha256=checks.sha256(path),
+            audited_versions=len(expected),
+            findings=findings,
+        )
+
+
+def _artifacts(runner: Runner, lane: Lane, version: str) -> None:
+    python = _tool_python("BUILD")
+    if not _toolchain(
+        runner, lane, python, [LOCK_ROOT / "pip-setuptools.txt", LOCK_ROOT / "build.txt"]
+    ):
+        return
+    if not runner.require_clean(lane):
+        return
+    output = runner.work / "dist"
+    build = runner.work / "build-record.json"
+    smoke = runner.work / "smoke-result.json"
+    scope = runner.work / "scope-result.json"
+    epoch = int(_git(runner.source, "show", "-s", "--format=%ct", runner.sha))
+    result = runner.command(
+        lane,
+        "reproducible build",
+        [
+            python,
+            "tools/release_build.py",
+            "--source",
+            ".",
+            "--output",
+            str(output),
+            "--epoch",
+            str(epoch),
+            "--expect-version",
+            version,
+            "--build-record",
+            str(build),
+        ],
+    )
+    if result is None or result.returncode:
+        return
+    wheels, sdists = list(output.glob("*.whl")), list(output.glob("*.tar.gz"))
+    if len(wheels) != 1 or len(sdists) != 1:
+        lane.add("build inputs", "fail", reason="expected one wheel and one source distribution")
+        return
+    wheel, sdist = wheels[0], sdists[0]
+    runner.command(lane, "Twine", [python, "-m", "twine", "check", str(wheel), str(sdist)])
+    result = runner.command(
+        lane,
+        "installed wheel smoke",
+        [
+            python,
+            "tools/artifact_smoke.py",
+            "--wheel",
+            str(wheel),
+            "--source-tree",
+            ".",
+            "--work",
+            str(runner.work / "wheel-smoke"),
+            "--result-json",
+            str(smoke),
+        ],
+    )
+    if result is None or result.returncode:
+        return
+    try:
+        record = checks.json_object(build.read_bytes())
+        receipt = checks.json_object(smoke.read_bytes())
+        digests = {kind: checks.sha256(path) for kind, path in (("wheel", wheel), ("sdist", sdist))}
+        valid = (
+            record["tool"] == "release_build"
+            and record["epoch"] == epoch
+            and record["version"] == version
+            and record["verdict"] == "identical"
+            and all(
+                record[k]["sha256_run1"] == record[k]["sha256_run2"] == digests[k]
+                and record[k]["name"] == path.name
+                for k, path in (("wheel", wheel), ("sdist", sdist))
+            )
+            and receipt["tool"] == "artifact_smoke"
+            and receipt["result"] == "passed"
+            and receipt["artifact"] == {"name": wheel.name, "sha256": digests["wheel"]}
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        valid = False
+    if not valid:
+        lane.add(
+            "artifact evidence",
+            "fail",
+            reason="build or smoke receipt does not match the artifacts",
+        )
+        return
+    result = runner.command(
+        lane,
+        "executed sdist scope",
+        [
+            python,
+            "tools/sdist_scope.py",
+            "--sdist",
+            str(sdist),
+            "--source-tree",
+            ".",
+            "--phase",
+            "run",
+            "--work",
+            str(runner.work / "sdist-work"),
+            "--result-json",
+            str(scope),
+        ],
+        timeout=FULL_SUITE_TIMEOUT,
+    )
+    if result is None or result.returncode or not runner.require_clean(lane):
+        return
+    try:
+        scope_result = checks.json_object(scope.read_bytes())
+        valid_scope = (
+            scope_result.get("tool") == "sdist_scope"
+            and scope_result.get("result") == "passed"
+            and scope_result.get("phase") == "run"
+            and scope_result.get("artifact") == {"name": sdist.name, "sha256": digests["sdist"]}
+            and isinstance(scope_result.get("report"), list)
+            and "run: green" in scope_result["report"]
+        )
+    except (OSError, ValueError, RecursionError):
+        valid_scope = False
+    if not valid_scope:
+        lane.add("sdist evidence", "fail", reason="missing executed scope for the built sdist")
+        return
+    manifest_args = [python, "tools/artifact_manifest.py"]
+    for label, args in (
+        (
+            "emit artifact manifest and SBOM",
+            [
+                "emit",
+                "--source",
+                ".",
+                "--commit",
+                runner.sha,
+                "--epoch",
+                str(epoch),
+                "--build-record",
+                str(build),
+                "--smoke-result",
+                str(smoke),
+                "--scope-result",
+                str(scope),
+            ],
+        ),
+        ("rebuild wheel from sdist", ["rebuild-check", "--epoch", str(epoch)]),
+        ("verify artifact manifest", ["verify", "--source", "."]),
+    ):
+        result = runner.command(lane, label, [*manifest_args, *args, "--dist", str(output)])
+        if result is None or result.returncode:
+            return
+    manifest = output / "artifact-manifest.json"
+    sbom = output / "sbom.cdx.json"
+    try:
+        data = checks.json_object(manifest.read_bytes())
+        sbom_digest = checks.sha256(sbom)
+        manifest_matches = (
+            data["source"]["repository"] == REPOSITORY
+            and data["source"]["commit"] == runner.sha
+            and data["source"]["source_date_epoch"] == epoch
+            and data["package"]["version"] == version
+            and data["sbom"]["file"] == sbom.name
+            and data["sbom"]["sha256"] == sbom_digest
+        )
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        manifest_matches = False
+    if not manifest_matches:
+        lane.add("artifact manifest binding", "fail", reason="manifest source or SBOM differs")
+        return
+    lane.add(
+        "artifact evidence",
+        "pass",
+        epoch=epoch,
+        wheel_sha256=digests["wheel"],
+        sdist_sha256=digests["sdist"],
+        build_record_sha256=checks.sha256(build),
+        smoke_receipt_sha256=checks.sha256(smoke),
+        scope_receipt_sha256=checks.sha256(scope),
+        scope_report=scope_result["report"],
+        manifest_sha256=checks.sha256(manifest),
+        sbom_sha256=sbom_digest,
+    )
+
+
+def _main_sha(token: str) -> str | None:
+    payload = release_policy._api_get(
+        f"{release_policy.API_ROOT}/repos/{REPOSITORY}/git/ref/heads/main", token
+    )
+    target = payload.get("object")
+    return target.get("sha") if isinstance(target, dict) else None
+
+
+def _codeql_inventory(lane: Lane, token: str | None) -> None:
+    if not token:
+        lane.add(
+            "open CodeQL alerts", "blocked", reason="GitHub security-events read access is needed"
+        )
+        return
+    try:
+        if _main_sha(token) != lane.sha:
+            lane.add(
+                "open CodeQL alerts", "missing", reason="the candidate is not the current main tip"
+            )
+            return
+        fetch = findings_guard.github_page_fetcher(REPOSITORY, token)
+        seen: set[int] = set()
+
+        def identified_page(page: int) -> list[dict[str, object]]:
+            rows = fetch(page)
+            if not isinstance(rows, list) or len(rows) > 100:
+                raise checks.EvidenceError("invalid code-scanning page")
+            for row in rows:
+                if not isinstance(row, dict):
+                    raise checks.EvidenceError("invalid code-scanning alert")
+                tool, number = row.get("tool"), row.get("number")
+                if (
+                    not isinstance(tool, dict)
+                    or not tool.get("name")
+                    or not isinstance(tool["name"], str)
+                    or type(number) is not int
+                    or number < 1
+                    or number in seen
+                    or row.get("state") != "open"
+                ):
+                    raise checks.EvidenceError("unidentified or inconsistent code-scanning alert")
+                seen.add(number)
+            return rows
+
+        count, _alerts = findings_guard.count_codeql_findings(identified_page)
+        if _main_sha(token) != lane.sha:
+            lane.add("open CodeQL alerts", "missing", reason="main moved during the inventory read")
+            return
+    except (OSError, ValueError, release_policy.PolicyError, RecursionError) as error:
+        http = re.fullmatch(r"code-scanning API HTTP ([1-5]\d{2})", str(error))
+        lane.add(
+            "open CodeQL alerts",
+            "missing",
+            reason=(
+                f"GitHub code-scanning API returned HTTP {http[1]}"
+                if http
+                else "GitHub did not supply a complete inventory"
+            ),
+        )
+        return
+    lane.add(
+        "open CodeQL alerts",
+        "pass" if count <= findings_guard.CODEQL_LIMIT else "fail",
+        open_alerts=count,
+        limit=findings_guard.CODEQL_LIMIT,
+        observed_at=datetime.now(UTC).isoformat(),
+    )
+
+
+def _job(lane: Lane, name: str, run: dict[str, Any] | None, jobs: list[dict] | None) -> None:
+    if run is None or run.get("head_sha") != lane.sha or run.get("status") != "completed":
+        lane.add(name, "missing", reason="no completed exact-commit workflow run")
+        return
+    run_id = run["id"]
+    workflow = run.get("workflow", run.get("path"))
+    identity = {"run_id": run_id, "workflow": workflow}
+    if "run_attempt" in run:
+        identity["run_attempt"] = run["run_attempt"]
+    if run.get("conclusion") in ("cancelled", "skipped"):
+        lane.add(name, "missing", conclusion=run["conclusion"], **identity)
+        return
+    if jobs is None or any(not release_policy.job_matches_run(j, run, lane.sha) for j in jobs):
+        lane.add(name, "missing", reason="no complete exact-run job evidence", **identity)
+        return
+    matches = [j for j in jobs if j.get("name") == name]
+    if len(matches) != 1 or matches[0].get("status") != "completed":
+        lane.add(name, "missing", reason="expected one completed required job", **identity)
+        return
+    conclusion = matches[0].get("conclusion")
+    if not isinstance(conclusion, str):
+        lane.add(name, "missing", reason="required job conclusion is unavailable", **identity)
+        return
+    status = {"success": "pass", "failure": "fail"}.get(conclusion, "missing")
+    if "run_attempt" in run:
+        identity.update(job_id=matches[0]["id"], job_attempt=matches[0]["run_attempt"])
+    lane.add(name, status, conclusion=conclusion, **identity)
+
+
+def _platforms(lane: Lane, bundle: dict[str, Any] | None, token: str | None) -> None:
+    if bundle is not None:
+        names = {
+            "ci": tuple(
+                name
+                for name in release_policy.REQUIRED_JOBS["ci"]
+                if name.startswith("tests (Python ")
+            ),
+            "windows": release_policy.REQUIRED_JOBS["windows"],
+            "smoke": release_policy.REQUIRED_JOBS["smoke"],
+        }
+        for key, cells in names.items():
+            run = bundle["runs"].get(key)
+            jobs = bundle["ci_jobs"] if key == "ci" else bundle["workflow_jobs"].get(key)
+            # A static or audit failure within CI does not disprove a tested platform.
+            if (
+                jobs is None
+                and run
+                and run["status"] == "completed"
+                and run["conclusion"] == "failure"
+            ):
+                with contextlib.suppress(release_policy.PolicyError):
+                    jobs = release_policy.read_candidate_jobs(REPOSITORY, run, token)
+            for name in cells:
+                _job(lane, name, run, jobs)
+    else:
+        lane.add(
+            "platform matrix", "missing", reason="exact GitHub workflow evidence is unavailable"
+        )
+
+    fuzz_job = "fuzz results loader (atheris)"
+    try:
+        run = release_policy.read_candidate_run(REPOSITORY, lane.sha, "fuzz.yml", token)
+        jobs = (
+            release_policy.read_candidate_jobs(REPOSITORY, run, token)
+            if run and run["status"] == "completed"
+            else None
+        )
+    except (release_policy.PolicyError, KeyError):
+        lane.add(fuzz_job, "missing", reason="exact Fuzz workflow evidence is unavailable")
+        return
+    _job(lane, fuzz_job, run, jobs)
+
+
+def _analyzers(
+    runner: Runner, lane: Lane, bundle: dict[str, Any] | None, capture: Path | None
+) -> None:
+    run = bundle["runs"].get("codeql") if bundle is not None else None
+    jobs = bundle["workflow_jobs"].get("codeql") if bundle is not None else None
+    if run and run["status"] == "completed" and run["conclusion"] == "failure":
+        lane.add("CodeQL workflow", "fail", run_id=run["id"], conclusion="failure")
+    _job(lane, "CodeQL (Python)", run, jobs)
+    if capture is None:
+        lane.add(
+            "DeepSource", "blocked", reason="RR-05: a current exact-commit inventory is required"
+        )
+        return
+    try:
+        evidence = checks.read_deepsource_capture(
+            capture, runner.work / "inventory-replay", REPOSITORY, lane.sha
+        )
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        lane.add(
+            "DeepSource", "missing", reason="capture is incomplete or fails exact-source validation"
+        )
+        return
+    healthy = evidence["analysis_status"] == "SUCCESS" and evidence["total_count"] == 0
+    lane.add("DeepSource", "pass" if healthy else "fail", **evidence)
+
+
+def _ci_readback(lane: Lane, bundle: dict[str, Any] | None) -> None:
+    if bundle is None:
+        lane.add(
+            "release policy", "missing", reason="exact GitHub workflow evidence is unavailable"
+        )
+        return
+    reasons = release_policy.evaluate_evidence(bundle)
+    missing = {"absent", "incomplete", "skipped", "cancelled"}
+    status = "pass"
+    if reasons:
+        status = (
+            "missing" if all(reason.partition(":")[0] in missing for reason in reasons) else "fail"
+        )
+    lane.add(
+        "release policy",
+        status,
+        reasons=reasons,
+        runs=bundle["runs"],
+        jobs={"ci": bundle["ci_jobs"], **bundle["workflow_jobs"]},
+    )
+
+
+def _remote(runner: Runner, lanes: dict[str, Lane], version: str, capture: Path | None) -> None:
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    _codeql_inventory(lanes["security"], token)
+    print("[ci-readback] read exact-commit GitHub evidence", file=sys.stderr, flush=True)
+    try:
+        bundle = release_policy.build_bundle(REPOSITORY, runner.sha, version, token)
+        if bundle["sha"] != runner.sha:
+            bundle = None
+    except release_policy.PolicyError:
+        bundle = None
+    _analyzers(runner, lanes["analyzers"], bundle, capture)
+    _platforms(lanes["platforms"], bundle, token)
+    _ci_readback(lanes["ci-readback"], bundle)
+
+
+def _readiness_receipt(sha: str, tree: str, version: str, lanes: dict[str, Lane]) -> dict[str, Any]:
+    results = [lanes[key].receipt() for key in LANES]
+    ready = all(row["status"] == "pass" and row["sha"] == sha for row in results)
+    return {
+        "sha": sha,
+        "tree": tree,
+        "tool_version": TOOL_VERSION,
+        "version": version,
+        "observed_at": datetime.now(UTC).isoformat(),
+        "lanes": results,
+        "overall": "ready" if ready else "not-ready",
+    }
+
+
+def _run_readiness(origin: Path, sha: str, tree: str, capture: Path | None) -> dict[str, Any]:
+    lanes = {key: Lane(key, sha) for key in LANES}
+    with tempfile.TemporaryDirectory(prefix="mpl-local-ci-") as directory:
+        work = Path(directory).resolve()
+        if work.is_relative_to(origin):
+            raise SourceError("the temporary directory must be outside the checkout")
+        source = work / "source"
+        _git(
+            origin,
+            "clone",
+            "--shared",
+            "--no-checkout",
+            "--no-tags",
+            "--",
+            str(origin),
+            str(source),
+        )
+        _git(source, "checkout", "--detach", sha)
+        if source_identity(source, sha) != tree:
+            raise SourceError("disposable checkout has a different source tree")
+        (work / "tmp").mkdir()
+        runner = Runner(source, work, sha, _environment(source, work))
+        version = tomllib.loads((source / "pyproject.toml").read_text(encoding="utf-8"))["project"][
+            "version"
+        ]
+        for key, action in (
+            ("static", _static),
+            ("docs", _docs),
+            ("security", _scanner),
+            ("security", _audit),
+        ):
+            if runner.require_clean(lanes[key]):
+                action(runner, lanes[key])
+        _artifacts(runner, lanes["artifacts"], version)
+        _suite(runner, lanes["suite"])
+        _remote(runner, lanes, version, capture)
+    if source_identity(origin, sha) != tree:
+        raise SourceError("checkout source identity changed during the rehearsal")
+    return _readiness_receipt(sha, tree, version, lanes)
+
+
+def _receipt_destination(source: Path, path: Path) -> Path:
+    if path.is_symlink():
+        raise SourceError("the receipt path is a symbolic link")
+    dest = path.resolve()
+    git_dirs = (
+        source / ".git",
+        Path(_git(source, "rev-parse", "--absolute-git-dir")).resolve(),
+        Path(_git(source, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve(),
+    )
+    if any(dest.is_relative_to(directory) for directory in git_dirs):
+        raise SourceError("the receipt path is inside Git metadata")
+    if dest.is_relative_to(source):
+        relative = dest.relative_to(source).as_posix()
+        if _git(source, "--literal-pathspecs", "ls-files", "--", relative):
+            raise SourceError("the receipt path is a tracked source file")
+    return dest
+
+
+def _write_receipt(path: Path, receipt: str) -> None:
+    with tempfile.NamedTemporaryFile(
+        mode="w", dir=path.parent, encoding="utf-8", delete=False
+    ) as file:
+        temporary = Path(file.name)
+        try:
+            file.write(receipt)
+            file.close()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the non-publishing readiness rehearsal."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--sha", required=True, help="full lowercase commit SHA of the clean checkout"
+    )
+    parser.add_argument(
+        "--json-out", type=Path, help="also save the readiness receipt to this file"
+    )
+    parser.add_argument(
+        "--deepsource-inventory",
+        type=Path,
+        help="directory of a separately collected complete DeepSource inventory for this commit",
+    )
+    args = parser.parse_args(argv)
+    if not SHA_PATTERN.fullmatch(args.sha):
+        parser.error("--sha must be a full lowercase 40-character commit SHA")
+    if sys.platform != "linux":
+        parser.error("the full local release suite is supported on Linux")
+    if sys.version_info[:2] not in {(3, 11), (3, 12), (3, 13)}:
+        parser.error("use a supported Python version from 3.11 through 3.13")
+    source = Path.cwd().resolve()
+    if source != Path(__file__).resolve().parent.parent:
+        parser.error("run tools/local_ci.py from its checkout root")
+    try:
+        tree = source_identity(source, args.sha)
+        dest = _receipt_destination(source, args.json_out) if args.json_out is not None else None
+        result = _run_readiness(source, args.sha, tree, args.deepsource_inventory)
+        payload = json.dumps(result, indent=2, allow_nan=False) + "\n"
+        if dest is not None:
+            _write_receipt(_receipt_destination(source, dest), payload)
+    except SourceError as error:
+        print(f"local CI: {error}", file=sys.stderr)
+        return 2
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        print(f"local CI could not complete its receipt ({type(error).__name__})", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print("local CI interrupted", file=sys.stderr)
+        return 130
+    print(payload, end="")
+    return 0 if result["overall"] == "ready" else 1
+
+
+def _handle_termination(_signum: int, _frame: Any) -> None:
+    raise KeyboardInterrupt
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, _handle_termination)
+    raise SystemExit(main())

@@ -93,6 +93,10 @@ jobs:
           set -o pipefail
           coverage run -m unittest discover -s tests -t . 2>&1 | tee "$RUNNER_TEMP/unittest-py$PYTHON_VERSION.log"
       - run: coverage report --fail-under=95
+      - name: Enforce exact coverage floor
+        run: |
+          coverage json -o "$RUNNER_TEMP/coverage.json"
+          python tools/coverage_gate.py "$RUNNER_TEMP/coverage.json"
       - name: coverage xml
         if: always()
         run: coverage xml -o coverage.xml

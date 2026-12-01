@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (local release rehearsal, 2026-12-01)
+
+- Run `tools/local_ci.py` on a clean commit for an eight-lane readiness
+  receipt. It runs the suites serially in a disposable checkout, verifies
+  the built artifacts and their executed sdist scope, and records the
+  GitHub run and job attempts for the exact commit.
+- The dependency audit covers distinct pinned versions across the
+  checked-in manifests, including pins for other platforms.
+- Linux CI and both rehearsals apply the exact 95% combined statement
+  and branch coverage floor before rounding.
+
 ### Changed (cloud release-readiness follow-up, 2026-11-30)
 
 - The release policy checks main ancestry, both version declarations

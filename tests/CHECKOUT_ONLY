@@ -78,6 +78,7 @@ test_cycle87_docs_coherence_audit.py | reads examples/ authoring files and VALID
 test_cycle99_plan_currency.py | reads DEVELOPMENT_PLAN.md; it is not shipped in the sdist
 test_e2e.py | loads examples/fixtures.json as its dataset; examples/ is not shipped in the sdist
 test_hardening.py | runs the CLI against examples/fixtures.json; examples/ is not shipped in the sdist
+test_local_ci.py | imports tools.local_ci and verifies the checkout's pinned requirement files
 test_release_policy.py | imports tools.release_policy at module level; tools/ is not shipped in the sdist
 test_sample_report.py | reads examples/sample-report and examples/make_sample_report.py; examples/ is not shipped in the sdist
 test_w3_test_layers.py | reads tools/layer_paths.py and spawns layer-audit subprocesses that import the tests package's helpers through the checkout layout

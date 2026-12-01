@@ -491,25 +491,29 @@ class BuildBundleTests(unittest.TestCase):
             "contents/pyproject.toml": {"content": project_b64},
         }
         for run_id, (workflow, names) in enumerate(WORKFLOW_FIXTURES.values(), start=101):
+            run = {
+                "id": run_id,
+                "run_attempt": 1,
+                "status": "completed",
+                "conclusion": "success",
+                "head_sha": SHA,
+                "head_branch": "main",
+                "head_repository": {"full_name": REPO},
+                "path": f".github/workflows/{workflow}",
+                "event": "push",
+                "created_at": "2026-01-01T00:00:00Z",
+            }
             payloads[f"workflows/{workflow}/runs"] = {
-                "workflow_runs": [
-                    {
-                        "id": run_id,
-                        "status": "completed",
-                        "conclusion": "success",
-                        "head_sha": SHA,
-                        "head_branch": "main",
-                        "head_repository": {"full_name": REPO},
-                        "path": f".github/workflows/{workflow}",
-                        "event": "push",
-                        "created_at": "2026-01-01T00:00:00Z",
-                    }
-                ],
+                "workflow_runs": [run],
             }
             payloads[f"actions/runs/{run_id}/jobs"] = {
                 "total_count": len(names),
-                "jobs": [_job(name, run_id) for name in names],
+                "jobs": [
+                    {**_job(name, run_id), "id": 100 * run_id + index, "run_attempt": 1}
+                    for index, name in enumerate(names)
+                ],
             }
+            payloads[f"actions/runs/{run_id}"] = dict(run)
         return payloads
 
     def _build_bundle(self, payloads):
@@ -533,7 +537,9 @@ class BuildBundleTests(unittest.TestCase):
         self.assertEqual(bundle["runs"]["ci"]["workflow"], "ci.yml")
         self.assertEqual(bundle["runs"]["secret_scan"]["workflow"], "gitleaks.yml")
         self.assertEqual(bundle["runs"]["codeql"]["workflow"], "codeql.yml")
+        self.assertEqual(bundle["runs"]["ci"]["run_attempt"], 1)
         self.assertTrue(all(job["run_id"] == 101 for job in bundle["ci_jobs"]))
+        self.assertTrue(all(job["run_attempt"] == 1 for job in bundle["ci_jobs"]))
         self.assertEqual(evaluate_evidence(bundle), [])
 
     def test_api_ignores_runs_outside_the_main_workflow(self):
@@ -576,6 +582,12 @@ class BuildBundleTests(unittest.TestCase):
         payloads = self._payloads()
         payloads["actions/runs/101/jobs"]["jobs"].pop()
         with self.assertRaisesRegex(release_policy.PolicyError, "incomplete job list"):
+            self._build_bundle(payloads)
+
+    def test_api_refuses_run_that_changes_attempt_during_readback(self):
+        payloads = self._payloads()
+        payloads["actions/runs/101"]["run_attempt"] = 2
+        with self.assertRaisesRegex(release_policy.PolicyError, "attempt changed"):
             self._build_bundle(payloads)
 
 

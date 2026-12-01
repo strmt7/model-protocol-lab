@@ -94,9 +94,10 @@ Copy actual CI commands from `.github/workflows/ci.yml`, including Ruff check
 and format, strict mypy, Bandit/dependency auditing, the coverage/unittest lane,
 package build and installed smoke. The broader plan also requires docs,
 security sensitivity, fresh external analysis, platform and real-backend work.
-There is **no existing complete `tools/local_ci.py`** in this repo. W0 proposes
-a machine-checkable entry point; never write that its verdict was run before
-it exists. A selected green subset is not the complete release decision.
+Use `tools/local_ci.py` to execute the eight-lane rehearsal against a
+clean commit. The receipt includes separate results for local execution
+and hosted evidence. See [the release ledger](STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)
+for the pinned setup and the additional W8 artifact and model evidence.
 
 Do not run the expensive whole suite while another process edits the same
 source. Also run `ruff format --check .`: the cycle-44 toolchain test checks

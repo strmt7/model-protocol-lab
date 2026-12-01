@@ -80,14 +80,15 @@ def _from_main(event: Any, branch: Any, repository: Any, expected_repo: str) -> 
 
 
 def _job_rejections(
-    key: str, jobs: list[dict[str, Any]] | None, run_id: int, sha: str
+    key: str, jobs: list[dict[str, Any]] | None, run: dict[str, Any], sha: str
 ) -> list[str]:
+    run_id = run["id"]
     if jobs is None:
         return [f"absent: {key} job list for run {run_id} is unavailable"]
     reasons = [
         f"unbound: {key} job {job.get('name')!r} does not belong to run {run_id} at {sha}"
         for job in jobs
-        if job.get("run_id") != run_id or job.get("head_sha") != sha
+        if not job_matches_run(job, run, sha)
     ]
     for name in REQUIRED_JOBS[key]:
         matches = [job for job in jobs if job.get("name") == name]
@@ -150,7 +151,7 @@ def evaluate_evidence(bundle: dict[str, Any]) -> list[str]:
             reasons.append(f"{label}: {key} run {run.get('id')} concluded {conclusion}")
             continue
         jobs = bundle.get("ci_jobs") if key == "ci" else bundle.get("workflow_jobs", {}).get(key)
-        reasons.extend(_job_rejections(key, jobs, run["id"], sha))
+        reasons.extend(_job_rejections(key, jobs, run, sha))
     for file, field in (
         ("model_protocol_lab/__init__.py", "version_at_sha"),
         ("pyproject.toml", "project_version_at_sha"),
@@ -217,15 +218,59 @@ def _latest_candidate_run(
     return max(eligible, key=lambda run: (str(run.get("created_at", "")), run["id"]), default=None)
 
 
-def _run_jobs(repo: str, run_id: int, token: str | None) -> list[dict[str, Any]]:
+def read_candidate_run(
+    repo: str, sha: str, workflow_file: str, token: str | None
+) -> dict[str, Any] | None:
+    """Read the latest eligible run without selecting from a partial inventory."""
     payload = _api_get(
-        f"{API_ROOT}/repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100",
+        f"{API_ROOT}/repos/{repo}/actions/workflows/{workflow_file}/runs"
+        f"?branch=main&head_sha={sha}&per_page=100",
+        token,
+    )
+    runs = _api_rows(payload, "workflow_runs")
+    if payload.get("total_count", len(runs)) != len(runs):
+        raise PolicyError(f"GitHub API returned an incomplete run list for {workflow_file}")
+    run = _latest_candidate_run(runs, sha, repo, workflow_file)
+    if run is not None and (
+        not _is_run_id(run.get("run_attempt"))
+        or not isinstance(run.get("status"), str)
+        or (run.get("conclusion") is not None and not isinstance(run["conclusion"], str))
+    ):
+        raise PolicyError(f"GitHub API returned an invalid run attempt for {workflow_file}")
+    return run
+
+
+def job_matches_run(job: dict[str, Any], run: dict[str, Any], sha: str) -> bool:
+    """Check the run binding, including attempt metadata when recorded."""
+    if job.get("run_id") != run["id"] or job.get("head_sha") != sha:
+        return False
+    attempt = run.get("run_attempt")
+    if attempt is None:
+        return True
+    # A failed-job rerun can leave successful jobs from an earlier attempt current.
+    return (
+        _is_run_id(job.get("id"))
+        and _is_run_id(job.get("run_attempt"))
+        and (job["run_attempt"] <= attempt)
+    )
+
+
+def read_candidate_jobs(repo: str, run: dict[str, Any], token: str | None) -> list[dict[str, Any]]:
+    """Read the latest jobs and confirm the selected workflow attempt stayed current."""
+    run_id = run["id"]
+    base = f"{API_ROOT}/repos/{repo}/actions/runs/{run_id}"
+    payload = _api_get(
+        f"{base}/jobs?filter=latest&per_page=100",
         token,
     )
     jobs = _api_rows(payload, "jobs")
     if payload.get("total_count", len(jobs)) != len(jobs):
         raise PolicyError(f"GitHub API returned an incomplete job list for run {run_id}")
-    fields = ("name", "status", "conclusion", "run_id", "head_sha")
+    current = _api_get(base, token)
+    identity = ("id", "run_attempt", "head_sha", "status", "conclusion")
+    if any(current.get(key) != run.get(key) for key in identity):
+        raise PolicyError(f"GitHub workflow attempt changed during job readback for run {run_id}")
+    fields = ("id", "name", "status", "conclusion", "run_id", "head_sha", "run_attempt")
     return [{field: job.get(field) for field in fields} for job in jobs]
 
 
@@ -258,17 +303,13 @@ def build_bundle(repo: str, sha: str, expected_version: str, token: str | None) 
     runs: dict[str, Any] = {}
     jobs: dict[str, list[dict[str, Any]]] = {}
     for key, workflow_file in REQUIRED_WORKFLOWS.items():
-        payload = _api_get(
-            f"{API_ROOT}/repos/{repo}/actions/workflows/{workflow_file}/runs"
-            f"?branch=main&head_sha={sha}&per_page=100",
-            token,
-        )
-        run = _latest_candidate_run(_api_rows(payload, "workflow_runs"), sha, repo, workflow_file)
+        run = read_candidate_run(repo, sha, workflow_file, token)
         if run is None:
             runs[key] = None
             continue
         runs[key] = {
             "id": run.get("id"),
+            "run_attempt": run.get("run_attempt"),
             "status": run.get("status"),
             "conclusion": run.get("conclusion"),
             "head_sha": run.get("head_sha"),
@@ -278,7 +319,7 @@ def build_bundle(repo: str, sha: str, expected_version: str, token: str | None) 
             "workflow": workflow_file,
         }
         if run.get("status") == "completed" and run.get("conclusion") == "success":
-            jobs[key] = _run_jobs(repo, run["id"], token)
+            jobs[key] = read_candidate_jobs(repo, run, token)
     initializer = _read_at_sha(repo, sha, "model_protocol_lab/__init__.py", token)
     runtime_version = _VERSION_PATTERN.search(initializer) if initializer is not None else None
     project_version = _project_version(_read_at_sha(repo, sha, "pyproject.toml", token))
@@ -343,6 +384,8 @@ def _validate_bundle_shape(bundle: Any) -> None:
             continue
         if not _is_run_id(run.get("id")):
             raise malformed(f"runs.{key}.id is missing or not a positive integer")
+        if "run_attempt" in run and not _is_run_id(run["run_attempt"]):
+            raise malformed(f"runs.{key}.run_attempt must be a positive integer")
         for field in ("status", "conclusion", "head_sha", "head_branch", "event", "repository"):
             if run.get(field) is not None and not isinstance(run.get(field), str):
                 raise malformed(f"runs.{key}.{field} must be a string or null")
@@ -368,6 +411,9 @@ def _validate_bundle_shape(bundle: Any) -> None:
                     raise malformed(f"{path}[{index}].{field} must be a string or null")
             if not _is_run_id(job.get("run_id")):
                 raise malformed(f"{path}[{index}].run_id is missing or not a positive integer")
+            for field in ("id", "run_attempt"):
+                if field in job and not _is_run_id(job[field]):
+                    raise malformed(f"{path}[{index}].{field} must be a positive integer")
 
 
 def _load_evidence_bundle(path: Path) -> dict[str, Any]:

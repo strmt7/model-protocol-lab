@@ -87,6 +87,9 @@ checks to run on every commit.
 
 ## The verification gate
 
+For an exact-commit rehearsal across local checks and hosted jobs, see
+[Local release rehearsal](docs/STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal).
+
 Run the full verification from the repository root before opening a
 pull request. With the canonical setup above, this is the same gate
 CI enforces — same commands, same pinned tool versions; all of it
@@ -99,9 +102,14 @@ mypy model_protocol_lab
 bandit -r model_protocol_lab -q
 coverage run -m unittest discover -s tests -t .
 coverage report --fail-under=95
+coverage_receipt="$(mktemp)"
+trap 'rm -- "$coverage_receipt"' EXIT
+coverage json -o "$coverage_receipt"
+python tools/coverage_gate.py "$coverage_receipt"
 ```
 
-`coverage report` measures combined line and branch coverage.
+The exact coverage gate checks the combined statement and branch
+counts against 95% before rounding.
 `python -m pytest -q` runs the same suite and is fine for iteration,
 but the coverage invocation above is the exact CI command and the one
 whose verdict counts. The full suite is thorough rather than quick

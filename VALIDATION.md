@@ -623,7 +623,7 @@ parent enforces on every platform).
   cross-pin test guards the §6/§15 split.
 - `ruff check model_protocol_lab tests examples` — clean;
   `ruff format --check model_protocol_lab tests examples` — clean
-  (389 files in that CI scope; the repo-root scope counts more.
+  (390 files in that CI scope; the repo-root scope counts more.
   A pin test in `tests/test_cycle178_docs_currency.py` compares
   this count against a live CI-scope run).
 - `mypy model_protocol_lab` — clean (78 source files).
@@ -904,10 +904,16 @@ reproducible from the repository root in a fresh virtual environment.
   surveyed harnesses; it is this lab's own discipline, not an industry
   standard.
 
-## Cloud checks (2026-11-30)
+## Cloud checks (2026-12-01)
 
 - `python -m pytest --collect-only -q -p no:cacheprovider` collected
-  **10,571 tests** with the hashed `dev-hf` lock.
+  **10,599 tests** with the hashed `dev-hf` lock. The rehearsal's explicit
+  Hypothesis and AnyIO plugin configuration collected the same tests.
+
+## Cloud checks (2026-11-30)
+
+- Both Ruff pre-commit hooks passed on `081814e` in a disposable
+  checkout when invoked with `pre-commit run --all-files`.
 - Both frozen SmolLM-360M cohorts and the tie control were sealed and
   verified. The multi-turn comparison selected ChatML and confirmed
   both held-out fixtures. The six search continuations replayed
@@ -933,7 +939,6 @@ reproducible from the repository root in a fresh virtual environment.
 - No full-codebase mutation-testing run (scoped cosmic-ray trials on
   `fixtures.py` and `core.py` only; see `docs/RESEARCH_LOG.md` Cycles 3–4);
   no benchmark of any kind.
-- `pre-commit run --all-files` has not executed end-to-end (see above).
 
 ## Important limitations
 

@@ -402,7 +402,7 @@ this baseline; full detail in the ledger under ORCH-01:
 | Portable hostile-render containment (worker process with a real deadline on every supported platform) | platform-dependent fallbacks documented in code (RR-10) | W4 |
 | Producer/verifier bundle-limit agreement | limits disagree (RTI-02) | W5 |
 | Installed-artifact verification independent of the checkout | smoke can import the checkout (RR-11); sdist test scope not self-contained (RR-12) | W5 |
-| One readiness entry point emitting a structured per-lane verdict | does not exist; designed in the ledger (W0 deliverable) | W1/W8 |
+| One readiness entry point emitting a structured per-lane verdict | `tools/local_ci.py` rehearses the eight lanes described in the ledger | W1/W8 |
 
 ## 4. Reading this contract
 

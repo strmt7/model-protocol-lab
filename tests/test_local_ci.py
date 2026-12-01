@@ -1,0 +1,430 @@
+"""Rehearsal controls for source binding, executed gates, and partial evidence."""
+
+import contextlib
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from tests.test_cycle217_deepsource_inventory import COMMIT, REPOSITORY, page
+from tests.test_release_policy import _bundle, _job, _run
+from tools import coverage_gate, deepsource_inventory, local_ci, local_ci_checks, release_policy
+
+SHA = "a" * 40
+OTHER = "b" * 40
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _process(*, stdout=b"", stderr=b"", code=0):
+    return subprocess.CompletedProcess([], code, stdout, stderr)
+
+
+def _coverage(covered):
+    return {
+        "meta": {"branch_coverage": True},
+        "totals": {
+            "covered_lines": covered,
+            "num_statements": 900,
+            "covered_branches": 100,
+            "num_branches": 100,
+            "percent_covered_display": "95",
+        },
+    }
+
+
+def _suite_probe(origin):
+    bin_dir = Path(sys.executable).absolute().parent
+    scripts = {name: str(bin_dir / name) for name in local_ci.TEST_SCRIPTS}
+    return _process(stdout=json.dumps({"origin": str(origin), "scripts": scripts}).encode())
+
+
+class SourceAndVerdictTests(unittest.TestCase):
+    def test_requires_exact_clean_checkout(self):
+        for responses, match in (
+            ([ROOT.as_posix(), OTHER], "HEAD differs"),
+            ([ROOT.as_posix(), SHA, "?? local.txt"], "changes"),
+            ([ROOT.parent.as_posix()], "checkout root"),
+        ):
+            with (
+                self.subTest(match=match),
+                patch.object(local_ci, "_git", side_effect=responses),
+                self.assertRaisesRegex(local_ci.SourceError, match),
+            ):
+                local_ci.source_identity(ROOT, SHA)
+
+    def test_only_all_eight_exact_lanes_can_pass(self):
+        lanes = {name: local_ci.Lane(name, SHA) for name in local_ci.LANES}
+
+        def receipt():
+            return local_ci._readiness_receipt(SHA, OTHER, "0.2.0", lanes)
+
+        self.assertEqual(receipt()["overall"], "not-ready")
+        for lane in lanes.values():
+            lane.add("executed", "pass")
+        self.assertEqual(receipt()["overall"], "ready")
+        self.assertEqual([row["id"] for row in receipt()["lanes"]], list(local_ci.LANES))
+        lanes["suite"].sha = OTHER
+        self.assertEqual(receipt()["overall"], "not-ready")
+        lanes["suite"].sha = SHA
+        lanes["analyzers"].add("provider pending", "blocked")
+        self.assertEqual(receipt()["overall"], "not-ready")
+
+    def test_failure_retains_the_other_check_statuses(self):
+        lane = local_ci.Lane("security", SHA)
+        lane.add("first", "blocked")
+        lane.add("second", "fail")
+        lane.add("third", "pass")
+        record = lane.receipt()
+        self.assertEqual(record["status"], "fail")
+        self.assertEqual([row["status"] for row in record["evidence"]], ["blocked", "fail", "pass"])
+
+    def test_receipt_write_preserves_full_newline_terminated_json(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "receipt.json"
+            path.write_text('{"old": true}\n', encoding="utf-8")
+            local_ci._write_receipt(path, '{"overall": "not-ready"}\n')
+            self.assertEqual(path.read_bytes(), b'{"overall": "not-ready"}\n')
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
+    def test_receipt_protects_worktree_and_shared_git_metadata(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve()
+            checkout, common = root / "checkout", root / "git-common"
+            git_dir = common / "worktrees" / "checkout"
+            for path in (checkout / ".git", git_dir / "index", common / "config"):
+                with (
+                    self.subTest(path=path.name),
+                    patch.object(local_ci, "_git", side_effect=[str(git_dir), str(common)]),
+                    self.assertRaisesRegex(local_ci.SourceError, "inside Git metadata"),
+                ):
+                    local_ci._receipt_destination(checkout, path)
+
+    def test_child_environment_ignores_checkout_and_pycache_overrides(self):
+        with patch.dict(
+            "os.environ",
+            {
+                "GIT_INDEX_FILE": "wrong-index",
+                "GIT_WORK_TREE": "other",
+                "PYTHONPYCACHEPREFIX": "new",
+            },
+        ):
+            environment = local_ci._environment(ROOT, ROOT.parent)
+        for key in ("GIT_INDEX_FILE", "GIT_WORK_TREE", "PYTHONPYCACHEPREFIX"):
+            self.assertNotIn(key, environment)
+        self.assertEqual(environment["GIT_NO_REPLACE_OBJECTS"], "1")
+
+
+class LocalExecutionTests(unittest.TestCase):
+    def setUp(self):
+        """Create fresh report paths and a fixture checkout."""
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.work = Path(self.directory.name).resolve()
+        self.source = self.work / "source"
+        self.source.mkdir()
+        self.runner = local_ci.Runner(self.source, self.work, SHA, {})
+        self.lane = local_ci.Lane("suite", SHA)
+
+    def _invoke_suite(self, coverage):
+        (self.work / "coverage.json").write_text(json.dumps(coverage), encoding="utf-8")
+        init = self.source / "model_protocol_lab/__init__.py"
+        commands = [
+            _suite_probe(init),
+            _process(),
+            _process(),
+            _process(stdout=b"18 passed, 1 skipped in 4.12s\n"),
+            _process(stderr=b"Ran 19 tests in 4.9s\n\nOK (skipped=1)\n"),
+            _process(),
+            _process(),
+        ]
+        with (
+            patch.object(local_ci, "_toolchain", return_value=True),
+            patch.object(self.runner, "require_clean", return_value=True),
+            patch.object(self.runner, "command", side_effect=commands) as observed,
+        ):
+            local_ci._suite(self.runner, self.lane)
+        return observed
+
+    def test_display_rounding_cannot_override_the_exact_floor(self):
+        calls = self._invoke_suite(_coverage(849))
+        self.assertEqual(self.lane.receipt()["status"], "fail")
+        self.assertAlmostEqual(self.lane.evidence[-1]["percent_covered"], 94.9)
+        self.assertEqual(
+            calls.call_args_list[4].args[2],
+            [
+                sys.executable,
+                "-m",
+                "coverage",
+                "run",
+                "-m",
+                "unittest",
+                "discover",
+                "-s",
+                "tests",
+                "-t",
+                ".",
+            ],
+        )
+
+    def test_exact_floor_passes_on_executed_counts(self):
+        self._invoke_suite(_coverage(850))
+        self.assertEqual(self.lane.receipt()["status"], "pass")
+        self.assertEqual(self.lane.evidence[-1]["percent_covered"], 95)
+
+    def test_hosted_floor_uses_the_same_exact_counts(self):
+        path = self.work / "coverage.json"
+        for covered, exit_code in ((849, 1), (850, 0), (True, 2)):
+            path.write_text(json.dumps(_coverage(covered)), encoding="utf-8")
+            with (
+                self.subTest(covered=covered),
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(coverage_gate.main([str(path)]), exit_code)
+
+    def test_missing_branches_are_not_coverage_evidence(self):
+        payload = _coverage(850)
+        payload["totals"]["num_branches"] = 0
+        self._invoke_suite(payload)
+        self.assertEqual(self.lane.receipt()["status"], "missing")
+
+    def test_unittest_subprocess_output_cannot_hide_a_failed_outer_run(self):
+        with self.assertRaises(local_ci_checks.EvidenceError):
+            local_ci_checks.unittest_counts(
+                b"Ran 1 test in 0.1s\n\nOK\nRan 100 tests in 1.0s\n\nFAILED (failures=1)\n"
+            )
+
+    def test_all_skipped_suites_are_unproven(self):
+        for read, output in (
+            (local_ci_checks.pytest_counts, b"8 skipped, 2 subtests passed in 2s\n"),
+            (local_ci_checks.pytest_counts, b"1 passed, 999 deselected in 2s\n"),
+            (local_ci_checks.unittest_counts, b"Ran 8 tests in 0.1s\n\nOK (skipped=8)\n"),
+        ):
+            with self.subTest(read=read.__name__), self.assertRaises(local_ci_checks.EvidenceError):
+                read(output)
+
+    def test_import_from_original_checkout_stops_suite(self):
+        with (
+            patch.object(local_ci, "_toolchain", return_value=True),
+            patch.object(self.runner, "require_clean", return_value=True),
+            patch.object(
+                self.runner, "command", return_value=_suite_probe(self.work / "other/__init__.py")
+            ) as run,
+        ):
+            local_ci._suite(self.runner, self.lane)
+        self.assertEqual(self.lane.receipt()["status"], "fail")
+        self.assertEqual(run.call_count, 1)
+
+    def test_skipped_gitleaks_control_cannot_pass(self):
+        binary = self.work / "gitleaks"
+        binary.touch()
+        with (
+            patch.dict("os.environ", {"MPL_GITLEAKS_BIN": str(binary)}),
+            patch.object(
+                self.runner,
+                "command",
+                return_value=_process(stderr=b"Ran 6 tests in 0.1s\n\nOK (skipped=1)\n"),
+            ) as run,
+        ):
+            local_ci._scanner(self.runner, self.lane)
+        self.assertEqual(self.lane.receipt()["status"], "missing")
+        self.assertEqual(run.call_count, 1)
+
+    def test_artifact_receipts_require_the_requested_commit_epoch(self):
+        output = self.work / "dist"
+        output.mkdir()
+        wheel = output / "fixture.whl"
+        sdist = output / "fixture.tar.gz"
+        paths = {"wheel": wheel, "sdist": sdist}
+        for kind, path in paths.items():
+            path.write_text(kind, encoding="utf-8")
+        smoke = {
+            "tool": "artifact_smoke",
+            "result": "passed",
+            "artifact": {"name": wheel.name, "sha256": local_ci_checks.sha256(wheel)},
+        }
+        (self.work / "smoke-result.json").write_text(json.dumps(smoke), encoding="utf-8")
+        sbom = output / "sbom.cdx.json"
+        sbom.write_bytes(b"{}\n")
+        for epoch, phase, commit, expected in (
+            (300, "run", SHA, "pass"),
+            (299, "run", SHA, "fail"),
+            (300, "collect", SHA, "fail"),
+            (300, "run", OTHER, "fail"),
+        ):
+            scope = {
+                "tool": "sdist_scope",
+                "result": "passed",
+                "phase": phase,
+                "artifact": {"name": sdist.name, "sha256": local_ci_checks.sha256(sdist)},
+                "report": ["collection: zero errors", "run: green"],
+            }
+            manifest = {
+                "source": {
+                    "repository": local_ci.REPOSITORY,
+                    "commit": commit,
+                    "source_date_epoch": epoch,
+                },
+                "package": {"version": "0.2.0"},
+                "sbom": {"file": sbom.name, "sha256": local_ci_checks.sha256(sbom)},
+            }
+            (self.work / "scope-result.json").write_text(json.dumps(scope), encoding="utf-8")
+            (output / "artifact-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            record = {
+                "tool": "release_build",
+                "version": "0.2.0",
+                "epoch": epoch,
+                "verdict": "identical",
+            }
+            for kind, path in paths.items():
+                digest = local_ci_checks.sha256(path)
+                record[kind] = {"name": path.name, "sha256_run1": digest, "sha256_run2": digest}
+            (self.work / "build-record.json").write_text(json.dumps(record), encoding="utf-8")
+            lane = local_ci.Lane("artifacts", SHA)
+            with (
+                self.subTest(epoch=epoch, phase=phase, commit=commit),
+                patch.object(local_ci, "_toolchain", return_value=True),
+                patch.object(local_ci, "_git", return_value="300"),
+                patch.object(self.runner, "require_clean", return_value=True),
+                patch.object(self.runner, "command", return_value=_process()),
+            ):
+                local_ci._artifacts(self.runner, lane, "0.2.0")
+            self.assertEqual(lane.receipt()["status"], expected)
+
+    def test_timeout_terminates_the_command_group_before_returning(self):
+        with (
+            patch.object(local_ci.subprocess, "Popen") as start,
+            patch.object(local_ci.os, "killpg", create=True) as kill,
+            patch.object(local_ci.signal, "SIGKILL", 9, create=True),
+        ):
+            process = start.return_value
+            process.pid = 415
+            process.wait.side_effect = [subprocess.TimeoutExpired("fixture", 1), -9]
+            self.assertIsNone(self.runner.command(self.lane, "fixture", ["fixture"], timeout=1))
+            self.assertTrue(start.call_args.kwargs["start_new_session"])
+            kill.assert_called_once_with(415, 9)
+            self.assertEqual(process.wait.call_count, 2)
+        self.assertEqual(self.lane.receipt()["status"], "missing")
+
+    def test_exited_command_with_surviving_children_is_missing(self):
+        with (
+            patch.object(local_ci.subprocess, "Popen") as start,
+            patch.object(local_ci, "_kill_group", return_value=True) as kill,
+        ):
+            start.return_value.pid = 415
+            start.return_value.wait.return_value = 0
+            self.assertIsNone(self.runner.command(self.lane, "fixture", ["fixture"]))
+            kill.assert_called_once_with(415)
+        self.assertEqual(self.lane.receipt()["status"], "missing")
+
+
+class DependencyEvidenceTests(unittest.TestCase):
+    def test_inventory_includes_alternative_platform_versions(self):
+        _inputs, pairs = local_ci_checks.dependency_inventory(ROOT)
+        numpy = {
+            spec.version
+            for requirement in local_ci_checks.requirements_lock(
+                ROOT / "tools/requirements/dev-hf.txt"
+            )
+            if requirement.name == "numpy"
+            for spec in requirement.specifier
+        }
+        self.assertGreater(len(numpy), 1)
+        self.assertTrue(all(("numpy", version) in pairs for version in numpy))
+
+    def test_skipped_or_incomplete_audit_is_missing(self):
+        good = {"name": "example", "version": "1.2", "vulns": []}
+        skipped = {"name": "example", "skip_reason": "not on the index"}
+        expected = {("example", "1.2")}
+        for rows in ([], [skipped], [good, good], [{**good, "version": "1.3"}]):
+            with self.subTest(rows=rows), self.assertRaises(local_ci_checks.EvidenceError):
+                local_ci_checks.audit_findings(
+                    json.dumps({"dependencies": rows}).encode(), expected
+                )
+
+    def test_audit_reports_advisories_without_treating_the_records_as_missing(self):
+        raw = b'{"dependencies":[{"name":"Example","version":"1.2","vulns":[{"id":"TEST-1"}]}]}'
+        self.assertEqual(
+            local_ci_checks.audit_findings(raw, {("example", "1.2")}),
+            [{"name": "example", "version": "1.2", "advisories": ["TEST-1"]}],
+        )
+
+
+class RemoteEvidenceTests(unittest.TestCase):
+    def test_job_from_another_run_or_commit_is_missing(self):
+        run = _run(101, head_sha=SHA)
+        for job in (_job("required", run_id=102, head_sha=SHA), _job("required", head_sha=OTHER)):
+            lane = local_ci.Lane("platforms", SHA)
+            local_ci._job(lane, "required", run, [job])
+            self.assertEqual(lane.receipt()["status"], "missing")
+
+    def test_platform_job_can_pass_with_an_unrelated_ci_failure(self):
+        run = _run(101, conclusion="failure", head_sha=SHA)
+        lane = local_ci.Lane("platforms", SHA)
+        local_ci._job(lane, "required", run, [_job("required", head_sha=SHA)])
+        self.assertEqual(lane.receipt()["status"], "pass")
+
+    def test_release_policy_failure_survives_other_successes(self):
+        bundle = _bundle()
+        bundle["runs"]["findings_guard"]["conclusion"] = "failure"
+        lane = local_ci.Lane("ci-readback", bundle["sha"])
+        local_ci._ci_readback(lane, bundle)
+        self.assertEqual(lane.receipt()["status"], "fail")
+        self.assertTrue(any("findings_guard" in reason for reason in lane.evidence[0]["reasons"]))
+
+    def test_partial_run_inventory_is_refused(self):
+        with (
+            patch.object(
+                release_policy, "_api_get", return_value={"workflow_runs": [], "total_count": 1}
+            ),
+            self.assertRaisesRegex(release_policy.PolicyError, "incomplete run list"),
+        ):
+            release_policy.read_candidate_run(local_ci.REPOSITORY, SHA, "ci.yml", None)
+
+    def test_alert_inventory_remains_missing_if_main_moves(self):
+        lane = local_ci.Lane("security", SHA)
+        with (
+            patch.object(local_ci, "_main_sha", side_effect=[SHA, OTHER]),
+            patch.object(local_ci.findings_guard, "github_page_fetcher", return_value=lambda _: []),
+        ):
+            local_ci._codeql_inventory(lane, "fixture")
+        self.assertEqual(lane.receipt()["status"], "missing")
+
+    def test_analyzer_pause_is_explicit(self):
+        lane = local_ci.Lane("analyzers", SHA)
+        local_ci._analyzers(None, lane, None, None)
+        self.assertEqual(lane.receipt()["status"], "blocked")
+
+    def test_local_capture_replays_the_native_pages_and_checks_the_manifest(self):
+        record = page(range(0), 0)
+        record["data"]["run"]["status"] = "SUCCESS"
+        raw = json.dumps(record).encode()
+
+        def fetch(_query, path):
+            path.write_bytes(raw)
+            return raw
+
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            capture = root / "capture"
+            deepsource_inventory.capture(fetch, REPOSITORY, COMMIT, capture)
+            evidence = local_ci_checks.read_deepsource_capture(
+                capture, root / "valid", REPOSITORY, COMMIT
+            )
+            self.assertEqual(evidence["total_count"], 0)
+            self.assertEqual(evidence["analysis_status"], "SUCCESS")
+            with self.assertRaises(local_ci_checks.EvidenceError):
+                local_ci_checks.read_deepsource_capture(capture, root / "stale", REPOSITORY, OTHER)
+            (capture / "findings.json").write_bytes(b"{}\n")
+            with self.assertRaisesRegex(local_ci_checks.EvidenceError, "hash differs"):
+                local_ci_checks.read_deepsource_capture(
+                    capture, root / "altered", REPOSITORY, COMMIT
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()

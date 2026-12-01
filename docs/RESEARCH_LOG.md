@@ -12228,3 +12228,36 @@ do not match a hand count of the same diff's events; if a malformed
 threshold environment value exits 0 or falls back to the default;
 or if a JUnit file's suite counts disagree with its own testcases.
 None has been observed.
+
+## Local release rehearsal (2026-12-01)
+
+A maintainer preparing a candidate needs one receipt that shows which
+checks passed for that commit and which evidence is still missing.
+The research pass began at `081814ef503021682c802a0b17cce8aeadfd435b`
+and used Crawl4AI to read the upstream documentation.
+
+- act runs workflow-derived Docker jobs locally. Its documented
+  limits include job permissions, job timeouts and the OpenID
+  Connect URL, which matter to the hosted evidence here.
+  [act limitations](https://nektosact.com/not_supported.html)
+- Nox provides parameterized sessions and JSON reports. Tox's journal
+  records each environment, command and result. The lab already
+  defines its test commands and hash-locked tool environments.
+  [Nox usage](https://nox.thea.codes/en/stable/usage.html) · [tox journal](https://tox.wiki/en/latest/onboarding.html#journal-system)
+- GitHub's CLI filters workflow runs by commit, and the jobs API
+  identifies jobs and their head SHAs. Attestation verification
+  checks the signed artifact subject and can require a source digest.
+  [Run list](https://cli.github.com/manual/gh_run_list) · [Jobs API](https://docs.github.com/en/rest/actions/workflow-jobs?apiVersion=2022-11-28) · [Attestation verification](https://cli.github.com/manual/gh_attestation_verify)
+- LM Evaluation Harness records source and evaluation settings.
+  HELM reproduces named, versioned suites. OpenAI Evals records
+  evaluation events in JSONL. These are useful precedents for
+  retaining the source and execution context.
+  [LM Evaluation Harness](https://github.com/EleutherAI/lm-evaluation-harness/blob/main/lm_eval/evaluator.py) · [HELM](https://crfm-helm.readthedocs.io/en/latest/reproducing_leaderboards/) · [OpenAI Evals](https://github.com/openai/evals/blob/main/docs/run-evals.md)
+
+The local rehearsal composes the existing commands and GitHub readback
+into the ledger's eight-lane receipt. Review found that the pinned
+Coverage command rounds totals at the configured zero decimal places.
+The runner checks the raw branch and statement counts too. The review
+also pinned executed scanner controls, exact tool and artifact inputs,
+and independent verdicts for platform jobs and the full CI workflow.
+[Local release rehearsal](STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)

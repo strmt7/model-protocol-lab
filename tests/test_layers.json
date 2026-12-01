@@ -255,6 +255,7 @@
       "test_fuzz_boundary.py",
       "test_gitleaks_sensitivity.py",
       "test_hardening.py",
+      "test_local_ci.py",
       "test_release_policy.py",
       "test_round3.py",
       "test_sample_report.py",
@@ -477,8 +478,8 @@
     ]
   },
   "module_counts": {
-    "total": 290,
-    "base": 277,
+    "total": 291,
+    "base": 278,
     "hf": 12,
     "posix": 1
   }

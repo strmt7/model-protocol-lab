@@ -562,9 +562,9 @@ class ValidationHonestyTests(unittest.TestCase):
             "CPU/GPU parity and VRAM fit",
             "Broader browser and viewport coverage",
             "No full-codebase mutation-testing run",
-            "has not executed end-to-end",
         ):
             self.assertIn(item, section)
+        self.assertIn("Both Ruff pre-commit hooks passed", text)
 
     def test_weekly_schedule_and_dependabot_exist(self):
         # VALIDATION.md records runs from both configured schedules.

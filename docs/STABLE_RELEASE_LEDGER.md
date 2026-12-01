@@ -455,55 +455,77 @@ The lane did not cover RR-05 (blocked-external), RR-06, RR-08,
 RR-10 – RR-14 or RR-18; those rows rest on the audit's evidence and
 W0's census, as their verification cells state.
 
-## 3. Readiness entry-point design (proposed, not built)
+## 3. Local release rehearsal
 
-**The all-lane `tools/local_ci.py` design below remains open.**
-`tools/release_policy.py` now issues an exact-SHA receipt for the eight
-required Actions workflows and their required jobs. The manual
-rehearsal adds pinned local checks. The artifact tools and real-model
-campaigns supply separate evidence for W8. Readiness still requires
-all of these records.
+Maintainers use `tools/local_ci.py` to see which checks still block one
+release candidate. Run it at the root of a clean Linux checkout with
+CPython 3.11–3.13 and the hashed `dev-hf.txt` test setup. Install
+the checkout's console scripts with `python -m pip install --no-deps -e .`
+in the test environment.
 
-**Proposed form:** `python tools/local_ci.py --sha <full-sha>
-[--json-out <path>]`, runnable from a clean checkout, refusing to run
-against a dirty tree.
+```sh
+python tools/local_ci.py --sha "$(git rev-parse HEAD)" --json-out /tmp/mpl-readiness.json
+```
 
-**Lanes it must mirror** (each produces its own verdict; no lane may
-borrow another's evidence):
+The runner uses the invoking interpreter for the suite. Supply these
+environment variables when the tooling lives in separate virtual
+environments. Install `tools/requirements/pip.txt` in each one, then
+install its listed locks with `pip install --require-hashes -r …`.
 
-1. `static` — ruff check and ruff format over both scopes (CI scope
-   and the bare repo), mypy and mypy `--strict`, bandit exit 0.
-2. `suite` — full pytest, the exact CI command (`coverage run -m
-   unittest discover -s tests -t .`), and precise coverage from
-   `coverage json` against the floor recorded in this ledger.
-3. `docs` — `mkdocs build --strict` plus the docs-coherence tests.
-4. `security` — the gitleaks sensitivity self-test (canary detected
-   by the configured command; W1), pip-audit over every manifest,
-   and the code-scanning alert inventory read from the API.
-5. `analyzers` — DeepSource inventory bound to the exact SHA
-   (currently **blocked-external**: quota exhausted; the lane reports
-   `blocked`, which is non-passing, never `skipped`-as-pass), CodeQL
-   conclusions at the SHA.
-6. `artifacts` — wheel and sdist built twice from clean inputs, hash
-   equality, twine check, and the installed-artifact smoke run from
-   an empty working directory with the checkout off the import path
-   (W5 contract).
-7. `platforms` — the supported cells of the stability contract §1.5,
-   each either executed locally or read back from CI **by exact SHA**
-   (a cell that cannot be evidenced is `missing`, non-passing).
-8. `ci-readback` — every workflow's conclusion at the exact SHA via
-   the API (not the runs list): CI, Docs, CodeQL, Secret scan,
-   Scorecard, Cross-OS smoke, Findings guard.
+| Environment variable | Lock files |
+| --- | --- |
+| `MPL_STATIC_PYTHON` | `tools/requirements/dev.txt` |
+| `MPL_AUDIT_PYTHON` | `tools/requirements/audit.txt` |
+| `MPL_DOCS_PYTHON` | `requirements-docs.txt` |
+| `MPL_BUILD_PYTHON` | `tools/requirements/pip-setuptools.txt` and `tools/requirements/build.txt` |
 
-**Verdict format** (JSON): `{sha, tool_version, lanes: [{id, status,
-evidence}], overall}` where `status` ∈ `pass | fail | blocked |
-missing` and each lane's `evidence` names the command or run ID and
-the artifact hashes it relied on. **Fail-closed rules:** `overall` is
-`ready` only if every required lane is `pass` with evidence bound to
-the same SHA; `blocked`, `missing`, stale (evidence bound to another
-SHA), cancelled and skipped are all non-passing and are reported with
-their reason. The tool never tags, releases, uploads or dispatches
-anything; its only write is the verdict file the caller names.
+Each variable names the virtual environment's Python executable.
+The receipt checks installed versions against the relevant lock and
+records the lock digest. Hash verification happens during installation.
+Use the Gitleaks binary from the checksum-verified workflow release
+on `PATH` or set `MPL_GITLEAKS_BIN` to its path. GitHub reads use
+`GITHUB_TOKEN` or `GH_TOKEN` when available. The open CodeQL alert
+inventory requires security-events read access.
+
+The runner checks eight lanes in a disposable checkout:
+
+1. `static` runs Ruff lint and format on the CI and full-checkout
+   scopes, mypy in both modes, and Bandit.
+2. `suite` checks the subprocess import origin and the two installed
+   console scripts, then runs full pytest and coverage/unittest in
+   sequence. The rehearsal and Linux CI enforce 95% against the combined
+   statement and branch counts before rounding.
+3. `docs` builds MkDocs in strict mode and runs the docs-coherence
+   tests.
+4. `security` runs the six Gitleaks controls and scans history through
+   the candidate. It audits every distinct declared package version
+   across the requirements and development locks, including
+   other-platform pins and exact versions in `pyproject.toml`. It reads
+   the open CodeQL alert inventory while main points to the candidate.
+5. `analyzers` checks the exact CodeQL workflow job and replays a
+   retained DeepSource capture supplied with `--deepsource-inventory`.
+   A missing capture produces `blocked`. DeepSource remains parked
+   under RR-05.
+6. `artifacts` builds the wheel and sdist twice at the commit timestamp,
+   checks both digests, runs Twine, and smoke-tests the isolated wheel.
+   It executes the sdist test scope, emits and verifies the manifest and
+   SBOM, and rebuilds the wheel from the sdist. The release workflow
+   handles signed provenance.
+7. `platforms` checks the named Linux full suite jobs, Windows portable
+   base layer, three cross-OS smoke jobs, and scheduled or dispatched
+   Fuzz job for the exact commit.
+8. `ci-readback` applies the release policy to CI, Docs, CodeQL,
+   Secret scan, Scorecard, Cross-OS smoke, Windows portable, and
+   Findings guard, including the required jobs.
+
+The JSON receipt includes the commit, tree, tool version, eight lane
+statuses, and evidence such as commands, job IDs and attempts, and artifact
+hashes. It returns 0 for `ready` when every lane passes. A completed
+`not-ready` receipt returns 1. An invalid invocation or source
+identity returns 2. A missing, skipped, cancelled, stale or blocked
+check keeps its lane from passing. Commands run in scratch space and
+the optional JSON file retains the verdict. GitHub operations are
+read-only.
 
 ## 4. Program state
 
