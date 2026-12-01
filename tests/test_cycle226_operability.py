@@ -36,12 +36,16 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from model_protocol_lab import __version__
 from model_protocol_lab import recordnotation as rn
@@ -85,27 +89,74 @@ class SigpipeTests(unittest.TestCase):
     """B-10: a closing downstream consumer ends the CLI quietly."""
 
     def test_piped_stdout_closes_without_broken_pipe_dump(self):
-        """Test piped stdout closes without broken pipe dump."""
-        proc = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "model_protocol_lab",
-                "fixtures",
-                "fuzz",
-            ],
-            cwd=REPO_ROOT,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        assert proc.stdout is not None
-        proc.stdout.read(64)
-        proc.stdout.close()
-        stderr = proc.stderr.read().decode() if proc.stderr else ""
-        proc.wait(timeout=60)
-        self.assertNotEqual(proc.returncode, 120)
-        self.assertNotIn("Exception ignored", stderr)
-        self.assertNotIn("BrokenPipeError", stderr)
+        for options, command in (
+            ([], "--version"),
+            (["-u"], "--version"),
+            (["-u"], "--help"),
+            (["-u"], "catalog"),
+        ):
+            with self.subTest(options=options, command=command):
+                read_fd, write_fd = os.pipe()
+                os.close(read_fd)
+                try:
+                    result = subprocess.run(
+                        [sys.executable, *options, "-m", "model_protocol_lab", command],
+                        cwd=REPO_ROOT,
+                        stdout=write_fd,
+                        stderr=subprocess.PIPE,
+                        timeout=15,
+                        check=False,
+                    )
+                finally:
+                    os.close(write_fd)
+                expected = -signal.SIGPIPE if hasattr(signal, "SIGPIPE") else 1
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual(result.stderr, b"")
+
+    def test_programmatic_main_runs_from_a_background_thread(self):
+        outcome = []
+
+        def call_main():
+            try:
+                outcome.append(cli_main(["catalog"]))
+            except ValueError as error:
+                outcome.append(error)
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            worker = threading.Thread(target=call_main)
+            worker.start()
+            worker.join(timeout=10)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(outcome, [0])
+        self.assertTrue(json.loads(output.getvalue()))
+
+    def test_internal_pipe_error_keeps_the_generic_io_diagnostic(self):
+        from model_protocol_lab import cli
+
+        class FailingCatalog(dict):
+            def values(self):
+                raise BrokenPipeError("internal detail")
+
+        with (
+            mock.patch.object(cli, "CATALOG", FailingCatalog(cli.CATALOG)),
+            mock.patch.object(sys, "argv", ["model-protocol-lab", "catalog"]),
+            redirect_stdout(io.StringIO()) as stdout,
+            redirect_stderr(io.StringIO()) as stderr,
+        ):
+            self.assertEqual(cli.console_main(), 1)
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertIn("Operation failed.", stderr.getvalue())
+        self.assertNotIn("internal detail", stderr.getvalue())
+
+    def test_console_without_stdout_preserves_the_command_status(self):
+        from model_protocol_lab import cli
+
+        with (
+            mock.patch.object(sys, "argv", ["model-protocol-lab", "catalog"]),
+            mock.patch.object(sys, "stdout", None),
+        ):
+            self.assertEqual(cli.console_main(), 0)
 
 
 class SurfaceNoiseDeterminismTests(unittest.TestCase):

@@ -32,6 +32,7 @@ test suite's global patch points keep intercepting them.
 from __future__ import annotations
 
 import contextlib
+import errno
 import math
 import os
 import signal
@@ -40,9 +41,28 @@ import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 FIFO_SUPPORTED: bool = sys.platform != "win32" and hasattr(os, "mkfifo")
+
+
+def is_closed_output_pipe(error: OSError) -> bool:
+    """Recognize pipe disconnection errors reported by stdout writes."""
+    if isinstance(error, BrokenPipeError):
+        return True
+    if getattr(error, "winerror", None) in (109, 232):
+        return True
+    return os.name == "nt" and error.errno == errno.EINVAL
+
+
+def discard_closed_output(stream: IO[str]) -> None:
+    """Redirect an already closed output pipe so interpreter flushing is quiet."""
+    with contextlib.suppress(OSError, ValueError):
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull, stream.fileno())
+        finally:
+            os.close(devnull)
 
 
 def make_fifo(path: Path) -> bool:

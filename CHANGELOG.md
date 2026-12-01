@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (render transport and CLI pipes, 2026-12-01)
+
+- The renderer uses one deadline for both sending a frame and waiting
+  for its reply, including the startup handshake.
+- The console handles a closed output pipe at the process boundary.
+  Calling the CLI from Python preserves the caller's SIGPIPE setting.
+- The serving fidelity instructions and missing-stop diagnostic use the
+  supported `--stops` option.
+
+### Fixed (render worker cleanup, 2026-12-01)
+
+- The render session reaps the worker and closes its pipes when a send
+  fails, the reader fails to start, or the session closes. A failed
+  reap keeps the old process available for a cleanup retry and blocks
+  a replacement worker. Frame writes handle partial pipe writes.
+
 ### Fixed (artifact source binding, 2026-12-01)
 
 - The release build and manifest share a source fingerprint that excludes

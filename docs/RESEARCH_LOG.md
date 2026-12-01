@@ -12327,3 +12327,48 @@ Coverage.py can write both `.coverage` and `.coverage.*`. The new build
 and source check share the generated-file exclusions, with a regression
 test that still rejects a changed `.coveragerc`.
 [Hypothesis example database](https://hypothesis.readthedocs.io/en/latest/reference/api.html#hypothesis.database.DirectoryBasedExampleDatabase) · [Coverage.py parallel data files](https://coverage.readthedocs.io/en/latest/config.html#run-parallel)
+
+## Render worker pipe ownership (2026-12-01)
+
+Keeping a reference to the worker after a failed send showed that its
+process was still running and both pipes were open. A normal session
+close reaped the process but left both pipe objects open. The session
+now owns the process before starting the reader and routes transport
+errors and normal close through the same cleanup. The reader closes
+its output stream when it exits. The parent closes the unbuffered input
+stream without flushing and sends the full frame across short writes.
+A failed wait retains the worker for another cleanup attempt and blocks
+respawn.
+[CPython subprocess behavior](https://docs.python.org/3.13/library/subprocess.html#subprocess.Popen) · [Raw writes](https://docs.python.org/3.13/library/io.html#io.RawIOBase.write) · [Windows process termination](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-terminateprocess#remarks)
+
+The original reply timer began after a synchronous send. A stopped
+receiver could keep the parent in the send past its configured budget.
+A dedicated writer now owns the input pipe, and both the send and
+reply use one monotonic deadline. A Windows 3.11 pipe cannot be waited
+on with the default selector, so the writer and reader use portable
+blocking I/O while the caller waits with the deadline.
+[Python selector support](https://docs.python.org/3.11/library/selectors.html) · [Queue timeouts](https://docs.python.org/3.11/library/queue.html#queue.Queue.get)
+
+The callable CLI used to reset SIGPIPE before dispatch. Console
+entrypoints now handle downstream closure around stdout writes and
+flushes. A closed stdout still terminates with SIGPIPE on POSIX,
+while internal I/O failures follow the command's ordinary error path.
+[Python SIGPIPE guidance](https://docs.python.org/3.13/library/signal.html#note-on-sigpipe)
+
+## Native llama.cpp on the cloud CPU (2026-12-01)
+
+The official Linux CPU archive matched the published SHA-256 for
+llama.cpp b12182, and its executable reported commit `fd27b2034`.
+We verified all six SmolLM files against recorded digests before using
+the pinned converter to write 290 tensors to a float32 GGUF. The server ran on two CPU
+threads with one slot and the RAM prompt cache disabled. The lab's
+standalone probe accepted the server and produced one measured cell.
+[Pinned CPU release](https://github.com/ggml-org/llama.cpp/releases/tag/b12182) · [SmolLM checkpoint evidence](REAL_CHECKPOINT_VALIDATION.md#native-chatml-on-cpu-2026-11-30)
+
+Replaying the installed wheel's eight saved search and held-out
+observations produced 16 arm records. All eight strip arms agreed
+with the stop predictor. The keep arms recorded `capability_absent`,
+so the aggregate was `fidelity_unavailable`. One replay matched the
+entire saved token stream. The other seven returned shorter matching
+prefixes. The fidelity command uses the comma-separated `--stops`
+option, as the parser and help specify.

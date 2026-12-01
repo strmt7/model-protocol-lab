@@ -38,7 +38,7 @@ serve = ["vllm==0.33.0"]
 dev = ["ruff>=0.17.3", "mypy>=2.4.1", "coverage>=7.17.0", "hypothesis>=6.170.14", "pytest>=9.2.0"]
 
 [project.scripts]
-model-protocol-lab = "model_protocol_lab.cli:main"
+model-protocol-lab = "model_protocol_lab.cli:console_main"
 model-protocol-lab-mcp = "model_protocol_lab.mcp_server:serve"
 
 [project.urls]

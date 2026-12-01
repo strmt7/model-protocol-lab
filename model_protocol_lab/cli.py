@@ -10,9 +10,9 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 from threading import Event
-from typing import Any
+from typing import Any, TextIO
 
-from . import __version__
+from . import __version__, platform_caps
 from .catalog import CATALOG, candidates
 from .datasets import load_dataset
 from .experiments import run_experiment
@@ -4085,14 +4085,6 @@ def main(argv: list[str] | None = None) -> int:
     Returns the process exit code (0 on success). Accepts an optional argv
     list for programmatic/testing use; defaults to sys.argv.
     """
-    # Unix pipeline convention: die quietly on SIGPIPE. Python sets
-    # SIGPIPE to SIG_IGN at startup, which turns a closed downstream
-    # pipe (``| head``) into a BrokenPipeError dump at interpreter
-    # shutdown and exit code 120; restoring SIG_DFL makes the process
-    # end by the signal itself (shell status 141), like every other
-    # command-line tool. Platforms without SIGPIPE skip this.
-    if hasattr(signal, "SIGPIPE"):
-        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
@@ -5854,5 +5846,63 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
 
+class _StdoutClosed(SystemExit):
+    """A closed pipe reported by the console's output stream."""
+
+
+class _ConsoleStdout:
+    def __init__(self, stream: TextIO) -> None:
+        self._stream = stream
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
+    def write(self, text: str) -> int:
+        try:
+            return self._stream.write(text)
+        except OSError as error:
+            if platform_caps.is_closed_output_pipe(error):
+                raise _StdoutClosed from None
+            raise
+
+    def flush(self) -> None:
+        try:
+            self._stream.flush()
+        except OSError as error:
+            if platform_caps.is_closed_output_pipe(error):
+                raise _StdoutClosed from None
+            raise
+
+
+def console_main() -> int:
+    """Run the process entry point and handle a closed downstream consumer."""
+    stream = sys.stdout
+    if stream is None:
+        return main()
+    output = _ConsoleStdout(stream)
+    try:
+        with contextlib.redirect_stdout(output):
+            try:
+                status = main()
+            except _StdoutClosed:
+                raise
+            except SystemExit:
+                # argparse can exit after writing a small buffered message.
+                output.flush()
+                raise
+            output.flush()
+            return status
+    except _StdoutClosed:
+        platform_caps.discard_closed_output(stream)
+        if sys.platform == "win32" or not hasattr(signal, "SIGPIPE"):
+            return 1
+        # Preserve signal termination for Unix pipelines after cleanup.
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+        if hasattr(signal, "pthread_sigmask"):
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGPIPE})
+        signal.raise_signal(signal.SIGPIPE)
+        return 128 + signal.SIGPIPE
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(console_main())

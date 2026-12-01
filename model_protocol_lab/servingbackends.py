@@ -3451,7 +3451,7 @@ def run_exec_backends(args: Any, parser: argparse.ArgumentParser) -> int:
     observations: list[dict[str, Any]] | None = None
     if args.results is not None:
         if not stops:
-            parser.error("exec-backends: --results requires at least one --stop")
+            parser.error("exec-backends: --results requires at least one stop text in --stops")
         from .diffreports import MAX_RESULTS_BYTES
 
         try:

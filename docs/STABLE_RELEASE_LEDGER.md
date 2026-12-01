@@ -637,3 +637,12 @@ Static checks, docs, all platform jobs, Gitleaks and the 243-version
 audit passed. The local CodeQL API denied the inventory read with
 HTTP 403. The receipt recorded `not-ready` with the sdist step and
 Findings guard as failed and DeepSource evidence unavailable.
+
+Commit `97b3c35` passed the pre-push suite of 10,629 tests with five
+skips and 95.55% exact combined coverage. The hosted Findings guard
+published a ZIP that records zero open alerts after GitHub processed
+CodeQL analysis `2290179186` for the same commit. The original ZIP
+matched GitHub's Actions digest and attempt metadata, and the verifier
+rejected a one-byte alteration. The independent DeepSource leg failed
+under RR-05.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/97b3c35af67ef565e9f8fa76b9742c3484898f6d) · [CodeQL observation](https://github.com/strmt7/model-protocol-lab/actions/runs/46715552473/artifacts/15524322375)

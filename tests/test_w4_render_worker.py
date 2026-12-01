@@ -38,6 +38,7 @@ import json
 import os
 import queue
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -151,6 +152,7 @@ import importlib.metadata
 import json
 import struct
 import sys
+import time
 from pathlib import Path
 
 mode = sys.argv[1]
@@ -159,6 +161,9 @@ limit = int(sys.argv[3]) if len(sys.argv) > 3 else 0
 
 if mode == "exit_now":
     sys.exit(3)
+if mode == "stall_init":
+    time.sleep(5)
+    sys.exit(0)
 
 def read_frame():
     header = sys.stdin.buffer.read(4)
@@ -205,6 +210,9 @@ while True:
         send({"status": "ok", "versions": real_versions(), "tokenizer_vocab_size": 16})
         if mode == "die_after_init":
             sys.exit(3)
+        if mode == "stall_request":
+            time.sleep(5)
+            sys.exit(0)
         continue
     if mode == "die_after" and op == "render":
         seen = int(counter.read_text()) if counter.exists() else 0
@@ -572,6 +580,28 @@ class FakeWorkerProtocolTests(unittest.TestCase):
                 session.render([{"role": "user", "content": "hi"}])
             self.assertLess(time.monotonic() - start, 10.0)
 
+    def test_request_deadline_includes_sending_to_a_stalled_pipe(self):
+        from model_protocol_lab.render_worker import WorkerDied
+
+        with self._patched_argv("stall_request"), self._session(budget_s=0.1) as session:
+            start = time.monotonic()
+            with self.assertRaises(WorkerDied):
+                session.encode("x" * 1_000_000)
+            self.assertLess(time.monotonic() - start, 3.0)
+
+    def test_init_deadline_includes_sending_to_a_stalled_pipe(self):
+        from model_protocol_lab import render_worker as rw
+
+        with (
+            self._patched_argv("stall_init"),
+            mock.patch.object(rw, "_INIT_DEADLINE_S", 0.1),
+            rw.RenderSession("unused", "x" * 1_000_000, None) as session,
+        ):
+            start = time.monotonic()
+            with self.assertRaisesRegex(rw.WorkerUnavailable, "render_worker_failed"):
+                session.start()
+            self.assertLess(time.monotonic() - start, 3.0)
+
 
 class WorkerUnavailableMappingTests(unittest.TestCase):
     """Worker-or-refuse: no in-process fallback, one new detail code."""
@@ -589,6 +619,22 @@ class WorkerUnavailableMappingTests(unittest.TestCase):
         self.assertEqual(out["status"], "unavailable")
         self.assertEqual(out["detail"], "render_worker_failed")
         self.assertEqual(out["diffs"], [])
+
+    def test_conformance_closes_the_session_when_start_fails(self):
+        from model_protocol_lab.render_worker import WorkerUnavailable
+
+        session = mock.Mock()
+        session.start.side_effect = WorkerUnavailable("render_worker_failed")
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(doctor, "RenderSession", return_value=session),
+        ):
+            root = _write_checkpoint(Path(tmp), CLEAN_TEMPLATE)
+            out = _conformance(root, (_case(),))
+        self.assertEqual(
+            out, {"status": "unavailable", "detail": "render_worker_failed", "diffs": []}
+        )
+        session.close.assert_called_once_with()
 
     def test_detail_vocabulary_gains_exactly_one_code(self):
         """Test detail vocabulary gains exactly one code."""
@@ -679,6 +725,18 @@ class FrameCodecTests(unittest.TestCase):
         stream = io.BytesIO(rw._encode_frame({"op": "render", "n": 3}))
         self.assertEqual(rw._read_frame(stream), {"op": "render", "n": 3})
 
+    def test_send_frame_retries_short_pipe_writes(self):
+        from model_protocol_lab import render_worker as rw
+
+        class ShortWriter(io.BytesIO):
+            def write(self, data):
+                return super().write(data[:3])
+
+        stream = ShortWriter()
+        rw._send_frame(stream, {"status": "ok"})
+        stream.seek(0)
+        self.assertEqual(rw._read_frame(stream), {"status": "ok"})
+
     def test_read_frame_eof_is_none(self):
         """Test read frame eof is none."""
         from model_protocol_lab import render_worker as rw
@@ -740,6 +798,7 @@ class FrameCodecTests(unittest.TestCase):
         self.assertEqual((kind, value), ("frame", {"status": "ok"}))
         kind, _value = inbox.get(timeout=10)
         self.assertEqual(kind, "closed")
+        self.assertTrue(stream.closed)
 
 
 class SessionEdgeTests(unittest.TestCase):
@@ -802,6 +861,11 @@ class SessionEdgeTests(unittest.TestCase):
 
         with self._session("error_replies") as session:
             session.start()
+            proc = session._proc
+            assert proc is not None and proc.stdin is not None and proc.stdout is not None
+        self.assertIsNotNone(proc.poll())
+        self.assertTrue(proc.stdin.closed)
+        self.assertTrue(proc.stdout.closed)
         with self.assertRaises(RenderWorkerError) as caught:
             session.render([{"role": "user", "content": "hi"}])
         self.assertEqual(str(caught.exception), "render session is closed")
@@ -847,17 +911,12 @@ class SessionEdgeTests(unittest.TestCase):
         """Test init send failure is render worker failed."""
         from model_protocol_lab import render_worker as rw
 
-        class RaisingStdin:
+        class RaisingStdin(io.BytesIO):
             """Raising stdin."""
 
-            @staticmethod
-            def write(data: bytes) -> int:
+            def write(self, data: bytes) -> int:
                 """Write."""
                 raise OSError("pipe gone")
-
-            @staticmethod
-            def flush() -> None:
-                """Flush."""
 
         class StubProc:
             """Stub proc."""
@@ -969,6 +1028,73 @@ class SessionEdgeTests(unittest.TestCase):
             proc.wait()
             with self.assertRaises(WorkerDied):
                 session.render([{"role": "user", "content": "hi"}])
+
+    def test_failed_send_reaps_the_live_worker_and_closes_its_pipes(self):
+        from model_protocol_lab.render_worker import WorkerDied
+
+        with self._session("error_replies") as session:
+            session.start()
+            proc = session._proc
+            assert proc is not None and proc.stdin is not None and proc.stdout is not None
+            self.addCleanup(proc.stdout.close)
+            self.addCleanup(proc.stdin.close)
+            self.addCleanup(proc.wait, timeout=5)
+            self.addCleanup(proc.kill)
+            self.assertIsNone(proc.poll())
+            with (
+                mock.patch.object(proc.stdin, "write", side_effect=BrokenPipeError),
+                self.assertRaises(WorkerDied),
+            ):
+                session.render([{"role": "user", "content": "hi"}])
+            self.assertIsNotNone(proc.poll())
+            self.assertTrue(proc.stdin.closed)
+            self.assertTrue(proc.stdout.closed)
+
+    def test_pipe_thread_start_failure_reaps_the_new_worker(self):
+        from model_protocol_lab import render_worker as rw
+
+        spawn = rw.subprocess.Popen
+        spawned = []
+
+        def capture(*args, **kwargs):
+            proc = spawn(*args, **kwargs)
+            spawned.append(proc)
+            self.addCleanup(proc.stdout.close)
+            self.addCleanup(proc.stdin.close)
+            self.addCleanup(proc.wait, timeout=5)
+            self.addCleanup(proc.kill)
+            return proc
+
+        for thread_type in (rw._FrameReader, rw._FrameWriter):
+            with (
+                self.subTest(thread=thread_type.__name__),
+                self._session("error_replies") as session,
+                mock.patch.object(rw.subprocess, "Popen", side_effect=capture),
+                mock.patch.object(thread_type, "start", side_effect=RuntimeError("fixture")),
+            ):
+                with self.assertRaisesRegex(rw.WorkerUnavailable, "render_worker_failed"):
+                    session.start()
+                proc = spawned[-1]
+                self.assertIsNotNone(proc.poll())
+                self.assertTrue(proc.stdin.closed)
+                self.assertTrue(proc.stdout.closed)
+
+    def test_wait_failure_preserves_ownership_until_cleanup_can_retry(self):
+        from model_protocol_lab.render_worker import WorkerUnavailable
+
+        with self._session("error_replies") as session:
+            session.start()
+            proc = session._proc
+            assert proc is not None
+            with mock.patch.object(
+                proc, "wait", side_effect=subprocess.TimeoutExpired("worker", 10)
+            ):
+                session._kill()
+            self.assertIs(session._proc, proc)
+            with self.assertRaisesRegex(WorkerUnavailable, "render_worker_failed"):
+                session.render([{"role": "user", "content": "hi"}])
+            session.close()
+            self.assertIsNone(session._proc)
 
     def test_dead_worker_degrades_under_sigpipe_dfl(self):
         """Test dead worker degrades under sigpipe dfl."""

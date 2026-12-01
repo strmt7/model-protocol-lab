@@ -925,7 +925,11 @@ def template_conformance(
             bos_token if type(bos_token) is str and bos_token else None,
             budget_s=_RENDER_CPU_BUDGET_S,
         )
-        session.start()
+        try:
+            session.start()
+        except BaseException:
+            session.close()
+            raise
     except WorkerUnavailable as exc:
         return {"status": "unavailable", "detail": exc.code, "diffs": []}
     except Exception:  # noqa: BLE001 -- conformance must not fail the run

@@ -644,10 +644,10 @@ and the findings surface as a "Template firewall" section in the report.
 An `allowed` verdict is not a safety proof: it means none of the known
 primitives were found, and the render still runs inside transformers'
 `ImmutableSandboxedEnvironment` (the lab pins `jinja2>=3.1.6` for the
-sandbox-escape fix) inside the owned render worker, under a
-parent-enforced per-render deadline and a worker-local memory cap. The
-stack is: static firewall -> sandboxed render in the worker -> deadline
-+ memory cap.
+sandbox-escape fix) inside the owned render worker. The parent uses
+one deadline to send the request and receive its reply. Cleanup has
+separate bounded waits. The worker applies its memory cap where the
+platform supports it.
 
 ### 8.13 Selection robustness under stop semantics (`selection_robustness`)
 
@@ -3828,8 +3828,8 @@ What runs, and what you get:
   Add `--stops` (comma-separated) and `--eos-id` to exercise stop
   behaviour; `--max-new-tokens` defaults to 64 and is capped at
   4096; prompts are capped at 131072 IDs.
-- `--results <results.json>` with at least one `--stop`: fidelity
-  mode. Each recorded observation is replayed in a strip arm and a
+- Use `--results <results.json>` with stop texts in `--stops` for
+  fidelity mode. Each recorded observation is replayed in a strip arm and a
   keep arm and compared against the lab's stop predictor; stream
   differences are reported as `GENERATION_STREAM_DIVERGED` with the
   first-divergence index, beside the stop verdict. Against

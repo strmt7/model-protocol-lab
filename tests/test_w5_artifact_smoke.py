@@ -86,7 +86,7 @@ def build_test_wheel(
     )
     members[f"{dist_info}/entry_points.txt"] = (
         b"[console_scripts]\n"
-        b"model-protocol-lab = model_protocol_lab.cli:main\n"
+        b"model-protocol-lab = model_protocol_lab.cli:console_main\n"
         b"model-protocol-lab-mcp = model_protocol_lab.mcp_server:serve\n"
     )
     record_lines = [_record_row(name, data) for name, data in sorted(members.items())]

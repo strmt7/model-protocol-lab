@@ -19,10 +19,10 @@ checkpoint tokenizer, then serves render/encode requests over a
 length-prefixed JSON frame protocol on its stdio. Containment is
 structural, not best-effort:
 
-* the parent enforces a per-request deadline on every platform and
-  from every thread — on expiry the worker is killed, the pair
-  degrades to ``"unavailable"``, and a fresh worker is respawned for
-  the next pair;
+* the parent uses one deadline for sending a frame and receiving
+  its reply. On expiry cleanup begins and the pair becomes
+  ``"unavailable"``. The next pair can
+  start a fresh worker after successful cleanup;
 * the worker renders under the same transient address-space cap as
   before (now process-local, inside the worker, via
   :mod:`model_protocol_lab.platform_caps`), so a memory bomb raises
@@ -51,10 +51,12 @@ import math
 import os
 import platform
 import queue
+import signal
 import struct
 import subprocess  # nosec B404 -- spawning the owned worker is this module's purpose; see the Popen call site
 import sys
 import threading
+import time
 from collections.abc import Callable
 from importlib import metadata
 from typing import IO, Any
@@ -144,8 +146,18 @@ def _encode_frame(payload: dict[str, Any]) -> bytes:
 
 
 def _send_frame(stream: IO[bytes], payload: dict[str, Any]) -> None:
-    """Send frame."""
-    stream.write(_encode_frame(payload))
+    """Send a length-prefixed JSON frame."""
+    _write_frame(stream, _encode_frame(payload))
+
+
+def _write_frame(stream: IO[bytes], frame: bytes) -> None:
+    # An unbuffered pipe may accept only part of the frame on each write.
+    remaining = memoryview(frame)
+    while remaining:
+        sent = stream.write(remaining)
+        if sent is None or sent <= 0:
+            raise OSError("render worker pipe accepted no data")
+        remaining = remaining[sent:]
     stream.flush()
 
 
@@ -202,30 +214,80 @@ class _FrameReader(threading.Thread):
     def run(self) -> None:
         """Run."""
         try:
-            while True:
-                header = _read_exact(self._stream, 4)
-                if header is None:
-                    self._inbox.put(("closed", None))
-                    return
-                (size,) = struct.unpack(">I", header)
-                if size > _MAX_FRAME_BYTES:
-                    self._inbox.put(("closed", None))
-                    return
-                body = _read_exact(self._stream, size)
-                if body is None:
-                    self._inbox.put(("closed", None))
-                    return
-                self._inbox.put(("frame", json.loads(body)))
+            with self._stream as stream:
+                while (frame := _read_frame(stream)) is not None:
+                    self._inbox.put_nowait(("frame", frame))
         except Exception:  # noqa: BLE001 -- a broken pipe/frame is a closed worker
-            self._inbox.put(("closed", None))
+            return
+        finally:
+            with contextlib.suppress(queue.Full):
+                self._inbox.put_nowait(("closed", None))
+
+
+class _FrameWriter(threading.Thread):
+    """Own stdin so the session can wait for a send with a deadline."""
+
+    def __init__(self, stream: IO[bytes]) -> None:
+        super().__init__(daemon=True, name="mpl-render-worker-writer")
+        self._stream = stream
+        self._pending: queue.Queue[tuple[bytes, queue.Queue[bool]] | None] = queue.Queue(maxsize=1)
+        self._stopping = threading.Event()
+
+    def submit(self, frame: bytes) -> queue.Queue[bool]:
+        """Enqueue the session's single outstanding frame."""
+        completed: queue.Queue[bool] = queue.Queue(maxsize=1)
+        self._pending.put_nowait((frame, completed))
+        return completed
+
+    def stop(self) -> None:
+        """Wake an idle writer or let an active writer exit after its send."""
+        self._stopping.set()
+        with contextlib.suppress(queue.Full):
+            self._pending.put_nowait(None)
+
+    def run(self) -> None:
+        """Pump complete writes until the session closes or the pipe fails."""
+        with self._stream as stream:
+            if (
+                sys.platform != "win32"
+                and hasattr(signal, "pthread_sigmask")
+                and hasattr(signal, "SIGPIPE")
+            ):
+                # This thread owns only internal pipe writes. Keep any SIGPIPE
+                # from those writes blocked until the thread exits.
+                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGPIPE})
+            while (job := self._pending.get()) is not None and not self._stopping.is_set():
+                frame, completed = job
+                try:
+                    _write_frame(stream, frame)
+                except (OSError, ValueError):
+                    completed.put_nowait(False)
+                    return
+                completed.put_nowait(True)
+
+
+def _exchange_frame(
+    writer: _FrameWriter, inbox: queue.Queue[tuple[str, Any]], frame: bytes, timeout: float
+) -> tuple[str, Any]:
+    deadline = time.monotonic() + timeout
+    written = writer.submit(frame)
+    if not written.get(timeout=max(0, deadline - time.monotonic())):
+        raise OSError("the render worker input pipe closed")
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise queue.Empty
+    reply = inbox.get(timeout=remaining)
+    if time.monotonic() > deadline:
+        raise queue.Empty
+    return reply
 
 
 class RenderSession:
     """Parent-side client for one per-invocation render worker.
 
     One session serves one doctor-section call and is used from one
-    thread. Requests are single-flight; each carries the session's
-    per-request deadline. The session owns the worker lifecycle:
+    thread. Requests are single-flight. The deadline covers the send
+    and reply. The session owns the worker lifecycle:
     spawn + init handshake (:meth:`start`), respawn after a death,
     the consecutive-death circuit breaker, and reap-on-close.
     """
@@ -254,6 +316,8 @@ class RenderSession:
         self._budget_s = budget_s
         self._argv = argv if argv is not None else WORKER_ARGV
         self._proc: subprocess.Popen[bytes] | None = None
+        self._reader: _FrameReader | None = None
+        self._writer: _FrameWriter | None = None
         self._inbox: queue.Queue[tuple[str, Any]] | None = None
         self._deaths = 0
         self._failed_code: str | None = None
@@ -325,30 +389,37 @@ class RenderSession:
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
+                # The input pipe must close without flushing a failed send.
+                bufsize=0,
                 start_new_session=os.name == "posix",
             )
         except OSError:
             raise WorkerUnavailable("render_worker_failed") from None
+        self._proc = proc
         if proc.stdout is None or proc.stdin is None:
-            self._proc = proc
             self._kill()
             raise WorkerUnavailable("render_worker_failed")
-        inbox: queue.Queue[tuple[str, Any]] = queue.Queue()
-        _FrameReader(proc.stdout, inbox).start()
-        self._proc = proc
-        self._inbox = inbox
         try:
-            _send_frame(
-                proc.stdin,
+            # One reply plus EOF fits. Additional queued replies indicate
+            # a protocol violation and cannot grow memory indefinitely.
+            inbox: queue.Queue[tuple[str, Any]] = queue.Queue(maxsize=2)
+            self._reader = _FrameReader(proc.stdout, inbox)
+            writer = self._writer = _FrameWriter(proc.stdin)
+            self._inbox = inbox
+            self._reader.start()
+            writer.start()
+            frame = _encode_frame(
                 {
                     "op": "init",
                     "tokenizer_file": self._tokenizer_file,
                     "template": self._template,
                     "bos_token": self._bos_token,
-                },
+                }
             )
-            kind, value = inbox.get(timeout=_INIT_DEADLINE_S)
-        except (OSError, ValueError, queue.Empty):
+            if len(frame) > _MAX_FRAME_BYTES:
+                raise ValueError("the render worker init frame is too large")
+            kind, value = _exchange_frame(writer, inbox, frame, _INIT_DEADLINE_S)
+        except (OSError, RuntimeError, ValueError, queue.Empty, queue.Full):
             self._kill()
             raise WorkerUnavailable("render_worker_failed") from None
         if kind != "frame" or type(value) is not dict:
@@ -391,9 +462,14 @@ class RenderSession:
         self._ensure_worker()
         proc = self._proc
         inbox = self._inbox
-        if proc is None or inbox is None or proc.stdin is None:
+        writer = self._writer
+        if proc is None or inbox is None or writer is None:
             raise RenderWorkerError("render worker is not running")
-        if proc.poll() is not None:
+        try:
+            exited = proc.poll() is not None
+        except OSError:
+            raise self._death() from None
+        if exited:
             # The worker died between requests. Never write into its
             # stdin: a host process that reset SIGPIPE to SIG_DFL (the
             # CLI does, for its own stdout pipeline convention) would
@@ -411,23 +487,15 @@ class RenderSession:
             # worker that broke that is dead for protocol purposes.
             # Either way, do not write into the pipe (same SIGPIPE
             # reasoning as above).
-            self._kill()
             raise self._death()
         frame = _encode_frame(payload)
         if len(frame) > _MAX_FRAME_BYTES:
             raise RenderFailed("request_frame_too_large")
         try:
-            proc.stdin.write(frame)
-            proc.stdin.flush()
-        except (OSError, ValueError):
-            raise self._death() from None
-        try:
-            kind, value = inbox.get(timeout=self._budget_s)
-        except queue.Empty:
-            self._kill()
+            kind, value = _exchange_frame(writer, inbox, frame, self._budget_s)
+        except (OSError, ValueError, queue.Empty, queue.Full):
             raise self._death() from None
         if kind != "frame" or type(value) is not dict:
-            self._kill()
             raise self._death()
         # Any well-formed reply — including an error status — proves
         # the worker is alive; only transport failures count as deaths.
@@ -436,23 +504,41 @@ class RenderSession:
 
     def _death(self) -> RenderWorkerError:
         """Death."""
-        self._proc = None
-        self._inbox = None
+        self._kill()
         self._deaths += 1
-        if self._deaths >= _MAX_CONSECUTIVE_DEATHS:
+        if self._failed_code is not None or self._deaths >= _MAX_CONSECUTIVE_DEATHS:
             self._failed_code = "render_worker_failed"
             return WorkerUnavailable("render_worker_failed")
         return WorkerDied("render worker died or broke the protocol")
 
     def _kill(self) -> None:
-        """Kill."""
-        proc, self._proc = self._proc, None
+        """Reap the owned process and release its pipes, or retain it for retry."""
+        proc, reader, writer = self._proc, self._reader, self._writer
         self._inbox = None
-        if proc is not None:
-            with contextlib.suppress(Exception):
+        if proc is None:
+            return
+        if writer is not None:
+            writer.stop()
+        try:
+            with contextlib.suppress(OSError):
                 proc.kill()
-            with contextlib.suppress(Exception):
-                proc.wait(timeout=10)
+            proc.wait(timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            self._failed_code = "render_worker_failed"
+        else:
+            self._proc = None
+            self._reader = None
+            self._writer = None
+        finally:
+            # Started threads close their own pipes. A native pipe operation
+            # may outlive the child while another handle holds the pipe open.
+            join_deadline = time.monotonic() + 1
+            for worker, stream in ((writer, proc.stdin), (reader, proc.stdout)):
+                if worker is not None and worker.ident is not None:
+                    worker.join(timeout=max(0, join_deadline - time.monotonic()))
+                elif stream is not None:
+                    with contextlib.suppress(OSError):
+                        stream.close()
 
 
 def _render_once(tokenizer: Any, conversation: list[dict[str, str]]) -> str:
