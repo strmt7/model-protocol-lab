@@ -470,11 +470,8 @@ class RenderSession:
         except OSError:
             raise self._death() from None
         if exited:
-            # The worker died between requests. Never write into its
-            # stdin: a host process that reset SIGPIPE to SIG_DFL (the
-            # CLI does, for its own stdout pipeline convention) would
-            # be killed by the write to the closed pipe instead of
-            # seeing the BrokenPipeError caught below.
+            # Skip a worker that exited between requests. The writer
+            # blocks SIGPIPE if the worker exits during a send.
             raise self._death() from None
         try:
             inbox.get_nowait()
@@ -485,8 +482,6 @@ class RenderSession:
             # worker sent an unsolicited frame — single-flight means
             # the inbox is empty at the start of every request, and a
             # worker that broke that is dead for protocol purposes.
-            # Either way, do not write into the pipe (same SIGPIPE
-            # reasoning as above).
             raise self._death()
         frame = _encode_frame(payload)
         if len(frame) > _MAX_FRAME_BYTES:

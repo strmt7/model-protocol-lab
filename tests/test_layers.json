@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "about": "Test-layer partition for W3-3 (RR-08). Re-derived from an AST import scan and pinned by tests/test_w3_test_layers.py; regenerate with the scan in that test, never by hand-waving. Layer = collection requirement: base collects and runs on .[dev] alone; hf needs .[dev,hf]; posix needs a POSIX platform. Collection requirement is transitive through top-level test-tree imports (a base module importing an hf test module is hf). The default full-suite collection ignores this file entirely (no conftest, no deselection).",
+  "about": "Test-layer partition for W3-3 (RR-08). Re-derived from the AST import scan in tests/test_w3_test_layers.py. Base modules collect with .[dev]. Some test bodies import HF dependencies when run. The hf layer needs .[dev,hf] at collection and the posix layer needs a POSIX platform. Collection requirements follow top-level test-tree imports. The default full-suite collection uses every layer.",
   "tracked_imports": [
     "numpy",
     "resource",

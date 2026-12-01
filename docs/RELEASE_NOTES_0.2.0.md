@@ -1,23 +1,18 @@
 # Release notes — model-protocol-lab 0.2.0
 
-**Status: DRAFT notes.** Prepared 2026-10-31 (cycle 226) for the
-0.2.0 version story; extended 2026-11-02 (cycles 227–228) and
-2026-11-09 (cycles 229–241). These notes are pending the owner's
-release tag; no tag has been created and nothing has been
-published. The release workflow uses this file for the release
-notes when its version matches the tag, and falls back to a
-fixed template when no such file exists.
+These notes describe version 0.2.0. The stable-release ledger
+records the checks, evidence and remaining limits for each
+candidate commit.
+[Stable-release ledger](https://github.com/strmt7/model-protocol-lab/blob/main/docs/STABLE_RELEASE_LEDGER.md)
 
 ## What this is
 
-Model Protocol Lab measures whether a local language model fails
-because of its weights or because its conversations are formatted
-incorrectly. It renders a 29-family catalog of text-only
-chat-format hypotheses (plus bounded BOS, prefix and thinking-mode
-mutations) as exact token sequences, sends them to a local
-checkpoint, and compares task answers and response boundaries
-token-for-token. A strict search/held-out fixture discipline
-selects a single winning format or abstains — no leaderboards.
+Model Protocol Lab compares how a local language model answers
+the same fixtures under different conversation formats. It records
+exact token IDs and response boundaries, tests a sole search winner
+on held-out fixtures, and abstains when the evidence cannot support
+a choice. Its catalog covers 29 text-only format families and
+bounded variations in BOS tokens, prefixes and thinking markers.
 
 ## What's new in 0.2.0
 
@@ -104,25 +99,25 @@ tree that was never tagged. The headline additions:
   including the measured boundary finding from the GPT-2 core
   battery (the configured boundary token sequence occurred
   0 times in 96 generations while a string-level stop would
-  have fired in 95). One row (TinyLlama × llama3) is carried
-  as a named remainder after six host-reboot kills; the gated
-  Llama-3.2 rows wait on the owner's Hugging Face token, the
-  3B row is RAM-excluded, and Gemma is adapter-excluded, each
-  named in the page rather than silently dropped.
+  have fired in 95). A later CPU run completed all 60 search cells
+  for TinyLlama's Llama 3 row. Each candidate scored 0/12 and the
+  decision was `no_candidate`. A separate pinned SmolLM CPU run
+  selected ChatML and passed both held-out fixtures. Gated Llama-3.2,
+  the 3B row that exceeded available RAM, and Gemma remain outside
+  these measurements.
+  [Checkpoint evidence](https://github.com/strmt7/model-protocol-lab/blob/main/docs/REAL_CHECKPOINT_VALIDATION.md)
 - **One-branch docs publishing** (cycle 236): the docs site
   publishes by GitHub Actions workflow and the `gh-pages`
   branch is deleted — the repository keeps exactly one branch,
   `main`. Deployment records minted by each publish are
   deleted immediately after verification under the standing
   duty.
-- **Security-policy records** (cycle 239): `docs/SECURITY.md`
-  records the 2026-11-06 re-verification of the 13 open
-  filelock Dependabot alerts — the two-pin remedy is proven
-  against litellm 1.109.0rc1 and lands when the first stable
-  litellm ≥ 1.109.0 publishes; the alerts stand open and
-  undismissed — and the closure record for Dependabot PR #7,
-  blocked by sympy's `mpmath<1.4` cap and torch 2.15.0's exact
-  `cuda-toolkit==13.2.2` pin, not by the filelock chain.
+- **Dependency fixes.** The CocoIndex lock pins filelock 4.2.9
+  and litellm 1.108.4. The verified lock cleared the 13 previously
+  recorded filelock Dependabot alerts. The separate dev-hf dependency
+  update and its resolver limits remain documented in the security
+  policy.
+  [Security record](https://github.com/strmt7/model-protocol-lab/blob/main/docs/SECURITY.md)
 - **Stored-payload robustness** (cycle 241): the findings of
   bug-hunt waves 4–6, one family, fixed together. The diff
   and report mirrors and the HTML renderer now type-check

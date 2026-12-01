@@ -611,11 +611,74 @@ class BuildBundleTests(unittest.TestCase):
         with self.assertRaisesRegex(release_policy.PolicyError, "incomplete job list"):
             self._build_bundle(payloads)
 
+    def test_api_requires_typed_complete_job_counts(self):
+        for value in (None, 1.0, True):
+            with self.subTest(value=value):
+                payloads = self._payloads()
+                jobs = payloads["actions/runs/102/jobs"]
+                self.assertEqual(len(jobs["jobs"]), 1)
+                if value is None:
+                    jobs.pop("total_count")
+                else:
+                    jobs["total_count"] = value
+                with self.assertRaisesRegex(release_policy.PolicyError, "incomplete job list"):
+                    self._build_bundle(payloads)
+
+    def test_api_refuses_duplicate_job_ids(self):
+        payloads = self._payloads()
+        jobs = payloads["actions/runs/101/jobs"]["jobs"]
+        jobs[1]["id"] = jobs[0]["id"]
+        with self.assertRaisesRegex(release_policy.PolicyError, "invalid job IDs"):
+            self._build_bundle(payloads)
+
+    def test_api_refuses_undated_eligible_workflow_run(self):
+        for value in (None, 123, "invalid", "2026-01-02T00:00:00"):
+            with self.subTest(value=value):
+                payloads = self._payloads()
+                inventory = payloads["workflows/ci.yml/runs"]
+                runs = inventory["workflow_runs"]
+                pending = {**runs[0], "id": 999, "status": "in_progress", "conclusion": None}
+                if value is None:
+                    pending.pop("created_at")
+                else:
+                    pending["created_at"] = value
+                runs.append(pending)
+                inventory["total_count"] = len(runs)
+                with self.assertRaisesRegex(release_policy.PolicyError, "invalid creation time"):
+                    self._build_bundle(payloads)
+
     def test_api_refuses_run_that_changes_attempt_during_readback(self):
         payloads = self._payloads()
         payloads["actions/runs/101"]["run_attempt"] = 2
         with self.assertRaisesRegex(release_policy.PolicyError, "attempt changed"):
             self._build_bundle(payloads)
+
+    def test_api_refuses_run_identity_changes_during_readback(self):
+        for fields in (
+            {"id": 101.0},
+            {"run_attempt": 1.0},
+            {"run_attempt": True},
+            {"head_branch": "development"},
+            {"event": "schedule"},
+            {"path": ".github/workflows/other.yml"},
+            {"head_repository": {"full_name": "example/fork"}},
+        ):
+            with self.subTest(fields=fields):
+                payloads = self._payloads()
+                payloads["actions/runs/101"].update(fields)
+                with self.assertRaisesRegex(release_policy.PolicyError, "attempt changed"):
+                    self._build_bundle(payloads)
+
+    def test_api_rechecks_the_projected_run_used_by_platform_readback(self):
+        payloads = self._payloads()
+        bundle = self._build_bundle(payloads)
+        with patch.object(
+            release_policy,
+            "_api_get",
+            side_effect=[payloads["actions/runs/101/jobs"], payloads["actions/runs/101"]],
+        ):
+            jobs = release_policy.read_candidate_jobs(REPO, bundle["runs"]["ci"], None)
+        self.assertEqual(jobs, bundle["ci_jobs"])
 
 
 if __name__ == "__main__":

@@ -89,7 +89,7 @@ def tool_environment(home: Path) -> dict[str, str]:
     env = dict(os.environ)
     env.update(
         PLAYWRIGHT_BROWSERS_PATH=str(home / "browsers"),
-        CRAWL4AI_BASE_DIRECTORY=str(home / "data"),
+        CRAWL4_AI_BASE_DIRECTORY=str(home / "data"),
         PYTHONUTF8="1",
         PYTHONNOUSERSITE="1",
         DO_NOT_TRACK="1",

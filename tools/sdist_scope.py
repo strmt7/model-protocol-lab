@@ -51,6 +51,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -65,6 +66,7 @@ _FAILURE_STAGES = frozenset(
         "prepare scope work",
         "read source archive",
         "extract sdist",
+        "select sdist test modules",
         "create venv",
         "install pip lock",
         "install build stack",
@@ -215,7 +217,12 @@ def layer_scope(layers_text: str) -> tuple[list[str], list[str]]:
             )
         return sorted(value)
 
-    return modules("base") + modules("posix"), modules("hf")
+    in_scope = modules("base") + modules("posix")
+    hf = modules("hf")
+    declared = in_scope + hf
+    if len(set(declared)) != len(declared):
+        raise ScopeFailure("test_layers.json declares a module more than once")
+    return in_scope, hf
 
 
 def _run(
@@ -257,28 +264,49 @@ def _venv_python(venv: Path) -> Path:
     return venv / "bin" / "python"
 
 
-def run_scope(sdist: Path, source_tree: Path, work: Path, phase: str) -> list[str]:
+def run_scope(
+    sdist: Path,
+    source_tree: Path,
+    work: Path,
+    phase: str,
+    *,
+    expected_archive: dict[str, str] | None = None,
+) -> list[str]:
     """Execute the sdist-scope contract; return report lines."""
-    if not sdist.is_file():
-        raise ScopeFailure(f"sdist not found: {sdist}")
-    requirements = source_tree / "tools" / "requirements"
+    identity = _archive_identity(sdist) if expected_archive is None else expected_archive
+    requirements = source_tree.resolve() / "tools" / "requirements"
     lock_names = ("pip.txt", "pip-setuptools.txt", "build.txt", "dev-hf.txt")
     for name in lock_names:
         if not (requirements / name).is_file():
             raise ScopeFailure(f"source tree is missing a runner input: {requirements / name}")
-    tmp = work / "tmp"
     try:
-        work.mkdir(parents=True, exist_ok=True)
-        tmp.mkdir(exist_ok=True)
+        parent = work.resolve()
+        parent.mkdir(parents=True, exist_ok=True)
+        work = Path(tempfile.mkdtemp(prefix="scope-", dir=parent))
+        tmp = work / "tmp"
+        tmp.mkdir()
     except OSError as error:
         raise ScopeFailure(
             "could not prepare scope work",
             stage="prepare scope work",
             reason=_storage_reason(error),
         ) from error
+    snapshot = work / sdist.name
+    try:
+        shutil.copyfile(sdist, snapshot)
+    except OSError as error:
+        raise ScopeFailure(
+            "could not copy the sdist", stage="read source archive", reason=_storage_reason(error)
+        ) from error
+    if _archive_identity(snapshot) != identity:
+        raise ScopeFailure(
+            "sdist changed before scope verification",
+            stage="read source archive",
+            reason="archive changed",
+        )
     env = _clean_env(tmp)
     try:
-        with tarfile.open(sdist, "r:gz") as archive:
+        with tarfile.open(snapshot, "r:gz") as archive:
             archive.extractall(work / "sdist", filter="data")
     except (tarfile.TarError, OSError, EOFError) as error:
         # The data filter fails closed on traversal members, escaping
@@ -305,12 +333,22 @@ def run_scope(sdist: Path, source_tree: Path, work: Path, phase: str) -> list[st
             raise ScopeFailure(f"CHECKOUT_ONLY names a module the sdist does not ship: {module}")
         if module not in in_scope and module not in hf:
             raise ScopeFailure(f"CHECKOUT_ONLY names a module in no test layer: {module}")
+    declared = set(in_scope) | set(hf)
+    if shipped != declared:
+        missing = ", ".join(sorted(declared - shipped))
+        unexpected = ", ".join(sorted(shipped - declared))
+        raise ScopeFailure(
+            "The sdist test modules do not match the test layers. "
+            f"Missing modules {missing or 'none'}. Unexpected modules {unexpected or 'none'}.",
+            stage="select sdist test modules",
+            reason="invalid input",
+        )
     # A listed module may also sit in the hf layer (checkout-bound
     # AND heavy): the layer declaration excludes it from this
     # runner's scope either way, and the manifest stays the complete
     # census of checkout dependencies.
     excluded = {module for module, _reason in checkout_only} | set(hf)
-    selected = [module for module in in_scope if module not in excluded]
+    selected = [f"tests/{module}" for module in in_scope if module not in excluded]
     if not selected:
         raise ScopeFailure("the sdist scope selects no modules")
     venv = work / "venv"
@@ -346,7 +384,7 @@ def run_scope(sdist: Path, source_tree: Path, work: Path, phase: str) -> list[st
             "--no-input",
             "--no-deps",
             "--no-build-isolation",
-            str(sdist),
+            str(snapshot),
         ],
         cwd=work,
         env=env,
@@ -367,19 +405,9 @@ def run_scope(sdist: Path, source_tree: Path, work: Path, phase: str) -> list[st
         f"({len(checkout_only)} checkout-only, {len(hf)} hf-layer excluded by layer)",
         f"origin: {source_path.relative_to(root).as_posix()} inside the extraction",
     ]
-    ignores = [f"--ignore=tests/{module}" for module in sorted(excluded)]
+    pytest = [str(python), "-m", "pytest", "-q", "-p", "no:cacheprovider", *selected]
     _run(
-        [
-            str(python),
-            "-m",
-            "pytest",
-            "tests/",
-            "--collect-only",
-            "-q",
-            "-p",
-            "no:cacheprovider",
-            *ignores,
-        ],
+        [*pytest, "--collect-only"],
         cwd=root,
         env=env,
         label="sdist-only collection",
@@ -387,7 +415,7 @@ def run_scope(sdist: Path, source_tree: Path, work: Path, phase: str) -> list[st
     report.append("collection: zero errors")
     if phase == "run":
         _run(
-            [str(python), "-m", "pytest", "tests/", "-q", "-p", "no:cacheprovider", *ignores],
+            pytest,
             cwd=root,
             env=env,
             label="sdist-only run",
@@ -424,7 +452,7 @@ def main(argv: list[str] | None = None) -> int:
         "--work",
         type=Path,
         default=None,
-        help="keep scope work in this directory (default: remove temporary work after execution)",
+        help="keep each invocation under this directory (default: remove temporary work)",
     )
     parser.add_argument(
         "--result-json",
@@ -437,8 +465,9 @@ def main(argv: list[str] | None = None) -> int:
     result: dict[str, object] = {"tool": "sdist_scope", "phase": args.phase}
     report: list[str] = []
     try:
-        if args.result_json is not None:
-            result["artifact"] = _archive_identity(sdist)
+        identity = _archive_identity(sdist) if args.result_json is not None else None
+        if identity is not None:
+            result["artifact"] = identity
         with ExitStack() as stack:
             work = args.work
             if work is None:
@@ -452,8 +481,10 @@ def main(argv: list[str] | None = None) -> int:
                         stage="prepare scope work",
                         reason=_storage_reason(error),
                     ) from error
-            report = run_scope(sdist, args.source_tree.resolve(), work, args.phase)
-        if args.result_json is not None and _archive_identity(sdist) != result["artifact"]:
+            report = run_scope(
+                sdist, args.source_tree.resolve(), work, args.phase, expected_archive=identity
+            )
+        if identity is not None and _archive_identity(sdist) != identity:
             raise ScopeFailure(
                 "sdist changed during scope execution",
                 stage="read source archive",

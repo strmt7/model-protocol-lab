@@ -13,6 +13,34 @@ Model Protocol Lab is a proposed local tool for inspecting and repairing model c
 
 This document is an implementation and validation plan for contributors. It does not report a completed application, a tested model adapter, measured repair accuracy, or a competitive benchmark result. Its central release requirement is that every recommendation remain traceable to recorded evidence, including limitations and reasons to abstain.
 
+## Current design decisions
+
+The stable workflow compares formats on a fixed checkpoint. It tests a
+sole search winner on held-out fixtures and shows when no choice is
+supported. Compare a native format with a larger search on the same
+fixtures before attributing a benefit to the extra candidates.
+Reuse an observation for the same comparison baseline when its input,
+runtime and scoring contract already match. Give each changed arm its own
+generation and retain exact output IDs.
+[Verified checkpoint measurements](docs/REAL_CHECKPOINT_VALIDATION.md)
+
+The core evaluator owns the point where a generation is admitted and
+an observation is recorded. Keep the token allowance and cancellation
+checks at that boundary, reuse a journaled observation once, and carry
+the run's cancellation signal into optional work. Extend that signal
+through each probe before adding new expensive stages.
+
+Use one structural admission rule for stored-report versions and
+summary counts. Keep selection verification and scientific comparison
+independent of the code that produced the observations. Preserve valid
+older reports and state what a redacted report can establish.
+
+The released artifacts, supported environments and accelerator scope
+depend on executed checks for the exact candidate. Keep the portable
+offline workflow useful alongside optional checkpoint and serving
+runtimes. The release ledger records the evidence and open gates.
+[Stable-release ledger](docs/STABLE_RELEASE_LEDGER.md)
+
 ## 1. Status and evidence vocabulary
 
 Use the following labels consistently in documentation, reports, issue tracking, and the interface:

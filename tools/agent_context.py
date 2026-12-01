@@ -206,21 +206,37 @@ def read_window(root: Path, args: argparse.Namespace) -> dict[str, Any]:
     """
     text, digest = read_source(root, args.path)
     start, end = source_window(text, args.section, args.start, args.end)
+    lines = text.splitlines(keepends=True)
     record = {"path": args.path, "sha256": digest, "start": start, "end": end}
     state: dict[str, Any] = {"schema": 1, "reads": []}
     cache_name = state_name("sessions", args.session) if args.session else None
     if cache_name:
         state = load_state(root, cache_name)
-        if not isinstance(state.get("reads", []), list) or len(state.get("reads", [])) > 200:
+        reads = state.get("reads", [])
+        if not isinstance(reads, list) or len(reads) > 200:
             raise ValueError("invalid/oversized read history; use a new session")
-        if not args.force and record in state.get("reads", []):
+        if not args.force and (
+            record in reads
+            or (
+                getattr(args, "reuse_covered", False)
+                and any(
+                    type(previous) is dict
+                    and previous.get("path") == args.path
+                    and previous.get("sha256") == digest
+                    and type(previous.get("start")) is int
+                    and type(previous.get("end")) is int
+                    and 1 <= previous["start"] <= start <= end <= previous["end"] <= len(lines)
+                    for previous in reads
+                )
+            )
+        ):
             return {
                 **record,
                 "status": "unchanged_in_explicit_session",
                 "content": "",
                 "unread": None,
             }
-    selected = text.splitlines(keepends=True)[start - 1 : end]
+    selected = lines[start - 1 : end]
     emitted = []
     used = 0
     for number, line in enumerate(selected, start):
@@ -545,6 +561,11 @@ def main(argv: list[str] | None = None) -> int:
     read.add_argument("--end", type=int)
     read.add_argument("--max-chars", type=int, default=8000)
     read.add_argument("--session")
+    read.add_argument(
+        "--reuse-covered",
+        action="store_true",
+        help="reuse a fully delivered covering read in the same session and file revision",
+    )
     read.add_argument("--force", action="store_true")
     save = commands.add_parser("remember")
     save.add_argument("key")

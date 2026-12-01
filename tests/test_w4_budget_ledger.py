@@ -27,6 +27,7 @@ own arithmetic.
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 
 from model_protocol_lab import core
 from model_protocol_lab.experiments import run_experiment
@@ -203,7 +204,71 @@ class LedgerShapeTests(unittest.TestCase):
 
 
 class PreflightTests(unittest.TestCase):
-    """The cap is enforced once, before any generation."""
+    """The preflight and dispatch bounds protect the recorded budget."""
+
+    def test_over_budget_held_out_prior_refused_before_fresh_search(self):
+        captured = {}
+
+        def capture(stage, candidate, observation):
+            captured[stage, candidate, observation.fixture] = observation
+
+        _run(ScriptedBackend(EXPECTED, BEHAVIOR), on_observation=capture)
+        key = ("held_out", "cand-A", "H1")
+        estimate = _oracle_estimate(ScriptedBackend(EXPECTED), _formats(), _split())
+        prior = replace(captured[key], input_ids=(1,) * (estimate + 1))
+        backend = ScriptedBackend(EXPECTED, BEHAVIOR)
+        emitted = []
+        with self.assertRaisesRegex(ValueError, "resume_observations_exceed_accepted_budget"):
+            _run(
+                backend,
+                max_total_tokens=estimate,
+                resume_observations={key: prior},
+                on_observation=lambda *args: emitted.append(args),
+            )
+        self.assertEqual(backend.generate_calls, 0)
+        self.assertEqual(emitted, [])
+
+    def test_encoder_drift_after_resume_is_refused_before_dispatch(self):
+        baseline: dict = {}
+
+        def capture(stage, candidate, observation):
+            baseline[stage, candidate, observation.fixture] = observation
+
+        _run(ScriptedBackend(EXPECTED, BEHAVIOR), on_observation=capture)
+        prior_key = ("search", "cand-A", "S1")
+        prior = baseline[prior_key]
+        prior_tokens = len(prior.input_ids) + len(prior.output_ids)
+        estimate = _oracle_estimate(ScriptedBackend(EXPECTED), _formats(), _split())
+        backend = ScriptedBackend(EXPECTED, BEHAVIOR)
+        encode = backend.encode
+        seen = set()
+
+        def drift(text):
+            ids = encode(text)
+            changed = text in seen and "question-S2" in text
+            seen.add(text)
+            if changed:
+                extra = estimate - prior_tokens - len(ids) - MAX_NEW_TOKENS + 1
+                return ids + (1,) * extra
+            return ids
+
+        backend.encode = drift
+        events = []
+        result = _run(
+            backend,
+            max_total_tokens=estimate,
+            resume_observations={prior_key: prior},
+            on_observation=lambda stage, name, observation: events.append(
+                (stage, name, observation)
+            ),
+        )
+        self.assertEqual(result["decision"], "failed")
+        self.assertEqual(result["budget"]["actual_total_tokens"], prior_tokens)
+        self.assertEqual(backend.generate_calls, 0)
+        ((stage, name, failure),) = events
+        self.assertEqual((stage, name, failure.fixture), ("search", "cand-A", "S2"))
+        self.assertEqual(failure.error, "run_budget_exceeded_runtime")
+        self.assertEqual((failure.input_ids, failure.output_ids), ((), ()))
 
     def test_estimate_matches_definition_and_bounds_actual(self):
         """Test estimate matches definition and bounds actual."""

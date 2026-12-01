@@ -646,3 +646,36 @@ matched GitHub's Actions digest and attempt metadata, and the verifier
 rejected a one-byte alteration. The independent DeepSource leg failed
 under RR-05.
 [Commit](https://github.com/strmt7/model-protocol-lab/commit/97b3c35af67ef565e9f8fa76b9742c3484898f6d) · [CodeQL observation](https://github.com/strmt7/model-protocol-lab/actions/runs/46715552473/artifacts/15524322375)
+
+Commit `54f666b` passed 10,639 unittest cases with five skips
+and 66,857 of 70,007 combined coverage points in the pre-push run.
+All three hosted Linux jobs cleared the exact coverage gate. Native
+Windows collected 10,019 cases in 278 modules and passed all eight
+execution chunks. The hosted fuzz run completed 20,000 inputs.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/54f666ba8677ee1db3fb347cd7014916a0fb4ffe) · [Linux](https://github.com/strmt7/model-protocol-lab/actions/runs/46730140890) · [Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/46730140946) · [Fuzz](https://github.com/strmt7/model-protocol-lab/actions/runs/46730252447)
+
+The non-publishing readiness job passed the same suite, exact coverage,
+dependency audit, and Bandit. Its original receipt matched the GitHub
+artifact digest and rejected solely on Findings guard. The guard's
+original CodeQL observation matched its digest and run attempt after
+analysis 2290846467 reported zero open alerts. DeepSource remained
+unavailable under RR-05.
+[Readiness](https://github.com/strmt7/model-protocol-lab/actions/runs/46737128217/artifacts/15537713608) · [CodeQL observation](https://github.com/strmt7/model-protocol-lab/actions/runs/46730141033/artifacts/15532332873)
+
+The exact wheel and sdist rebuilt reproducibly. The extracted sdist
+executed all 206 selected modules. The installed wheel passed smoke
+and closed-stdout checks on Python 3.11, 3.12 and 3.13. The wheel's
+CPU SmolLM run reproduced all 96 output IDs and all three report and
+journal files byte for byte. On the matched four-fixture comparison,
+native-only search spent 274 recorded tokens across four cells.
+Expanded search spent 542 across eight cells. Both chose ChatML and
+passed both held-out fixtures.
+[Checkpoint protocol](REAL_CHECKPOINT_VALIDATION.md)
+
+The local rehearsal completed its static, full suite, docs, artifacts,
+and platform lanes. Pytest passed 10,640 cases with five skips.
+Unittest ran 10,645 with four skips at 95.50% exact coverage. The audit
+found zero advisories across 243 distinct pinned package versions. The
+local CodeQL analyses API returned HTTP 403, and the verified archive
+retained the earlier observation. The local receipt recorded
+`not-ready` and the same hosted Findings guard failure.

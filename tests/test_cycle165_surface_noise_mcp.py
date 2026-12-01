@@ -131,6 +131,7 @@ class MCPContractTests(unittest.TestCase):
         self.assertIn("typo", structured["operators"])
         # The Adapter Rule travels with every result.
         text = resp["result"]["content"][0]["text"]
+        self.assertTrue(text.startswith("Scripted self-test. "))
         self.assertIn("surface-form", text.lower())
 
     def test_controls_tool(self):

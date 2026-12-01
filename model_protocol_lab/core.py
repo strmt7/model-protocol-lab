@@ -307,6 +307,19 @@ class Observation:
     input_text: str = ""
 
 
+@dataclass(slots=True)
+class _TokenBudget:
+    """The remaining recorded token allowance for a sequential experiment."""
+
+    remaining: int
+
+    def charge(self, observation: Observation) -> None:
+        tokens = len(observation.input_ids) + len(observation.output_ids)
+        if tokens > self.remaining:
+            raise ValueError("resume_observations_exceed_accepted_budget")
+        self.remaining -= tokens
+
+
 @dataclass(frozen=True)
 class EvaluationReport:
     """The outcome of an evaluation run: its observations plus run metadata.
@@ -767,6 +780,7 @@ def evaluate(
     cancel: Event | None = None,
     on_observation: Callable[[Observation], None] | None = None,
     prior_observations: Mapping[str, Observation] | None = None,
+    _token_budget: _TokenBudget | None = None,
 ) -> EvaluationReport:
     """Measure a frozen candidate, retaining incomplete-run evidence.
 
@@ -841,6 +855,8 @@ def evaluate(
             status=status,
             input_text=input_text,
         )
+        if _token_budget is not None:
+            _token_budget.charge(observation)
         records.append(observation)
         if on_observation is not None:
             on_observation(observation)
@@ -912,6 +928,8 @@ def evaluate(
             return abort("failed", case, "invalid_input_ids")
         input_ids = encoded
         if event.is_set():
+            if _token_budget is not None and len(input_ids) > _token_budget.remaining:
+                return abort("cancelled", case)
             return terminate(
                 "cancelled",
                 case,
@@ -922,6 +940,8 @@ def evaluate(
                 raw_reason,
                 input_text=prompt_text,
             )
+        if _token_budget is not None and len(input_ids) + max_new_tokens > _token_budget.remaining:
+            return abort("failed", case, "run_budget_exceeded_runtime")
         request_seed = request_seed_for(seed, case.id)
         try:
             result = backend.generate(

@@ -441,12 +441,11 @@ module, because the real engine is not a CI dependency.
 
 Three facts recorded before the build, still load-bearing:
 
-1. The distribution route is refuted for CPU-only hosts: the
-   vLLM 0.33.0 PyPI wheel ships only the CUDA extension, and no
-   official CPU wheel exists. A supported vLLM host is therefore a
-   GPU host, or a CPU host running a from-source
-   `VLLM_TARGET_DEVICE=cpu` build. Any install instruction that
-   implies `pip install` suffices on a CPU-only host is wrong.
+1. The vLLM 0.33.0 PyPI wheel contains the CUDA extension. The lab
+   adapter's supported route uses a from-source build with
+   `VLLM_TARGET_DEVICE=cpu`. Before constructing the engine, it
+   requires the requested hardware class and the reported device
+   type to be `cpu`, with vLLM reporting `CpuPlatform`.
 2. The adapter pins, before importing vLLM, a six-variable
    environment block — the five recorded variables
    (`VLLM_TARGET_DEVICE=cpu`, `VLLM_NO_USAGE_STATS=1`,

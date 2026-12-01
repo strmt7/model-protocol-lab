@@ -10,13 +10,22 @@
 [![caveman](https://img.shields.io/static/v1?label=&message=caveman&color=555&logo=github&logoColor=white)](https://github.com/JuliusBrussee/caveman)
 [![crawl4ai](https://img.shields.io/static/v1?label=&message=crawl4ai&color=555&logo=github&logoColor=white)](https://github.com/unclecode/crawl4ai)
 
-**Is a local language model failing because of its weights, or because its conversations are formatted incorrectly?**
+**Compare conversation formats on a local language model.**
 
-**Who it's for:** developers shipping prompts to local LLMs, and researchers studying how chat formatting changes model behavior. If you need to know whether a bad answer comes from the model or from how you talked to it — and prove the answer with numbers, not vibes — this is the tool.
+Model Protocol Lab helps developers and researchers test how a fixed
+checkpoint answers the same fixtures under different formats. It records
+exact token IDs and response boundaries, tests a sole search winner on
+held-out fixtures, and abstains when the evidence cannot support a choice.
 
-Model Protocol Lab answers that question with measurements, not guesses. It renders chat-format hypotheses — a 29-family catalog (ChatML; Llama 3 and 4; Gemma 2, 3 and 4; Qwen3 and 3.8; DeepSeek V3/R1 and V4.1; Mistral v0.3 and Large; Phi-4; GLM-4, 4.5 and 5.3; Kimi K2 and K3; Kolibri-1; LFM2.5; Nemotron 3.5; Muse Glimmer; Muse Spark; Laguna 2.1; Ling-3.1; K2-Horizon; Hy4; MiniMax-M3; Nanbeige 4.2), plus bounded BOS, prefix and thinking-mode mutations — as exact token sequences, sends them to a local checkpoint, and compares task answers and response boundaries token-for-token. A strict search/held-out fixture discipline selects a single winning format or abstains; nothing is ranked, nothing is downloaded, and every result ships as a byte-deterministic local report.
+The 29-family catalog covers ChatML, Llama, Gemma, Qwen, DeepSeek and
+other conversation formats, with bounded variations in BOS tokens,
+prefixes and thinking markers. It works with checkpoints already on disk
+and writes deterministic reports for the recorded evidence.
 
-What sets it apart: it measures checkpoints on token sequences their own chat templates would never produce; it detects response boundaries as token-ID subsequences rather than string stop-sequences; it generates exactly N tokens with no implicit EOS stop; and it abstains on ties instead of crowning a leaderboard winner. The differences are verifiable design decisions, documented with sources in [How this differs](#how-this-differs-from-nearby-tools) — not marketing claims.
+Completed raw generations reach the requested token count without an
+implicit EOS stop. The lab finds response boundaries as token-ID
+subsequences and records the output beyond each boundary.
+[Comparison with nearby tools](#how-this-differs-from-nearby-tools)
 
 ## Status
 
@@ -421,6 +430,17 @@ Discussion in project spaces follows [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 ## Privacy
 
-Reports stay on the local filesystem. JSON excludes raw observations of your fixtures by default, and recorded answer text from the text-bound probes is stripped as well — there is no exception in the default export; `--include-evidence` explicitly includes potentially sensitive prompts as token IDs, generated text and traces. Summary metadata, candidate names, format markers and fingerprints remain in ordinary JSON. Inspect all reports before sharing. No report files, model weights, credentials or personal configuration belong in source control.
+Reports stay on the local filesystem. By default, `results.json` excludes
+raw observations and recorded answer text from the text-bound probes.
+`--include-evidence` adds potentially sensitive token IDs, generated
+text and traces. Summary metadata, candidate names, format markers and
+fingerprints remain in the default JSON.
+
+The `progress.jsonl` recovery journal retains full observations even
+when the report pair is redacted. A bundle includes the journal when it
+is present. To share the redacted pair, inspect it and copy only
+`results.json` and `report.html` to a fresh directory before running
+`pack` there. Keep reports, weights, credentials and personal
+configuration out of source control.
 
 See [docs/SECURITY.md](docs/SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md). Licensed under MIT — see [LICENSE](LICENSE). If you use this software, please cite it via [CITATION.cff](CITATION.cff).

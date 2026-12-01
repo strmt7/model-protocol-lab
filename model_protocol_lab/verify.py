@@ -36,6 +36,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .report_schema import supports_report_schema, valid_attempted_count
+
 # Mirrors diffreports._CONTROL_CHARS (kept local so this module does not
 # import the CLI or the diff engine): strips ASCII controls, DEL, C1
 # controls, lone surrogates, and Unicode bidi controls. A hostile
@@ -151,6 +153,8 @@ def _check_schema(data: Any, checks: list[dict[str, str]]) -> dict[str, Any] | N
         _record(checks, "schema", _FAILED, "results.json is not a JSON object")
         return None
     problems: list[str] = []
+    if not supports_report_schema(data):
+        problems.append("unsupported schema_version")
     # Type-guard before the frozenset membership test: an unhashable
     # decision (dict/list from parsed JSON) raised TypeError here
     # instead of recording a failed schema check (cycle 207,
@@ -252,6 +256,8 @@ def _summary_inconsistency(entry: Any) -> str | None:
         )
         if passes != counted:
             return "summary passes do not match the observations"
+    if not valid_attempted_count(summary, planned, passes):
+        return "summary.attempted is inconsistent with planned, pass or completion counts"
     return None
 
 

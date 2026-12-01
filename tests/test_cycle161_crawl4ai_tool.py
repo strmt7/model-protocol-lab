@@ -177,6 +177,7 @@ class CrawlerContracts(unittest.TestCase):
         self.assertEqual(env["LITELLM_TELEMETRY"], "False")
         self.assertEqual(env["HF_HUB_DISABLE_TELEMETRY"], "1")
         self.assertTrue(env["PLAYWRIGHT_BROWSERS_PATH"].endswith("browsers"))
+        self.assertEqual(env["CRAWL4_AI_BASE_DIRECTORY"], str(home / "data"))
 
     def test_verify_versions_rejects_mismatch(self):
         """Purpose: Enforce the reviewed pin

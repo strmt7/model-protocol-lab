@@ -175,6 +175,11 @@ class ParserTests(unittest.TestCase):
         with self.assertRaises(scope.ScopeFailure):
             scope.layer_scope("{not json")
 
+    def test_layer_scope_refuses_overlapping_layers(self) -> None:
+        layers = {"base": ["test_example.py"], "hf": ["test_example.py"], "posix": []}
+        with self.assertRaisesRegex(scope.ScopeFailure, "more than once"):
+            scope.layer_scope(json.dumps({"layers": layers}))
+
     def test_backslash_module_rejected(self) -> None:
         """BH13-9: a backslash path is not a module name."""
         with self.assertRaises(scope.ScopeFailure):
@@ -221,6 +226,63 @@ class ParserTests(unittest.TestCase):
 
 class RunnerGateTests(unittest.TestCase):
     """The runner refuses artifacts that do not carry the contract."""
+
+    def test_missing_declared_test_refused_before_install(self) -> None:
+        files = {
+            "CHECKOUT_ONLY": "test_skip.py | needs checkout\n",
+            "test_layers.json": json.dumps(
+                {
+                    "layers": {
+                        "base": ["test_ok.py", "test_missing.py", "test_skip.py"],
+                        "hf": [],
+                        "posix": [],
+                    }
+                }
+            ),
+            "test_ok.py": "def test_ok(): pass\n",
+            "test_skip.py": "# excluded\n",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            artifact = root / "fake.tar.gz"
+            work = root / "work"
+
+            def write_archive(content):
+                with tarfile.open(artifact, mode="w:gz") as archive:
+                    for name, text in content.items():
+                        payload = text.encode("utf-8")
+                        entry = tarfile.TarInfo(f"model_protocol_lab-0.2.0/tests/{name}")
+                        entry.size = len(payload)
+                        archive.addfile(entry, io.BytesIO(payload))
+
+            def simulate_toolchain(args, *, cwd, label, **_kwargs):
+                stdout = b""
+                if label == "install the sdist":
+                    snapshot = Path(args[-1])
+                    self.assertNotEqual(snapshot, artifact)
+                    self.assertEqual(snapshot.read_bytes(), artifact.read_bytes())
+                elif label == "package origin probe":
+                    stdout = str(cwd / "model_protocol_lab" / "__init__.py").encode()
+                return subprocess.CompletedProcess(args, 0, stdout, b"")
+
+            write_archive({**files, "test_missing.py": "def test_missing(): pass\n"})
+            with patch.object(scope, "_run", side_effect=simulate_toolchain):
+                self.assertIn("run: green", scope.run_scope(artifact, REPO_ROOT, work, "run"))
+            write_archive(files)
+            with (
+                patch.object(scope, "_run") as child,
+                self.assertRaisesRegex(
+                    scope.ScopeFailure, "Missing modules test_missing.py"
+                ) as caught,
+            ):
+                scope.run_scope(artifact, REPO_ROOT, work, "run")
+            child.assert_not_called()
+            self.assertEqual(
+                scope.failure_details(
+                    {"stage": caught.exception.stage, "reason": caught.exception.reason}
+                ),
+                ("select sdist test modules", "invalid input"),
+            )
 
     def test_missing_sdist_rejected(self) -> None:
         """Test missing sdist rejected."""
@@ -345,7 +407,8 @@ class WiringTests(unittest.TestCase):
             receipt = root / "scope.json"
             scratch_dirs = []
 
-            def failing_scope(_archive, _source, scratch, _phase):
+            def failing_scope(_archive, _source, scratch, _phase, *, expected_archive):
+                self.assertEqual(expected_archive, scope._archive_identity(archive))
                 scratch_dirs.append(scratch)
                 self.assertTrue(scratch.is_dir())
                 return scope._run(["pip"], cwd=root, env={}, label="install dev-hf lock")
@@ -389,7 +452,8 @@ class WiringTests(unittest.TestCase):
                 original = scope._archive_identity(archive)
                 receipt = root / "scope.json"
 
-                def changed_scope(path, *_args, remove=remove):
+                def changed_scope(path, *_args, remove=remove, original=original, expected_archive):
+                    self.assertEqual(expected_archive, original)
                     if remove:
                         path.unlink()
                     else:

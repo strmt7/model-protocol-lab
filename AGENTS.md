@@ -134,18 +134,14 @@ AND in reality:
    feature is done only when both hold. If theory and reality disagree,
    reality wins and the theory gets fixed — then both re-verified.
 
-## Collaborative swarm (standing owner requirement, 2026-10-19)
+## Single-threaded development (standing owner directive, 2026-12-01)
 
-Autonomous development runs with a collaborating agent swarm; this is a
-standing requirement, not optional. The build coordinator is the single
-writer/pusher. Read-only specialists run in parallel and write briefs to
-`~/workspace/agents_out/`; the coordinator consumes their findings and
-independently re-verifies each claim against the current tree before
-acting (briefs audit a point-in-time tree). Wave protocol: researcher
-(pre-build uniqueness pass with sources), red-team A vs red-team B
-(B's explicit job is to DISPROVE A's findings; no finding enters a brief
-on one agent's say-so), verifier. Every cycle's report states which
-specialists ran, what they found, and what survived cross-check.
+Use one worker and one development thread. Make tracked changes and
+commits on `main` in the primary checkout. Perform research, review,
+implementation, and verification in sequence. Before acting on a
+finding, test plausible competing explanations against the exact
+current source and retain evidence of what survived. The existing
+hosted CI matrix verifies the required platform and runtime cells.
 
 ## Working rules
 

@@ -1454,12 +1454,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Template field ablation (cycle 167): for the top-2 candidates "
         "by search accuracy, replace one Format structural field at a time "
         "(bos, role prefixes, turn terminators, open_suffix) with its "
-        "neutral value and re-evaluate, attributing verdict flips per "
-        "field. Answers 'what about the winner won' -- only the causal "
-        "field transfers to the next template you write. Main effects "
-        "only; informational, never changes winner selection. Opt-in: "
-        "costs about 2*(1+8) extra evaluations. The stage never fails "
-        "the run.",
+        "neutral value and record any verdict flips on the search "
+        "fixtures. Measures one field at a time. This optional result "
+        "leaves winner selection to the core experiment. Cost is "
+        "one ranking evaluation per candidate and one per applicable "
+        "field for each of the two focused candidates. The stage reuses "
+        "the ranking results as baselines and never fails the run.",
     )
     run.add_argument(
         "--include-evidence",
@@ -1780,7 +1780,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--hardware-class",
         default="cpu",
         choices=("cpu", "cuda", "metal", "rocm", "vulkan"),
-        help="Hardware class recorded in the stack identity",
+        help="Hardware class recorded in the stack identity (vllm admits cpu only)",
     )
     debug_cmd = sub.add_parser(
         "debug",
@@ -3817,6 +3817,7 @@ def _run_ablation_probe(
     boundary_map: Any,
     max_new_tokens: int,
     seed: int,
+    cancel: Event | None = None,
 ) -> None:
     """Run the template field ablation stage; never raises.
 
@@ -3839,6 +3840,7 @@ def _run_ablation_probe(
             boundary_map=boundary_map,
             max_new_tokens=max_new_tokens,
             seed=seed,
+            cancel=cancel,
         )
         result["ablation"] = {
             "available": True,
@@ -3862,6 +3864,7 @@ def _run_prefill_probe(
     boundary_map: Any,
     max_new_tokens: int,
     seed: int,
+    cancel: Event | None = None,
 ) -> None:
     """Run the assistant-prefill sensitivity experiment; never raises.
 
@@ -3870,6 +3873,7 @@ def _run_prefill_probe(
     analysis payload on ``result``. Any failure degrades to an
     "unavailable" marker instead of failing the run.
     """
+    result["prefill"] = {"available": False, "detail": "prefill_unavailable"}
     try:
         from .experiments import prefill_adherence, prefill_stage
         from .prefill import PREFILL_SPECS, validate_prefill_specs
@@ -3877,6 +3881,8 @@ def _run_prefill_probe(
         specs = validate_prefill_specs(PREFILL_SPECS)
         stages: dict[str, Any] = {}
         for spec in specs:
+            if cancel is not None and cancel.is_set():
+                return
             stages[spec["id"]] = prefill_stage(
                 backend,
                 formats,
@@ -3886,7 +3892,10 @@ def _run_prefill_probe(
                 boundary_map=boundary_map,
                 max_new_tokens=max_new_tokens,
                 seed=seed,
+                cancel=cancel,
             )
+        if cancel is not None and cancel.is_set():
+            return
         result["prefill"] = prefill_adherence(
             result.get("selected_candidate"),
             result["decision"],
@@ -3894,10 +3903,7 @@ def _run_prefill_probe(
             stages,
         )
     except Exception:  # noqa: BLE001 -- prefill must not fail the run
-        result["prefill"] = {
-            "available": False,
-            "detail": "prefill_unavailable",
-        }
+        return
 
 
 def _run_synthhistory_probe(
@@ -4922,6 +4928,7 @@ def main(argv: list[str] | None = None) -> int:
                         boundary_map=boundary_map,
                         max_new_tokens=args.max_new_tokens,
                         seed=args.seed,
+                        cancel=cancel,
                     )
                 # Synthetic-history selection stability experiment
                 # (research wave-2 idea 5): prepend fixed benign synthetic
@@ -5587,17 +5594,19 @@ def main(argv: list[str] | None = None) -> int:
                 # population. Informational only -- never
                 # changes selection. Never fails the run.
                 if args.precision:
-                    try:
-                        from .backends import LocalHFBackend as _PrecisionBackend
+                    _bf16_backend: Any = None
+                    if not cancel.is_set():
+                        try:
+                            from .backends import LocalHFBackend as _PrecisionBackend
 
-                        _bf16_backend: Any = _PrecisionBackend(
-                            args.model,
-                            device=args.device,
-                            max_context=args.max_context,
-                            dtype="bfloat16",
-                        )
-                    except Exception:  # noqa: BLE001 -- probe degrades, run stands
-                        _bf16_backend = None
+                            _bf16_backend = _PrecisionBackend(
+                                args.model,
+                                device=args.device,
+                                max_context=args.max_context,
+                                dtype="bfloat16",
+                            )
+                        except Exception:  # noqa: BLE001 -- probe degrades, run stands
+                            _bf16_backend = None
                     _run_precision_probe(
                         backend,
                         formats,
@@ -5697,6 +5706,7 @@ def main(argv: list[str] | None = None) -> int:
                         boundary_map=boundary_map,
                         max_new_tokens=args.max_new_tokens,
                         seed=args.seed,
+                        cancel=cancel,
                     )
                 # Teacher-forced log-likelihood diagnostic (opt-in: one extra
                 # forward pass per candidate x fixture). Scores each

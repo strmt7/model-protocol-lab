@@ -1499,6 +1499,7 @@ class TestMutantGate(unittest.TestCase):
             for name in (
                 "reporting.py",
                 "reporting_core.py",
+                "report_schema.py",
                 "reporting_text.py",
                 "reporting_forms.py",
                 "reporting_probes.py",

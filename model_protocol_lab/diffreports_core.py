@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .registry import INSTRUMENTS
+from .report_schema import supports_report_schema, valid_attempted_count
 
 """Deterministic comparison of two ``mpl run`` result directories.
 
@@ -621,11 +622,11 @@ def load_results(path: str | Path) -> dict[str, Any]:
 def _require_shape(value: dict[str, Any]) -> None:
     """The minimal ``results.json`` contract this tool compares.
 
-    Only the compared axes are enforced strictly (decision, per-candidate
-    search entries, held-out); everything else degrades to "unknown" or is
-    skipped, so a hand-edited or version-skewed file still diffs instead
-    of failing.
+    Explicit schema versions must be supported. Within that envelope,
+    missing optional evidence can still compare as unknown.
     """
+    if not supports_report_schema(value):
+        raise ValueError("results_unsupported_schema_version")
     if type(value.get("decision")) is not str:
         raise ValueError("results_wrong_shape")
     search = value.get("search")
@@ -669,6 +670,8 @@ def _verdict(summary: Any) -> str:
     passes = summary.get("exact_and_boundary_passes")
     eligible = summary.get("aggregate_eligible")
     if type(planned) is not int or type(passes) is not int or type(eligible) is not bool:
+        return "unknown"
+    if not valid_attempted_count(summary, planned, passes):
         return "unknown"
     if not eligible or planned <= 0:
         return "fail"
@@ -908,6 +911,8 @@ def diff_reports(
     fixed by sorting; serialization with ``sort_keys=True`` is
     byte-identical). No model, no network.
     """
+    if not supports_report_schema(old) or not supports_report_schema(new):
+        raise ValueError("results_unsupported_schema_version")
     # Family functions, resolved lazily at call time:
     # the module graph stays acyclic (families import
     # core; core imports no family at module level).

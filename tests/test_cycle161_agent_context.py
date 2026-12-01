@@ -121,6 +121,25 @@ class AgentContextTests(unittest.TestCase):
         third = context.read_window(self.root, args)
         self.assertEqual(third["status"], "complete")
 
+    def test_covered_read_reuses_complete_same_revision_only(self):
+        session = "one-context"
+        wide = context.read_window(self.root, self.read_args(session=session))
+        args = self.read_args(section=None, start=6, end=8, session=session, reuse_covered=True)
+        self.assertEqual(wide["status"], "complete")
+        cached = context.read_window(self.root, args)
+        self.assertEqual(cached["sha256"], wide["sha256"])
+        self.assertEqual(cached["status"], "unchanged_in_explicit_session")
+        self.assertEqual(cached["content"], "")
+        self.assertEqual((cached["start"], cached["end"]), (6, 8))
+
+        args.force = True
+        self.assertEqual(context.read_window(self.root, args)["status"], "complete")
+        args.force = False
+        self.source.write_text(
+            self.source.read_text(encoding="utf-8") + "new line\n", encoding="utf-8"
+        )
+        self.assertEqual(context.read_window(self.root, args)["status"], "complete")
+
     def test_source_and_state_reject_escape_binary_and_large_files(self):
         """Purpose: Contain reads to the checkout.
         Inputs: escape/binary/oversize/secret paths.

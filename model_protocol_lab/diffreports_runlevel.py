@@ -2762,7 +2762,10 @@ def _serving_valid_vllm_config(
             return False
     if not _serving_hex64(config["vllm_module_digest"]):
         return False
-    if config["platform"] != {"device_type": "cpu", "platform_class": "CpuPlatform"}:
+    if identity["hardware_class"] != "cpu" or config["platform"] != {
+        "device_type": "cpu",
+        "platform_class": "CpuPlatform",
+    }:
         return False
     if config["env"] != _SERVING_VLLM_ENV:
         return False

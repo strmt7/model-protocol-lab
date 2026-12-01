@@ -18,9 +18,9 @@ artifact.
 
 This tool therefore controls the whole environment itself:
 
-1. It creates its own venv and installs the wheel into it with
-   --no-index (the wheel declares no runtime dependencies; an
-   install that wants the network is a failed install).
+1. It snapshots the wheel and installs that copy into a fresh venv
+   with --no-index. The receipt binds the tested bytes and requires
+   the original wheel to still match them.
 2. Every subprocess runs from an empty external directory with a
    scrubbed environment — no PYTHONPATH, no PYTHONHOME, no user
    site — so the checkout is unreachable by construction.
@@ -354,6 +354,11 @@ def run_smoke(wheel: Path, source_tree: Path, work: Path) -> list[str]:
     return report
 
 
+def _wheel_digest(wheel: Path) -> str:
+    with wheel.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def main(argv: list[str] | None = None) -> int:
     """Return the main."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -368,8 +373,7 @@ def main(argv: list[str] | None = None) -> int:
         "--work",
         type=Path,
         default=None,
-        help="scratch directory for the venv and external inputs "
-        "(default: a fresh temporary directory)",
+        help="parent directory for the temporary venv and external inputs",
     )
     parser.add_argument(
         "--result-json",
@@ -379,32 +383,35 @@ def main(argv: list[str] | None = None) -> int:
         "SHA-256 (consumed by tools/artifact_manifest.py)",
     )
     args = parser.parse_args(argv)
-    work = args.work
-    if work is None:
-        work = Path(tempfile.mkdtemp(prefix="mpl_artifact_smoke_"))
     try:
-        report = run_smoke(args.wheel.resolve(), args.source_tree.resolve(), work)
-    except SmokeFailure as error:
+        wheel = args.wheel.resolve()
+        work = args.work.resolve() if args.work is not None else None
+        if work is not None:
+            work.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="mpl_artifact_smoke_", dir=work) as directory:
+            scratch = Path(directory)
+            snapshot = scratch / wheel.name
+            shutil.copyfile(wheel, snapshot)
+            digest = _wheel_digest(snapshot)
+            report = run_smoke(snapshot, args.source_tree.resolve(), scratch)
+            if _wheel_digest(snapshot) != digest or _wheel_digest(wheel) != digest:
+                raise SmokeFailure("wheel changed during the smoke test")
+        if args.result_json is not None:
+            result = {
+                "tool": "artifact_smoke",
+                "artifact": {"name": wheel.name, "sha256": digest},
+                "report": report,
+                "result": "passed",
+            }
+            args.result_json.write_text(
+                json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            )
+    except (OSError, SmokeFailure) as error:
         print(f"artifact smoke FAILED: {error}", file=sys.stderr)
         return 1
     for line in report:
         print(f"  {line}")
     print("artifact smoke: OK")
-    if args.result_json is not None:
-        wheel = args.wheel.resolve()
-        digest = hashlib.sha256()
-        with wheel.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
-        result = {
-            "tool": "artifact_smoke",
-            "artifact": {"name": wheel.name, "sha256": digest.hexdigest()},
-            "report": report,
-            "result": "passed",
-        }
-        args.result_json.write_text(
-            json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-        )
     return 0
 
 

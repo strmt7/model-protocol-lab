@@ -260,10 +260,15 @@ class AblationStageTests(unittest.TestCase):
 
     def test_top_two_focus_tie_broken_by_name(self):
         """Test top two focus tie broken by name."""
-        from model_protocol_lab import experiments
+        from unittest import mock
+
+        from model_protocol_lab import core, experiments
 
         formats = (_fmt("c"), _fmt("b"), _fmt("a"))
-        stage = experiments.ablation_stage(formats, _fixtures(), PrefixBackend(), boundary=(7,))
+        with mock.patch.object(core, "evaluate", wraps=core.evaluate) as evaluate:
+            stage = experiments.ablation_stage(formats, _fixtures(), PrefixBackend(), boundary=(7,))
+        baselines = [call.args[1] for call in evaluate.call_args_list if call.args[1] in formats]
+        self.assertEqual(baselines, list(formats))
         self.assertEqual(stage["n_focus"], 2)
         # All three pass everything; ties broken by name -> a, b.
         self.assertEqual(set(stage["candidates"]), {"a", "b"})
@@ -565,7 +570,7 @@ class AblationFailClosedTests(unittest.TestCase):
         def fake_evaluate(backend, fmt, fixtures, **kwargs):
             """Fake evaluate."""
             calls.append(1)
-            if len(calls) >= 3:
+            if len(calls) >= 2:
                 raise RuntimeError("arm boom")
             return real_evaluate(backend, fmt, fixtures, **kwargs)
 
@@ -580,26 +585,27 @@ class AblationFailClosedTests(unittest.TestCase):
             all(a.get("reason") == "arm_evaluation_failed" for a in rep["arms"].values())
         )
 
-    def test_base_evaluation_failed(self):
-        """Test base evaluation failed."""
+    def test_cancellation_after_ranking_refuses_further_arms(self):
+        """A cancelled stage does not dispatch a focused ablation."""
+        from threading import Event
         from unittest import mock
 
         from model_protocol_lab import experiments
         from model_protocol_lab.core import evaluate as real_evaluate
 
-        calls = []
+        cancel = Event()
 
         def fake_evaluate(backend, fmt, fixtures, **kwargs):
             """Fake evaluate."""
-            calls.append(1)
-            if len(calls) == 2:
-                raise RuntimeError("base boom")
-            return real_evaluate(backend, fmt, fixtures, **kwargs)
+            report = real_evaluate(backend, fmt, fixtures, **kwargs)
+            cancel.set()
+            return report
 
-        with mock.patch("model_protocol_lab.core.evaluate", side_effect=fake_evaluate):
+        with mock.patch("model_protocol_lab.core.evaluate", side_effect=fake_evaluate) as evaluate:
             stage = experiments.ablation_stage(
-                (_fmt("x"),), _fixtures(), PrefixBackend(), boundary=(7,)
+                (_fmt("x"),), _fixtures(), PrefixBackend(), boundary=(7,), cancel=cancel
             )
+        evaluate.assert_called_once()
         rep = stage["candidates"]["x"]
         self.assertEqual(rep["status"], "unavailable")
         self.assertEqual(rep["reason"], "base_evaluation_failed")

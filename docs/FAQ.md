@@ -105,6 +105,11 @@ With `--include-evidence`, token IDs can reveal private prompts — inspect the
 report before sharing. Summary metadata, candidate names, format markers and
 fingerprints are always present (USAGE §6, README "Privacy").
 
+The `progress.jsonl` recovery journal retains full observations, and
+`pack` includes it when present. For a redacted bundle, copy only the
+inspected `results.json` and `report.html` files to a fresh directory
+and run `pack` there.
+
 ## Can I compare candidates that need different boundary IDs?
 
 Yes: `run --boundary-map NAME=ID,ID` (repeatable) overrides `--boundary-ids`

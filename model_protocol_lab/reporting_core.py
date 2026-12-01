@@ -10,6 +10,8 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
+from .report_schema import supports_report_schema
+
 """Local JSON and escaped HTML reports with no external assets."""
 
 
@@ -3271,10 +3273,8 @@ def _check_report_admission(result: dict[str, Any]) -> None:
     """
     if type(result) is not dict:
         raise ValueError("report payload must be a dict")
-    if "schema_version" in result:
-        version = result["schema_version"]
-        if type(version) is not int or version != 1:
-            raise ValueError(f"unsupported report schema_version: {version!r}")
+    if not supports_report_schema(result):
+        raise ValueError(f"unsupported report schema_version: {result['schema_version']!r}")
     admitted = _REPORT_CORE_KEYS | _REPORT_SECTION_KEYS
     # The refusal is total over key types (wave-10 F1): a payload
     # keyed by non-strings is refused with the same ValueError, so

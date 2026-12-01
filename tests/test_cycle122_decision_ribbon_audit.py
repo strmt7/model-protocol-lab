@@ -118,6 +118,7 @@ def _load_mutant(source_path: Path, old: str, new: str, tag: str):
     for name in (
         "reporting.py",
         "reporting_core.py",
+        "report_schema.py",
         "reporting_text.py",
         "reporting_forms.py",
         "reporting_probes.py",

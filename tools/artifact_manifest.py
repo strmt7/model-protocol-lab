@@ -59,6 +59,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -68,7 +69,7 @@ import urllib.request
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 if __package__:
     from . import artifact_census
@@ -607,6 +608,21 @@ def _valid_epoch(value: object) -> bool:
     return type(value) is int and 0 <= value <= MAX_SOURCE_DATE_EPOCH
 
 
+def _distributions(dist: Path) -> tuple[Path, Path]:
+    wheels = sorted(dist.glob("*.whl"))
+    sdists = sorted(dist.glob("*.tar.gz"))
+    if len(wheels) != 1 or len(sdists) != 1:
+        raise ManifestFailure(f"dist must hold exactly one wheel and one sdist: {dist}")
+    return wheels[0], sdists[0]
+
+
+def _copy_distributions(wheel: Path, sdist: Path, work: Path) -> tuple[Path, Path]:
+    wheel_copy, sdist_copy = work / wheel.name, work / sdist.name
+    shutil.copyfile(wheel, wheel_copy)
+    shutil.copyfile(sdist, sdist_copy)
+    return wheel_copy, sdist_copy
+
+
 def emit_manifest(
     *,
     dist: Path,
@@ -619,11 +635,40 @@ def emit_manifest(
     fetch: Callable[[str], dict],
 ) -> Path:
     """Emit dist/artifact-manifest.json + dist/sbom.cdx.json; returns the manifest path."""
-    wheels = sorted(dist.glob("*.whl"))
-    sdists = sorted(dist.glob("*.tar.gz"))
-    if len(wheels) != 1 or len(sdists) != 1:
-        raise ManifestFailure(f"dist must hold exactly one wheel and one sdist: {dist}")
-    wheel, sdist = wheels[0], sdists[0]
+    wheel, sdist = _distributions(dist)
+    with tempfile.TemporaryDirectory(prefix="mpl_manifest_inputs_") as directory:
+        inputs = _copy_distributions(wheel, sdist, Path(directory))
+        manifest, sbom_bytes = _manifest_documents(
+            *inputs,
+            source=source,
+            commit=commit,
+            epoch=epoch,
+            build_record_path=build_record_path,
+            smoke_result_path=smoke_result_path,
+            scope_result_path=scope_result_path,
+            fetch=fetch,
+        )
+    for artifact, entry in zip((wheel, sdist), manifest["artifacts"], strict=True):
+        if _sha256_file(artifact) != entry["sha256"]:
+            raise ManifestFailure(f"{artifact.name} changed during manifest generation")
+    (dist / _SBOM_NAME).write_bytes(sbom_bytes)
+    manifest_path = dist / "artifact-manifest.json"
+    manifest_path.write_bytes(_dump(manifest))
+    return manifest_path
+
+
+def _manifest_documents(
+    wheel: Path,
+    sdist: Path,
+    *,
+    source: Path,
+    commit: str,
+    epoch: int,
+    build_record_path: Path,
+    smoke_result_path: Path,
+    scope_result_path: Path,
+    fetch: Callable[[str], dict],
+) -> tuple[dict[str, Any], bytes]:
     wheel_name, wheel_version = _wheel_identity(wheel)
     sdist_name, sdist_version = _sdist_identity(sdist)
     with (source / "pyproject.toml").open("rb") as handle:
@@ -655,9 +700,10 @@ def emit_manifest(
         raise ManifestFailure(
             "build record does not record the reproducibility verdict 'identical'"
         )
+    digests = {artifact.name: _sha256_file(artifact) for artifact in (wheel, sdist)}
     for label, artifact in (("wheel", wheel), ("sdist", sdist)):
         entry = _as_object(record.get(label))
-        digest = _sha256_file(artifact)
+        digest = digests[artifact.name]
         if (
             entry.get("name") != artifact.name
             or entry.get("sha256_run1") != digest
@@ -685,21 +731,20 @@ def emit_manifest(
     if _tree_digest(source, legacy=not bound_source) != source_digest:
         raise ManifestFailure("source tree changed during manifest generation")
     sbom_bytes = _dump(sbom)
-    (dist / _SBOM_NAME).write_bytes(sbom_bytes)
     manifest = {
         "schema": _SCHEMA,
         "package": {"name": tree_name, "version": tree_version},
         "artifacts": [
             {
                 "name": wheel.name,
-                "sha256": _sha256_file(wheel),
+                "sha256": digests[wheel.name],
                 "size": wheel.stat().st_size,
                 "media_type": "application/zip",
                 "members": wheel_members,
             },
             {
                 "name": sdist.name,
-                "sha256": _sha256_file(sdist),
+                "sha256": digests[sdist.name],
                 "size": sdist.stat().st_size,
                 "media_type": "application/gzip",
                 "members": sdist_members,
@@ -754,9 +799,7 @@ def emit_manifest(
             ),
         },
     }
-    manifest_path = dist / "artifact-manifest.json"
-    manifest_path.write_bytes(_dump(manifest))
-    return manifest_path
+    return manifest, sbom_bytes
 
 
 def _as_object(value: object) -> dict:
@@ -861,7 +904,20 @@ def verify_manifest(
         # emit — a manifest carrying a failed or foreign result
         # under a verified receipt fails this claim.
         verification = _as_object(data.get("verification"))
-        bindings_ok = True
+        census = _as_object(verification.get("census"))
+        member_counts = {
+            "wheel_members": len(_as_object(artifacts[wheel.name].get("members"))),
+            "sdist_members": len(_as_object(artifacts[sdist.name].get("members"))),
+            "unexpected": 0,
+        }
+        bindings_ok = (
+            members_ok
+            and census.get("result") == "passed"
+            and all(
+                type(census.get(key)) is int and census[key] == count
+                for key, count in member_counts.items()
+            )
+        )
         for block, tool, artifact in (
             ("origin_smoke", "artifact_smoke", wheel),
             ("sdist_scope", "sdist_scope", sdist),
@@ -977,27 +1033,51 @@ def rebuild_check(
         raise ManifestFailure(f"manifest is unreadable: {error}") from error
     if not isinstance(data, dict):
         raise ManifestFailure("manifest is not a JSON object")
+    source_epoch = _as_object(data.get("source")).get("source_date_epoch")
+    built_epoch = _as_object(data.get("reproducibility")).get("epoch")
+    if not (
+        _valid_epoch(epoch)
+        and _valid_epoch(source_epoch)
+        and _valid_epoch(built_epoch)
+        and epoch == source_epoch == built_epoch
+    ):
+        raise ManifestFailure("rebuild epoch does not match the manifest")
     entries: dict[str, dict] = {}
     raw_entries = data.get("artifacts")
     if isinstance(raw_entries, list):
         for entry in raw_entries:
             if isinstance(entry, dict) and isinstance(entry.get("name"), str):
                 entries[entry["name"]] = entry
-    wheels = sorted(dist.glob("*.whl"))
-    sdists = sorted(dist.glob("*.tar.gz"))
-    if len(wheels) != 1 or len(sdists) != 1:
-        raise ManifestFailure(f"dist must hold exactly one wheel and one sdist: {dist}")
-    wheel, sdist = wheels[0], sdists[0]
+    wheel, sdist = _distributions(dist)
+    if work is not None:
+        work = work.resolve()
+        work.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="mpl_rebuild_check_", dir=work) as directory:
+        scratch = Path(directory)
+        inputs = _copy_distributions(wheel, sdist, scratch)
+        for artifact in inputs:
+            entry = entries.get(artifact.name)
+            if entry is None or entry.get("sha256") != _sha256_file(artifact):
+                raise ManifestFailure(
+                    f"{artifact.name} does not match the manifest; refusing to rebuild"
+                )
+        report = _rebuild_in_work(*inputs, entries[wheel.name], epoch, scratch, builder)
     for artifact in (wheel, sdist):
-        entry = entries.get(artifact.name)
-        if entry is None or entry.get("sha256") != _sha256_file(artifact):
-            raise ManifestFailure(
-                f"{artifact.name} does not match the manifest; refusing to rebuild"
-            )
-    if work is None:
-        work = Path(tempfile.mkdtemp(prefix="mpl_rebuild_check_"))
+        if _sha256_file(artifact) != entries[artifact.name]["sha256"]:
+            raise ManifestFailure(f"{artifact.name} changed during the rebuild check")
+    return report
+
+
+def _rebuild_in_work(
+    wheel: Path,
+    sdist: Path,
+    entry: dict[str, Any],
+    epoch: int,
+    work: Path,
+    builder: Callable[[Path, Path, int], Path],
+) -> list[str]:
     extract = work / "extract"
-    extract.mkdir(parents=True, exist_ok=True)
+    extract.mkdir()
     try:
         with tarfile.open(sdist, "r:gz") as archive:
             archive.extractall(extract, filter="data")
@@ -1012,9 +1092,9 @@ def rebuild_check(
             os.utime(Path(root) / name, (epoch, epoch))
     os.utime(package_dir, (epoch, epoch))
     out_dir = work / "out"
-    out_dir.mkdir(exist_ok=True)
+    out_dir.mkdir()
     rebuilt = builder(package_dir, out_dir, epoch)
-    raw_members = entries[wheel.name].get("members")
+    raw_members = entry.get("members")
     expected_members = raw_members if isinstance(raw_members, dict) else {}
     rebuilt_members = _member_digests(rebuilt)
     differing = sorted(
@@ -1024,7 +1104,7 @@ def rebuild_check(
     )
     if differing:
         raise ManifestFailure(f"from-sdist rebuild content mismatch: {', '.join(differing)}")
-    if _sha256_file(rebuilt) == entries[wheel.name].get("sha256"):
+    if _sha256_file(rebuilt) == entry.get("sha256"):
         return [
             "from-sdist rebuild: byte-identical to the manifest wheel "
             "under the declared conditions (tarfile data-filter extraction, "

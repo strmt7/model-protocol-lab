@@ -27,6 +27,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import json
 import os
 import sys
 import unittest
@@ -99,12 +100,13 @@ def build_test_wheel(
     return wheel
 
 
-def _run_main(wheel: Path, work: Path) -> int:
+def _run_main(wheel: Path, work: Path, receipt: Path | None = None) -> int:
     """Run the smoke tool in-process, swallowing its report output."""
+    args = ["--wheel", str(wheel), "--source-tree", str(REPO_ROOT), "--work", str(work)]
+    if receipt is not None:
+        args.extend(("--result-json", str(receipt)))
     with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-        return artifact_smoke.main(
-            ["--wheel", str(wheel), "--source-tree", str(REPO_ROOT), "--work", str(work)]
-        )
+        return artifact_smoke.main(args)
 
 
 class OriginAssertionTests(unittest.TestCase):
@@ -257,6 +259,54 @@ class ArtifactSmokeEndToEndTests(unittest.TestCase):
         """Test missing wheel fails."""
         with TemporaryDirectory() as tmp:
             self.assertEqual(_run_main(Path(tmp) / "absent.whl", Path(tmp) / "work"), 1)
+
+    def test_receipt_refuses_original_wheel_replaced_during_smoke(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wheel = root / "fixture.whl"
+            wheel.write_bytes(b"tested wheel")
+            receipt = root / "receipt.json"
+
+            def replace_after_install(snapshot: Path, _source: Path, _work: Path) -> list[str]:
+                self.assertEqual(snapshot.read_bytes(), b"tested wheel")
+                wheel.write_bytes(b"replacement wheel")
+                return ["offline control"]
+
+            with mock.patch.object(artifact_smoke, "run_smoke", side_effect=replace_after_install):
+                self.assertEqual(_run_main(wheel, root / "work", receipt), 1)
+            self.assertFalse(receipt.exists())
+
+    def test_repeated_smoke_owns_fresh_scratch_and_receipt_binds_the_copy(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wheel = root / "fixture.whl"
+            wheel.write_bytes(b"tested wheel")
+            receipt = root / "receipt.json"
+            parent = root / "work"
+            parent.mkdir()
+            sentinel = parent / "existing-file"
+            sentinel.write_bytes(b"keep")
+            scratch_paths = []
+
+            def run(snapshot: Path, _source: Path, scratch: Path) -> list[str]:
+                self.assertEqual(snapshot, scratch / wheel.name)
+                self.assertEqual(snapshot.read_bytes(), wheel.read_bytes())
+                self.assertEqual(scratch.parent, parent)
+                self.assertFalse((scratch / "venv").exists())
+                (scratch / "venv").mkdir()
+                scratch_paths.append(scratch)
+                return ["offline control"]
+
+            with mock.patch.object(artifact_smoke, "run_smoke", side_effect=run):
+                for _ in range(2):
+                    self.assertEqual(_run_main(wheel, parent, receipt), 0)
+            self.assertEqual(len(set(scratch_paths)), 2)
+            self.assertEqual(list(parent.iterdir()), [sentinel])
+            self.assertEqual(sentinel.read_bytes(), b"keep")
+            self.assertEqual(
+                json.loads(receipt.read_bytes())["artifact"],
+                {"name": wheel.name, "sha256": hashlib.sha256(wheel.read_bytes()).hexdigest()},
+            )
 
 
 if __name__ == "__main__":

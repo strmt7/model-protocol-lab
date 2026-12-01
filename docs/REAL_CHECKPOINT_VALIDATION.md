@@ -47,6 +47,16 @@ checkpoint checksums. Repeating the campaign with those entries produced
 six byte-identical report pairs.
 [Machine-readable results and digests](evidence/2026-11-30-rr13/rr13-results.json)
 
+A same-wheel repeat on `54f666b` ran native-only ChatML and the
+three-candidate search with the same four multi-turn fixtures,
+checkpoint, seed and token limits. The native-only run recorded 274
+prompt and output tokens across four cells. The expanded run recorded
+542 across eight. Both selected ChatML and passed both held-out
+fixtures. The shared ChatML search and held-out observations matched
+exactly. On this cohort, the extra candidates added 268 tokens to
+the same decision.
+[Lab source](https://github.com/strmt7/model-protocol-lab/commit/54f666ba8677ee1db3fb347cd7014916a0fb4ffe)
+
 ### Reproduce the multi-turn comparison
 
 Install the hashed `dev-hf` requirements and use the local checkpoint

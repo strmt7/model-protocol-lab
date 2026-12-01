@@ -12372,3 +12372,15 @@ so the aggregate was `fidelity_unavailable`. One replay matched the
 entire saved token stream. The other seven returned shorter matching
 prefixes. The fidelity command uses the comma-separated `--stops`
 option, as the parser and help specify.
+
+The seven short replays all had an EOS and stop-text tie at the same
+step. The full replay ran to its length cap. A separate two-cell
+control used the 53 prompt IDs for `chatml/prefix-newline` on
+`w6-demo-search-copy` with the same model, server, seed and 12-token
+cap. With an empty stop list, the server reproduced all 12 saved IDs
+and finished at the cap. With `--stops .`, it reported a word stop
+at step two with no EOS tie. The raw IDs remained `[33, 30]`, while
+the retained text matched the SHA-256 of `1`. The stage's stop
+predictor recorded agreement on both the winner and stripping. This
+measures one stop text on one fixture and one native build.
+[Lab source](https://github.com/strmt7/model-protocol-lab/commit/54f666ba8677ee1db3fb347cd7014916a0fb4ffe)

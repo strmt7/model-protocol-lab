@@ -349,6 +349,8 @@ def tool_probe(params: dict[str, Any]) -> dict[str, Any]:
             f"Weakest operator: {sn.hardening_notes(report)['weakest_operator']}. "
             f"{sn.ADAPTER_RULE}"
         )
+    if backend_spec.get("kind") == "selftest":
+        summary = "Scripted self-test. " + summary
     return _result(summary, report)
 
 
@@ -430,7 +432,8 @@ TOOLS: dict[str, dict[str, Any]] = {
                 "backend": {
                     "type": "object",
                     "description": (
-                        '{"kind": "selftest"} or {"kind": "local_hf", "checkpoint": path}'
+                        'Omit for the scripted self-test or pass {"kind": "selftest"}. '
+                        'To measure a checkpoint, pass {"kind": "local_hf", "checkpoint": path}.'
                     ),
                 },
                 "boundary": {

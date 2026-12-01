@@ -211,39 +211,12 @@ class ValidationToolchainTests(unittest.TestCase):
         self.assertIsNotNone(match)
         self.assertGreater(int(match.group(1)), 66)
 
-    def test_mypy_clean_58_source_files(self):
-        # Doc: "mypy model_protocol_lab -- clean (73 source files)".
-        # (50 through cycle 184; leading.py is the 51st, cycle 185;
-        # numform.py is the 52nd, cycle 186; dateline.py is the
-        # 53rd, cycle 188; multiturn.py is the 54th, cycle 189;
-        # needle.py is the 55th, cycle 191; placement.py is the
-        # 56th, cycle 193; choiceaudit.py is the 57th, cycle 195;
-        # precision.py is the 58th, cycle 198; confidence.py is
-        # the 59th, cycle 199; rotation.py is the 60th, cycle 203;
-        # density.py is the 61st, cycle 204; fieldorder.py is the
-        # 62nd, cycle 205; mcp_server.py is the 63rd, cycle 208;
-        # canonicalform.py is the 64th, cycle 209;
-        # negation.py is the 65th, cycle 212;
-        # instructiondistance.py is the 66th, cycle 218;
-        # historyframe.py is the 67th, cycle 219;
-        # prunesweep.py is the 68th, cycle 220;
-        # recordnotation.py is the 69th, cycle 221;
-        # invisiblechars.py is the 70th, cycle 223;
-        # confusableskeleton.py is the 71st, cycle 224;
-        # compatibilityform.py is the 72nd, cycle 231;
-        # enumerationconvention.py is the 73rd, cycle 233;
-        # typographicemphasis.py is the 74th, cycle 237;
-        # servingbackends.py is the 75th, cycle 243;
-        # platform_caps.py is the 76th, W3;
-        # render_worker.py is the 77th, W4.
-        # W7-2a: the five reporting family modules bring the live
-        # count to 84; W7-2b: the five experiments family modules
-        # bring it to 89; W7-2c: the five diffreports family
-        # modules bring it to 94.)
-        """Mypy clean 58 source files."""
+    def test_mypy_checks_each_package_module(self):
+        """The type check covers every Python module in the package."""
         proc = run_tool("mypy", "model_protocol_lab", timeout=600)
         self.assertEqual(proc.returncode, 0, proc.stdout[-1000:])
-        self.assertIn("94 source files", proc.stdout)
+        modules = sum(1 for _ in (REPO_ROOT / "model_protocol_lab").rglob("*.py"))
+        self.assertRegex(proc.stdout, rf"\bin {modules} source files\b")
 
     def test_bandit_zero_issues_at_any_severity(self):
         # Doc claims a remaining Low/Medium B105 false positive; actual:

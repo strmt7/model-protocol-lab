@@ -22,6 +22,7 @@ from .core import (
     Message,
     Observation,
     Split,
+    _TokenBudget,
     _valid_token_ids,
     evaluate,
     first_boundary,
@@ -1354,12 +1355,11 @@ def run_experiment(
     configuration before comparing against it.
 
     ``max_total_tokens`` optionally caps the run's total token spend
-    (the run budget ledger, RR-14a). The cap is enforced at a single
-    preflight refusal point: :func:`_preflight_estimate` computes a
-    true upper bound on spend from renders + encodes alone, and a
-    run whose bound exceeds the cap is refused with
-    ``run_budget_exceeded_preflight`` before any generation — a run
-    that starts can therefore never exceed its estimate. Every
+    (the run budget ledger, RR-14a). :func:`_preflight_estimate`
+    computes a bound from renders and encodes alone. The run refuses
+    a bound above the cap with ``run_budget_exceeded_preflight``.
+    Each later dispatch checks the remaining accepted estimate against
+    its actual input length and maximum output length. Every
     return path carries the ``budget`` ledger (cap, estimate —
     ``None`` when no cap was set, since accounting without
     enforcement does not pay for a preflight pass — actual spend,
@@ -1387,6 +1387,8 @@ def run_experiment(
         raise ValueError("cancel must be a threading.Event")
     if eos_id is not None and (type(eos_id) is not int or eos_id < 0):
         raise ValueError("eos_id must be a nonnegative integer or None")
+    if type(max_new_tokens) is not int or not 1 <= max_new_tokens <= 4096:
+        raise ValueError("Output cap must be an integer between 1 and 4096")
     if max_total_tokens is not None and (type(max_total_tokens) is not int or max_total_tokens < 1):
         raise ValueError("max_total_tokens must be a positive integer or None")
     if on_observation is not None and not callable(on_observation):
@@ -1435,15 +1437,18 @@ def run_experiment(
     cells_planned = len(formats) * len(split.search) + len(split.held_out)
     estimated_total_tokens: int | None = None
     if max_total_tokens is not None:
-        # The single budget refusal point (RR-14a): the preflight
-        # bound is a true upper bound on spend, so a run that passes
-        # here can never exceed it, and a run refused here has spent
-        # nothing on generation.
+        # Refuse the planned spend before the first generation.
         estimated_total_tokens = _preflight_estimate(
             backend, formats, split, max_new_tokens=max_new_tokens
         )
         if estimated_total_tokens > max_total_tokens:
             raise ValueError("run_budget_exceeded_preflight")
+    token_budget = (
+        _TokenBudget(estimated_total_tokens) if estimated_total_tokens is not None else None
+    )
+    if token_budget is not None and resume_observations is not None:
+        for observation in resume_observations.values():
+            token_budget.charge(observation)
     fresh_cells = 0
 
     def _emit(stage: str, candidate_name: str, observation: Observation) -> None:
@@ -1536,6 +1541,7 @@ def run_experiment(
             cancel=event,
             on_observation=_search_emit if _tracking else None,
             prior_observations=_priors_for("search", fmt.name),
+            _token_budget=token_budget,
         )
         summary = _summary(report)
         output["search"].append(
@@ -1583,6 +1589,7 @@ def run_experiment(
         cancel=event,
         on_observation=_held_out_emit if _tracking else None,
         prior_observations=_priors_for("held_out", selected.name),
+        _token_budget=token_budget,
     )
     output["held_out"] = {
         "summary": _summary(held),

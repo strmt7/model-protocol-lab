@@ -23,6 +23,7 @@ import re
 import sys
 import tomllib
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -232,7 +233,20 @@ def _latest_candidate_run(
     ]
     if any(not _is_run_id(run.get("id")) for run in eligible):
         raise PolicyError(f"GitHub API returned an invalid run ID for {workflow_file}")
-    return max(eligible, key=lambda run: (str(run.get("created_at", "")), run["id"]), default=None)
+
+    def creation_order(run: dict[str, Any]) -> tuple[datetime, int]:
+        value = run.get("created_at")
+        try:
+            created = datetime.fromisoformat(value if isinstance(value, str) else "")
+        except ValueError as exc:
+            raise PolicyError(
+                f"GitHub API returned an invalid creation time for {workflow_file}"
+            ) from exc
+        if created.tzinfo is None:
+            raise PolicyError(f"GitHub API returned an invalid creation time for {workflow_file}")
+        return created, run["id"]
+
+    return max(eligible, key=creation_order, default=None)
 
 
 def read_candidate_run(
@@ -282,11 +296,26 @@ def read_candidate_jobs(repo: str, run: dict[str, Any], token: str | None) -> li
         token,
     )
     jobs = _api_rows(payload, "jobs")
-    if payload.get("total_count", len(jobs)) != len(jobs):
+    total = payload.get("total_count")
+    if type(total) is not int or total != len(jobs):
         raise PolicyError(f"GitHub API returned an incomplete job list for run {run_id}")
+    if (
+        any(not _is_run_id(job.get("id")) for job in jobs)
+        or len({job["id"] for job in jobs}) != total
+    ):
+        raise PolicyError(f"GitHub API returned invalid job IDs for run {run_id}")
     current = _api_get(base, token)
-    identity = ("id", "run_attempt", "head_sha", "status", "conclusion")
-    if any(current.get(key) != run.get(key) for key in identity):
+    identity = ("id", "run_attempt", "head_sha", "head_branch", "event", "status", "conclusion")
+    workflow_path = run.get("path", f".github/workflows/{run.get('workflow')}")
+    if (
+        not _is_run_id(current.get("id"))
+        or not _is_run_id(current.get("run_attempt"))
+        or any(current.get(key) != run.get(key) for key in identity)
+        or current.get("path") != workflow_path
+        or not _from_main(
+            current.get("event"), current.get("head_branch"), _run_repository(current), repo
+        )
+    ):
         raise PolicyError(f"GitHub workflow attempt changed during job readback for run {run_id}")
     fields = ("id", "name", "status", "conclusion", "run_id", "head_sha", "run_attempt")
     records = []

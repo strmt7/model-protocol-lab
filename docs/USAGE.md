@@ -211,7 +211,23 @@ The local adapter emits the full requested number of tokens unless cancelled or 
 
 `--seed` accepts an unsigned 64-bit integer (default 0). It is validated up front and recorded in `results.json` for provenance, but it does not change greedy selection: the local adapter decodes greedily, so the seed has no effect on outputs. It exists so future sampling backends can share the flag.
 
-`--max-total-tokens N` caps the token spend of the experiment itself — the search and held-out cells. (Post-run diagnostic stages requested with their own flags, such as transfer or perturbation, generate outside the experiment and account for themselves in their own sections; the cap does not claim to cover them.) Before any generation, the run computes a preflight bound — every planned search cell at its rendered input length plus `--max-new-tokens`, and each held-out fixture at its longest input over candidates (the winner is not known yet) plus `--max-new-tokens` — and refuses with `run_budget_exceeded_preflight` (exit 1, no report written) when the bound exceeds the cap. The bound is a true upper bound, so a run that starts cannot overrun its cap mid-flight; there is no wall-clock cutoff anywhere, because a time cutoff would make the same command produce different reports on different days. Every `results.json` carries the `budget` ledger — cap, preflight estimate (`null` when uncapped: accounting without enforcement does not pay for a preflight pass), actual tokens spent, and planned vs executed cells — on every return path, including cancelled and failed runs. `diff-reports` compares ledgers between runs and re-derives each side's actuals from its stored observations before believing them, so a hand-edited ledger shows up as a one-sided section rather than a match. Monday-morning use: before a long sweep, set the cap to the tokens you can afford — the refusal arrives in seconds with the exact bound, not as a surprise bill at hour three.
+`--max-total-tokens N` limits the recorded prompt and output tokens
+of the search and held-out stages. Optional probes account for their
+own work. The preflight estimate includes every search prompt and
+the longest candidate prompt for each held-out fixture, with the
+requested maximum output added to each cell. If that estimate exceeds
+the cap, the command exits 1 with `run_budget_exceeded_preflight`
+before generation.
+
+Before each generation, the evaluator checks the actual encoded
+input and the requested output limit against the remaining estimate.
+An input that no longer fits produces a failed result with
+`run_budget_exceeded_runtime` and preserves earlier observations.
+Resumed observations count once. The `budget` object records the cap,
+estimate, actual recorded token count and planned and executed cells.
+Uncapped runs compute actuals without a preflight pass. When the report
+includes raw observations, `diff-reports` checks the recorded total
+against those inputs and outputs.
 
 Each run writes a header, hash-chained cell records, and a completion footer to
 `progress.jsonl` in its output directory. It syncs each cell record to disk
@@ -3728,17 +3744,14 @@ checkpoint's own config declares none. The llama.cpp options are
 rejected on this arm, never silently ignored — `--gguf`,
 `--base-url`, `--api-key`, and `--timeout` each end the invocation
 with exit 2 — and `--kv-cache-mib`/`--max-model-len` are likewise
-rejected on the llama.cpp arm. Install routes differ by host: on
-a GPU host the pinned release installs from the `serve` extra
-(`vllm==0.33.0`); on a CPU-only host that wheel cannot work — it
-ships only the CUDA extension and no official CPU wheel exists —
-so a CPU host builds 0.33.0 from source with
-`VLLM_TARGET_DEVICE=cpu`. Do not read `pip install vllm` as a CPU
-route.
+rejected on the llama.cpp arm. Build vLLM 0.33.0 from source with
+`VLLM_TARGET_DEVICE=cpu` for this adapter. The published vLLM wheel
+contains the CUDA extension. The lab accepts only `--hardware-class cpu`
+on the vLLM arm and verifies the engine platform before construction.
 
 The vLLM probe proves, before any cell runs: the installed
 release is the pinned one (the distribution metadata and the
-module agree); the platform is a real CPU device class; the
+module agree); vLLM reports `CpuPlatform` with device type `cpu`; the
 engine's read-back configuration matches the pinned construction
 (single sequence, eager execution, prefix caching on, the
 requested KV sizing) — a construction under a different

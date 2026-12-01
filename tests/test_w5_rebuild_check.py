@@ -98,6 +98,8 @@ class RebuildCheckTests(unittest.TestCase):
             json.dumps(
                 {
                     "schema": "artifact-manifest-1",
+                    "source": {"source_date_epoch": _EPOCH},
+                    "reproducibility": {"epoch": _EPOCH},
                     "artifacts": [
                         {
                             "name": self.wheel.name,
@@ -111,12 +113,12 @@ class RebuildCheckTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-    def _check(self, builder: object) -> list[str]:
+    def _check(self, builder: object, *, epoch: int = _EPOCH) -> list[str]:
         """Return the check."""
         return manifest.rebuild_check(
             dist=self.dist,
             manifest_path=self.manifest_path,
-            epoch=_EPOCH,
+            epoch=epoch,
             work=Path(self._tmp.name) / "work",
             builder=builder,  # type: ignore[arg-type]
         )
@@ -135,8 +137,33 @@ class RebuildCheckTests(unittest.TestCase):
 
     def test_byte_identical_rebuild_passes(self) -> None:
         """Test byte identical rebuild passes."""
-        lines = self._check(self._copy_builder(self.wheel))
-        self.assertIn("byte-identical", lines[0])
+        work = Path(self._tmp.name) / "work"
+        work.mkdir()
+        sentinel = work / "existing-file"
+        sentinel.write_bytes(b"keep")
+        for _ in range(2):
+            lines = self._check(self._copy_builder(self.wheel))
+            self.assertIn("byte-identical", lines[0])
+            self.assertEqual(list(work.iterdir()), [sentinel])
+
+    def test_equal_wheel_bytes_do_not_excuse_an_incorrect_epoch(self) -> None:
+        with self.assertRaisesRegex(manifest.ManifestFailure, "rebuild epoch"):
+            self._check(self._copy_builder(self.wheel), epoch=_EPOCH - 1)
+
+    def test_rebuild_refuses_sdist_replaced_during_the_build(self) -> None:
+        replacement = Path(self._tmp.name) / self.sdist.name
+        changed_member = f"model_protocol_lab-{_VERSION}/tests/test_fixture.py"
+        _write_sdist(replacement, {changed_member: "# changed fixture\n"})
+
+        def build(package_dir: Path, out_dir: Path, _epoch: int) -> Path:
+            self.assertFalse((package_dir / "tests" / "test_fixture.py").exists())
+            replacement.replace(self.sdist)
+            rebuilt = out_dir / self.wheel.name
+            rebuilt.write_bytes(self.wheel.read_bytes())
+            return rebuilt
+
+        with self.assertRaisesRegex(manifest.ManifestFailure, "changed during the rebuild check"):
+            self._check(build)
 
     def test_metadata_only_delta_is_named_not_passed(self) -> None:
         """Test metadata only delta is named not passed."""

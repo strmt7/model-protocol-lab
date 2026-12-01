@@ -478,6 +478,73 @@ class CliCancelDispatchTests(unittest.TestCase):
             self.assertIsNot(saved["handler_at_save"], before)
             self.assertEqual(signal.getsignal(signal.SIGINT), before)
 
+    def test_signal_after_core_skips_prefill_and_second_model_load(self):
+        from model_protocol_lab import backends as backends_module
+
+        constructed = []
+
+        class Backend(_DispatchFakeBackend):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.generations = 0
+                constructed.append(self)
+
+            @staticmethod
+            def encode(text):
+                return tuple(map(ord, text))
+
+            @staticmethod
+            def decode(ids):
+                return "".join(map(chr, ids))
+
+            def generate(self, input_ids, *, max_new_tokens, seed, cancel):
+                self.generations += 1
+                ids = (ord("y"), ord("o"), 999)
+                return core.Generation(ids + (1,) * (max_new_tokens - len(ids)), "limit")
+
+        def finish_core_then_signal(*args, **kwargs):
+            result = experiments.run_experiment(*args, **kwargs)
+            self.assertEqual(result["decision"], "compatible_on_fixture_set")
+            handler = signal.getsignal(signal.SIGTERM)
+            handler(signal.SIGTERM, None)
+            self.assertTrue(kwargs["cancel"].is_set())
+            return result
+
+        with TemporaryDirectory() as tmp:
+            fixture = self._fixture_file(tmp)
+            output = Path(tmp) / "out"
+            args = [
+                "run",
+                "--model",
+                tmp,
+                "--dataset",
+                str(fixture),
+                "--output",
+                str(output),
+                "--family",
+                "chatml",
+                "--boundary-ids",
+                "999",
+                "--max-new-tokens",
+                "8",
+                "--prefill",
+                "--precision",
+            ]
+            with (
+                mock.patch.object(backends_module, "LocalHFBackend", Backend),
+                mock.patch.object(cli_module, "run_experiment", finish_core_then_signal),
+                redirect_stdout(io.StringIO()),
+                redirect_stderr(io.StringIO()),
+            ):
+                code = cli_module.main(args)
+            self.assertEqual(code, 130)
+            result = json.loads((output / "results.json").read_text(encoding="utf-8"))
+            self.assertEqual(result["decision"], "compatible_on_fixture_set")
+            self.assertFalse(result["prefill"]["available"])
+            self.assertFalse(result["precision"]["available"])
+            (primary,) = constructed
+            self.assertEqual(primary.generations, 2)
+
 
 class McpCancelTests(unittest.TestCase):
     """Test mcp cancel."""

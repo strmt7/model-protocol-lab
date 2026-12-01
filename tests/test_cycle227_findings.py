@@ -939,6 +939,7 @@ class McpRobustnessTests(unittest.TestCase):
         """Test client disconnect ends session cleanly."""
         import subprocess
         import sys
+        from contextlib import suppress
 
         repo_root = Path(__file__).resolve().parent.parent
         proc = subprocess.Popen(
@@ -972,6 +973,11 @@ class McpRobustnessTests(unittest.TestCase):
         finally:
             if proc.poll() is None:
                 proc.kill()
+                proc.wait(timeout=60)
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                if stream is not None:
+                    with suppress(OSError):
+                        stream.close()
         self.assertEqual(returncode, 0)
         self.assertNotIn(b"Traceback", stderr)
 

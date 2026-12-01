@@ -6,6 +6,36 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (release readback and serving identity, 2026-12-01)
+
+- Release policy requires complete job inventories and rechecks the
+  run's identity and workflow before accepting evidence. Workflow
+  selection refuses eligible runs with unusable creation times.
+- Wheel smoke tests a private copy in a fresh environment. Manifest
+  emission and rebuild check private copies of both distributions.
+  Rebuild requires the exact manifest epoch, and verification checks
+  the census verdict and member counts.
+- The vLLM adapter verifies its CPU platform before constructing the
+  engine. The report comparison checks the same hardware identity.
+  The llama.cpp client closes HTTP error bodies after reading them.
+- The Crawl4AI launcher puts the upstream runtime database in the tool
+  cache. The release notes and report-sharing instructions reflect the
+  tested checkpoints and the raw recovery journal.
+- Report readers share version admission with the writer and check
+  planned, attempted and pass counts even after redaction.
+- Core generation checks its remaining recorded token allowance at
+  dispatch. Prefill and precision respect a cancelled run before
+  starting more work.
+- The scope runner extracts a private sdist copy into a fresh directory.
+  It checks the declared test modules before dependency setup and
+  uses the same selection for collection and execution.
+- MCP labels its default scripted probe in its tool description and
+  human-readable output.
+- Template ablation reuses the measured ranking baseline for its
+  focused candidates. Each ablated arm still runs separately.
+- The bounded context reader can reuse a complete covering range in
+  the same explicit session and file revision.
+
 ### Fixed (render transport and CLI pipes, 2026-12-01)
 
 - The renderer uses one deadline for both sending a frame and waiting

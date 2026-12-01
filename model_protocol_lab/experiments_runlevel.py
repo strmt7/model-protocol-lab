@@ -3735,7 +3735,8 @@ def ablation_stage(
     For the top-2 candidates by search accuracy (ties broken by name, so
     the focus is deterministic), evaluates the base format and one
     single-field ablation arm per structural field via ``core.evaluate``,
-    then attributes verdict flips per field with
+    reusing the ranking observations as the unmodified baseline. It
+    attributes verdict flips per field with
     ``ablation.summarize_arm``. A field is *load-bearing* for a candidate
     when the base passes every search fixture but the arm does not --
     i.e. the field carried the candidate over the conservative selection
@@ -3777,22 +3778,20 @@ def ablation_stage(
         return tuple(bool(o.exact_match and o.boundary_found) for o in report.observations)
 
     # Rank candidates by search accuracy; ties broken by name (deterministic).
-    scored: list[tuple[float, str, Any]] = []
+    scored: list[tuple[float, str, Any, tuple[bool, ...]]] = []
     for fmt in formats:
         verdicts = _verdicts(fmt)
         if verdicts is None:
             continue
         rate = sum(verdicts) / len(verdicts) if verdicts else 0.0
-        scored.append((rate, fmt.name, fmt))
+        scored.append((rate, fmt.name, fmt, verdicts))
     scored.sort(key=lambda item: (-item[0], item[1]))
-    focus = [fmt for _, _, fmt in scored[:2]]
+    focus = scored[:2]
 
     fixture_ids = tuple(f.id for f in fixtures)
     candidates: dict[str, Any] = {}
-    for fmt in focus:
-        name = fmt.name
-        base_verdicts = _verdicts(fmt)
-        if base_verdicts is None:
+    for rate, name, fmt, base_verdicts in focus:
+        if cancel is not None and cancel.is_set():
             candidates[name] = {"status": "unavailable", "reason": "base_evaluation_failed"}
             continue
         arms: dict[str, Any] = {}
@@ -3821,7 +3820,7 @@ def ablation_stage(
         candidates[name] = {
             "status": "ok",
             "boundary": list(boundaries[name]),
-            "base_accuracy": sum(base_verdicts) / len(base_verdicts) if base_verdicts else 0.0,
+            "base_accuracy": rate,
             "base_passes_all": base_passes_all,
             "arms": arms,
             "not_applicable_fields": list(not_applicable),

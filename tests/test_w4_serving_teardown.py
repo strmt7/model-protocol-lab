@@ -250,10 +250,14 @@ class _FaultyBody:
     def __init__(self, error):
         """Init."""
         self._error = error
+        self.closed = False
 
     def read(self, _limit=-1):
         """Read."""
         raise self._error
+
+    def close(self) -> None:
+        self.closed = True
 
 
 def _bare_backend(opener):
@@ -282,16 +286,17 @@ class BodyReadClassificationTests(unittest.TestCase):
 
     def test_error_body_incomplete_read_is_unreachable(self):
         """Test error body incomplete read is unreachable."""
+        body = _FaultyBody(_incomplete())
+        error = urllib.error.HTTPError("http://127.0.0.1:1/x", 503, "unavailable", {}, body)
 
         def behavior():
             """Behavior."""
-            raise urllib.error.HTTPError(
-                "http://127.0.0.1:1/x", 503, "unavailable", {}, _FaultyBody(_incomplete())
-            )
+            raise error
 
         backend = _bare_backend(_FakeOpener(behavior))
         with self.assertRaises(_StackUnreachable):
             backend._call("GET", "/x", None)
+        self.assertTrue(body.closed)
 
     def test_success_body_remote_disconnected_is_unreachable(self):
         """Test success body remote disconnected is unreachable."""
@@ -308,19 +313,16 @@ class BodyReadClassificationTests(unittest.TestCase):
             backend._call("GET", "/health", None, authenticated=False),
             (200, {"status": "ok"}),
         )
+        body = io.BytesIO(b'{"error": "busy"}')
+        error = urllib.error.HTTPError("http://127.0.0.1:1/x", 503, "unavailable", {}, body)
 
         def behavior():
             """Behavior."""
-            raise urllib.error.HTTPError(
-                "http://127.0.0.1:1/x",
-                503,
-                "unavailable",
-                {},
-                io.BytesIO(b'{"error": "busy"}'),
-            )
+            raise error
 
         backend = _bare_backend(_FakeOpener(behavior))
         self.assertEqual(backend._call("GET", "/x", None), (503, {"error": "busy"}))
+        self.assertTrue(body.closed)
 
     def test_open_failure_still_unreachable(self):
         """Test open failure still unreachable."""

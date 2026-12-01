@@ -34,6 +34,8 @@ from model_protocol_lab.diffreports import (
     _step_function,
     _valid_frontier,
     diff_frontiers,
+    diff_reports,
+    parse_results_bytes,
 )
 from model_protocol_lab.experiments import (
     _select_winner,
@@ -294,6 +296,29 @@ class TestValidArtifacts(unittest.TestCase):
 
 class TestTamperDetection(unittest.TestCase):
     """Test tamper detection."""
+
+    def test_explicit_report_version_is_shared_across_readers(self) -> None:
+        legacy = _compatible()
+        legacy.pop("schema_version", None)
+        self.assertEqual(parse_results_bytes(json.dumps(legacy).encode()), legacy)
+        for version in (999, True, 1.0, None):
+            with self.subTest(version=version):
+                artifact = {**legacy, "schema_version": version}
+                with self.assertRaisesRegex(ValueError, "results_unsupported_schema_version"):
+                    parse_results_bytes(json.dumps(artifact).encode())
+                with self.assertRaisesRegex(ValueError, "results_unsupported_schema_version"):
+                    diff_reports(legacy, artifact)
+                self.assertEqual(_check_status(verify.verify_results(artifact), "schema"), "failed")
+
+    def test_redacted_report_cannot_pass_more_cases_than_it_attempted(self) -> None:
+        baseline = _compatible()
+        for entry in baseline["search"]:
+            entry.pop("observations")
+        artifact = json.loads(json.dumps(baseline))
+        artifact["search"][0]["summary"]["attempted"] = 0
+        verdict = verify.verify_results(artifact)
+        self.assertEqual(_check_status(verdict, "summaries_consistent"), "failed")
+        self.assertFalse(diff_reports(baseline, artifact)["summary"]["identical"])
 
     def test_flipped_decision_detected(self) -> None:
         """Test flipped decision detected."""

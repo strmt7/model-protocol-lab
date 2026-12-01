@@ -4168,6 +4168,14 @@ class _VllmBackendCase(unittest.TestCase):
 
 
 class VllmConstructionTests(_VllmBackendCase):
+    def test_hardware_class_must_be_cpu(self) -> None:
+        for label in ("cuda", "metal", "rocm", "vulkan"):
+            with (
+                self.subTest(label=label),
+                self.assertRaisesRegex(ValueError, "stack_identity_unavailable"),
+            ):
+                self.make_backend(hardware_class=label)
+
     def test_missing_checkpoint_dir(self) -> None:
         with self.assertRaises(ValueError) as caught:
             servingbackends.VllmOfflineBackend(
@@ -4307,6 +4315,21 @@ class VllmProbeGateTests(_VllmBackendCase):
         with self.assertRaises(ValueError) as caught:
             backend.probe()
         self.assertEqual(str(caught.exception), "stack_identity_unavailable")
+
+    def test_g1_refuses_unverified_platforms_before_engine_construction(self) -> None:
+        class CudaPlatform:
+            device_type = "cuda"
+
+        class OtherCpuPlatform:
+            device_type = "cpu"
+
+        for platform in (CudaPlatform(), OtherCpuPlatform()):
+            with self.subTest(platform=type(platform).__name__):
+                self.install_fake({"platform": platform})
+                backend = self.make_backend()
+                with self.assertRaisesRegex(ValueError, "stack_identity_unavailable"):
+                    backend.probe()
+                self.assertEqual(_FakeLLM.instances, [])
 
     def test_g2_readback_lie_is_unpinned(self) -> None:
         self.install_fake({"block_size": -1})
@@ -5101,6 +5124,7 @@ class CliStackValidationTests(ServingBackendsTestBase):
             ("missing_kv", {"kv_cache_mib": None}),
             ("zero_kv", {"kv_cache_mib": 0}),
             ("bad_len", {"max_model_len": 0}),
+            ("cuda", {"hardware_class": "cuda"}),
         ):
             with self.assertRaises(SystemExit, msg=name):
                 self._run(out / f"{name}.json", **self._vllm_overrides(**extra))
@@ -5368,6 +5392,13 @@ class VllmMirrorTests(_VllmBackendCase, ServingBackendsTestBase):
         diff = diffreports.diff_serving_backends(section, section)
         self.assertEqual(diff["available"], "both")
         self.assertFalse(diff["changed"])
+
+    def test_vllm_cpu_section_with_non_cpu_label_cannot_compare(self) -> None:
+        section = self._section()
+        mislabeled = copy.deepcopy(section)
+        mislabeled["identity"]["hardware_class"] = "cuda"
+        self.assertTrue(diffreports._valid_serving_backends(section))
+        self.assertFalse(diffreports._valid_serving_backends(mislabeled))
 
     def test_vllm_cache_drift_uses_vllm_metrics(self) -> None:
         section = self._section()

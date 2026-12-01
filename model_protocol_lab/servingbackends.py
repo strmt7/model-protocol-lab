@@ -918,10 +918,11 @@ class LlamacppHttpBackend:
             # the _StackUnreachable classification every caller
             # handles.
             try:
-                raw = exc.read(_MAX_RESPONSE_BYTES + 1)
+                with contextlib.closing(exc):
+                    raw = exc.read(_MAX_RESPONSE_BYTES + 1)
+                    status = int(exc.code)
             except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException):
                 raise _StackUnreachable from None
-            status = int(exc.code)
         except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException):
             raise _StackUnreachable from None
         if len(raw) > _MAX_RESPONSE_BYTES:
@@ -1530,8 +1531,8 @@ class VllmOfflineBackend:
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         global _VLLM_ENV_DIGEST
-        if hardware_class not in HARDWARE_CLASSES:
-            raise ValueError("stack_checkpoint_unavailable")
+        if hardware_class != "cpu":
+            raise ValueError("stack_identity_unavailable")
         if (
             type(kv_cache_memory_bytes) is not int
             or isinstance(kv_cache_memory_bytes, bool)
@@ -1570,7 +1571,6 @@ class VllmOfflineBackend:
         self._declared_eos_ids = declared_eos_ids
         self._max_model_len = resolved_max_model_len
         self._kv_cache_memory_bytes = kv_cache_memory_bytes
-        self._hardware_class = hardware_class
         self._abort_delay_s = abort_delay_s
         self._sleep = sleep
         self._llm: Any = None
@@ -1606,11 +1606,11 @@ class VllmOfflineBackend:
         try:
             from vllm.platforms import current_platform
 
-            device_type = str(getattr(current_platform, "device_type", ""))
+            device_type = getattr(current_platform, "device_type", None)
             platform_class = type(current_platform).__name__
         except Exception as exc:
             raise ValueError("stack_identity_unavailable") from exc
-        if not device_type or platform_class == "UnspecifiedPlatform":
+        if type(device_type) is not str or device_type != "cpu" or platform_class != "CpuPlatform":
             raise ValueError("stack_identity_unavailable")
         try:
             llm = vllm.LLM(
@@ -1659,7 +1659,7 @@ class VllmOfflineBackend:
             checkpoint_digest=self._checkpoint_digest,
             checkpoint_bytes=self._checkpoint_bytes,
             tokenizer_fingerprint=_tokenizer_fingerprint(self._model_dir),
-            hardware_class=self._hardware_class,
+            hardware_class=device_type,
             declared_eos_ids=self._declared_eos_ids,
             config=config,
             config_fingerprint=config_fingerprint_for(config),
@@ -3359,6 +3359,8 @@ def _validate_stack_args(args: Any, parser: argparse.ArgumentParser) -> str:
     kv_cache_mib = getattr(args, "kv_cache_mib", None)
     max_model_len = getattr(args, "max_model_len", None)
     if stack == VLLM_STACK:
+        if getattr(args, "hardware_class", "cpu") != "cpu":
+            parser.error("exec-backends: --stack vllm requires --hardware-class cpu")
         if gguf is not None or base_url is not None or api_key is not None:
             parser.error(
                 "exec-backends: --gguf, --base-url and --api-key belong to the "

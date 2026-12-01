@@ -372,6 +372,22 @@ class _Fixture(unittest.TestCase):
 class EmitTests(_Fixture):
     """The emitted manifest carries every block, bound to the artifacts."""
 
+    def test_emit_refuses_wheel_replaced_during_sbom_fetch(self) -> None:
+        replacement = Path(self._tmp.name) / self.wheel.name
+        _write_wheel(replacement, {"model_protocol_lab/a.py": "# replacement\n"})
+        self.assertNotEqual(_sha256(replacement), _sha256(self.wheel))
+
+        def fetch(package: str) -> dict:
+            if replacement.exists():
+                replacement.replace(self.wheel)
+            return _fetch(package)
+
+        with self.assertRaisesRegex(manifest.ManifestFailure, "changed during manifest generation"):
+            self.emit(fetch=fetch)
+        self.assertFalse(replacement.exists())
+        self.assertFalse((self.dist / "artifact-manifest.json").exists())
+        self.assertFalse((self.dist / "sbom.cdx.json").exists())
+
     def test_emit_writes_manifest_and_sbom(self) -> None:
         """Test emit writes manifest and sbom."""
         path = self.emit()
@@ -533,6 +549,21 @@ class VerifyTests(_Fixture):
         data["reproducibility"]["epoch"] += 1
         path.write_text(json.dumps(data), encoding="utf-8")
         self.assertEqual(self.failed_claims(self.verify()), ["reproducibility-binding"])
+
+    def test_verify_requires_a_passing_census_bound_to_the_archive_members(self) -> None:
+        path = self.emit()
+        original = path.read_bytes()
+        for fields in (
+            {"result": "failed"},
+            {"unexpected": False},
+            {"wheel_members": 0},
+            {"sdist_members": 0},
+        ):
+            with self.subTest(fields=fields):
+                data = json.loads(original)
+                data["verification"]["census"].update(fields)
+                path.write_text(json.dumps(data), encoding="utf-8")
+                self.assertEqual(self.failed_claims(self.verify()), ["verification-bindings"])
 
     def test_verify_binds_versioned_source_digest_to_both_builds(self) -> None:
         record = json.loads(self.build_record.read_bytes())
