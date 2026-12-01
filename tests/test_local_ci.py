@@ -1,6 +1,7 @@
 """Rehearsal controls for source binding, executed gates, and partial evidence."""
 
 import contextlib
+import hashlib
 import io
 import json
 import subprocess
@@ -419,11 +420,24 @@ class RemoteEvidenceTests(unittest.TestCase):
             self.assertEqual(evidence["analysis_status"], "SUCCESS")
             with self.assertRaises(local_ci_checks.EvidenceError):
                 local_ci_checks.read_deepsource_capture(capture, root / "stale", REPOSITORY, OTHER)
-            (capture / "findings.json").write_bytes(b"{}\n")
+            findings = capture / "findings.json"
+            self.assertEqual(findings.read_bytes(), b"[]\n")
+            findings.write_bytes(b"{}\n")
             with self.assertRaisesRegex(local_ci_checks.EvidenceError, "hash differs"):
                 local_ci_checks.read_deepsource_capture(
                     capture, root / "altered", REPOSITORY, COMMIT
                 )
+
+            legacy = b"[]\r\n"
+            findings.write_bytes(legacy)
+            manifest_path = capture / "manifest.json"
+            manifest = json.loads(manifest_path.read_bytes())
+            manifest["findings_sha256"] = hashlib.sha256(legacy).hexdigest()
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            result = local_ci_checks.read_deepsource_capture(
+                capture, root / "legacy", REPOSITORY, COMMIT
+            )
+            self.assertEqual(result["findings_sha256"], manifest["findings_sha256"])
 
 
 if __name__ == "__main__":

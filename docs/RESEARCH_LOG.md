@@ -12261,3 +12261,32 @@ The runner checks the raw branch and statement counts too. The review
 also pinned executed scanner controls, exact tool and artifact inputs,
 and independent verdicts for platform jobs and the full CI workflow.
 [Local release rehearsal](STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)
+
+## Journal recovery and cancellation on the cloud host (2026-12-01)
+
+A restart could admit a valid JSON record whose final newline was lost,
+then extend the file by one byte while reopening it. Two concurrent resumes
+could also read the same prefix and later truncate a record the other process
+had already synced. The independent reviews reproduced both transitions with
+the existing deterministic fixture backend.
+
+The writer now claims the output before opening the journal. POSIX uses a
+nonblocking exclusive lock on the directory descriptor. Windows uses a named
+mutex keyed to the output directory's filesystem identity when available.
+A second attempt sees the existing handle and exits before opening the journal.
+If a reader delays
+deletion of an unused journal, the original header can still be resumed.
+The parser reads complete UTF-8 lines and reuses the verified prefix.
+[Linux flock](https://man7.org/linux/man-pages/man2/flock.2.html) · [Win32 mutex creation](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-createmutexw) · [Windows file deletion](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-deletefilew)
+
+A separate test injects SIGTERM through the installed handler at report
+publication. The command exits 130 and retains the completed core verdict.
+The 63 lifecycle checks passed, including real-process SIGINT, SIGTERM,
+and the second-signal hard exit with a local synthetic checkpoint.
+
+The frozen TinyLlama CPU row from Cycle 240 ran to completion with the
+original fixtures and model weights. All 60 search cells completed and
+none passed the exact-answer and token-boundary check. A verifier
+reconciled the chained journal with raw tokenizer encodings and decoded
+answers. Two cell replays matched all 128 output IDs on the same host.
+The report and its redacted bundle verified. [Measurement and settings](REAL_CHECKPOINT_VALIDATION.md#frozen-tinyllama-llama-3-battery-on-cpu-2026-12-01)

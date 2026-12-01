@@ -226,17 +226,30 @@ def read_deepsource_capture(
 
     work.mkdir()
     replay = deepsource_inventory.collect_pages(read, repository, commit, work, len(pages))
-    if any(manifest.get(key) != value for key, value in replay.items()):
+    if any(manifest.get(key) != value for key, value in replay.items() if key != "findings_sha256"):
         raise EvidenceError("DeepSource capture does not match its retained pages")
     original = directory / "findings.json"
     generated = work / original.name
-    if not original.is_file() or original.stat().st_size != generated.stat().st_size:
+    expected_hash = manifest.get("findings_sha256")
+    expected_size = generated.stat().st_size
+    if expected_hash != replay["findings_sha256"]:
+        # Older Windows captures hashed the same JSON with translated newlines.
+        legacy_hash = hashlib.sha256()
+        expected_size = 0
+        with generated.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                encoded = block.replace(b"\n", b"\r\n")
+                legacy_hash.update(encoded)
+                expected_size += len(encoded)
+        if expected_hash != legacy_hash.hexdigest():
+            raise EvidenceError("DeepSource capture does not match its retained pages")
+    if not original.is_file() or original.stat().st_size != expected_size:
         raise EvidenceError("DeepSource finding inventory is missing or has the wrong size")
-    if sha256(original) != replay["findings_sha256"]:
+    if sha256(original) != expected_hash:
         raise EvidenceError("DeepSource finding inventory hash differs from its capture")
     return {
         "manifest_sha256": hashlib.sha256(raw).hexdigest(),
-        "findings_sha256": replay["findings_sha256"],
+        "findings_sha256": expected_hash,
         "total_count": replay["total_count"],
         "analysis_status": replay["repository"]["analysis"]["status"],
     }

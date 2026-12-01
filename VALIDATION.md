@@ -907,8 +907,11 @@ reproducible from the repository root in a fresh virtual environment.
 ## Cloud checks (2026-12-01)
 
 - `python -m pytest --collect-only -q -p no:cacheprovider` collected
-  **10,599 tests** with the hashed `dev-hf` lock. The rehearsal's explicit
+  **10,603 tests** with the hashed `dev-hf` lock. The rehearsal's explicit
   Hypothesis and AnyIO plugin configuration collected the same tests.
+- The frozen TinyLlama Llama 3 CPU row completed 60 search cells and
+  returned `no_candidate`. The report pair and redacted bundle verified.
+  [Checkpoint evidence](docs/REAL_CHECKPOINT_VALIDATION.md#frozen-tinyllama-llama-3-battery-on-cpu-2026-12-01)
 
 ## Cloud checks (2026-11-30)
 
@@ -932,9 +935,8 @@ reproducible from the repository root in a fresh virtual environment.
 
 ## Not established
 
-- The TinyLlama llama3 generation battery row, the gated Llama-3.2
-  rows, CPU/GPU parity and VRAM fit remain unmeasured. The TinyLlama
-  row was interrupted by six host reboots in cycle 240.
+- The gated Llama-3.2 rows, CPU/GPU parity and VRAM fit remain
+  unmeasured.
 - Broader browser and viewport coverage for `report.html`.
 - No full-codebase mutation-testing run (scoped cosmic-ray trials on
   `fixtures.py` and `core.py` only; see `docs/RESEARCH_LOG.md` Cycles 3–4);

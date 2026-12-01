@@ -173,14 +173,27 @@ def _run(backend, **kwargs):
     )
 
 
-def _load(path, backend, **overrides):
-    """Load."""
-    kwargs = {
+def _journal_settings(backend, **overrides):
+    return {
         "expected_digest": _digest(backend),
         "expected_package_version": PACKAGE_VERSION,
+        "formats": _formats(),
+        "split": _split(),
+        **overrides,
     }
-    kwargs.update(overrides)
-    return load_progress(path, formats=_formats(), split=_split(), **kwargs)
+
+
+def _load(path, backend, **overrides):
+    return load_progress(path, **_journal_settings(backend, **overrides))
+
+
+def _recover(path, backend):
+    sink = ProgressSink.claim_resume(path)
+    try:
+        return sink, sink.recover(**_journal_settings(backend))
+    except BaseException:
+        sink.close()
+        raise
 
 
 def _crash_run(path, backend, *, crash_after):
@@ -210,23 +223,13 @@ class JournalTests(unittest.TestCase):
     """The journal verifies, chains, and refuses by fixed codes."""
 
     def test_journal_open_does_not_translate_newlines(self):
-        """The journal writer must open with newline="".
-
-        The journal is a byte format — load_progress splits the
-        raw bytes and verifies a hash chain — so a text-mode
-        open that translates newlines (CRLF on Windows) makes
-        every journal unreadable to its own reader (RR-18
-        follow-up). Pin the construction.
-        """
-        from unittest import mock
-
+        """The journal's verifier and writer share byte offsets on every OS."""
         real_open = Path.open
-        calls: list[dict] = []
+        modes: list[str] = []
 
-        def recording_open(self, *args, **kwargs):
-            """Record the call's kwargs, then delegate."""
-            calls.append(kwargs)
-            return real_open(self, *args, **kwargs)
+        def recording_open(self, mode="r", *args, **kwargs):
+            modes.append(mode)
+            return real_open(self, mode, *args, **kwargs)
 
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "progress.jsonl"
@@ -234,9 +237,105 @@ class JournalTests(unittest.TestCase):
             with mock.patch.object(Path, "open", recording_open):
                 sink = ProgressSink.create(path, header=_header(backend))
                 sink.close()
-        self.assertTrue(calls)
-        for kwargs in calls:
-            self.assertEqual(kwargs.get("newline"), "")
+        self.assertEqual(modes, ["xb"])
+
+    def test_incomplete_header_and_malformed_terminated_record_are_corrupt(self):
+        backend = ScriptedBackend(EXPECTED, BEHAVIOR)
+        with TemporaryDirectory() as work:
+            path = Path(work) / "progress.jsonl"
+            sink = ProgressSink.create(path, header=_header(backend))
+            sink.close()
+            header = path.read_bytes()
+            for corrupted in (header[:-1], header + b'{"incomplete":\n'):
+                with self.subTest(length=len(corrupted)):
+                    path.write_bytes(corrupted)
+                    with self.assertRaisesRegex(ValueError, "resume_progress_corrupt"):
+                        _load(path, backend)
+
+    def test_denied_empty_journal_cleanup_leaves_a_recoverable_header(self):
+        backend = ScriptedBackend(EXPECTED, BEHAVIOR)
+        with TemporaryDirectory() as work:
+            path = Path(work) / "progress.jsonl"
+            owner = ProgressSink.create(path, header=_header(backend))
+            with mock.patch.object(Path, "unlink", side_effect=PermissionError):
+                owner.close(discard_empty=True)
+            resumed, loaded = _recover(path, backend)
+            resumed.close()
+            self.assertEqual(loaded.observations, {})
+            self.assertEqual(loaded.torn_lines, 0)
+
+    def test_busy_cli_resume_never_loads_a_model_and_crash_releases_the_lock(self):
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            output = root / "report"
+            output.mkdir()
+            path = output / "progress.jsonl"
+            ready = root / "ready"
+            _crash_run(path, ScriptedBackend(EXPECTED, BEHAVIOR), crash_after=2)
+            prefix = path.read_bytes()
+            script = (
+                "import sys; from pathlib import Path; "
+                "from model_protocol_lab.runprogress import ProgressSink; "
+                "sink = ProgressSink.claim_resume(Path(sys.argv[1])); "
+                "Path(sys.argv[2]).touch(); sys.stdin.buffer.read(1); sink.close()"
+            )
+            owner = subprocess.Popen(
+                [sys.executable, "-c", script, str(path), str(ready)],
+                cwd=REPO_ROOT,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+            )
+            try:
+                deadline = time.monotonic() + 10
+                while not ready.is_file() and owner.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(ready.is_file(), "the other process did not claim the journal")
+                self.assertEqual(path.read_bytes(), prefix)
+                self.assertEqual(
+                    len(_load(path, ScriptedBackend(EXPECTED, BEHAVIOR)).observations), 2
+                )
+                arguments = [
+                    "run",
+                    "--model",
+                    "unused-model",
+                    "--dataset",
+                    "unused-fixtures",
+                    "--family",
+                    "chatml",
+                    "--boundary-ids",
+                    "999",
+                    "--output",
+                    str(output),
+                    "--resume",
+                ]
+                with (
+                    mock.patch.object(backends_module, "LocalHFBackend") as build,
+                    mock.patch.object(Path, "open", side_effect=AssertionError("journal opened")),
+                    redirect_stderr(io.StringIO()) as stderr,
+                ):
+                    self.assertEqual(cli_module.main(arguments), 1)
+                self.assertIn("resume_in_progress", stderr.getvalue())
+                build.assert_not_called()
+                self.assertEqual(path.read_bytes(), prefix)
+            finally:
+                if owner.poll() is None:
+                    owner.kill()
+                owner.communicate(timeout=10)
+            claim = ProgressSink.claim_resume(path)
+            try:
+                with self.assertRaisesRegex(ValueError, "resume_in_progress"):
+                    ProgressSink.claim_resume(path)
+                if sys.platform == "win32":
+                    extended = Path("\\\\?\\" + str(path.resolve()))
+                    self.assertTrue(extended.samefile(path))
+                    with self.assertRaisesRegex(ValueError, "resume_in_progress"):
+                        ProgressSink.claim_resume(extended)
+            finally:
+                claim.close(discard_empty=True)
+            recovered = _load(path, ScriptedBackend(EXPECTED, BEHAVIOR))
+            self.assertEqual(len(recovered.observations), 2)
+            self.assertEqual(path.read_bytes(), prefix)
 
     def test_roundtrip_full_run(self):
         """Test roundtrip full run."""
@@ -318,9 +417,8 @@ class ResumeRunTests(unittest.TestCase):
             crashed_backend = ScriptedBackend(EXPECTED, BEHAVIOR)
             _crash_run(path, crashed_backend, crash_after=3)
             self.assertEqual(crashed_backend.generate_calls, 3)
-            loaded = _load(path, ScriptedBackend(EXPECTED, BEHAVIOR))
+            sink, loaded = _recover(path, ScriptedBackend(EXPECTED, BEHAVIOR))
             self.assertEqual(len(loaded.observations), 3)
-            sink = ProgressSink.resume(path, loaded)
             resumed_backend = ScriptedBackend(EXPECTED, BEHAVIOR)
             resumed = _run(
                 resumed_backend,
@@ -346,22 +444,28 @@ class ResumeRunTests(unittest.TestCase):
             backend = ScriptedBackend(EXPECTED, BEHAVIOR)
             _crash_run(path, backend, crash_after=3)
             raw = path.read_bytes()
-            path.write_bytes(raw[:-7])  # tear the third record line mid-write
-            loaded = _load(path, ScriptedBackend(EXPECTED, BEHAVIOR))
-            self.assertEqual(len(loaded.observations), 2)
-            self.assertEqual(loaded.torn_lines, 1)
-            sink = ProgressSink.resume(path, loaded)
-            resumed_backend = ScriptedBackend(EXPECTED, BEHAVIOR)
-            resumed = _run(
-                resumed_backend,
-                on_observation=sink.append,
-                resume_observations=loaded.observations,
-            )
-            sink.close()
-            self.assertEqual(resumed_backend.generate_calls, TOTAL_CELLS - 2)
-            self.assertEqual(resumed["resumed"]["cells_reused"], 2)
-            reloaded = _load(path, ScriptedBackend(EXPECTED, BEHAVIOR))
-            self.assertEqual(len(reloaded.observations), TOTAL_CELLS)
+            prefix = raw[: raw.rfind(b"\n", 0, len(raw) - 1) + 1]
+            for lost_bytes in (1, 7):
+                with self.subTest(lost_bytes=lost_bytes):
+                    path.write_bytes(raw[:-lost_bytes])
+                    sink, loaded = _recover(path, ScriptedBackend(EXPECTED, BEHAVIOR))
+                    try:
+                        self.assertEqual(len(loaded.observations), 2)
+                        self.assertEqual(loaded.torn_lines, 1)
+                        self.assertEqual(loaded.valid_bytes, len(prefix))
+                        self.assertEqual(path.read_bytes(), prefix)
+                        resumed_backend = ScriptedBackend(EXPECTED, BEHAVIOR)
+                        resumed = _run(
+                            resumed_backend,
+                            on_observation=sink.append,
+                            resume_observations=loaded.observations,
+                        )
+                    finally:
+                        sink.close()
+                    self.assertEqual(resumed_backend.generate_calls, TOTAL_CELLS - 2)
+                    self.assertEqual(resumed["resumed"]["cells_reused"], 2)
+                    reloaded = _load(path, ScriptedBackend(EXPECTED, BEHAVIOR))
+                    self.assertEqual(len(reloaded.observations), TOTAL_CELLS)
 
     def test_zero_generation_resume_from_complete_journal(self):
         """Test zero generation resume from complete journal."""
@@ -798,9 +902,8 @@ class JournalRefusalTests(unittest.TestCase):
             backend = ScriptedBackend(EXPECTED, BEHAVIOR)
             sink = ProgressSink.create(path, header=_header(backend))
             sink.finalize({"decision": "no_candidate"})
-            loaded = _load(path, backend)
             with self.assertRaises(ValueError) as caught:
-                ProgressSink.resume(path, loaded)
+                _recover(path, backend)
             self.assertEqual(str(caught.exception), "resume_already_complete")
 
     def test_append_after_close_refused(self):

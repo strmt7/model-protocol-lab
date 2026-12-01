@@ -73,6 +73,50 @@ The single-turn and tie inputs use the same adapter and budget. Their
 fixture files and protocol settings are retained with the result.
 [Single-turn fixtures](evidence/2026-11-30-rr13/rr13-fixtures.json) · [Single-turn protocol](evidence/2026-11-30-rr13/rr13-protocol.json) · [Multi-turn fixtures](evidence/2026-11-30-rr13/rr13-demo-fixtures.json) · [Multi-turn protocol](evidence/2026-11-30-rr13/rr13-demo-protocol.json) · [Tie fixtures](evidence/2026-11-30-rr13/rr13-tie-fixtures.json)
 
+## Frozen TinyLlama Llama 3 battery on CPU (2026-12-01)
+
+The cloud run completed the TinyLlama row interrupted during Cycle 240.
+It used the same `TinyLlama-1.1B-Chat-v1.0` weight revision, fixture
+bytes, Llama 3 prompt variants, eight boundary IDs, seed 0, and a
+64-token output budget. Every generation ran on CPU in float32.
+[Checkpoint revision](https://huggingface.co/TinyLlama/TinyLlama-1.1B-Chat-v1.0/tree/fe8a4ea1ffedaf415f4da2f062534de366a451e6)
+
+All 60 search cells completed, and each of the five candidates scored
+0/12 on the exact-answer and token-boundary check. The decision was
+`no_candidate`, so selection did not reach held-out evaluation. All 60
+generations retained 64 tokens, for 7,993 tokens including inputs. The
+post-hoc stop audit classified 41 as EOS, eight as a stop string, and
+11 as max length. The token-boundary sequence occurred in zero outputs.
+
+The run used commit `081814e`, Python 3.12.14, Torch `2.15.0+cu132`, and
+Transformers 5.22.1 with two threads on an Intel Xeon Platinum 8573C. It
+took 4,871 seconds on the shared host. This runtime recognizes the
+model-declared EOS ID 2, which can change diagnostic classifications
+relative to earlier CPU runs. [Source commit](https://github.com/strmt7/model-protocol-lab/commit/081814ef503021682c802a0b17cce8aeadfd435b)
+
+Independent checks reconciled the chained journal, tokenizer IDs,
+exact-answer comparisons, decoded-prefix stop counts, and report hashes.
+Replaying the first and last search cells on the same host reproduced
+all 128 output IDs. The redacted report and its bundle both verified.
+The bundle contains the fixture file and report pair.
+[Measurement record](evidence/2026-12-01-tinyllama/measurement.json)
+
+Set `MPL_R2_MODEL` to the verified local checkpoint, `MPL_R2_FIXTURES`
+to the exact fixture file from the appendix, and `MPL_R2_REPORT` to a new
+output directory.
+
+```sh
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
+python -m model_protocol_lab doctor --model "$MPL_R2_MODEL" \
+  --boundary-ids 529,29989,29872,327,29918,333,29989,29958
+python -m model_protocol_lab run \
+  --model "$MPL_R2_MODEL" --dataset "$MPL_R2_FIXTURES" --family llama3 \
+  --mutate --stop-cause --max-context 2048 --max-new-tokens 64 --seed 0 \
+  --device cpu --boundary-ids 529,29989,29872,327,29918,333,29989,29958 \
+  --output "$MPL_R2_REPORT"
+```
+
 ## Earlier CPU campaigns (2026-11-05 and 2026-11-08)
 
 This section records the lab's first executed runs against real
@@ -401,15 +445,15 @@ more than they do:
 - CPU/GPU parity and VRAM fit remain unmeasured (no GPU on
   this host).
 
-A follow-up cycle on a stable host owns the one remaining
-battery row; the settings, fixtures and boundary tables
-above are frozen for it verbatim.
+The cloud result above uses these frozen settings and fixtures.
 
 ## Appendix — the R2 fixture set
 
-The exact dataset of record (search split first in the file
-as executed; SHA-256 above). One-turn user messages;
-`expected` is the exact answer string.
+The appendix displays search first. To reconstruct the exact fixture
+bytes, parse the JSON block and write compact UTF-8 JSON with sorted
+keys, separators `(',', ':')`, and no trailing newline. The resulting
+2,783-byte file matches the recorded SHA-256. The runner evaluates the
+search split first. Each `expected` value is the exact answer string.
 
 ```json
 {

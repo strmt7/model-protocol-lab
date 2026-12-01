@@ -296,7 +296,9 @@ def collect_pages(
     verify_final_observation(
         raw, repository, commit, identity, total, findings[0]["id"] if findings else None
     )
-    (output / "findings.json").write_text(json.dumps(findings, indent=2) + "\n", encoding="utf-8")
+    (output / "findings.json").write_text(
+        json.dumps(findings, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
     categories = Counter(
         text_value(object_value(item["issue"], "issue")["category"], "category")
         for item in findings

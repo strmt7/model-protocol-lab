@@ -755,6 +755,24 @@ class RunMainSignalTests(unittest.TestCase):
         # retry still sees a fresh output path.
         self.assertFalse(outdir.exists())
 
+    def test_signal_at_publication_returns_130_with_a_complete_core_result(self) -> None:
+        save_report = cli.save_report
+
+        def signal_at_publication(result, *args, **kwargs):
+            handler = signal.getsignal(signal.SIGTERM)
+            assert callable(handler)
+            handler(signal.SIGTERM, None)
+            return save_report(result, *args, **kwargs)
+
+        with mock.patch.object(cli, "save_report", signal_at_publication):
+            code, outdir, _out, err = self._run_main(_backend_with("complete"))
+        self.assertEqual(code, 130)
+        self.assertNotIn("Traceback", err)
+        result = json.loads((outdir / "results.json").read_text(encoding="utf-8"))
+        self.assertEqual(result["decision"], "no_candidate")
+        self.assertTrue(result["report_pair"]["complete"])
+        self.assertTrue((outdir / "report.html").is_file())
+
 
 class RunExperimentPropagationTests(unittest.TestCase):
     """Run experiment propagation tests."""

@@ -85,6 +85,7 @@ the honest framings. It does NOT modify VALIDATION.md itself.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -557,13 +558,17 @@ class ValidationHonestyTests(unittest.TestCase):
         text = (REPO_ROOT / "VALIDATION.md").read_text(encoding="utf-8")
         section = text.split("## Not established", 1)[1].split("## Important limitations", 1)[0]
         for item in (
-            "TinyLlama llama3 generation battery row",
             "gated Llama-3.2",
             "CPU/GPU parity and VRAM fit",
             "Broader browser and viewport coverage",
             "No full-codebase mutation-testing run",
         ):
             self.assertIn(item, section)
+        measurement = REPO_ROOT / "docs/evidence/2026-12-01-tinyllama/measurement.json"
+        record = json.loads(measurement.read_text(encoding="utf-8"))
+        self.assertEqual((record["search_cells"], record["held_out_cells"]), (60, 0))
+        self.assertEqual(record["decision"], "no_candidate")
+        self.assertIn("The frozen TinyLlama Llama 3 CPU row completed 60 search cells", text)
         self.assertIn("Both Ruff pre-commit hooks passed", text)
 
     def test_weekly_schedule_and_dependabot_exist(self):

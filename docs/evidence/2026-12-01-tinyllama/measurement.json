@@ -1,0 +1,110 @@
+{
+  "commit": "081814ef503021682c802a0b17cce8aeadfd435b",
+  "tree": "869fa82469a5a572c8a13947f229befd78143065",
+  "fixture_sha256": "043c1cd7300bd1f8f3ed8ab32af96b0838da0be97320fc7df4729b6462e464f6",
+  "backend_fingerprint": "sha256:f11f5010f0d1a02fed6db5f961083598f8c29438fc66e07d9a8c1ceac56c81dd",
+  "configuration_digest": "sha256:e321fc19e4bdf2fe3454fd0a8c2abd29b912163b47edf5682f1fa258104a0ad8",
+  "decision": "no_candidate",
+  "selected_candidate": null,
+  "search_cells": 60,
+  "held_out_cells": 0,
+  "search_passes": {
+    "llama3": 0,
+    "llama3/toggle-bos": 0,
+    "llama3/no-bos": 0,
+    "llama3/prefix-newline": 0,
+    "llama3/prefix-trim": 0
+  },
+  "actual_total_tokens": 7993,
+  "elapsed_seconds": 4871,
+  "stop_causes": {
+    "eos_id": 41,
+    "stop_string": 8,
+    "max_length": 11,
+    "stop_unknown": 0
+  },
+  "failure_modes": {
+    "llama3": {
+      "no-boundary-in-N": 4,
+      "boundary-text-mismatch": 0,
+      "eos-without-boundary": 8,
+      "held-out-divergence": 0,
+      "backend-error": 0
+    },
+    "llama3/toggle-bos": {
+      "no-boundary-in-N": 4,
+      "boundary-text-mismatch": 0,
+      "eos-without-boundary": 8,
+      "held-out-divergence": 0,
+      "backend-error": 0
+    },
+    "llama3/no-bos": {
+      "no-boundary-in-N": 5,
+      "boundary-text-mismatch": 0,
+      "eos-without-boundary": 7,
+      "held-out-divergence": 0,
+      "backend-error": 0
+    },
+    "llama3/prefix-newline": {
+      "no-boundary-in-N": 2,
+      "boundary-text-mismatch": 0,
+      "eos-without-boundary": 10,
+      "held-out-divergence": 0,
+      "backend-error": 0
+    },
+    "llama3/prefix-trim": {
+      "no-boundary-in-N": 4,
+      "boundary-text-mismatch": 0,
+      "eos-without-boundary": 8,
+      "held-out-divergence": 0,
+      "backend-error": 0
+    }
+  },
+  "boundary_audit": {
+    "n_observations": 60,
+    "n_usable": 60,
+    "n_unusable": 0,
+    "n_problem": 41,
+    "overall_rate": 0.6833333333333333
+  },
+  "results_sha256": "0bcf013f108d113d59e1ff5851e76f4f0984932ad7383dacfd3e5fec3e223664",
+  "html_sha256": "7036d5a4cc598d6df8bc21a1ea134b6cbfd8e1207a0d85220e6156c3e33dfa91",
+  "journal_sha256": "faaf56cef9c89a416ce745aa8b66b9769f654421477095ffa4f7fcff0b5d69b5",
+  "checkpoint": {
+    "repository": "TinyLlama/TinyLlama-1.1B-Chat-v1.0",
+    "revision": "fe8a4ea1ffedaf415f4da2f062534de366a451e6",
+    "license": "apache-2.0",
+    "sha256": "6e6001da2106d4757498752a021df6c2bdc332c650aae4bae6b0c004dcf14933",
+    "bytes": 2200119864
+  },
+  "environment": {
+    "cpu": "Intel Xeon Platinum 8573C",
+    "device": "cpu",
+    "torch_threads": 2,
+    "dtype": "float32",
+    "python": "3.12.14",
+    "torch": "2.15.0+cu132",
+    "transformers": "5.22.1",
+    "tokenizers": "0.23.3",
+    "safetensors": "0.8.0"
+  },
+  "report_bundle_digest": "972668bad3ba0a2410f63c23c8a66eedc6e244d30959c05d4f9d9af64f80c332",
+  "replay": {
+    "matched": 2,
+    "cells": [
+      {
+        "candidate": "llama3",
+        "fixture": "search-copy-blue",
+        "tokens": 64,
+        "output_ids_sha256": "0ddd45e461319ac8632127626873fafe7e6a48f5bac0e989cada8cc0d5bf4dce"
+      },
+      {
+        "candidate": "llama3/prefix-trim",
+        "fixture": "search-copy-falcon",
+        "tokens": 64,
+        "output_ids_sha256": "76640bb6634a6c91f2a2161a6301c8b1248dfe77d456d0b297b599caac57c59e"
+      }
+    ]
+  },
+  "cli_exit_code": 2
+}

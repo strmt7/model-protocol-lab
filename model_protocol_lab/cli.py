@@ -4278,8 +4278,10 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--max-drop-bytes must be between 1 and 8")
         if not 1 <= args.max_drop_tokens <= 8:
             parser.error("--max-drop-tokens must be between 1 and 8")
+        from .runprogress import PROGRESS_FILENAME, PROGRESS_SCHEMA, ProgressSink
+
         if args.resume:
-            if not args.output.is_dir() or not (args.output / "progress.jsonl").is_file():
+            if not args.output.is_dir() or not (args.output / PROGRESS_FILENAME).is_file():
                 parser.error(
                     "--resume needs the interrupted run's output directory, "
                     "holding its progress.jsonl journal"
@@ -4300,8 +4302,7 @@ def main(argv: list[str] | None = None) -> int:
         # directory is removed again so a retry still sees a fresh path —
         # unless the run got far enough to journal completed cells, in
         # which case the directory (and its progress.jsonl) stays for
-        # --resume. A resumed run claims nothing: the directory is the
-        # interrupted run's own.
+        # --resume. A resumed run claims that journal before loading a model.
         from .reporting import prepare_report_dir
 
         _created_chain = []
@@ -4325,6 +4326,9 @@ def main(argv: list[str] | None = None) -> int:
         previous_int = None
         previous_term = None
         try:
+            _progress_path = output_dir / PROGRESS_FILENAME
+            if args.resume:
+                _sink = ProgressSink.claim_resume(_progress_path)
             # own bounded local JSON reader; not huggingface_hub.datasets.
             split = load_dataset(args.dataset)  # nosec B615
             empty_expected = [
@@ -4352,7 +4356,6 @@ def main(argv: list[str] | None = None) -> int:
             import importlib.metadata
 
             from .experiments import configuration_digest
-            from .runprogress import PROGRESS_SCHEMA, ProgressSink, load_progress
 
             def _digest_for(eos: int | None) -> str:
                 return configuration_digest(
@@ -4371,11 +4374,8 @@ def main(argv: list[str] | None = None) -> int:
                 _package_version = importlib.metadata.version("model-protocol-lab")
             except importlib.metadata.PackageNotFoundError:
                 _package_version = "unavailable"
-            _progress_path = output_dir / "progress.jsonl"
             _resume_observations = None
-            if args.resume:
-                if (output_dir / "results.json").exists():
-                    raise ValueError("resume_already_complete")
+            if _sink is not None:
                 # Before the adapter read the model's EOS declaration, these
                 # checkpoints journaled the same plan with unknown EOS.
                 legacy_digest = (
@@ -4384,8 +4384,7 @@ def main(argv: list[str] | None = None) -> int:
                     and getattr(backend, "eos_from_model_config", False) is True
                     else None
                 )
-                _loaded = load_progress(
-                    _progress_path,
+                _loaded = _sink.recover(
                     expected_digest=_digest,
                     expected_package_version=_package_version,
                     formats=formats,
@@ -4394,7 +4393,6 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 if _loaded.used_legacy_digest:
                     eos_id = None
-                _sink = ProgressSink.resume(_progress_path, _loaded)
                 _resume_observations = _loaded.observations
             else:
                 _sink = ProgressSink.create(
@@ -5802,25 +5800,19 @@ def main(argv: list[str] | None = None) -> int:
                 signal.signal(signal.SIGINT, previous_int)
             if previous_term is not None:
                 signal.signal(signal.SIGTERM, previous_term)
-            if _sink is not None:
-                _sink.close()
-            if (
+            discard_output = (
                 not report_saved
                 and not args.resume
                 and not (_sink is not None and _sink.records_written > 0)
-            ):
-                # The run produced no report and journaled no completed
-                # cells: release the claimed directory (and any partial
-                # files / newly-created parents) so a retry does not trip
-                # the freshness check. A directory holding journaled
-                # cells stays — it is the --resume target.
+            )
+            if _sink is not None:
+                _sink.close(discard_empty=discard_output)
+            if discard_output:
+                # The writer removes its unused journal under the claim.
+                # Remove the newly created directories once they are empty.
                 for _component in _created_chain:
                     with contextlib.suppress(OSError):
-                        if _component.is_dir():
-                            for _child in _component.iterdir():
-                                with contextlib.suppress(OSError):
-                                    _child.unlink()
-                            _component.rmdir()
+                        _component.rmdir()
         print(
             json.dumps(
                 {
@@ -5834,7 +5826,7 @@ def main(argv: list[str] | None = None) -> int:
                 }
             )
         )
-        if result["decision"] == "cancelled":
+        if cancel.is_set() or result["decision"] == "cancelled":
             return 130
         if result["decision"] == "failed":
             return 2

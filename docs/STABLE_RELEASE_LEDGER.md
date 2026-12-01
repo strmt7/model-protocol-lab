@@ -566,3 +566,31 @@ the other required Actions jobs. A live API rehearsal against
 and Findings guard was failing. The exact-commit release verdict
 remains blocked on the analyzer. The model evidence and its limits
 are recorded with the pinned fixtures. [CPU validation](REAL_CHECKPOINT_VALIDATION.md)
+
+On 2026-12-01, the exact `4488b3f` commit passed 10,593 Linux tests
+with five skips and 95.63% combined coverage. The three hosted Linux
+interpreters passed the exact coverage gate. Cross-OS smoke, Docs,
+CodeQL, Secret scan, Scorecard, Fuzz, and Zizmor also passed.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/4488b3f6dba35388f47ba761348e5644204481ee) · [CI](https://github.com/strmt7/model-protocol-lab/actions/runs/46613381679)
+
+The manual rehearsal rejected that commit for two hosted failures.
+Windows identified two CRLF cases in readiness receipt writing and
+analyzer replay. The follow-up fixes byte-stable writes and accepts
+verified legacy CRLF captures. Findings guard also failed. It saw
+zero open CodeQL alerts before the new CodeQL job completed, and
+DeepSource reported `not-configured` under RR-05.
+[Manual receipt](https://github.com/strmt7/model-protocol-lab/actions/runs/46613542972) · [Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/46613381611) · [Findings guard](https://github.com/strmt7/model-protocol-lab/actions/runs/46613381571)
+
+The exact commit's executed sdist scope passed across 206 included
+modules. The wheel rebuilt byte for byte from the sdist, and the
+verified artifact manifest bound both distributions and the SBOM to
+the source commit. Installed-wheel smoke tests passed on Python 3.11,
+3.12, and 3.13.
+
+The local rehearsal completed in 1 hour 14 minutes. Pytest reported
+10,595 passed and four skipped. Unittest ran 10,599 with four skips and
+95.63% exact combined coverage. The six Gitleaks controls and history
+scan passed. The audit found no advisories across 243 distinct pinned
+package versions. The local CodeQL alerts request returned HTTP 403.
+The receipt recorded `not-ready` and retained the hosted Windows and
+Findings guard failures.

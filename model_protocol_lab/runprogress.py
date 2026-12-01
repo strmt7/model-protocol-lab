@@ -27,19 +27,23 @@ digest differs), ``resume_progress_corrupt`` (chain break, bad
 record shape, records after a terminal observation, a record
 after the footer), ``resume_stage_order_violation`` (held-out
 records ahead of a complete search stage — an order no real run
-can produce). A torn LAST line — the kill landed mid-write — is
-not corruption: it is dropped, counted in ``torn_lines``, and
-exactly that cell re-executes.
+can produce). A final record without its LF terminator is dropped,
+counted in ``torn_lines``, and re-executed. Each open writer holds
+the journal lock until it closes.
 """
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import hashlib
 import json
 import os
+import sys
+from collections.abc import Iterator
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, BinaryIO, Literal, cast
 
 from .core import Format, Observation, RunStatus, Split
 
@@ -75,6 +79,73 @@ def _chain_hash(previous: str, body: dict[str, Any]) -> str:
     return hashlib.sha256((previous + _canonical(body)).encode("utf-8")).hexdigest()
 
 
+@contextlib.contextmanager
+def _claim_windows_output(directory: Path) -> Iterator[None]:
+    if sys.platform != "win32":
+        raise OSError("Windows mutex is unavailable")
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.CreateMutexW.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
+
+    resolved = directory.resolve(strict=True)
+    identity = resolved.stat()
+    if identity.st_ino:
+        # A long-path spelling or junction can alias the same directory.
+        key = f"{identity.st_dev}:{identity.st_ino}"
+    else:
+        key = os.path.normcase(os.fspath(resolved))
+        if key.startswith("\\\\?\\unc\\"):
+            key = "\\\\" + key.removeprefix("\\\\?\\unc\\")
+        else:
+            key = key.removeprefix("\\\\?\\")
+    name = "Global\\model-protocol-lab-" + hashlib.sha256(os.fsencode(key)).hexdigest()
+    # Creating the named object is atomic. Its handle lifetime also excludes
+    # a second claim in the same thread, where mutex ownership is recursive.
+    ctypes.set_last_error(0)
+    mutex = kernel.CreateMutexW(None, False, name)
+    error = ctypes.get_last_error()
+    if not mutex:
+        raise ctypes.WinError(error)
+    try:
+        if error == 183:  # ERROR_ALREADY_EXISTS
+            raise ValueError("resume_in_progress")
+        if not os.path.samestat(directory.stat(), identity):
+            raise ValueError("resume_progress_corrupt")
+        yield
+    finally:
+        kernel.CloseHandle(mutex)
+
+
+@contextlib.contextmanager
+def _claim_output(directory: Path) -> Iterator[None]:
+    """Claim the output before opening its journal, including cleanup."""
+    if sys.platform == "win32":
+        with _claim_windows_output(directory):
+            yield
+        return
+
+    import fcntl
+
+    descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            if error.errno in {errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK}:
+                raise ValueError("resume_in_progress") from None
+            raise
+        if not os.path.samestat(directory.stat(), os.fstat(descriptor)):
+            raise ValueError("resume_progress_corrupt")
+        yield
+    finally:
+        os.close(descriptor)
+
+
 class LoadedProgress:
     """A verified journal: reusable observations plus resume state."""
 
@@ -105,46 +176,72 @@ class ProgressSink:
     at most the cell in flight.
     """
 
-    def __init__(self, path: Path, *, mode: str, last_hash: str, records: int) -> None:
-        """Init."""
-        self._path = Path(path)
-        # newline="" — the journal is a byte-format: load_progress
-        # splits the raw bytes on b"\n" and verifies a hash chain
-        # over the canonical lines. Text-mode newline translation
-        # (CRLF on Windows) would make every journal this writer
-        # produces unreadable to its own reader (RR-18 follow-up).
-        self._handle = self._path.open(mode, encoding="utf-8", newline="")
-        self._last_hash = last_hash
-        self._records = records
-        self._closed = False
+    def __init__(self, path: Path, *, mode: Literal["xb", "r+b"]) -> None:
+        """Open one byte stream and claim it for writing."""
+        self._path = path
+        self._created = mode == "xb"
+        self._last_hash: str | None = None
+        self._records = 0
+        if path.parent.is_symlink():
+            raise ValueError("resume_progress_corrupt")
+        with contextlib.ExitStack() as resources:
+            resources.enter_context(_claim_output(path.parent))
+            if mode == "r+b":
+                if (path.parent / "results.json").exists():
+                    raise ValueError("resume_already_complete")
+                if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
+                    raise ValueError("resume_progress_corrupt")
+            self._handle = resources.enter_context(path.open(mode))
+            self._resources = resources.pop_all()
 
     @classmethod
     def create(cls, path: Path, *, header: dict[str, Any]) -> ProgressSink:
         """Create a fresh journal and write its identity header."""
-        sink = cls(Path(path), mode="x", last_hash="", records=0)
-        line = _canonical({"header": dict(header)})
-        sink._write_raw(line)
+        sink = cls(path, mode="xb")
+        try:
+            line = _canonical({"header": dict(header)})
+            sink._write_raw(line)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                sink.close(discard_empty=True)
+            raise
         sink._last_hash = hashlib.sha256(line.encode("utf-8")).hexdigest()
         return sink
 
     @classmethod
-    def resume(cls, path: Path, loaded: LoadedProgress) -> ProgressSink:
-        """Reopen a verified journal for appending.
+    def claim_resume(cls, path: Path) -> ProgressSink:
+        """Claim an interrupted journal before setting up the backend."""
+        return cls(path, mode="r+b")
 
-        Truncates a torn tail first; refuses a finalized journal
-        (its run completed — the CLI reports that state as
-        ``resume_already_complete`` before reaching here).
-        """
+    def recover(
+        self,
+        *,
+        expected_digest: str,
+        expected_package_version: str,
+        formats: tuple[Format, ...],
+        split: Split,
+        legacy_digest: str | None = None,
+    ) -> LoadedProgress:
+        """Verify and truncate the journal through the same locked handle."""
+        if self._last_hash is not None:
+            raise ValueError("progress_journal_initialized")
+        self._handle.seek(0)
+        loaded = _read_progress(
+            self._handle,
+            expected_digest=expected_digest,
+            expected_package_version=expected_package_version,
+            formats=formats,
+            split=split,
+            legacy_digest=legacy_digest,
+        )
         if loaded.footer is not None:
             raise ValueError("resume_already_complete")
-        with Path(path).open("r+b") as handle:
-            handle.truncate(loaded.valid_bytes)
-        return cls(
-            Path(path),
-            mode="a",
-            last_hash=loaded.last_hash,
-            records=len(loaded.observations),
-        )
+        self._handle.seek(loaded.valid_bytes)
+        if loaded.torn_lines:
+            self._handle.truncate()
+        self._last_hash = loaded.last_hash
+        self._records = len(loaded.observations)
+        return loaded
 
     @property
     def records_written(self) -> int:
@@ -153,14 +250,16 @@ class ProgressSink:
 
     def _write_raw(self, line: str) -> None:
         """Write raw."""
-        self._handle.write(line + "\n")
+        self._handle.write((line + "\n").encode("utf-8"))
         self._handle.flush()
         os.fsync(self._handle.fileno())
 
     def append(self, stage: str, candidate: str, observation: Observation) -> None:
         """Journal one freshly produced observation."""
-        if self._closed:
+        if self._handle.closed:
             raise ValueError("progress_journal_closed")
+        if self._last_hash is None:
+            raise ValueError("progress_journal_uninitialized")
         body = {
             "stage": stage,
             "candidate": candidate,
@@ -173,16 +272,24 @@ class ProgressSink:
 
     def finalize(self, summary: dict[str, Any]) -> None:
         """Write the completion footer and close."""
-        if not self._closed:
+        if not self._handle.closed:
+            if self._last_hash is None:
+                raise ValueError("progress_journal_uninitialized")
             self._write_raw(_canonical({"footer": {"complete": True, **summary}}))
-            self._handle.close()
-            self._closed = True
+            self.close()
 
-    def close(self) -> None:
-        """Close without a footer (the run did not complete)."""
-        if not self._closed:
-            self._handle.close()
-            self._closed = True
+    def close(self, *, discard_empty: bool = False) -> None:
+        """Release ownership and optionally remove a new journal with no cells."""
+        if not self._handle.closed:
+            try:
+                if discard_empty and self._created and self._records == 0:
+                    self._handle.close()
+                    # A separate reader can delay deletion on Windows. The
+                    # original header then remains available for a later resume.
+                    with contextlib.suppress(OSError):
+                        self._path.unlink(missing_ok=True)
+            finally:
+                self._resources.close()
 
 
 def _reconstruct_observation(payload: Any) -> Observation:
@@ -228,8 +335,8 @@ def _reconstruct_observation(payload: Any) -> Observation:
     )
 
 
-def load_progress(
-    path: Path,
+def _read_progress(
+    handle: BinaryIO,
     *,
     expected_digest: str,
     expected_package_version: str,
@@ -246,14 +353,11 @@ def load_progress(
     all-completed search stage. A caller may also supply the digest
     it computes for a legacy diagnostic configuration of the same plan.
     """
-    raw = Path(path).read_bytes()
-    lines = raw.split(b"\n")
-    if lines and lines[-1] == b"":
-        lines.pop()
-    if not lines:
+    header_line = handle.readline()
+    if not header_line.endswith(b"\n"):
         raise ValueError("resume_progress_corrupt")
     try:
-        first = json.loads(lines[0])
+        first = json.loads(header_line)
     except (ValueError, UnicodeDecodeError):
         raise ValueError("resume_progress_corrupt") from None
     if type(first) is not dict or frozenset(first) != {"header"}:
@@ -276,8 +380,8 @@ def load_progress(
     held_out_ids = [case.id for case in split.held_out]
     candidate_names = {fmt.name for fmt in formats}
     observations: dict[tuple[str, str, str], Observation] = {}
-    last_hash = hashlib.sha256(lines[0]).hexdigest()
-    valid_bytes = len(lines[0]) + 1
+    last_hash = hashlib.sha256(header_line[:-1]).hexdigest()
+    valid_bytes = len(header_line)
     torn_lines = 0
     footer: dict[str, Any] | None = None
     search_index = 0
@@ -285,25 +389,24 @@ def load_progress(
     held_index = 0
     search_terminal = False
 
-    for index, raw_line in enumerate(lines[1:], start=1):
-        is_last = index == len(lines) - 1
+    for raw_line in handle:
+        if footer is not None:
+            raise ValueError("resume_progress_corrupt")
+        if not raw_line.endswith(b"\n"):
+            torn_lines = 1
+            break
         try:
             entry = json.loads(raw_line)
         except (ValueError, UnicodeDecodeError):
-            if is_last:
-                torn_lines += 1
-                break
             raise ValueError("resume_progress_corrupt") from None
         if type(entry) is dict and frozenset(entry) == {"footer"}:
-            if not is_last or type(entry["footer"]) is not dict:
+            if type(entry["footer"]) is not dict:
                 raise ValueError("resume_progress_corrupt")
             if entry["footer"].get("complete") is not True:
                 raise ValueError("resume_progress_corrupt")
             footer = entry["footer"]
-            valid_bytes += len(raw_line) + 1
+            valid_bytes += len(raw_line)
             continue
-        if footer is not None:
-            raise ValueError("resume_progress_corrupt")
         if (
             type(entry) is not dict
             or frozenset(entry) != {"stage", "candidate", "observation", "cell_sha256"}
@@ -355,7 +458,7 @@ def load_progress(
             raise ValueError("resume_progress_corrupt")
         observations[key] = observation
         last_hash = entry["cell_sha256"]
-        valid_bytes += len(raw_line) + 1
+        valid_bytes += len(raw_line)
 
     return LoadedProgress(
         observations=observations,
@@ -365,3 +468,24 @@ def load_progress(
         last_hash=last_hash,
         used_legacy_digest=used_legacy_digest,
     )
+
+
+def load_progress(
+    path: Path,
+    *,
+    expected_digest: str,
+    expected_package_version: str,
+    formats: tuple[Format, ...],
+    split: Split,
+    legacy_digest: str | None = None,
+) -> LoadedProgress:
+    """Read a journal for inspection without claiming it for writes."""
+    with Path(path).open("rb") as handle:
+        return _read_progress(
+            handle,
+            expected_digest=expected_digest,
+            expected_package_version=expected_package_version,
+            formats=formats,
+            split=split,
+            legacy_digest=legacy_digest,
+        )

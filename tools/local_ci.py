@@ -1026,12 +1026,10 @@ def _receipt_destination(source: Path, path: Path) -> Path:
 
 
 def _write_receipt(path: Path, receipt: str) -> None:
-    with tempfile.NamedTemporaryFile(
-        mode="w", dir=path.parent, encoding="utf-8", delete=False
-    ) as file:
+    with tempfile.NamedTemporaryFile(mode="wb", dir=path.parent, delete=False) as file:
         temporary = Path(file.name)
         try:
-            file.write(receipt)
+            file.write(receipt.encode("utf-8"))
             file.close()
             temporary.replace(path)
         finally:

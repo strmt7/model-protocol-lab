@@ -17,6 +17,18 @@ All notable changes to this project are documented here. The format follows
 - Linux CI and both rehearsals apply the exact 95% combined statement
   and branch coverage floor before rounding.
 
+### Fixed (run recovery, 2026-12-01)
+
+- A resume claims the output before loading the model. A second writer
+  exits with `resume_in_progress`, and the operating system releases the
+  claim when the process dies.
+- Recovery reuses complete journal records and regenerates a torn final
+  record, including one that lost only its newline.
+- Cancelling during report publication exits 130 and preserves the
+  completed core result.
+- Readiness receipts and new analyzer findings use UTF-8 with LF line
+  endings on every platform. Replay also accepts verified older CRLF files.
+
 ### Changed (cloud release-readiness follow-up, 2026-11-30)
 
 - The release policy checks main ancestry, both version declarations
