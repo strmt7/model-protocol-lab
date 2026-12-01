@@ -17,8 +17,9 @@
 # rather than passing — see tools/deepsource_inventory.py.
 #
 # The script is standard-library only, so this workflow installs
-# nothing: no pip command, no new Scorecard surface. The CodeQL leg
-# reads through GITHUB_TOKEN with security-events: read.
+# nothing. CodeQL and this guard start independently. The guard waits
+# for GitHub to process the exact main commit's Python analysis before
+# counting alerts. The existing security-events grant covers both reads.
 name: Findings guard
 
 on:
@@ -56,8 +57,8 @@ jobs:
       # expansion inside the script (cycle-215 template-injection
       # discipline). An absent DEEPSOURCE_TOKEN secret yields an
       # empty value, which the script reports as NOT-CONFIGURED.
-      - name: enforce findings thresholds
+      - name: enforce findings thresholds after CodeQL processing
         env:
           GITHUB_TOKEN: ${{ github.token }}
           DEEPSOURCE_TOKEN: ${{ secrets.DEEPSOURCE_TOKEN }}
-        run: python tools/findings_guard.py
+        run: python tools/findings_guard.py --wait-for-analysis 720

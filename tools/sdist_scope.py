@@ -46,6 +46,7 @@ Usage: python tools/sdist_scope.py --sdist dist/<sdist file> \
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -54,13 +55,66 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 
 _COMMAND_TIMEOUT = 3600
+_FAILURE_STAGES = frozenset(
+    {
+        "scope input",
+        "prepare scope work",
+        "read source archive",
+        "extract sdist",
+        "create venv",
+        "install pip lock",
+        "install build stack",
+        "install dev-hf lock",
+        "install the sdist",
+        "package origin probe",
+        "sdist-only collection",
+        "sdist-only run",
+    }
+)
+_FAILURE_REASONS = frozenset(
+    {
+        "invalid input",
+        "timed out",
+        "insufficient disk space",
+        "could not start",
+        "subprocess failed",
+        "subprocess reported insufficient disk space",
+        "archive changed",
+        "storage unavailable",
+    }
+)
 
 
 class ScopeFailure(Exception):
     """The sdist-scope verification ran and failed."""
+
+    def __init__(self, message: str, *, stage: str = "scope input", reason: str = "invalid input"):
+        super().__init__(message)
+        self.stage = stage
+        self.reason = reason
+
+
+def failure_details(value: object) -> tuple[str, str] | None:
+    """Accept only the scope runner's fixed diagnostic labels."""
+    if not isinstance(value, dict):
+        return None
+    stage, reason = value.get("stage"), value.get("reason")
+    if (
+        isinstance(stage, str)
+        and stage in _FAILURE_STAGES
+        and isinstance(reason, str)
+        and reason in _FAILURE_REASONS
+    ):
+        return stage, reason
+    return None
+
+
+def _storage_reason(error: OSError) -> str:
+    return "insufficient disk space" if error.errno == errno.ENOSPC else "storage unavailable"
 
 
 def _clean_env(tmp: Path) -> dict[str, str]:
@@ -90,6 +144,7 @@ def _clean_env(tmp: Path) -> dict[str, str]:
         "NO_PROXY",
         "PIP_INDEX_URL",
         "PIP_EXTRA_INDEX_URL",
+        "PIP_CACHE_DIR",
     )
     for key in passthrough:
         if key in os.environ:
@@ -176,12 +231,22 @@ def _run(
         result = subprocess.run(
             argv, cwd=cwd, env=env, capture_output=True, timeout=timeout, check=False
         )
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise ScopeFailure(f"{label}: could not run {argv[0]}: {error}") from error
+    except subprocess.TimeoutExpired as error:
+        raise ScopeFailure(f"{label}: {error}", stage=label, reason="timed out") from error
+    except OSError as error:
+        reason = "insufficient disk space" if error.errno == errno.ENOSPC else "could not start"
+        raise ScopeFailure(f"{label}: {error}", stage=label, reason=reason) from error
     if result.returncode != 0:
         tail = result.stderr.decode("utf-8", "replace").strip().splitlines()
         detail = tail[-1] if tail else f"no stderr, exit {result.returncode}"
-        raise ScopeFailure(f"{label}: exited {result.returncode}: {detail}")
+        reason = (
+            "subprocess reported insufficient disk space"
+            if b"[Errno 28]" in result.stderr
+            else "subprocess failed"
+        )
+        raise ScopeFailure(
+            f"{label}: exited {result.returncode}: {detail}", stage=label, reason=reason
+        )
     return result
 
 
@@ -201,9 +266,16 @@ def run_scope(sdist: Path, source_tree: Path, work: Path, phase: str) -> list[st
     for name in lock_names:
         if not (requirements / name).is_file():
             raise ScopeFailure(f"source tree is missing a runner input: {requirements / name}")
-    work.mkdir(parents=True, exist_ok=True)
     tmp = work / "tmp"
-    tmp.mkdir(exist_ok=True)
+    try:
+        work.mkdir(parents=True, exist_ok=True)
+        tmp.mkdir(exist_ok=True)
+    except OSError as error:
+        raise ScopeFailure(
+            "could not prepare scope work",
+            stage="prepare scope work",
+            reason=_storage_reason(error),
+        ) from error
     env = _clean_env(tmp)
     try:
         with tarfile.open(sdist, "r:gz") as archive:
@@ -213,7 +285,10 @@ def run_scope(sdist: Path, source_tree: Path, work: Path, phase: str) -> list[st
         # links and non-gzip input; the refusal is a ScopeFailure with
         # a named message (as in artifact_manifest.rebuild_check),
         # never a raw tarfile traceback out of the CLI.
-        raise ScopeFailure(f"sdist extraction refused (data filter): {error}") from error
+        reason = _storage_reason(error) if isinstance(error, OSError) else "invalid input"
+        raise ScopeFailure(
+            f"sdist extraction refused (data filter): {error}", stage="extract sdist", reason=reason
+        ) from error
     candidates = [path for path in (work / "sdist").iterdir() if path.is_dir()]
     if len(candidates) != 1:
         raise ScopeFailure(f"sdist extracted to an unexpected layout: {candidates}")
@@ -239,14 +314,7 @@ def run_scope(sdist: Path, source_tree: Path, work: Path, phase: str) -> list[st
     if not selected:
         raise ScopeFailure("the sdist scope selects no modules")
     venv = work / "venv"
-    created = subprocess.run(
-        [sys.executable, "-m", "venv", str(venv)],
-        capture_output=True,
-        timeout=_COMMAND_TIMEOUT,
-        check=False,
-    )
-    if created.returncode != 0:
-        raise ScopeFailure("venv creation failed")
+    _run([sys.executable, "-m", "venv", str(venv)], cwd=work, env=env, label="create venv")
     python = _venv_python(venv)
     pip = [str(python), "-m", "pip", "install", "--quiet", "--no-input", "--require-hashes"]
     _run([*pip, "-r", str(requirements / "pip.txt")], cwd=work, env=env, label="install pip lock")
@@ -329,6 +397,18 @@ def run_scope(sdist: Path, source_tree: Path, work: Path, phase: str) -> list[st
     return report
 
 
+def _archive_identity(sdist: Path) -> dict[str, str]:
+    if not sdist.is_file():
+        raise ScopeFailure(f"sdist not found: {sdist}", stage="read source archive")
+    try:
+        with sdist.open("rb") as handle:
+            return {"name": sdist.name, "sha256": hashlib.file_digest(handle, "sha256").hexdigest()}
+    except OSError as error:
+        raise ScopeFailure(
+            "could not hash the sdist", stage="read source archive", reason=_storage_reason(error)
+        ) from error
+
+
 def main(argv: list[str] | None = None) -> int:
     """Return the main."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -344,43 +424,65 @@ def main(argv: list[str] | None = None) -> int:
         "--work",
         type=Path,
         default=None,
-        help="scratch directory (default: a fresh temporary directory)",
+        help="keep scope work in this directory (default: remove temporary work after execution)",
     )
     parser.add_argument(
         "--result-json",
         type=Path,
         default=None,
-        help="on success, write a JSON result bound to the sdist's SHA-256 "
-        "and the selected phase (the artifact manifest requires run)",
+        help="write a JSON result for the sdist and selected phase, including a failed stage",
     )
     args = parser.parse_args(argv)
-    work = args.work
-    if work is None:
-        work = Path(tempfile.mkdtemp(prefix="mpl_sdist_scope_"))
+    sdist = args.sdist.resolve()
+    result: dict[str, object] = {"tool": "sdist_scope", "phase": args.phase}
+    report: list[str] = []
     try:
-        report = run_scope(args.sdist.resolve(), args.source_tree.resolve(), work, args.phase)
+        if args.result_json is not None:
+            result["artifact"] = _archive_identity(sdist)
+        with ExitStack() as stack:
+            work = args.work
+            if work is None:
+                try:
+                    work = Path(
+                        stack.enter_context(tempfile.TemporaryDirectory(prefix="mpl_sdist_scope_"))
+                    )
+                except OSError as error:
+                    raise ScopeFailure(
+                        "could not create scope work",
+                        stage="prepare scope work",
+                        reason=_storage_reason(error),
+                    ) from error
+            report = run_scope(sdist, args.source_tree.resolve(), work, args.phase)
+        if args.result_json is not None and _archive_identity(sdist) != result["artifact"]:
+            raise ScopeFailure(
+                "sdist changed during scope execution",
+                stage="read source archive",
+                reason="archive changed",
+            )
     except ScopeFailure as error:
         print(f"sdist scope FAILED: {error}", file=sys.stderr)
+        result.update(result="failed", failure={"stage": error.stage, "reason": error.reason})
+    except OSError as error:
+        print("sdist scope FAILED: could not access scope work", file=sys.stderr)
+        result.update(
+            result="failed",
+            failure={"stage": "prepare scope work", "reason": _storage_reason(error)},
+        )
+    else:
+        result.update(result="passed", report=report)
+    if args.result_json is not None:
+        try:
+            args.result_json.write_text(
+                json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
+            )
+        except OSError:
+            print("sdist scope FAILED: could not write the result", file=sys.stderr)
+            return 1
+    if result["result"] == "failed":
         return 1
     for line in report:
         print(f"  {line}")
     print("sdist scope: OK")
-    if args.result_json is not None:
-        sdist = args.sdist.resolve()
-        digest = hashlib.sha256()
-        with sdist.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
-        result = {
-            "tool": "sdist_scope",
-            "phase": args.phase,
-            "artifact": {"name": sdist.name, "sha256": digest.hexdigest()},
-            "report": report,
-            "result": "passed",
-        }
-        args.result_json.write_text(
-            json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
-        )
     return 0
 
 

@@ -32,10 +32,14 @@ from __future__ import annotations
 import ast
 import io
 import json
+import subprocess
 import sys
 import tarfile
+import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
@@ -314,22 +318,15 @@ class WiringTests(unittest.TestCase):
         """Test clean env drops pythonpath and sets tmpdir."""
         import os
 
-        sentinel = object()
-        previous = os.environ.get("PYTHONPATH", sentinel)
-        previous_proxy = os.environ.get("https_proxy", sentinel)
-        os.environ["PYTHONPATH"] = "/checkout"
-        os.environ["https_proxy"] = "http://proxy.invalid:3128"
-        try:
+        with patch.dict(
+            os.environ,
+            {
+                "PYTHONPATH": "/checkout",
+                "https_proxy": "http://proxy.invalid:3128",
+                "PIP_CACHE_DIR": "/package-cache",
+            },
+        ):
             env = scope._clean_env(Path("/work/tmp"))
-        finally:
-            if previous is sentinel:
-                del os.environ["PYTHONPATH"]
-            else:
-                os.environ["PYTHONPATH"] = previous  # type: ignore[assignment]
-            if previous_proxy is sentinel:
-                del os.environ["https_proxy"]
-            else:
-                os.environ["https_proxy"] = previous_proxy  # type: ignore[assignment]
         self.assertNotIn("PYTHONPATH", env)
         self.assertNotIn("PYTHONHOME", env)
         # TMPDIR carries the directory's own path string — platform
@@ -338,6 +335,79 @@ class WiringTests(unittest.TestCase):
         # The host's egress configuration is not checkout state: it
         # passes through, or the hashed installs cannot reach an index.
         self.assertEqual(env["https_proxy"], "http://proxy.invalid:3128")
+        self.assertEqual(env["PIP_CACHE_DIR"], "/package-cache")
+
+    def test_scoped_failure_receipt_preserves_stage_without_raw_output(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            archive = root / "fixture.tar.gz"
+            archive.write_bytes(b"fixture")
+            receipt = root / "scope.json"
+            scratch_dirs = []
+
+            def failing_scope(_archive, _source, scratch, _phase):
+                scratch_dirs.append(scratch)
+                self.assertTrue(scratch.is_dir())
+                return scope._run(["pip"], cwd=root, env={}, label="install dev-hf lock")
+
+            result = subprocess.CompletedProcess(
+                [], 1, b"", b"[Errno 28] No space left on device: private output path"
+            )
+            with (
+                patch.object(scope, "run_scope", failing_scope),
+                patch.object(scope.subprocess, "run", return_value=result),
+                redirect_stderr(io.StringIO()),
+            ):
+                code = scope.main(["--sdist", str(archive), "--result-json", str(receipt)])
+            self.assertEqual(code, 1)
+            self.assertEqual(len(scratch_dirs), 1)
+            self.assertFalse(scratch_dirs[0].exists())
+            raw = receipt.read_bytes()
+            self.assertNotIn(b"private output path", raw)
+            record = json.loads(raw)
+            self.assertEqual(record["result"], "failed")
+            self.assertEqual(record["artifact"]["name"], archive.name)
+            self.assertEqual(
+                record["failure"],
+                {
+                    "stage": "install dev-hf lock",
+                    "reason": "subprocess reported insufficient disk space",
+                },
+            )
+            self.assertIsNone(
+                scope.failure_details(
+                    {"stage": "install dev-hf lock", "reason": "private output path"}
+                )
+            )
+
+    def test_scope_receipt_refuses_archive_removed_or_changed_during_run(self) -> None:
+        for remove in (False, True):
+            with self.subTest(remove=remove), tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                archive = root / "fixture.tar.gz"
+                archive.write_bytes(b"original")
+                original = scope._archive_identity(archive)
+                receipt = root / "scope.json"
+
+                def changed_scope(path, *_args, remove=remove):
+                    if remove:
+                        path.unlink()
+                    else:
+                        path.write_bytes(b"replacement")
+                    return ["run: green"]
+
+                with (
+                    patch.object(scope, "run_scope", changed_scope),
+                    redirect_stderr(io.StringIO()),
+                ):
+                    code = scope.main(
+                        ["--sdist", str(archive), "--work", work, "--result-json", str(receipt)]
+                    )
+                self.assertEqual(code, 1)
+                record = json.loads(receipt.read_bytes())
+                self.assertEqual(record["result"], "failed")
+                self.assertEqual(record["artifact"], original)
+                self.assertEqual(record["failure"]["stage"], "read source archive")
 
 
 if __name__ == "__main__":

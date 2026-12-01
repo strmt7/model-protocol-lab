@@ -2,10 +2,9 @@
 
 Stratos's spec, implemented literally:
 
-- FAIL when open CodeQL code findings (GitHub code-scanning alerts
-  with ``tool.name == "CodeQL"`` and ``state == "open"``, paginated)
-  number more than two. Scorecard posture checks are not code
-  findings and are excluded by the tool-name filter.
+- FAIL when more than two CodeQL alerts are open on main. Read the
+  inventory only after GitHub has processed the candidate's Python
+  analysis. Scorecard posture checks are excluded.
 - FAIL when even one DeepSource finding exists for the audited
   commit, read through the ported ``tools/deepsource_inventory.py``
   (its ``total_count`` for a complete, source-matched manifest).
@@ -25,15 +24,57 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
+
+if TYPE_CHECKING or __package__:
+    from tools.github_http import OPENER
+else:
+    from github_http import OPENER
 
 CODEQL_LIMIT = 2
 REPOSITORY = "strmt7/model-protocol-lab"
+MAIN_REF = "refs/heads/main"
+CODEQL_ANALYSIS_KEY = ".github/workflows/codeql.yml:analyze"
+_PAGE_SIZE = 100
+_MAX_PAGES = 1000
+_MAX_WAIT_SECONDS = 900
+_POLL_SECONDS = 20
+_SHA = re.compile(r"[0-9a-f]{40}")
+_SARIF_ID = re.compile(r"[0-9a-fA-F-]{1,128}")
+_REPOSITORY = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
+
+
+class CodeQLEvidenceError(ValueError):
+    """GitHub did not supply a consistent exact-commit alert observation."""
+
+
+FindingsReport = TypedDict(
+    "FindingsReport",
+    {
+        "repository": str,
+        "commit": str,
+        "codeql_open": int,
+        "codeql_rules": list[str],
+        "codeql_pass": bool,
+        "codeql_analysis": NotRequired[dict[str, Any]],
+        "codeql_observed_at": NotRequired[str],
+        "deepsource_state": str,
+        "deepsource_total": int | None,
+        "deepsource_pass": bool,
+        "pass": bool,
+        "failures": list[str],
+    },
+)
 
 
 def count_codeql_findings(
@@ -45,55 +86,212 @@ def count_codeql_findings(
     while True:
         batch = fetch(page)
         if not isinstance(batch, list):
-            raise ValueError("code-scanning API returned a non-list page")
+            raise CodeQLEvidenceError("code-scanning API returned a non-list page")
         for alert in batch:
             if not isinstance(alert, dict):
-                raise ValueError("code-scanning API returned a non-object alert")
+                raise CodeQLEvidenceError("code-scanning API returned a non-object alert")
             tool = alert.get("tool")
             if isinstance(tool, dict) and tool.get("name") == "CodeQL":
                 findings.append(alert)
-        if len(batch) < 100:
+        if len(batch) < _PAGE_SIZE:
             break
         page += 1
-        if page > 1000:
-            raise ValueError("code-scanning alert pagination exceeded its budget")
+        if page > _MAX_PAGES:
+            raise CodeQLEvidenceError("code-scanning alert pagination exceeded its budget")
     return len(findings), findings
 
 
-def github_page_fetcher(repo: str, token: str) -> Callable[[int], list[dict[str, object]]]:
-    """Build a page fetcher over the code-scanning alerts API."""
+def _github_get(repo: str, path: str, token: str, **query: str | int) -> Any:
+    """Read an identified GitHub REST resource without reporting credential data."""
+    suffix = "?" + urllib.parse.urlencode(query) if query else ""
+    url = f"https://api.github.com/repos/{repo}/{path}{suffix}"
+    if not url.startswith("https://api.github.com/"):
+        raise CodeQLEvidenceError("GitHub API URL left the fixed host")
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "model-protocol-lab-Findings-Guard/1.0",
+        },
+    )
+    resource = path.split("/")[1]
+    try:
+        with OPENER.open(request, timeout=30) as response:
+            if response.status != 200:
+                raise CodeQLEvidenceError(f"GitHub {resource} API HTTP {response.status}")
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        raise CodeQLEvidenceError(f"GitHub {resource} API HTTP {error.code}") from None
+    except CodeQLEvidenceError:
+        raise
+    except (OSError, ValueError, RecursionError):
+        raise CodeQLEvidenceError("GitHub returned an unreadable CodeQL response") from None
+
+
+def _main_sha(repo: str, token: str) -> str:
+    response = _github_get(repo, "git/ref/heads/main", token)
+    target = response.get("object") if isinstance(response, dict) else None
+    sha = target.get("sha") if isinstance(target, dict) else None
+    if not isinstance(sha, str) or not _SHA.fullmatch(sha):
+        raise CodeQLEvidenceError("GitHub did not identify the main tip")
+    return sha
+
+
+def _page(response: object, resource: str) -> list[dict[str, Any]]:
+    if (
+        not isinstance(response, list)
+        or len(response) > _PAGE_SIZE
+        or not all(isinstance(row, dict) for row in response)
+    ):
+        raise CodeQLEvidenceError(f"GitHub returned a malformed {resource} page")
+    return response
+
+
+def _latest_analysis(repo: str, token: str) -> dict[str, Any] | None:
+    # GitHub orders analyses newest first. Select the workflow lane before
+    # testing the commit or error, so a newer row cannot be bypassed.
+    for page in range(1, _MAX_PAGES + 1):
+        rows = _page(
+            _github_get(
+                repo,
+                "code-scanning/analyses",
+                token,
+                ref=MAIN_REF,
+                tool_name="CodeQL",
+                direction="desc",
+                per_page=_PAGE_SIZE,
+                page=page,
+            ),
+            "CodeQL analysis",
+        )
+        for row in rows:
+            if row.get("analysis_key") != CODEQL_ANALYSIS_KEY:
+                continue
+            sha, sarif_id, analysis_id = row.get("commit_sha"), row.get("sarif_id"), row.get("id")
+            category, tool = row.get("category"), row.get("tool")
+            if (
+                row.get("ref") != MAIN_REF
+                or not isinstance(sha, str)
+                or not _SHA.fullmatch(sha)
+                or type(analysis_id) is not int
+                or analysis_id < 1
+                or not isinstance(sarif_id, str)
+                or not _SARIF_ID.fullmatch(sarif_id)
+                or not isinstance(tool, dict)
+                or tool.get("name") != "CodeQL"
+                or (category is not None and not isinstance(category, str))
+                or not isinstance(row.get("error"), str)
+            ):
+                raise CodeQLEvidenceError("GitHub returned an invalid CodeQL analysis identity")
+            return {
+                key: row.get(key)
+                for key in (
+                    "id",
+                    "commit_sha",
+                    "ref",
+                    "analysis_key",
+                    "category",
+                    "sarif_id",
+                    "error",
+                )
+            }
+        if len(rows) < _PAGE_SIZE:
+            return None
+    raise CodeQLEvidenceError("CodeQL analysis pagination exceeded its budget")
+
+
+def _processed(repo: str, token: str, analysis: dict[str, Any]) -> bool:
+    if analysis["error"]:
+        raise CodeQLEvidenceError("the candidate's CodeQL analysis reported an error")
+    response = _github_get(repo, f"code-scanning/sarifs/{analysis['sarif_id']}", token)
+    status = response.get("processing_status") if isinstance(response, dict) else None
+    if status == "pending":
+        return False
+    if status != "complete":
+        raise CodeQLEvidenceError("GitHub did not confirm successful CodeQL SARIF processing")
+    return True
+
+
+def _open_alerts(repo: str, token: str) -> list[dict[str, object]]:
+    seen: set[int] = set()
 
     def fetch(page: int) -> list[dict[str, object]]:
-        """Fetch."""
-        url = (
-            f"https://api.github.com/repos/{repo}/code-scanning/alerts"
-            f"?state=open&per_page=100&page={page}"
+        rows = _page(
+            _github_get(
+                repo,
+                "code-scanning/alerts",
+                token,
+                ref=MAIN_REF,
+                state="open",
+                tool_name="CodeQL",
+                per_page=_PAGE_SIZE,
+                page=page,
+            ),
+            "code-scanning alert",
         )
-        request = urllib.request.Request(
-            url,
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Accept": "application/vnd.github+json",
-                "User-Agent": "model-protocol-lab-Findings-Guard/1.0",
-            },
-        )
-        if not url.startswith("https://api.github.com/"):
-            raise ValueError("code-scanning API URL left the fixed GitHub host")
-        try:
-            # S310: the URL's host (api.github.com) and scheme (https)
-            # are constants above; only the path carries the
-            # operator-supplied repository slug (CI passes
-            # GITHUB_REPOSITORY), so no attacker-controlled scheme or
-            # host can reach urlopen here. The startswith assertion
-            # above enforces that claim; it is not prose alone.
-            with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310  # nosec B310 -- URL asserted to the fixed https GitHub host above
-                if response.status != 200:
-                    raise ValueError(f"code-scanning API HTTP {response.status}")
-                return json.load(response)
-        except urllib.error.HTTPError as error:
-            raise ValueError(f"code-scanning API HTTP {error.code}") from None
+        for row in rows:
+            number, tool = row.get("number"), row.get("tool")
+            if (
+                type(number) is not int
+                or number < 1
+                or number in seen
+                or not isinstance(tool, dict)
+                or tool.get("name") != "CodeQL"
+                or row.get("state") != "open"
+            ):
+                raise CodeQLEvidenceError("GitHub returned an inconsistent open alert inventory")
+            instance = row.get("most_recent_instance")
+            sha = instance.get("commit_sha") if isinstance(instance, dict) else None
+            if (
+                not isinstance(instance, dict)
+                or instance.get("ref") != MAIN_REF
+                or not isinstance(sha, str)
+                or not _SHA.fullmatch(sha)
+            ):
+                raise CodeQLEvidenceError("an open CodeQL alert is missing its main ref instance")
+            seen.add(number)
+        return rows
 
-    return fetch
+    return count_codeql_findings(fetch)[1]
+
+
+def read_codeql_inventory(
+    repo: str, token: str, commit: str, *, wait_seconds: int = 0
+) -> tuple[dict[str, Any], list[dict[str, object]]]:
+    """Observe main's open CodeQL alerts with a processed candidate analysis."""
+    if not _REPOSITORY.fullmatch(repo) or any(part in {".", ".."} for part in repo.split("/")):
+        raise CodeQLEvidenceError("use a GitHub owner/repository name")
+    if not _SHA.fullmatch(commit):
+        raise CodeQLEvidenceError("use a complete lowercase Git commit SHA")
+    if not 0 <= wait_seconds <= _MAX_WAIT_SECONDS:
+        raise CodeQLEvidenceError(
+            f"the CodeQL wait must be between 0 and {_MAX_WAIT_SECONDS} seconds"
+        )
+    deadline = time.monotonic() + wait_seconds
+    timeout = CodeQLEvidenceError("GitHub has no processed CodeQL analysis for the candidate")
+    while True:
+        if _main_sha(repo, token) != commit:
+            raise CodeQLEvidenceError("the candidate is not the current main tip")
+        analysis = _latest_analysis(repo, token)
+        if (
+            analysis is not None
+            and analysis["commit_sha"] == commit
+            and _processed(repo, token, analysis)
+        ):
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise timeout
+        time.sleep(min(remaining, _POLL_SECONDS))
+        if time.monotonic() >= deadline:
+            raise timeout
+    alerts = _open_alerts(repo, token)
+    if _latest_analysis(repo, token) != analysis:
+        raise CodeQLEvidenceError("the CodeQL analysis changed during the inventory read")
+    if _main_sha(repo, token) != commit:
+        raise CodeQLEvidenceError("main moved during the CodeQL inventory read")
+    return {**analysis, "processing_status": "complete"}, alerts
 
 
 def _deepsource_config_exists() -> bool:
@@ -168,9 +366,21 @@ def evaluate(
     fetch: Callable[[int], list[dict[str, object]]],
     output_root: Path,
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
-) -> dict[str, object]:
-    """Run both legs; return the report (exit code under "exit")."""
-    codeql_count, codeql_alerts = count_codeql_findings(fetch)
+) -> FindingsReport:
+    """Evaluate the thresholds from supplied alert pages and a DeepSource runner."""
+    return _evaluate_inventory(
+        repository, commit, count_codeql_findings(fetch)[1], output_root, runner
+    )
+
+
+def _evaluate_inventory(
+    repository: str,
+    commit: str,
+    codeql_alerts: list[dict[str, object]],
+    output_root: Path,
+    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> FindingsReport:
+    codeql_count = len(codeql_alerts)
     codeql_pass = codeql_count <= CODEQL_LIMIT
     ds_state, ds_total = deepsource_status(repository, commit, output_root, runner)
     ds_pass = ds_state == "ok"
@@ -189,9 +399,10 @@ def evaluate(
         "codeql_open": codeql_count,
         "codeql_rules": sorted(
             {
-                str(a.get("rule", {}).get("id"))
-                for a in codeql_alerts
-                if isinstance(a.get("rule"), dict)
+                rule_id
+                for alert in codeql_alerts
+                if isinstance(rule := alert.get("rule"), dict)
+                and isinstance(rule_id := rule.get("id"), str)
             }
         ),
         "codeql_pass": codeql_pass,
@@ -203,13 +414,20 @@ def evaluate(
     }
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     """Evaluate the audited commit; print the report; exit 0 iff pass."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository", default=REPOSITORY)
     parser.add_argument("--commit", default=os.environ.get("GITHUB_SHA", ""))
     parser.add_argument("--output-root", type=Path, default=Path("out/findings-guard"))
-    args = parser.parse_args()
+    parser.add_argument(
+        "--wait-for-analysis",
+        type=int,
+        default=0,
+        metavar="SECONDS",
+        help="wait for GitHub to process CodeQL results for the current main tip",
+    )
+    args = parser.parse_args(argv)
     token = os.environ.get("GITHUB_TOKEN", "")
     if not args.commit or not token:
         print(
@@ -218,15 +436,19 @@ def main() -> int:
         )
         return 2
     try:
-        report = evaluate(
+        analysis, alerts = read_codeql_inventory(
             args.repository,
+            token,
             args.commit,
-            github_page_fetcher(args.repository, token),
-            args.output_root,
+            wait_seconds=args.wait_for_analysis,
         )
-    except (ValueError, OSError) as error:
+        observed_at = datetime.now(UTC).isoformat()
+        report = _evaluate_inventory(args.repository, args.commit, alerts, args.output_root)
+    except (ValueError, OSError, subprocess.TimeoutExpired) as error:
         print(f"findings-guard: {error}", file=sys.stderr)
         return 2
+    report["codeql_analysis"] = analysis
+    report["codeql_observed_at"] = observed_at
     print(json.dumps(report, indent=2, sort_keys=True))
     if not report["pass"]:
         for failure in report["failures"]:

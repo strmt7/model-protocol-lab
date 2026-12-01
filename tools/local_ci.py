@@ -26,16 +26,17 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 if __package__:
-    from . import coverage_gate, findings_guard, release_policy
+    from . import coverage_gate, findings_guard, release_policy, sdist_scope
     from . import local_ci_checks as checks
 else:
     import coverage_gate
     import findings_guard
     import local_ci_checks as checks
     import release_policy
+    import sdist_scope
 
 REPOSITORY = release_policy.DEFAULT_REPO
-TOOL_VERSION = 1
+TOOL_VERSION = 2
 LANES = (
     "static",
     "suite",
@@ -652,39 +653,59 @@ def _artifacts(runner: Runner, lane: Lane, version: str) -> None:
             reason="build or smoke receipt does not match the artifacts",
         )
         return
-    result = runner.command(
-        lane,
-        "executed sdist scope",
-        [
-            python,
-            "tools/sdist_scope.py",
-            "--sdist",
-            str(sdist),
-            "--source-tree",
-            ".",
-            "--phase",
-            "run",
-            "--work",
-            str(runner.work / "sdist-work"),
-            "--result-json",
-            str(scope),
-        ],
-        timeout=FULL_SUITE_TIMEOUT,
-    )
-    if result is None or result.returncode or not runner.require_clean(lane):
+    try:
+        with tempfile.TemporaryDirectory(dir=runner.work, prefix="sdist-") as scope_work:
+            result = runner.command(
+                lane,
+                "executed sdist scope",
+                [
+                    python,
+                    "tools/sdist_scope.py",
+                    "--sdist",
+                    str(sdist),
+                    "--source-tree",
+                    ".",
+                    "--phase",
+                    "run",
+                    "--result-json",
+                    str(scope),
+                ],
+                timeout=FULL_SUITE_TIMEOUT,
+                env={"TMPDIR": scope_work},
+            )
+    except OSError:
+        lane.add("sdist workspace", "fail", reason="could not prepare or clean up scope work")
+        return
+    if result is None or not runner.require_clean(lane):
         return
     try:
         scope_result = checks.json_object(scope.read_bytes())
-        valid_scope = (
-            scope_result.get("tool") == "sdist_scope"
-            and scope_result.get("result") == "passed"
-            and scope_result.get("phase") == "run"
-            and scope_result.get("artifact") == {"name": sdist.name, "sha256": digests["sdist"]}
-            and isinstance(scope_result.get("report"), list)
-            and "run: green" in scope_result["report"]
-        )
     except (OSError, ValueError, RecursionError):
-        valid_scope = False
+        scope_result = {}
+    scope_matches = (
+        scope_result.get("tool") == "sdist_scope"
+        and scope_result.get("phase") == "run"
+        and scope_result.get("artifact") == {"name": sdist.name, "sha256": digests["sdist"]}
+    )
+    if result.returncode:
+        failure = sdist_scope.failure_details(scope_result.get("failure"))
+        if scope_matches and scope_result.get("result") == "failed" and failure is not None:
+            stage, reason = failure
+            lane.add(
+                "sdist evidence",
+                "fail",
+                stage=stage,
+                reason=reason,
+                artifact=scope_result["artifact"],
+                phase="run",
+            )
+        return
+    valid_scope = (
+        scope_matches
+        and scope_result.get("result") == "passed"
+        and isinstance(scope_result.get("report"), list)
+        and "run: green" in scope_result["report"]
+    )
     if not valid_scope:
         lane.add("sdist evidence", "fail", reason="missing executed scope for the built sdist")
         return
@@ -747,14 +768,6 @@ def _artifacts(runner: Runner, lane: Lane, version: str) -> None:
     )
 
 
-def _main_sha(token: str) -> str | None:
-    payload = release_policy._api_get(
-        f"{release_policy.API_ROOT}/repos/{REPOSITORY}/git/ref/heads/main", token
-    )
-    target = payload.get("object")
-    return target.get("sha") if isinstance(target, dict) else None
-
-
 def _codeql_inventory(lane: Lane, token: str | None) -> None:
     if not token:
         lane.add(
@@ -762,56 +775,17 @@ def _codeql_inventory(lane: Lane, token: str | None) -> None:
         )
         return
     try:
-        if _main_sha(token) != lane.sha:
-            lane.add(
-                "open CodeQL alerts", "missing", reason="the candidate is not the current main tip"
-            )
-            return
-        fetch = findings_guard.github_page_fetcher(REPOSITORY, token)
-        seen: set[int] = set()
-
-        def identified_page(page: int) -> list[dict[str, object]]:
-            rows = fetch(page)
-            if not isinstance(rows, list) or len(rows) > 100:
-                raise checks.EvidenceError("invalid code-scanning page")
-            for row in rows:
-                if not isinstance(row, dict):
-                    raise checks.EvidenceError("invalid code-scanning alert")
-                tool, number = row.get("tool"), row.get("number")
-                if (
-                    not isinstance(tool, dict)
-                    or not tool.get("name")
-                    or not isinstance(tool["name"], str)
-                    or type(number) is not int
-                    or number < 1
-                    or number in seen
-                    or row.get("state") != "open"
-                ):
-                    raise checks.EvidenceError("unidentified or inconsistent code-scanning alert")
-                seen.add(number)
-            return rows
-
-        count, _alerts = findings_guard.count_codeql_findings(identified_page)
-        if _main_sha(token) != lane.sha:
-            lane.add("open CodeQL alerts", "missing", reason="main moved during the inventory read")
-            return
-    except (OSError, ValueError, release_policy.PolicyError, RecursionError) as error:
-        http = re.fullmatch(r"code-scanning API HTTP ([1-5]\d{2})", str(error))
-        lane.add(
-            "open CodeQL alerts",
-            "missing",
-            reason=(
-                f"GitHub code-scanning API returned HTTP {http[1]}"
-                if http
-                else "GitHub did not supply a complete inventory"
-            ),
-        )
+        analysis, alerts = findings_guard.read_codeql_inventory(REPOSITORY, token, lane.sha)
+    except findings_guard.CodeQLEvidenceError as error:
+        lane.add("open CodeQL alerts", "missing", reason=str(error))
         return
+    count = len(alerts)
     lane.add(
         "open CodeQL alerts",
         "pass" if count <= findings_guard.CODEQL_LIMIT else "fail",
         open_alerts=count,
         limit=findings_guard.CODEQL_LIMIT,
+        analysis=analysis,
         observed_at=datetime.now(UTC).isoformat(),
     )
 

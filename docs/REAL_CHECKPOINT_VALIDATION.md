@@ -117,6 +117,23 @@ python -m model_protocol_lab run \
   --output "$MPL_R2_REPORT"
 ```
 
+### Restart after a killed TinyLlama process
+
+Commit `e0ec1a3` used the same checkpoint and CPU environment for a
+restart check. The fixture file contained the first four search cases
+and the first held-out case from the appendix. The command used the base
+`llama3` candidate, the same boundary IDs, seed 0, and a 12-token limit.
+The compact fixture file's SHA-256 was
+`a6848d42a5f0bfbdbe8d31539503060f5a59dc816bbe47b2104b38edb5b706bc`.
+[Source commit](https://github.com/strmt7/model-protocol-lab/commit/e0ec1a318f12474b05970cfdfe4ea21afd204c14)
+
+A concurrent resume returned `resume_in_progress`. The test killed
+the owning process after two complete cells and removed the last
+newline from the journal. `--resume` preserved the first cell's bytes
+and generated the remaining three. All four observation records and
+48 output IDs matched a fresh run in the same environment. Both report
+pairs verified and recorded `no_candidate`, with zero held-out cells.
+
 ## Earlier CPU campaigns (2026-11-05 and 2026-11-08)
 
 This section records the lab's first executed runs against real

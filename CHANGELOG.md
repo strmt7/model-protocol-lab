@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (release evidence, 2026-12-01)
+
+- Findings guard waits for GitHub to process the exact commit's Python
+  CodeQL analysis before counting open alerts on `main`. Release policy
+  requires the step that checks processing.
+- The local rehearsal records the failed sdist stage and frees its
+  temporary environment once that check exits.
+
 ### Added (local release rehearsal, 2026-12-01)
 
 - Run `tools/local_ci.py` on a clean commit for an eight-lane readiness

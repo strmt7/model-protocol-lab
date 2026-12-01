@@ -432,12 +432,17 @@ of check *runs* does not mean the app is absent — the app registers
 a check *suite* on each commit that may sit queued with zero runs.
 Read app presence from check suites, never from runs alone.
 
-Acceptance: the findings guard (`.github/workflows/findings-guard.yml`)
-fails on any DeepSource finding for the audited commit, and on more
-than two open CodeQL code findings. A dashboard aggregate count, a
-green unrelated workflow, or a capped CLI export does not establish
-acceptance — only a complete, source-matched inventory manifest
-does. When the credential is absent, the guard reports
+The findings guard (`.github/workflows/findings-guard.yml`) fails on
+any DeepSource finding for the audited commit and on more than two
+open CodeQL alerts on `main`. It waits up to 12 minutes for GitHub to
+process the exact commit's Python CodeQL analysis. It checks the main
+tip and analysis identity around the paginated alert read and records
+the analysis and observation time. GitHub serves the open inventory as
+a live branch view. The release policy requires the successful guard
+step that performs these checks. [Code scanning API](https://docs.github.com/en/rest/code-scanning/code-scanning?apiVersion=2022-11-28)
+
+For DeepSource, acceptance requires a complete, source-matched inventory
+manifest. When the credential is absent, the guard reports
 NOT-CONFIGURED explicitly and fails closed; that is a missing input,
 not a passing check, and the input is the `DEEPSOURCE_TOKEN` secret
 in the repo's Actions settings. Since 2026-11-10 the operative

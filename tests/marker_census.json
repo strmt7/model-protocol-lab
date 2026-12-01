@@ -535,11 +535,11 @@
    "file_noqa_flake8_coded": 0,
    "file_noqa_ruff": 0,
    "file_noqa_ruff_coded": 0,
-   "noqa": 688,
-   "nosec": 89,
+   "noqa": 686,
+   "nosec": 87,
    "pragma_no_cover": 18,
    "skipcq": 0,
-   "type_ignore": 348
+   "type_ignore": 346
   },
   "tests": {
    "file_noqa_flake8": 0,
@@ -550,15 +550,15 @@
    "nosec": 5,
    "pragma_no_cover": 14,
    "skipcq": 0,
-   "type_ignore": 346
+   "type_ignore": 344
   },
   "tools": {
    "file_noqa_flake8": 0,
    "file_noqa_flake8_coded": 0,
    "file_noqa_ruff": 0,
    "file_noqa_ruff_coded": 0,
-   "noqa": 5,
-   "nosec": 5,
+   "noqa": 3,
+   "nosec": 3,
    "pragma_no_cover": 0,
    "skipcq": 0,
    "type_ignore": 1

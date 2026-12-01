@@ -501,7 +501,8 @@ The runner checks eight lanes in a disposable checkout:
    the candidate. It audits every distinct declared package version
    across the requirements and development locks, including
    other-platform pins and exact versions in `pyproject.toml`. It reads
-   the open CodeQL alert inventory while main points to the candidate.
+   the open CodeQL alert inventory after GitHub has processed the Python
+   analysis while main points to the candidate.
 5. `analyzers` checks the exact CodeQL workflow job and replays a
    retained DeepSource capture supplied with `--deepsource-inventory`.
    A missing capture produces `blocked`. DeepSource remains parked
@@ -509,14 +510,19 @@ The runner checks eight lanes in a disposable checkout:
 6. `artifacts` builds the wheel and sdist twice at the commit timestamp,
    checks both digests, runs Twine, and smoke-tests the isolated wheel.
    It executes the sdist test scope, emits and verifies the manifest and
-   SBOM, and rebuilds the wheel from the sdist. The release workflow
-   handles signed provenance.
+   SBOM, and rebuilds the wheel from the sdist. The extracted scope
+   environment is discarded before the main suite. The receipt names
+   the failed stage if the scope reports one. Set `PIP_CACHE_DIR` to
+   reuse downloaded packages across rehearsals. The scope verifies
+   package hashes during installation. The release workflow handles
+   signed provenance.
 7. `platforms` checks the named Linux full suite jobs, Windows portable
    base layer, three cross-OS smoke jobs, and scheduled or dispatched
    Fuzz job for the exact commit.
 8. `ci-readback` applies the release policy to CI, Docs, CodeQL,
    Secret scan, Scorecard, Cross-OS smoke, Windows portable, and
-   Findings guard, including the required jobs.
+   Findings guard, including the job that verifies CodeQL processing
+   before counting alerts.
 
 The JSON receipt includes the commit, tree, tool version, eight lane
 statuses, and evidence such as commands, job IDs and attempts, and artifact
@@ -594,3 +600,30 @@ scan passed. The audit found no advisories across 243 distinct pinned
 package versions. The local CodeQL alerts request returned HTTP 403.
 The receipt recorded `not-ready` and retained the hosted Windows and
 Findings guard failures.
+
+Follow-up commit `e0ec1a3` passed its exact pre-push run of 10,597
+unittest cases with five skips and 95.55% combined coverage. Windows
+collected 9,977 base-layer cases in 278 modules and passed all eight
+chunks. Both cases that failed on `4488b3f` were collected and passed
+in chunk 7. The exact wheel passed installed smoke on Python 3.11,
+3.12 and 3.13. [Commit](https://github.com/strmt7/model-protocol-lab/commit/e0ec1a318f12474b05970cfdfe4ea21afd204c14) · [Windows job](https://github.com/strmt7/model-protocol-lab/actions/runs/46632819045/job/142591510465)
+
+All three hosted Linux legs also passed 10,597 tests with five skips
+and cleared the exact coverage floor. The manual receipt rejected while
+Linux CI was still running. Once CI finished, a fresh API read rejected
+solely on Findings guard. DeepSource remained unavailable under RR-05.
+[Linux CI](https://github.com/strmt7/model-protocol-lab/actions/runs/46632819036) · [Manual receipt](https://github.com/strmt7/model-protocol-lab/actions/runs/46632916024)
+
+The follow-up rehearsal stopped its sdist lane during dependency
+setup. The isolated environment had incomplete Torch and Transformers
+installations. Retrying the pinned install succeeded, and the same
+archive collected all 206 included modules without errors. The next
+runner retains a failed stage and the archive digest to diagnose this
+class of failure from the receipt.
+
+The rest of the local run completed. Pytest passed 10,598 with five
+skips. Unittest ran 10,603 with four skips and 95.55% exact coverage.
+Static checks, docs, all platform jobs, Gitleaks and the 243-version
+audit passed. The local CodeQL API denied the inventory read with
+HTTP 403. The receipt recorded `not-ready` with the sdist step and
+Findings guard as failed and DeepSource evidence unavailable.

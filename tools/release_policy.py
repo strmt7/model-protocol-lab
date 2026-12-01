@@ -24,7 +24,12 @@ import sys
 import tomllib
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING or __package__:
+    from tools.github_http import OPENER
+else:
+    from github_http import OPENER
 
 API_ROOT = "https://api.github.com"
 DEFAULT_REPO = "strmt7/model-protocol-lab"
@@ -42,6 +47,8 @@ REQUIRED_WORKFLOWS: dict[str, str] = {
     "scorecard": "scorecard.yml",
 }
 REQUIRED_CI_JOB = "dependency and static security audit"
+FINDINGS_GUARD_JOB = "findings guard (CodeQL + DeepSource thresholds)"
+FINDINGS_GUARD_STEP = "enforce findings thresholds after CodeQL processing"
 REQUIRED_JOBS = {
     "ci": (
         "lint and typecheck (no optional deps)",
@@ -53,7 +60,7 @@ REQUIRED_JOBS = {
     ),
     "secret_scan": ("gitleaks (history scan)",),
     "codeql": ("CodeQL (Python)",),
-    "findings_guard": ("findings guard (CodeQL + DeepSource thresholds)",),
+    "findings_guard": (FINDINGS_GUARD_JOB,),
     "windows": ("windows base layer (Python 3.12)",),
     "smoke": ("smoke (ubuntu-latest)", "smoke (macos-latest)", "smoke (windows-latest)"),
     "docs": ("build site (mkdocs --strict)",),
@@ -101,6 +108,17 @@ def _job_rejections(
             reasons.append(
                 f"job-not-success: {key} job {name!r} concluded {matches[0].get('conclusion')}"
             )
+        elif name == FINDINGS_GUARD_JOB:
+            steps = [
+                step for step in matches[0].get("steps", []) if step["name"] == FINDINGS_GUARD_STEP
+            ]
+            if not steps:
+                reasons.append(f"absent: findings_guard needs step {FINDINGS_GUARD_STEP!r}")
+            elif len(steps) != 1 or (steps[0]["status"], steps[0]["conclusion"]) != (
+                "completed",
+                "success",
+            ):
+                reasons.append(f"step-not-success: findings_guard step {FINDINGS_GUARD_STEP!r}")
     return reasons
 
 
@@ -180,7 +198,7 @@ def _api_get(url: str, token: str | None) -> dict[str, Any]:
         headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(url, headers=headers)  # noqa: S310  # nosec B310 -- URL asserted to the fixed https GitHub host above
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310  # nosec B310 -- URL asserted to the fixed https GitHub host above
+        with OPENER.open(request, timeout=60) as response:
             payload = json.load(response)
     except (OSError, ValueError, RecursionError) as exc:
         raise PolicyError(f"GitHub API read failed for {url}: {exc}") from exc
@@ -198,9 +216,8 @@ def _api_rows(payload: dict[str, Any], field: str) -> list[dict[str, Any]]:
 
 def _run_repository(run: dict[str, Any]) -> str | None:
     repo = run.get("head_repository")
-    if isinstance(repo, dict) and isinstance(repo.get("full_name"), str):
-        return repo["full_name"]
-    return None
+    name = repo.get("full_name") if isinstance(repo, dict) else None
+    return name if isinstance(name, str) else None
 
 
 def _latest_candidate_run(
@@ -271,7 +288,18 @@ def read_candidate_jobs(repo: str, run: dict[str, Any], token: str | None) -> li
     if any(current.get(key) != run.get(key) for key in identity):
         raise PolicyError(f"GitHub workflow attempt changed during job readback for run {run_id}")
     fields = ("id", "name", "status", "conclusion", "run_id", "head_sha", "run_attempt")
-    return [{field: job.get(field) for field in fields} for job in jobs]
+    records = []
+    for job in jobs:
+        record = {field: job.get(field) for field in fields}
+        if record["name"] == FINDINGS_GUARD_JOB and "steps" in job:
+            steps = _api_rows(job, "steps")
+            record["steps"] = [
+                {field: step.get(field) for field in ("name", "status", "conclusion")}
+                for step in steps
+                if step.get("name") == FINDINGS_GUARD_STEP
+            ]
+        records.append(record)
+    return records
 
 
 def _read_at_sha(repo: str, sha: str, path: str, token: str | None) -> str | None:
@@ -414,6 +442,18 @@ def _validate_bundle_shape(bundle: Any) -> None:
             for field in ("id", "run_attempt"):
                 if field in job and not _is_run_id(job[field]):
                     raise malformed(f"{path}[{index}].{field} must be a positive integer")
+            if "steps" in job and (
+                not isinstance(job["steps"], list)
+                or not all(
+                    isinstance(step, dict)
+                    and isinstance(step.get("name"), str)
+                    and isinstance(step.get("status"), str)
+                    and "conclusion" in step
+                    and (step["conclusion"] is None or isinstance(step["conclusion"], str))
+                    for step in job["steps"]
+                )
+            ):
+                raise malformed(f"{path}[{index}].steps must contain valid job steps")
 
 
 def _load_evidence_bundle(path: Path) -> dict[str, Any]:

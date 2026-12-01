@@ -12290,3 +12290,21 @@ none passed the exact-answer and token-boundary check. A verifier
 reconciled the chained journal with raw tokenizer encodings and decoded
 answers. Two cell replays matched all 128 output IDs on the same host.
 The report and its redacted bundle verified. [Measurement and settings](REAL_CHECKPOINT_VALIDATION.md#frozen-tinyllama-llama-3-battery-on-cpu-2026-12-01)
+
+## CodeQL processing and release evidence (2026-12-01)
+
+For `4488b3f`, the Findings guard logged zero open CodeQL alerts at
+09:07:41 UTC. The Python CodeQL job uploaded its results at 09:10:48
+and logged completed processing at 09:11:03. The two workflows start
+independently, so a passing threshold could have used the branch's
+earlier inventory. [Guard log](https://github.com/strmt7/model-protocol-lab/actions/runs/46613381571/job/142524045180) · [CodeQL log](https://github.com/strmt7/model-protocol-lab/actions/runs/46613381421/job/142524040882)
+
+The provider lists analyses newest first and provides a separate SARIF
+processing status. The pinned action can finish after a polling timeout,
+so the guard verifies processing through the read API. It selects the
+repository's Python analysis by workflow key, confirms its SHA and
+processing status, and checks that the analysis and main tip are
+unchanged across the branch-scoped alert read. A fixture replayed the
+prior zero-alert pass without a matching analysis. The updated guard
+rejects that case and retains the processed analysis identity with a
+valid observation. [Code scanning API](https://docs.github.com/en/rest/code-scanning/code-scanning?apiVersion=2022-11-28) · [Pinned action polling](https://github.com/github/codeql-action/blob/33d7b85da1a04171e211befe2c739303b9a4c066/src/upload-lib.ts#L849-L957)

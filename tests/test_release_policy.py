@@ -22,6 +22,7 @@ from tools.release_policy import REQUIRED_CI_JOB, evaluate_evidence, main
 SHA = "0123456789abcdef0123456789abcdef01234567"
 OTHER_SHA = "fedcba9876543210fedcba9876543210fedcba98"
 REPO = "strmt7/model-protocol-lab"
+INGESTION_STEP = "enforce findings thresholds after CodeQL processing"
 
 # Required job display names from the shipped workflows, independent of the verifier tables.
 WORKFLOW_FIXTURES = {
@@ -66,13 +67,16 @@ def _run(run_id, conclusion="success", status="completed", head_sha=SHA, workflo
 
 
 def _job(name, run_id=101, conclusion="success", status="completed", head_sha=SHA):
-    return {
+    job = {
         "name": name,
         "status": status,
         "conclusion": conclusion,
         "run_id": run_id,
         "head_sha": head_sha,
     }
+    if name == "findings guard (CodeQL + DeepSource thresholds)":
+        job["steps"] = [{"name": INGESTION_STEP, "status": "completed", "conclusion": "success"}]
+    return job
 
 
 def _bundle(**overrides):
@@ -115,6 +119,26 @@ class EvaluateEvidenceTests(unittest.TestCase):
             104, conclusion="failure", workflow="findings-guard.yml"
         )
         self.assertTrue(any("failed: findings_guard" in reason for reason in _reasons(bundle)))
+
+    def test_guard_success_without_ingestion_step_rejects(self):
+        bundle = _bundle()
+        guard = bundle["workflow_jobs"]["findings_guard"][0]
+        del guard["steps"]
+        release_policy._validate_bundle_shape(bundle)
+        self.assertTrue(any("absent: findings_guard needs step" in r for r in _reasons(bundle)))
+
+    def test_guard_ingestion_step_must_pass_once(self):
+        for reason in ("skipped", "failure", "duplicate"):
+            with self.subTest(reason=reason):
+                bundle = _bundle()
+                steps = bundle["workflow_jobs"]["findings_guard"][0]["steps"]
+                if reason == "duplicate":
+                    steps.append(steps[0].copy())
+                else:
+                    steps[0]["conclusion"] = reason
+                self.assertTrue(
+                    any("step-not-success: findings_guard" in r for r in _reasons(bundle))
+                )
 
     def test_missing_platform_cell_prevents_acceptance(self):
         bundle = _bundle()

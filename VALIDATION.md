@@ -907,8 +907,7 @@ reproducible from the repository root in a fresh virtual environment.
 ## Cloud checks (2026-12-01)
 
 - `python -m pytest --collect-only -q -p no:cacheprovider` collected
-  **10,603 tests** with the hashed `dev-hf` lock. The rehearsal's explicit
-  Hypothesis and AnyIO plugin configuration collected the same tests.
+  **10,617 tests** with the hashed `dev-hf` lock.
 - The frozen TinyLlama Llama 3 CPU row completed 60 search cells and
   returned `no_candidate`. The report pair and redacted bundle verified.
   [Checkpoint evidence](docs/REAL_CHECKPOINT_VALIDATION.md#frozen-tinyllama-llama-3-battery-on-cpu-2026-12-01)

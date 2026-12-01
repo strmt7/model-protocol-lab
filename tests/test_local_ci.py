@@ -251,19 +251,23 @@ class LocalExecutionTests(unittest.TestCase):
         (self.work / "smoke-result.json").write_text(json.dumps(smoke), encoding="utf-8")
         sbom = output / "sbom.cdx.json"
         sbom.write_bytes(b"{}\n")
-        for epoch, phase, commit, expected in (
-            (300, "run", SHA, "pass"),
-            (299, "run", SHA, "fail"),
-            (300, "collect", SHA, "fail"),
-            (300, "run", OTHER, "fail"),
+        for epoch, phase, commit, scope_state, expected in (
+            (300, "run", SHA, "passed", "pass"),
+            (299, "run", SHA, "passed", "fail"),
+            (300, "collect", SHA, "passed", "fail"),
+            (300, "run", OTHER, "passed", "fail"),
+            (300, "run", SHA, "failed", "fail"),
         ):
             scope = {
                 "tool": "sdist_scope",
-                "result": "passed",
+                "result": scope_state,
                 "phase": phase,
                 "artifact": {"name": sdist.name, "sha256": local_ci_checks.sha256(sdist)},
                 "report": ["collection: zero errors", "run: green"],
             }
+            scope_failure = {"stage": "install dev-hf lock", "reason": "insufficient disk space"}
+            if scope_state == "failed":
+                scope["failure"] = scope_failure
             manifest = {
                 "source": {
                     "repository": local_ci.REPOSITORY,
@@ -286,15 +290,33 @@ class LocalExecutionTests(unittest.TestCase):
                 record[kind] = {"name": path.name, "sha256_run1": digest, "sha256_run2": digest}
             (self.work / "build-record.json").write_text(json.dumps(record), encoding="utf-8")
             lane = local_ci.Lane("artifacts", SHA)
+
+            def command(_lane, label, _args, failed=(scope_state == "failed"), **_kwargs):
+                return _process(code=int(label == "executed sdist scope" and failed))
+
             with (
-                self.subTest(epoch=epoch, phase=phase, commit=commit),
+                self.subTest(epoch=epoch, phase=phase, commit=commit, scope=scope_state),
                 patch.object(local_ci, "_toolchain", return_value=True),
                 patch.object(local_ci, "_git", return_value="300"),
                 patch.object(self.runner, "require_clean", return_value=True),
-                patch.object(self.runner, "command", return_value=_process()),
+                patch.object(self.runner, "command", side_effect=command) as run,
             ):
                 local_ci._artifacts(self.runner, lane, "0.2.0")
             self.assertEqual(lane.receipt()["status"], expected)
+            for call in run.call_args_list:
+                if call.args[1] == "executed sdist scope":
+                    self.assertFalse(Path(call.kwargs["env"]["TMPDIR"]).exists())
+            if scope_state == "failed":
+                self.assertEqual(
+                    lane.evidence[-1],
+                    {
+                        "check": "sdist evidence",
+                        "status": "fail",
+                        "artifact": scope["artifact"],
+                        "phase": "run",
+                        **scope_failure,
+                    },
+                )
 
     def test_timeout_terminates_the_command_group_before_returning(self):
         with (
@@ -386,14 +408,28 @@ class RemoteEvidenceTests(unittest.TestCase):
         ):
             release_policy.read_candidate_run(local_ci.REPOSITORY, SHA, "ci.yml", None)
 
-    def test_alert_inventory_remains_missing_if_main_moves(self):
+    def test_alert_inventory_remains_missing_without_exact_analysis(self):
         lane = local_ci.Lane("security", SHA)
-        with (
-            patch.object(local_ci, "_main_sha", side_effect=[SHA, OTHER]),
-            patch.object(local_ci.findings_guard, "github_page_fetcher", return_value=lambda _: []),
+        with patch.object(
+            local_ci.findings_guard,
+            "read_codeql_inventory",
+            side_effect=local_ci.findings_guard.CodeQLEvidenceError("analysis missing"),
+        ) as read:
+            local_ci._codeql_inventory(lane, "fixture")
+        read.assert_called_once_with(local_ci.REPOSITORY, "fixture", SHA)
+        self.assertEqual(lane.receipt()["status"], "missing")
+        self.assertNotIn("open_alerts", lane.evidence[0])
+
+    def test_local_alert_receipt_identifies_processed_analysis(self):
+        lane = local_ci.Lane("security", SHA)
+        analysis = {"id": 71, "commit_sha": SHA}
+        with patch.object(
+            local_ci.findings_guard, "read_codeql_inventory", return_value=(analysis, [])
         ):
             local_ci._codeql_inventory(lane, "fixture")
-        self.assertEqual(lane.receipt()["status"], "missing")
+        self.assertEqual(lane.receipt()["status"], "pass")
+        self.assertEqual(lane.evidence[0]["analysis"], analysis)
+        self.assertEqual(lane.evidence[0]["open_alerts"], 0)
 
     def test_analyzer_pause_is_explicit(self):
         lane = local_ci.Lane("analyzers", SHA)

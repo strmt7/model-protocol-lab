@@ -9,21 +9,217 @@ missing DeepSource credential fails closed, never as zero).
 
 from __future__ import annotations
 
+import io
 import json
 import tempfile
 import unittest
+import urllib.error
+import urllib.request
+import urllib.response
+from contextlib import redirect_stderr, redirect_stdout
+from email.message import Message
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tools import findings_guard as guard
 
 REPO = "strmt7/model-protocol-lab"
 COMMIT = "a" * 40
+PREVIOUS = "b" * 40
+MAIN_REF = "refs/heads/main"
+ANALYSIS_KEY = ".github/workflows/codeql.yml:analyze"
+SARIF_ID = "6c81a1c9-e437-4ac7-a61f-1785a16d1234"
 
 
 def _alert(number: int, tool: str = "CodeQL", rule: str = "py/test-rule") -> dict:
     """Build one code-scanning alert dict in the API's shape."""
     return {"number": number, "tool": {"name": tool}, "rule": {"id": rule}}
+
+
+def _analysis(commit=COMMIT, **fields):
+    return {
+        "id": 71,
+        "commit_sha": commit,
+        "ref": MAIN_REF,
+        "analysis_key": ANALYSIS_KEY,
+        "sarif_id": SARIF_ID,
+        "error": "",
+        "tool": {"name": "CodeQL"},
+        **fields,
+    }
+
+
+def _open_alert(number, commit=COMMIT, tool="CodeQL"):
+    return {
+        **_alert(number, tool),
+        "state": "open",
+        "most_recent_instance": {"ref": MAIN_REF, "commit_sha": commit},
+    }
+
+
+def _github(analyses, alerts, *, heads=(COMMIT, COMMIT), sarif_status="complete"):
+    """Record resource and query order while simulating the read-only API."""
+    counts = iter(analyses)
+    refs = iter(heads)
+
+    def get(_repo, path, _token, **query):
+        if path == "git/ref/heads/main":
+            return {"object": {"sha": next(refs)}}
+        if path == "code-scanning/analyses":
+            return next(counts)
+        if path == f"code-scanning/sarifs/{SARIF_ID}":
+            return {"processing_status": sarif_status}
+        if path == "code-scanning/alerts":
+            return alerts[query["page"] - 1]
+        raise AssertionError(path)
+
+    return Mock(side_effect=get)
+
+
+class CodeQLInventoryTests(unittest.TestCase):
+    def test_exact_analysis_then_main_scoped_alerts(self):
+        api = _github(
+            [[_analysis()], [_analysis()]],
+            [[_open_alert(1), _open_alert(2, PREVIOUS)]],
+        )
+        with patch.object(guard, "_github_get", api):
+            analysis, alerts = guard.read_codeql_inventory(REPO, "fixture", COMMIT)
+        self.assertEqual(analysis["id"], 71)
+        self.assertEqual(analysis["commit_sha"], COMMIT)
+        self.assertEqual(analysis["sarif_id"], SARIF_ID)
+        self.assertEqual(analysis["processing_status"], "complete")
+        self.assertEqual([alert["number"] for alert in alerts], [1, 2])
+        paths = [call.args[1] for call in api.call_args_list]
+        self.assertEqual(
+            paths,
+            [
+                "git/ref/heads/main",
+                "code-scanning/analyses",
+                f"code-scanning/sarifs/{SARIF_ID}",
+                "code-scanning/alerts",
+                "code-scanning/analyses",
+                "git/ref/heads/main",
+            ],
+        )
+        self.assertEqual(api.call_args_list[3].kwargs["ref"], MAIN_REF)
+        self.assertEqual(api.call_args_list[3].kwargs["state"], "open")
+        self.assertEqual(api.call_args_list[3].kwargs["tool_name"], "CodeQL")
+
+    def test_empty_alert_list_needs_ingested_exact_analysis(self):
+        cases = (
+            ([], "complete"),
+            ([_analysis(PREVIOUS), _analysis()], "complete"),
+            ([_analysis()], "pending"),
+            ([_analysis()], "failed"),
+            ([_analysis(error="extractor failed")], "complete"),
+        )
+        for analyses, status in cases:
+            with self.subTest(analyses=analyses, status=status):
+                api = _github([analyses], [[]], sarif_status=status)
+                with patch.object(guard, "_github_get", api), self.assertRaises(ValueError):
+                    guard.read_codeql_inventory(REPO, "fixture", COMMIT)
+                self.assertNotIn("code-scanning/alerts", [c.args[1] for c in api.call_args_list])
+
+    def test_waits_until_new_analysis_is_processed(self):
+        api = _github(
+            [[_analysis(PREVIOUS)], [_analysis()], [_analysis()]],
+            [[]],
+            heads=(COMMIT, COMMIT, COMMIT),
+        )
+        with patch.object(guard, "_github_get", api), patch.object(guard.time, "sleep") as sleep:
+            analysis, alerts = guard.read_codeql_inventory(REPO, "fixture", COMMIT, wait_seconds=15)
+        sleep.assert_called_once()
+        self.assertEqual(analysis["id"], 71)
+        self.assertEqual(alerts, [])
+
+    def test_deadline_prevents_a_new_poll(self):
+        api = _github([[_analysis(PREVIOUS)]], [[]], heads=(COMMIT,))
+        with (
+            patch.object(guard, "_github_get", api),
+            patch.object(guard.time, "monotonic", side_effect=[10, 11, 25]),
+            patch.object(guard.time, "sleep") as sleep,
+            self.assertRaisesRegex(guard.CodeQLEvidenceError, "no processed CodeQL analysis"),
+        ):
+            guard.read_codeql_inventory(REPO, "fixture", COMMIT, wait_seconds=15)
+        sleep.assert_called_once_with(14)
+        self.assertEqual(api.call_count, 2)
+
+    def test_main_or_analysis_change_discards_alert_observation(self):
+        cases = (
+            ([_analysis()], (COMMIT, PREVIOUS)),
+            ([_analysis(id=72)], (COMMIT, COMMIT)),
+        )
+        for final_analysis, heads in cases:
+            with self.subTest(final_analysis=final_analysis, heads=heads):
+                api = _github([[_analysis()], final_analysis], [[]], heads=heads)
+                with patch.object(guard, "_github_get", api), self.assertRaises(ValueError):
+                    guard.read_codeql_inventory(REPO, "fixture", COMMIT)
+
+    def test_wrong_alert_instance_and_duplicate_pages_fail_closed(self):
+        foreign = _open_alert(1)
+        foreign["most_recent_instance"]["ref"] = "refs/heads/another"
+        cases = (
+            [[foreign]],
+            [[_open_alert(1, tool="Scorecard")]],
+            [[_open_alert(i) for i in range(1, 101)], [_open_alert(100)]],
+        )
+        for alerts in cases:
+            with self.subTest(pages=len(alerts)):
+                api = _github([[_analysis()], [_analysis()]], alerts)
+                with patch.object(guard, "_github_get", api), self.assertRaises(ValueError):
+                    guard.read_codeql_inventory(REPO, "fixture", COMMIT)
+
+    def test_github_redirect_stops_at_the_original_endpoint(self):
+        requests = []
+
+        def fake_open(_handler, request):
+            requests.append(request.full_url)
+            headers = Message()
+            headers["Location"] = "https://redirect.invalid/"
+            response = urllib.response.addinfourl(io.BytesIO(), headers, request.full_url, 302)
+            response.msg = "Found"
+            return response
+
+        with (
+            patch.object(urllib.request.HTTPSHandler, "https_open", fake_open),
+            self.assertRaisesRegex(guard.CodeQLEvidenceError, "ref API HTTP 302"),
+        ):
+            guard.read_codeql_inventory(REPO, "fixture", COMMIT)
+        self.assertEqual(requests, [f"https://api.github.com/repos/{REPO}/git/ref/heads/main"])
+
+    def test_cli_refuses_empty_alerts_until_analysis_is_processed(self):
+        api = _github([[]], [[]])
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with (
+            patch.dict("os.environ", {"GITHUB_TOKEN": "fixture", "GITHUB_SHA": COMMIT}, clear=True),
+            patch.object(guard, "_github_get", api),
+            patch.object(guard, "deepsource_status", return_value=("ok", 0)) as inventory,
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            self.assertEqual(guard.main([]), 2)
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertIn("no processed CodeQL analysis", stderr.getvalue())
+        inventory.assert_not_called()
+
+    def test_cli_keeps_codeql_identity_when_deepsource_is_unavailable(self):
+        api = _github([[_analysis()], [_analysis()]], [[]])
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with (
+            patch.dict("os.environ", {"GITHUB_TOKEN": "fixture", "GITHUB_SHA": COMMIT}, clear=True),
+            patch.object(guard, "_github_get", api),
+            patch.object(guard, "deepsource_status", return_value=("not-configured", None)),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            self.assertEqual(guard.main([]), 1)
+        report = json.loads(stdout.getvalue())
+        self.assertEqual(report["codeql_open"], 0)
+        self.assertEqual(report["codeql_analysis"]["commit_sha"], COMMIT)
+        self.assertEqual(report["codeql_analysis"]["processing_status"], "complete")
+        self.assertTrue(report["codeql_observed_at"])
+        self.assertEqual(report["deepsource_state"], "not-configured")
+        self.assertFalse(report["pass"])
 
 
 def _fetch(pages):

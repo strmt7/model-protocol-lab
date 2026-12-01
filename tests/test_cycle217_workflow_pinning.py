@@ -113,16 +113,20 @@ class WorkflowPinningTests(unittest.TestCase):
                         self.assertRegex(uses, _SHA_RE, f"{path.name}: unpinned action: {uses}")
 
     def test_findings_guard_workflow_shape(self):
-        """Guard keeps its triggers, grant, and script invocation."""
+        """Guard waits for processing under its existing read grants."""
+        from tools.release_policy import FINDINGS_GUARD_STEP
+
         doc = _load_yaml(REPO_ROOT / ".github" / "workflows" / "findings-guard.yml")
         on = _triggers(doc)
         self.assertIn("main", (on.get("push") or {}).get("branches") or [])
         self.assertIn("schedule", on)
         self.assertIn("workflow_dispatch", on)
         permissions = doc.get("permissions") or {}
-        self.assertEqual(permissions.get("security-events"), "read")
-        runs = list(_run_steps(doc))
-        self.assertTrue(any("tools/findings_guard.py" in run for run in runs))
+        self.assertEqual(permissions, {"contents": "read", "security-events": "read"})
+        steps = doc["jobs"]["findings-guard"]["steps"]
+        gate = [step for step in steps if step.get("name") == FINDINGS_GUARD_STEP]
+        self.assertEqual(len(gate), 1)
+        self.assertEqual(gate[0]["run"], "python tools/findings_guard.py --wait-for-analysis 720")
 
     def test_fuzz_workflow_shape(self):
         """Fuzz job keeps its schedule and bounded atheris run."""
