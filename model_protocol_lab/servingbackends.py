@@ -1578,12 +1578,18 @@ class VllmOfflineBackend:
         self._identity: StackIdentity | None = None
         self._capabilities: StackCapabilities | None = None
         self.identity: StackIdentity | None = None
+        self._probe_lock = threading.Lock()
 
     # -- probe (G1–G4 + the abort cell) ------------------------------------
 
     def probe(self) -> StackIdentity:
-        if self._identity is not None:
+        """Construct the engine once and share its completed identity."""
+        with self._probe_lock:
+            if self._identity is None:
+                return self._probe_once()
             return self._identity
+
+    def _probe_once(self) -> StackIdentity:
         try:
             import vllm
         except Exception as exc:
@@ -1664,10 +1670,7 @@ class VllmOfflineBackend:
             config=config,
             config_fingerprint=config_fingerprint_for(config),
         )
-        self._llm = llm
-        self._identity = identity
-        self.identity = identity
-        self._capabilities = StackCapabilities(
+        capabilities = StackCapabilities(
             raw_token_ids=True,
             stop_token_ids=True,
             cached_token_reporting=True,
@@ -1676,6 +1679,10 @@ class VllmOfflineBackend:
             min_tokens=True,
             include_stop_str_in_output=True,
         )
+        self._llm = llm
+        self._capabilities = capabilities
+        self.identity = identity
+        self._identity = identity
         return identity
 
     def _read_engine_config(self, llm: Any) -> dict[str, Any]:
@@ -1943,7 +1950,9 @@ class VllmOfflineBackend:
         echo_digest = self._params_echo_digest(request)
         prompt = self._tokens_prompt(vllm, request.prompt_ids, request.cache_salt)
         try:
-            outputs = self._llm.generate([prompt], params, use_tqdm=False)
+            outputs = self._generate_offline(prompt, params, cancel=cancel)
+        except ExecutionCancelled:
+            raise
         except Exception:  # noqa: BLE001 -- engine failure is an observation, never a raw traceback in a record
             return _failed_observation("stack_execution_failed")
         observation = self._classify(request, outputs, echo_digest)
@@ -1952,7 +1961,7 @@ class VllmOfflineBackend:
         if observation.returned_ids is not None and self._stream_has_special(
             observation.returned_ids
         ):
-            paired = self._paired_no_special_digest(request)
+            paired = self._paired_no_special_digest(request, cancel=cancel)
             if paired is not None:
                 observation = StackObservation(
                     returned_ids=observation.returned_ids,
@@ -1988,7 +1997,23 @@ class VllmOfflineBackend:
         )
         return any(token in special_ids for token in ids)
 
-    def _paired_no_special_digest(self, request: StackRequest) -> str | None:
+    def _generate_offline(self, prompt: Any, params: Any, *, cancel: threading.Event | None) -> Any:
+        """Honor the owner event at the synchronous engine boundary."""
+        if cancel is not None and cancel.is_set():
+            raise ExecutionCancelled
+        try:
+            outputs = self._llm.generate([prompt], params, use_tqdm=False)
+        except Exception:
+            if cancel is not None and cancel.is_set():
+                raise ExecutionCancelled from None
+            raise
+        if cancel is not None and cancel.is_set():
+            raise ExecutionCancelled
+        return outputs
+
+    def _paired_no_special_digest(
+        self, request: StackRequest, *, cancel: threading.Event | None = None
+    ) -> str | None:
         """The same request with ``skip_special_tokens=False``: the
         text the primary arm's pinned detokenization suppressed."""
         import vllm
@@ -2000,8 +2025,10 @@ class VllmOfflineBackend:
             return None
         prompt = self._tokens_prompt(vllm, request.prompt_ids, request.cache_salt)
         try:
-            outputs = self._llm.generate([prompt], params, use_tqdm=False)
+            outputs = self._generate_offline(prompt, params, cancel=cancel)
             text = outputs[0].outputs[0].text
+        except ExecutionCancelled:
+            raise
         except Exception:  # noqa: BLE001 -- the paired arm is auxiliary; its failure leaves the field unmeasured
             return None
         if type(text) is not str:
@@ -2626,12 +2653,23 @@ def execute_cell(
     candidate: str,
     fixture: str,
     cache_position: str = "standalone",
+    cancel: threading.Event | None = None,
+    _reserve_execution: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Execute one request and assemble its record (predictor included)."""
     identity = backend.identity
     if identity is None:
         raise ValueError("stack_identity_unavailable")
-    observation = backend.execute(request)
+    if cancel is not None and cancel.is_set():
+        raise ExecutionCancelled
+    if _reserve_execution is not None:
+        _reserve_execution()
+    if cancel is None:
+        observation = backend.execute(request)
+    else:
+        observation = backend.execute(request, cancel=cancel)
+        if cancel.is_set():
+            raise ExecutionCancelled
     if observation.returned_ids is not None:
         prediction = predict_stop_outcome(
             decode=decode,
@@ -2680,6 +2718,7 @@ def run_cache_sequence(
     candidate: str = "cache-probe",
     on_record: Callable[[dict[str, Any]], None] | None = None,
     cancel: threading.Event | None = None,
+    _reserve_execution: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """The measured cache companion protocol (§5.4), in order.
 
@@ -2781,6 +2820,8 @@ def run_cache_sequence(
                     candidate=candidate,
                     fixture=f"cache-{position}",
                     cache_position=position,
+                    cancel=cancel,
+                    _reserve_execution=_reserve_execution,
                 )
             )
     finally:
@@ -2873,20 +2914,20 @@ class RecordSink:
 
     def __init__(self, path: Path, *, header: Mapping[str, Any]) -> None:
         self._path = Path(path)
-        self._handle = self._path.open("x", encoding="utf-8")
+        self._handle = self._path.open("xb")
         self._bytes = 0
+        self._records_written = 0
         self._budget_tripped = False
         self._closed = False
-        self._write_line({"header": dict(header)})
+        self._write_line((canonical_json({"header": dict(header)}) + "\n").encode("utf-8"))
 
-    def _write_line(self, payload: Mapping[str, Any]) -> None:
-        line = canonical_json(payload) + "\n"
+    def _write_line(self, line: bytes) -> None:
         self._handle.write(line)
         self._handle.flush()
         import os
 
         os.fsync(self._handle.fileno())
-        self._bytes += len(line.encode("utf-8"))
+        self._bytes += len(line)
 
     def append(self, record: Mapping[str, Any]) -> bool:
         """Write one record; False once the byte budget is spent.
@@ -2897,14 +2938,21 @@ class RecordSink:
         """
         if self._closed:
             raise ValueError("serving_backends_artifact_closed")
-        line_bytes = len(canonical_json({"record": dict(record)}).encode("utf-8")) + 1
-        if self._bytes + line_bytes > MAX_RECORD_BYTES:
-            if not self._budget_tripped:
-                self._budget_tripped = True
-                self._write_line({"budget_exceeded": True})
+        if self._budget_tripped:
             return False
-        self._write_line({"record": dict(record)})
+        line = (canonical_json({"record": dict(record)}) + "\n").encode("utf-8")
+        if self._bytes + len(line) > MAX_RECORD_BYTES:
+            self._write_line(b'{"budget_exceeded":true}\n')
+            self._budget_tripped = True
+            return False
+        self._write_line(line)
+        self._records_written += 1
         return True
+
+    @property
+    def records_written(self) -> int:
+        """The number of records persisted in the incremental artifact."""
+        return self._records_written
 
     @property
     def budget_tripped(self) -> bool:
@@ -2912,7 +2960,8 @@ class RecordSink:
 
     def finalize(self, summary: Mapping[str, Any]) -> None:
         if not self._closed:
-            self._write_line({"footer": {"complete": True, **dict(summary)}})
+            footer = {"footer": {"complete": True, **dict(summary)}}
+            self._write_line((canonical_json(footer) + "\n").encode("utf-8"))
             self._handle.close()
             self._closed = True
 
@@ -3093,7 +3142,7 @@ def _cache_contamination_over(identity: StackIdentity, records: list[dict[str, A
 
 
 class _BudgetSpent(Exception):
-    """Internal: the records-artifact byte budget is spent."""
+    """The execution limit or records-artifact byte budget is spent."""
 
 
 def run_stage(
@@ -3158,6 +3207,7 @@ def run_stage(
                     candidate=str(cell["candidate"]),
                     fixture=str(cell["fixture"]),
                     cache_position=str(cell.get("cache_position", "standalone")),
+                    cancel=cancel,
                 )
             )
         else:
@@ -3166,23 +3216,33 @@ def run_stage(
         budget_spent = True
         for remaining in plan_cells[index + 1 :]:
             records.append(budget_record(remaining))
+
+    # Keep the audit's standalone execution count and share the remaining
+    # run-wide quota across the fidelity and cache requests.
+    remaining_executions = MAX_EXECUTIONS_PER_RUN - n_executions
+
+    def reserve_execution() -> None:
+        nonlocal remaining_executions
+        if remaining_executions <= 0:
+            raise _BudgetSpent
+        remaining_executions -= 1
+
     fidelity_result: dict[str, Any] | None = None
     if fidelity_input is not None and not budget_spent:
-        fidelity_result = diffbackends.fidelity_section_data(
-            observations=fidelity_input["observations"],
-            stop_texts=fidelity_input["stop_texts"],
-            eos_id=fidelity_input["eos_id"],
-            min_tokens=fidelity_input["min_tokens"],
-            backend=backend,
-            decode=decode,
-            cancel=cancel,
-        )
-        if fidelity_result is not None:
-            try:
-                for record in fidelity_result["records"]:
-                    emit(record)
-            except _BudgetSpent:
-                budget_spent = True
+        try:
+            fidelity_result = diffbackends.fidelity_section_data(
+                observations=fidelity_input["observations"],
+                stop_texts=fidelity_input["stop_texts"],
+                eos_id=fidelity_input["eos_id"],
+                min_tokens=fidelity_input["min_tokens"],
+                backend=backend,
+                decode=decode,
+                cancel=cancel,
+                on_record=emit,
+                _reserve_execution=reserve_execution,
+            )
+        except _BudgetSpent:
+            budget_spent = True
     cache_result: dict[str, Any] | None = None
     if cache_prompts is not None:
         if budget_spent:
@@ -3221,6 +3281,7 @@ def run_stage(
                     decode=decode,
                     on_record=emit,
                     cancel=cancel,
+                    _reserve_execution=reserve_execution,
                 )
             except _BudgetSpent:
                 budget_spent = True
@@ -3633,22 +3694,38 @@ def run_exec_backends(args: Any, parser: argparse.ArgumentParser) -> int:
         sink.close()
         print(f"exec-backends: run interrupted: {exc}", file=sys.stderr)
         return 1
-    sink.finalize({"n_records": len(stage["records"])})
-    section = serving_backends_analysis(stage)
-    doc = {"schema_version": 1, "serving_backends": section}
-    tmp = out.with_name(out.name + ".tmp")
+    except KeyboardInterrupt:
+        sink.close()
+        raise
+
     try:
-        tmp.write_text(canonical_json(doc) + "\n", encoding="utf-8", newline="")
-        tmp.replace(out)
+        sink.finalize({"n_records": sink.records_written})
+        section: dict[str, Any] | None = None
+        final_bytes = b""
+        if not sink.budget_tripped:
+            section = serving_backends_analysis(stage)
+            doc = {"schema_version": 1, "serving_backends": section}
+            final_bytes = (canonical_json(doc) + "\n").encode("utf-8")
+        if section is not None and len(final_bytes) <= _MAX_RECORD_ARTIFACT_BYTES:
+            tmp = out.with_name(out.name + ".tmp")
+            tmp.write_bytes(final_bytes)
+            tmp.replace(out)
+            n_records = len(stage["records"])
+            fidelity = section["fidelity"]
+        else:
+            # Keep the completed, bounded JSONL artifact if the section
+            # projection cannot be reloaded, or if the sink declined a row.
+            n_records = sink.records_written
+            fidelity = aggregate_fidelity(stage["records"][:n_records])
     except OSError:
+        sink.close()
         print("exec-backends: cannot write the output artifact", file=sys.stderr)
         return 1
-    fidelity = section.get("fidelity")
     summary = {
-        "available": section.get("available"),
-        "detail": section.get("detail"),
-        "fidelity_verdict": fidelity.get("verdict") if type(fidelity) is dict else None,
-        "n_records": len(stage["records"]),
+        "available": stage["available"],
+        "detail": stage["detail"],
+        "fidelity_verdict": fidelity["verdict"],
+        "n_records": n_records,
         "artifact": str(out),
     }
     print(canonical_json(summary))

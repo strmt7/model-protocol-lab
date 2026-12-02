@@ -841,6 +841,8 @@ def fidelity_section_data(
     decode: Any,
     seed: int = 0,
     cancel: Any = None,
+    on_record: Callable[[dict[str, Any]], None] | None = None,
+    _reserve_execution: Callable[[], None] | None = None,
 ) -> dict[str, Any] | None:
     """Build the fidelity-mode section data (§9.3 of the serving design).
 
@@ -868,6 +870,7 @@ def fidelity_section_data(
     observation accounting in the divergence entry's shape), or None
     when no observation is usable. Observations are truncated at
     ``MAX_DIVERGENCE_OBSERVATIONS`` like the divergence entry.
+    ``on_record`` receives each completed arm before the next dispatch.
     """
     from . import servingbackends
     from .core import request_seed_for
@@ -927,6 +930,8 @@ def fidelity_section_data(
                 candidate="hf",
                 fixture=fixture,
                 cache_position="standalone",
+                cancel=cancel,
+                _reserve_execution=_reserve_execution,
             )
             if arm == "strip":
                 returned = record["returned_ids"]
@@ -943,6 +948,8 @@ def fidelity_section_data(
                     record["mirror"]["hf_stream"] = stream
             fixture_records.append(record)
             records.append(record)
+            if on_record is not None:
+                on_record(record)
         base = fixture_records[0]
         mirror = base["mirror"]
         findings: list[dict[str, Any]] = []

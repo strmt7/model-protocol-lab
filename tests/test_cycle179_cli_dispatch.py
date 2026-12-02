@@ -43,13 +43,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from threading import Event
+from typing import Any
 from unittest import mock
 
 from model_protocol_lab import backends, experiments
 from model_protocol_lab import cli as cli_module
 from model_protocol_lab import doctor as doctor_mod
 from model_protocol_lab import reporting as reporting_mod
-from model_protocol_lab.core import Fixture, Format, Message
+from model_protocol_lab.core import Fixture, Format, Generation, Message
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -540,7 +542,13 @@ def _write_fixture_file(directory):
                         "group": "g1",
                         "messages": [{"role": "user", "content": "hi"}],
                         "expected": "yo",
-                    }
+                    },
+                    {
+                        "id": "s2",
+                        "group": "g3",
+                        "messages": [{"role": "user", "content": "howdy"}],
+                        "expected": "yo",
+                    },
                 ],
                 "held_out": [
                     {
@@ -707,6 +715,110 @@ class TestInlineDispatch(unittest.TestCase):
         )
         self.assertEqual((kind, code), ("return", 0))
         self.assertIs(result_doc["sensitivity_sweep"], sentinel)
+
+
+class _RecordingProbeBackend(_FakeHFBackend):
+    """Record generation boundaries for the optional probe cancellation tests."""
+
+    def __init__(self, *, cancel_during: bool) -> None:
+        super().__init__("ckpt-dir", device="cpu")
+        self.cancel_during = cancel_during
+        self.events: list[Event] = []
+        self.owner: Event | None = None
+
+    @staticmethod
+    def encode(text: str) -> tuple[int, ...]:
+        return tuple(map(ord, text))
+
+    @staticmethod
+    def decode(ids: tuple[int, ...]) -> str:
+        return "".join(map(chr, ids))
+
+    @staticmethod
+    def heal_input_ids(ids: tuple[int, ...]) -> tuple[int, ...]:
+        return ids
+
+    def generate(
+        self, input_ids: tuple[int, ...], *, max_new_tokens: int, seed: int, cancel: Event
+    ) -> Generation:
+        self.events.append(cancel)
+        if len(self.events) == 4 and self.cancel_during and self.owner is not None:
+            self.owner.set()
+        if cancel.is_set():
+            return Generation((), "cancelled")
+        ids = (ord("y"), ord("o"), 999)
+        return Generation(ids + (1,) * (max_new_tokens - len(ids)), "limit")
+
+
+class TestOptionalProbeCancellation(unittest.TestCase):
+    """The core and optional measurements share the run's stop signal."""
+
+    def _run_probe(
+        self, flag: tuple[str, ...], *, cancel_during: bool
+    ) -> tuple[_RecordingProbeBackend, dict[str, Any]]:
+        backend = _RecordingProbeBackend(cancel_during=cancel_during)
+
+        def complete_core(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            result = experiments.run_experiment(*args, **kwargs)
+            self.assertEqual(result["decision"], "compatible_on_fixture_set")
+            owner = kwargs["cancel"]
+            backend.owner = owner
+            if not cancel_during:
+                owner.set()
+            return result
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(backends, "LocalHFBackend", return_value=backend),
+            mock.patch.object(cli_module, "run_experiment", side_effect=complete_core),
+        ):
+            dataset = _write_fixture_file(tmp)
+            outdir = Path(tmp) / "report"
+            kind, code, _out, err = _run_cli(
+                [
+                    "run",
+                    "--model",
+                    tmp,
+                    "--dataset",
+                    str(dataset),
+                    "--family",
+                    "chatml",
+                    "--boundary-ids",
+                    "999",
+                    "--max-new-tokens",
+                    "8",
+                    "--output",
+                    str(outdir),
+                    "--device",
+                    "cpu",
+                    *flag,
+                ]
+            )
+            self.assertEqual((kind, code), ("return", 130), err)
+            return backend, json.loads((outdir / "results.json").read_bytes())
+
+    def test_optional_probes_honor_the_run_event(self) -> None:
+        probes = (
+            (("--perturb", "1"), "perturbation"),
+            (("--position",), "position"),
+            (("--ws-scan",), "ws_canonical"),
+            (("--structured",), "structured"),
+            (("--synth-history",), "synthhistory"),
+            (("--few-shot",), "fewshot"),
+            (("--tool-call",), "toolcall"),
+            (("--token-healing",), "token_healing"),
+            (("--template-robustness",), "template_robustness"),
+            (("--ablate-fields",), "ablation"),
+        )
+        for flag, key in probes:
+            for cancel_during in (False, True):
+                with self.subTest(flag=flag, cancel_during=cancel_during):
+                    backend, result = self._run_probe(flag, cancel_during=cancel_during)
+                    self.assertEqual(len(backend.events), 4 if cancel_during else 3)
+                    for event in backend.events:
+                        self.assertIs(event, backend.owner)
+                    self.assertEqual(result["decision"], "compatible_on_fixture_set")
+                    self.assertEqual(result[key], {"available": False, "detail": "cancelled"})
 
 
 class AblationMutationGateTests(unittest.TestCase):

@@ -40,6 +40,19 @@ modes. The artifact hashes bind the physical distributions.
 
 ## Latest verified checkpoint
 
+The December 2 `9466c8a` checkpoint passed the local exact gate with
+10,670 tests and five skips. It covered 67,164 of 70,358 statement and
+branch points (95.46%). Ruff, strict mypy and the strict documentation
+build passed. The pinned Transformers 4.57.1 and 5.22.1 tokenizers
+both reproduced seven prompt byte and token-ID pairs. The new report's
+sortable columns and contents navigation were checked in Chromium at
+320, 390 and 1,280 pixels. The extracted sdist passed all 207 selected
+test modules and rebuilt an identical wheel. Installed smoke passed
+on Python 3.11.18, 3.12.14 and 3.13.18. The installed template contract
+matched its recorded digest and the report-pair bundle verified. [Commit](https://github.com/strmt7/model-protocol-lab/commit/9466c8adad86fd1deeedc7e9cc90d15b14fde86c)
+
+### Prior verified checkpoint
+
 The December 2 candidate at `ce62600` passed the following checks.
 
 | Check | Result |
@@ -101,6 +114,108 @@ with the original spelling. The correction compares the resolved parent
 and keeps the checks for two fresh scratch directories, receipt binding,
 and cleanup. The next exact native run verifies the correction.
 [Windows job](https://github.com/strmt7/model-protocol-lab/actions/runs/46761142540/job/143049740718) · [Original Windows logs](https://github.com/strmt7/model-protocol-lab/actions/runs/46761142540/artifacts/15549522263)
+
+## Architecture review and implementation steps
+
+The December 2 structural review examined all 574 tracked paths in
+`9466c8a`, Git tree `0902777f2dc417b73ac96b70265e24c90e18557c`. It
+counted 522,890 physical text lines. All 415 Python files and 404,166
+physical Python lines passed token classification and compilation on
+CPython 3.11.18, 3.12.14 and 3.13.18. The product package contains 96
+Python modules, 128,279 physical lines and 2,742 function definitions
+including methods and nested functions. YAML and shell syntax, HTML
+tokenization and the embedded JavaScript were checked separately.
+The behavioral results below come from targeted execution controls.
+
+The unconditional package import graph had 179 edges and no cycles.
+It counts direct module-body imports. Deferred imports and backend
+selection are resolved by the command that needs them. On this tree,
+the CLI's main function spanned 1,777 lines with 151 control-flow
+nodes including nested functions. Its parser declared 99 distinct
+long options. The cancellation controls identified a concrete issue
+in the hand-off from the core evaluator to optional measurements.
+[Component responsibilities](explanation/architecture.md)
+
+| Control | Before | Verified result |
+| --- | --- | --- |
+| Stop after a completed core run | Fixture perturbation dispatched two extra generations, position 24, whitespace 16, structured output nine, synthetic history four, few-shot three, prompt-only tool syntax nine and token healing two. | All ten checked optional paths dispatch zero extra calls and report `available: false` with `detail: cancelled`. The completed core decision remains and the command exits 130. |
+| Stop during the first optional generation | The eight unwired stages received a different event. Template robustness and field ablation received the owner event and still marked incomplete sections as available. | Every checked path receives the owner event for its one in-flight request. It dispatches zero later generations and keeps the completed core evidence. |
+| Stop during a synchronous serving request | The CPU adapter issued a second detokenization control after the main call set the event. | The pending observation raises `ExecutionCancelled`. A stop during either call leaves the row unmeasured. Completed calls retain their prior evidence shape. |
+| Stop through the serving stage | The stage dropped its event before calling the adapter. Standalone and cache wrote an interrupted second row. Fidelity buffered and then lost its first complete row. | In all three controls the first row is recorded, the second leaves no row, and its auxiliary request never starts. |
+| Serving resource limits | Fidelity dispatched all four requests even when the sink declined the first record. The cell quota applied only to standalone work. | Fidelity stopped at one request with either the byte rejection or a one-cell quota. A standalone and cache control stopped at two cells overall. |
+| Two simultaneous CPU adapter probes | Both callers constructed an engine and received different identity objects with the same configuration fingerprint. | One engine is constructed. Both callers receive the same identity after capabilities are ready. An unsuccessful attempt releases initialization for a later retry. |
+
+All ten ordinary CLI controls retained their call counts and identical
+results JSON, HTML and journal bytes. An actual `SIGTERM` just after
+the core on pinned SmolLM CPU removed both optional perturbation calls.
+The four preceding requests and returned IDs matched exactly, as did
+the recovery journal. Both commands reported a compatible core decision
+and exited 130. [CPU setup and fixtures](REAL_CHECKPOINT_VALIDATION.md#reproduce-the-multi-turn-comparison)
+
+The generated research page exposed 77 second-level headings before
+two historical tag examples were marked as literal code. Parsing the
+corrected page exposed 271 and resolved the link to the December review.
+[Research page](RESEARCH_LOG.md#2026-12-02-comparison-refresh)
+
+### Implementation sequence
+
+1. Keep the signal event owned by the run command. Pass it through the
+   stage to the existing evaluator. Check it before stage dispatch and
+   before attaching a summary. Keep an interrupted optional section
+   distinct from the completed core decision.
+2. Move the perturbation and healing measurements out of the main
+   command's inline flow. Preserve option validation, candidate order,
+   budgets, seeds and formatting inputs. Continue extracting bounded
+   stage orchestration when a behavioral control can protect it.
+3. Serialize initialization per offline CPU backend. Build the identity
+   and capabilities before publishing them. Apply the same event at the
+   primary and auxiliary synchronous engine boundaries. Leave the
+   current observation unmeasured if cancellation occurs during a request.
+   Stream completed fidelity rows to the sink before dispatching the
+   next arm and share the remaining cell quota across all serving modes.
+4. Exercise cancellation before optional dispatch and inside the first
+   model request. Compare ordinary completion against the prior source
+   using call counts, results JSON, the HTML report and the journal.
+   Run wheel and sdist verification on the exact Git tree.
+5. Keep JSON projection, HTML presentation, bundle verification and
+   measurement scoring independently testable. Retain the report
+   readers and arithmetic controls where they corroborate the producer.
+6. Measure CPU work at the adapter seam before adding a compute cap.
+   Count submitted and completed forward positions, including padding,
+   and separate resumed records from work on the current invocation.
+   Cross-check the metrics against an instrumented deterministic backend.
+7. Use a matched checkpoint, candidate set and fixture split to compare
+   selection, abstention and cost. Extend the candidate set after the
+   native and small-correction baselines reproduce from the installed
+   package. [December 2 research](RESEARCH_LOG.md#2026-12-02-comparison-refresh)
+
+### Transport and artifact controls
+
+- A queued MCP ping previously blocked the read loop behind a running
+  tool, leaving its subsequent cancellation unread until the tool
+  finished. The corrected transport preserves reply order and delivers
+  the stop during the tool call. A second control delayed worker entry
+  and verified that a pre-start stop launches zero tool handlers.
+- An `exec-backends` experiment used an 8,192-byte sink limit and a
+  10,240-byte reader limit. The earlier CPU path returned success
+  while publishing a 24,544-byte file that the reader rejected.
+  The bounded completion path retained a readable 2,114-byte journal,
+  reported the budget reason and counted zero persisted observations.
+  The ordinary report remains a single JSON document when it fits.
+  [Serving record contract](SERVING_BACKENDS_DESIGN.md)
+- The two-cell control also ran against the official llama.cpp b12182
+  CPU binary and the pinned SmolLM checkpoint converted to float32
+  GGUF. The old run attempted eight cells with four native completions.
+  The corrected run attempted two cells and made one native completion.
+  The retained requests and returned IDs matched exactly. The second
+  retained cell records the unsupported keep arm.
+  [Native CPU build](https://github.com/ggml-org/llama.cpp/releases/tag/b12182)
+- The margin trajectory keeps its existing event sweep. Its scaling
+  test counts executed Python lines in a child process. Doubling a
+  frontier from 256 to 512 candidates took 17,697 and 35,361 lines
+  in the sweep under CPython 3.12.14. The quadratic reference took
+  274,714 and 1,073,690 lines. The test checks both curves and keeps
+  the suite's coverage tracer installed.
 
 ## Runtime evidence
 

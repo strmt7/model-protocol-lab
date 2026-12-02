@@ -1986,6 +1986,7 @@ def ws_stage(
     boundary_map: dict[str, tuple[int, ...]] | None = None,
     max_new_tokens: int = 64,
     seed: int = 0,
+    cancel: Event | None = None,
 ) -> dict[str, Any]:
     """Re-evaluate every candidate under whitespace mutations of the render.
 
@@ -2039,6 +2040,7 @@ def ws_stage(
                     boundary=boundaries[fmt.name],
                     max_new_tokens=max_new_tokens,
                     seed=seed,
+                    cancel=cancel,
                 )
             except Exception:  # noqa: BLE001 -- one cell degrades, not the stage
                 per_candidate[fmt.name] = None

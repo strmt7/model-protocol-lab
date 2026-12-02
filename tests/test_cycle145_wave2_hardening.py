@@ -24,10 +24,15 @@ at 751468fdc9a1) and re-verified against the current tree before fixing:
 
 from __future__ import annotations
 
+import json
 import random
+import subprocess
+import sys
 import time
 import unittest
 from bisect import bisect_right
+from pathlib import Path
+from trace import Trace
 from typing import Any
 
 from model_protocol_lab import diffreports
@@ -108,6 +113,19 @@ def _many_candidate_frontier(count: int) -> dict[str, Any]:
     }
 
 
+def _margin_work_counts() -> dict[str, list[int]]:
+    counts: dict[str, list[int]] = {}
+    for label, sweep in (("event_sweep", margin_trajectory), ("quadratic", _quadratic_reference)):
+        # Resolve lazy imports before measuring either input size.
+        sweep(_many_candidate_frontier(2))
+        counts[label] = []
+        for size in (256, 512):
+            trace = Trace(count=True, trace=False)
+            trace.runfunc(sweep, _many_candidate_frontier(size))
+            counts[label].append(sum(trace.results().counts.values()))
+    return counts
+
+
 class TestMarginTrajectoryComplexity(unittest.TestCase):
     """Test margin trajectory complexity."""
 
@@ -122,20 +140,23 @@ class TestMarginTrajectoryComplexity(unittest.TestCase):
         self.assertTrue(points)
 
     def test_scales_subquadratically(self) -> None:
-        """Test scales subquadratically."""
-        # Doubling the hostile shape must not quadruple the time.
-        timings = []
-        for count in (400, 800):
-            frontier = _many_candidate_frontier(count)
-            start = time.perf_counter()
-            margin_trajectory(frontier)
-            timings.append(time.perf_counter() - start)
-        self.assertEqual(len(timings), 2)
-        small, large = timings[0], timings[1]
-        if small < 1e-3:
-            self.skipTest(f"timer resolution too coarse ({small:.2e}s)")
-        ratio = large / small
-        self.assertLess(ratio, 3.0, f"scaling ratio {ratio:.2f} looks quadratic")
+        """Doubling the frontier keeps Python line work below triple."""
+        # Trace in a child to leave the full suite's coverage tracer installed.
+        command = (
+            "import json\n"
+            "from tests.test_cycle145_wave2_hardening import _margin_work_counts\n"
+            "print(json.dumps(_margin_work_counts()))\n"
+        )
+        counts = json.loads(
+            subprocess.check_output(
+                [sys.executable, "-c", command], cwd=Path(__file__).resolve().parents[1], timeout=30
+            )
+        )
+        small, large = counts["event_sweep"]
+        self.assertGreater(small, 0)
+        self.assertLess(large, 3 * small, f"event sweep line counts {small} and {large}")
+        before, after = counts["quadratic"]
+        self.assertGreaterEqual(after, 3 * before, "quadratic reference must exceed the work bound")
 
     def test_differential_against_quadratic_reference(self) -> None:
         """Test differential against quadratic reference."""

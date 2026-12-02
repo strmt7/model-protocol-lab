@@ -252,15 +252,16 @@ allowlist discipline as the design's finish classes. A `stop_type`
 outside `{eos, word, limit, none}` is `stack_response_unclassified`
 with the token IDs kept; it is never exported raw.
 
-Caps (design §8.5): prompt IDs reuse the differential stage's
-131,072 cap; `max_new_tokens` is 1..4096; a run executes at most
-512 cells; the records artifact is capped at 16 MiB. Returned
-length may exceed the cap by at most one token (the
-partial-multibyte overshoot llama.cpp can produce); beyond that the
-cell is `stack_response_invalid`. Over-budget work degrades by
-labelled omission — a budget record with the fixed detail
-`serving_backends_record_budget_exceeded` — never by exception and
-never by silent truncation.
+Prompt IDs reuse the differential stage's 131,072 cap, and
+`max_new_tokens` is 1..4096. Standalone, fidelity, and cache requests
+share the 512-cell limit. The records artifact is capped at 16 MiB.
+Each completed fidelity arm reaches the sink before the next arm
+can dispatch. A partial multibyte response from llama.cpp can exceed
+the requested length by one token. A longer response yields
+`stack_response_invalid`. Over-budget stages report
+`serving_backends_record_budget_exceeded` and retain measured rows.
+Standalone plan cells also identify each omitted request. The
+standalone audit count keeps its original scope (design §8.5).
 
 A record carries: the full prompt IDs; the request configuration
 with stop texts represented by their digests; the returned IDs; the
@@ -356,9 +357,14 @@ record as its execution completes; a footer when the run finishes.
 A run that dies leaves a valid prefix, and the reader reconstructs
 each planned-but-absent cell as a `cell_not_executed` row (or a
 budget row when the byte budget, not the process, ended the run).
-On completion the command replaces the artifact, atomically, with
-the finalized section document. Readers accept both forms; a JSON
-Lines artifact is by definition an interrupted run.
+When the finalized section fits the reader's byte limit, the command
+atomically replaces the journal with that JSON document. If the sink
+declines a record or the finalized document exceeds the limit, the
+command keeps the bounded JSON Lines artifact and its completion
+footer. The command summary reports the records that remain available
+in the saved artifact. Reader output uses `complete` to distinguish a
+completed journal from an interrupted one. `finalized` identifies the
+single-document representation.
 
 ## The report section and its mirror
 

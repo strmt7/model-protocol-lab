@@ -175,7 +175,7 @@ parent enforces on every platform).
   gpt2-large full batteries, 192 generations; the
   TinyLlama chatml row, 36 generations — every candidate
   in every row at 0/12 exact-and-boundary passes, every
-  decision `no_candidate`, the held-out split never read).
+  decision `no_candidate`, with no held-out generation).
   The sixth row, TinyLlama llama3, was attempted six times
   and killed six times by host reboots short of the
   roughly four hours it needs; it is recorded as not
@@ -911,7 +911,8 @@ reproducible from the repository root in a fresh virtual environment.
 ## Cloud checks (2026-12-02)
 
 - `python -m pytest --collect-only -q -p no:cacheprovider` collected
-  **10,676 tests** with the hashed `dev-hf` lock after the sweep regressions.
+  **10,684 tests** with the hashed `dev-hf` lock after the CLI, MCP, and
+  serving lifecycle regressions.
 
 The exact-source verification record for `ce62600` covers the Linux
 and Windows tests, local reproducible distributions, and installed

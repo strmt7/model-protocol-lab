@@ -571,7 +571,9 @@ def _cancel_all_calls() -> None:
         event.set()
 
 
-def handle_request(request: dict[str, Any]) -> dict[str, Any] | None:
+def handle_request(
+    request: dict[str, Any], *, _call_event: threading.Event | None = None
+) -> dict[str, Any] | None:
     """Dispatch one JSON-RPC request; notifications are never executed."""
     # JSON-RPC notification discipline (oversight security S-13): a
     # frame with NO "id" member is a notification — it is never
@@ -674,13 +676,17 @@ def handle_request(request: dict[str, Any]) -> dict[str, Any] | None:
                 arguments = {}
             if type(arguments) is not dict:
                 raise MCPError(-32602, "arguments must be an object")
-            call_event = _register_call(request_id)
-            _CURRENT_CALL.event = call_event
+            if _call_event is not None and _call_event.is_set():
+                return None
+            event = _call_event if _call_event is not None else _register_call(request_id)
+            previous_event = current_call_event()
+            _CURRENT_CALL.event = event
             try:
                 result = TOOLS[name]["handler"](arguments)
             finally:
-                _CURRENT_CALL.event = None
-                _complete_call(request_id, call_event)
+                _CURRENT_CALL.event = previous_event
+                if _call_event is None:
+                    _complete_call(request_id, event)
             return {"jsonrpc": "2.0", "id": request_id, "result": result}
         raise MCPError(-32601, f"method not found: {method}")
     except MCPError as exc:
@@ -857,32 +863,54 @@ def serve(argv: list[str] | None = None) -> int:
         return self_test()
     stdin = sys.stdin.buffer
     workers: set[threading.Thread] = set()
-    # Responses are written strictly in frame order (the server's
-    # established wire contract): tool calls compute concurrently on
-    # worker threads, but each response waits for its turn, and an
-    # inline response waits for every earlier worker to flush.
-    write_cond = threading.Condition()
-    write_turn = [0]
-    next_seq = [0]
+    worker_lock = threading.Lock()
+    # The reader can handle cancellation while an earlier reply is pending.
+    # Ready replies wait for their frame's turn, including parse errors.
+    write_lock = threading.Lock()
+    ready: dict[int, dict[str, Any] | None] = {}
+    next_seq = 0
+    write_turn = 0
+    output_closed = threading.Event()
 
-    def _dispatch_call(frame: dict[str, Any], seq: int) -> None:
-        """Dispatch call."""
+    def publish(seq: int, response: dict[str, Any] | None) -> bool:
+        nonlocal write_turn
+        with write_lock:
+            if output_closed.is_set():
+                return False
+            ready[seq] = response
+            while write_turn in ready:
+                reply = ready.pop(write_turn)
+                write_turn += 1
+                if reply is not None and not _write_response(reply):
+                    output_closed.set()
+                    ready.clear()
+                    return False
+            return True
+
+    def reply_inline(response: dict[str, Any]) -> bool:
+        nonlocal next_seq
+        seq = next_seq
+        next_seq += 1
+        return publish(seq, response)
+
+    def _dispatch_call(frame: dict[str, Any], seq: int, event: threading.Event | None) -> None:
         response = None
         try:
-            response = handle_request(frame)
+            response = handle_request(frame, _call_event=event)
         finally:
-            with write_cond:
-                while write_turn[0] != seq:
-                    write_cond.wait(timeout=5)
-                try:
-                    if response is not None:
-                        _write_response(response)
-                finally:
-                    write_turn[0] += 1
-                    write_cond.notify_all()
+            if event is not None:
+                _complete_call(frame["id"], event)
+            try:
+                publish(seq, response)
+            finally:
+                with worker_lock:
                     workers.discard(threading.current_thread())
 
-    while True:
+    def live_workers() -> tuple[threading.Thread, ...]:
+        with worker_lock:
+            return tuple(workers)
+
+    while not output_closed.is_set():
         raw = stdin.readline(MAX_LINE_CHARS + 1)
         if not raw:
             break
@@ -893,7 +921,7 @@ def serve(argv: list[str] | None = None) -> int:
             # of its own.
             while raw and not raw.endswith(b"\n"):
                 raw = stdin.readline(MAX_LINE_CHARS + 1)
-            if not _write_response(_parse_error_response()):
+            if not reply_inline(_parse_error_response()):
                 break
             if not raw:
                 break
@@ -901,7 +929,7 @@ def serve(argv: list[str] | None = None) -> int:
         try:
             line = raw.decode("utf-8").strip()
         except UnicodeDecodeError:
-            if not _write_response(_parse_error_response()):
+            if not reply_inline(_parse_error_response()):
                 break
             continue
         if not line:
@@ -921,11 +949,11 @@ def serve(argv: list[str] | None = None) -> int:
                 parse_float=_reject_frame_float,
             )
         except (RecursionError, ValueError):
-            if not _write_response(_parse_error_response()):
+            if not reply_inline(_parse_error_response()):
                 break
             continue
         if type(request) is not dict:
-            if not _write_response(
+            if not reply_inline(
                 {
                     "jsonrpc": "2.0",
                     "id": None,
@@ -938,19 +966,28 @@ def serve(argv: list[str] | None = None) -> int:
             # Tool calls run on a worker thread (ORCH-02): the read
             # loop keeps reading, so a notifications/cancelled frame
             # or an EOF can reach a call while it is still running.
-            seq = next_seq[0]
-            next_seq[0] += 1
-            worker = threading.Thread(target=_dispatch_call, args=(request, seq), daemon=True)
-            workers.add(worker)
-            worker.start()
+            seq = next_seq
+            next_seq += 1
+            request_id = request["id"]
+            event = _register_call(request_id) if _valid_request_id(request_id) else None
+            worker = threading.Thread(
+                target=_dispatch_call, args=(request, seq, event), daemon=True
+            )
+            with worker_lock:
+                workers.add(worker)
+            try:
+                worker.start()
+            except BaseException:
+                if event is not None:
+                    event.set()
+                    _complete_call(request_id, event)
+                with worker_lock:
+                    workers.discard(worker)
+                raise
             continue
         response = handle_request(request)
-        if response is not None:
-            with write_cond:
-                while write_turn[0] != next_seq[0]:
-                    write_cond.wait(timeout=5)
-            if not _write_response(response):
-                break
+        if response is not None and not reply_inline(response):
+            break
     # EOF (or a dead client): in-flight calls first get a bounded
     # grace to finish -- a client that half-closes after queueing
     # its requests still expects their responses. Anything still
@@ -960,12 +997,13 @@ def serve(argv: list[str] | None = None) -> int:
     # all workers (BH12-3), never per-worker timeouts, so shutdown
     # latency does not grow with the number of in-flight calls.
     grace_deadline = time.monotonic() + _EOF_GRACE_SECONDS
-    for worker in list(workers):
+    for worker in live_workers():
         worker.join(timeout=max(0.0, grace_deadline - time.monotonic()))
     _cancel_all_calls()
     drain_deadline = time.monotonic() + _EOF_DRAIN_SECONDS
-    for worker in list(workers):
+    for worker in live_workers():
         worker.join(timeout=max(0.0, drain_deadline - time.monotonic()))
+    output_closed.set()
     return 0
 
 

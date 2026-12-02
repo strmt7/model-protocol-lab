@@ -446,6 +446,7 @@ def perturbation_stage(
     boundary: tuple[int, ...],
     boundary_map: dict[str, tuple[int, ...]] | None = None,
     max_new_tokens: int = 64,
+    cancel: Event | None = None,
 ) -> dict[str, Any]:
     """Re-evaluate every candidate on perturbed fixture variants.
 
@@ -508,6 +509,7 @@ def perturbation_stage(
                     boundary=boundaries[fmt.name],
                     max_new_tokens=max_new_tokens,
                     seed=seed,
+                    cancel=cancel,
                 )
             except Exception:  # noqa: BLE001 -- one cell degrades, not the stage
                 outcomes[fmt.name] = None
@@ -704,6 +706,7 @@ def healing_stage(
     boundary_map: dict[str, tuple[int, ...]] | None = None,
     max_new_tokens: int = 64,
     seed: int = 0,
+    cancel: Event | None = None,
 ) -> dict[str, Any]:
     """Re-evaluate every candidate with token-healed prompts.
 
@@ -749,6 +752,7 @@ def healing_stage(
                 boundary=boundaries[fmt.name],
                 max_new_tokens=max_new_tokens,
                 seed=seed,
+                cancel=cancel,
             )
         except Exception:  # noqa: BLE001 -- one candidate degrades, not the stage
             outcomes[fmt.name] = {
@@ -971,6 +975,7 @@ def synthhistory_stage(
     boundary_map: dict[str, tuple[int, ...]] | None = None,
     max_new_tokens: int = 64,
     seed: int = 0,
+    cancel: Event | None = None,
 ) -> dict[str, Any]:
     """Re-evaluate every candidate with synthetic history prepended.
 
@@ -1018,6 +1023,7 @@ def synthhistory_stage(
                 boundary=boundaries[fmt.name],
                 max_new_tokens=max_new_tokens,
                 seed=seed,
+                cancel=cancel,
             )
         except Exception:  # noqa: BLE001 -- one cell degrades, not the stage
             per_candidate[fmt.name] = None
@@ -1219,6 +1225,7 @@ def fewshot_stage(
     boundary_map: dict[str, tuple[int, ...]] | None = None,
     max_new_tokens: int = 64,
     seed: int = 0,
+    cancel: Event | None = None,
 ) -> dict[str, Any]:
     """Re-evaluate every candidate 0-shot and with both demo orders.
 
@@ -1289,6 +1296,7 @@ def fewshot_stage(
                     boundary=boundaries[fmt.name],
                     max_new_tokens=max_new_tokens,
                     seed=seed,
+                    cancel=cancel,
                 )
                 if not report.aggregate_eligible:
                     raise RuntimeError("arm not aggregate-eligible")

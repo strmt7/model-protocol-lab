@@ -701,6 +701,112 @@ class McpCancelTests(unittest.TestCase):
         self.assertLess(marks["w3"], 3.0)
         self.assertLess(elapsed, 13.0)
 
+    def test_stdio_ping_does_not_block_cancellation_or_reorder_replies(self) -> None:
+        started = threading.Event()
+        lines = iter(
+            (
+                self._wire_frame(
+                    id="work",
+                    method="tools/call",
+                    params={"name": "probe_surface_noise_stability"},
+                ),
+                self._wire_frame(id="ping", method="ping"),
+                b"not json\n",
+                self._wire_frame(method="notifications/cancelled", params={"requestId": "work"}),
+            )
+        )
+        first = next(lines)
+
+        def read_after_start(_limit: int) -> bytes:
+            self.assertTrue(started.wait(timeout=5))
+            return next(lines, b"")
+
+        def handler(_arguments: object) -> dict[str, bool]:
+            event = mcp_server.current_call_event()
+            assert event is not None
+            started.set()
+            return {"saw_cancellation": event.wait(timeout=1)}
+
+        reader = mock.Mock()
+        reader.buffer.readline.side_effect = self._wire_reader(first, read_after_start)
+        writer = io.StringIO()
+        with (
+            mock.patch.dict(
+                mcp_server.TOOLS["probe_surface_noise_stability"], {"handler": handler}
+            ),
+            mock.patch.object(sys, "stdin", reader),
+            mock.patch.object(sys, "stdout", writer),
+        ):
+            self.assertEqual(mcp_server.serve([]), 0)
+        replies = [json.loads(line) for line in writer.getvalue().splitlines()]
+        self.assertEqual([reply["id"] for reply in replies], ["work", "ping", None])
+        self.assertTrue(replies[0]["result"]["saw_cancellation"])
+        self.assertEqual(replies[2]["error"]["code"], -32700)
+
+    def test_stdio_can_cancel_before_the_worker_enters_a_tool(self) -> None:
+        approaching_handler = threading.Event()
+        cancellation_delivered = threading.Event()
+        original = mcp_server.handle_request
+        lines = iter(
+            (
+                self._wire_frame(method="notifications/cancelled", params={"requestId": "work"}),
+                self._wire_frame(id="ping", method="ping"),
+            )
+        )
+
+        def read_after_dispatch(_limit: int) -> bytes:
+            self.assertTrue(approaching_handler.wait(timeout=5))
+            return next(lines, b"")
+
+        def dispatch(frame, **kwargs):
+            if frame["method"] == "tools/call":
+                approaching_handler.set()
+                self.assertTrue(cancellation_delivered.wait(timeout=5))
+            reply = original(frame, **kwargs)
+            if frame["method"] == "notifications/cancelled":
+                cancellation_delivered.set()
+            return reply
+
+        reader = mock.Mock()
+        reader.buffer.readline.side_effect = self._wire_reader(
+            self._wire_frame(
+                id="work",
+                method="tools/call",
+                params={"name": "probe_surface_noise_stability"},
+            ),
+            read_after_dispatch,
+        )
+        writer = io.StringIO()
+        handler = mock.Mock(return_value={"executed": True})
+        with (
+            mock.patch.dict(
+                mcp_server.TOOLS["probe_surface_noise_stability"], {"handler": handler}
+            ),
+            mock.patch.object(mcp_server, "handle_request", side_effect=dispatch),
+            mock.patch.object(sys, "stdin", reader),
+            mock.patch.object(sys, "stdout", writer),
+        ):
+            self.assertEqual(mcp_server.serve([]), 0)
+        handler.assert_not_called()
+        self.assertEqual(
+            json.loads(writer.getvalue()), {"jsonrpc": "2.0", "id": "ping", "result": {}}
+        )
+        self.assertNotIn("work", mcp_server._IN_FLIGHT)
+
+    @staticmethod
+    def _wire_frame(**fields: object) -> bytes:
+        return (json.dumps({"jsonrpc": "2.0", **fields}) + "\n").encode("utf-8")
+
+    @staticmethod
+    def _wire_reader(first, later):
+        frames = iter((first,))
+
+        def read(limit):
+            initial = next(frames, None)
+            return later(limit) if initial is None else initial
+
+        return read
+
     def test_eof_sets_outstanding_events(self):
         """Test eof sets outstanding events."""
         started = threading.Event()

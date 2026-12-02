@@ -4571,18 +4571,17 @@ loop without a checkpoint), and caps prompts at 1 MiB and any single
 content block at 64 KiB. Run `model-protocol-lab-mcp --self-test`
 to verify it before wiring it up.
 
-Client cancellation follows the MCP contract: tool calls run on
-worker threads while the read loop keeps reading, and a
-`notifications/cancelled` frame naming an in-flight request id
-sets that call's cancellation event — the surface-noise sweep
-polls it between variants and reports the run as cancelled by
-client, with the variants completed so far counted. Responses are
-still written in frame order. Closing stdin (EOF) lets in-flight
-calls finish within one shared 2-second grace period — the same
-window for every in-flight call, not 2 seconds per call — then
-cancels whatever is still running and gives it one shared
-10-second drain before the server exits, so a disconnected
-client never leaves a sweep burning behind it.
+The server registers the request's cancellation event before
+starting its tool worker. A `notifications/cancelled` frame can reach
+an in-flight tool even when a ping response is waiting its turn.
+Replies follow frame order. A pre-start cancellation skips the tool.
+A running surface-noise sweep polls the event between variants and
+reports how many variants completed before it stopped.
+
+Closing stdin gives in-flight calls one shared two-second grace
+period. The server then sets the remaining events and gives workers
+one shared ten-second drain before it exits.
+[MCP stdio cancellation](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/cancellation)
 
 ## 15. Exit codes and output formats
 

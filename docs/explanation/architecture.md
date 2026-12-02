@@ -97,6 +97,21 @@ All measurement code is in the single package `model_protocol_lab/`:
   tools to agents (one runs the probe; the others return its
   hardening notes, protocol description and controls).
 
+## Run and cancellation ownership
+
+The run command owns the cancellation event and the recovery journal.
+The core evaluator sees that event at cell boundaries and saves each
+completed observation. Optional measurements extend a completed core
+result. The checked generation probes use the same event and mark
+interrupted sections unavailable. The finished core assessment stays
+in the report when a later measurement is cancelled.
+
+The offline CPU serving adapter publishes one initialized engine and
+identity per backend instance. A synchronous request can finish after
+its event is set. The execution boundary then leaves that observation
+unmeasured and stops any follow-up request for it. Earlier complete
+rows remain in the journal. [Architecture review](../STATUS_AND_IMPLEMENTATION_PLAN.md#architecture-review-and-implementation-steps)
+
 ## Trust boundaries, briefly
 
 Checkpoints and chat templates are untrusted input: templates are

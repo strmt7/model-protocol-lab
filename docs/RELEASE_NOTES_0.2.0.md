@@ -104,7 +104,7 @@ tree that was never tagged. The headline additions:
   124M/355M/774M and TinyLlama-1.1B-Chat) and run through a
   frozen battery: seven rows, 324 generations, every decision
   `no_candidate` (0/12 exact-and-boundary passes per candidate;
-  the held-out split was never read), with the per-row failure
+  no held-out generation ran), with the per-row failure
   taxonomy recorded in `docs/REAL_CHECKPOINT_VALIDATION.md` —
   including the measured boundary finding from the GPT-2 core
   battery (the configured boundary token sequence occurred

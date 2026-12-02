@@ -3208,12 +3208,12 @@ Adversarial audit of HTML escaping in the report renderers
 reporting.render_html (all 12 sections), save_report, the sample-report
 generator (shares the renderer), and diffreports.render_summary
 (verified: no HTML entry point, terminal-only with ANSI sanitization).
-14 adversarial payloads (script tags, <img onerror>, javascript: URLs,
-</textarea>/</title> breakouts, HTML comments, CSS expression(),
-dotless-i <scrıpt>, fullwidth tags, attribute-injection quotes,
+14 adversarial payloads (script tags, `<img onerror>`, javascript: URLs,
+`</textarea>`/`</title>` breakouts, HTML comments, CSS expression(),
+dotless-i `<scrıpt>`, fullwidth tags, attribute-injection quotes,
 mixed-case tags, U+2028) injected into every renderer-visible field:
 every payload rendered only in escaped form; an HTMLParser-based audit
-found exactly one <script> (the renderer's own sorter), no on* attrs,
+found exactly one `<script>` (the renderer's own sorter), no on* attrs,
 no javascript: in URL attributes, no img/iframe/textarea elements;
 JSON round-trip integrity and legitimate-content fidelity (unicode,
 <|special|> tokens, code with <>&) verified; CSP meta with hash-locked
@@ -3617,7 +3617,7 @@ branches incl. runner-up tie lexicographic pin), token_overhead (sorted
 key order), TOC anchors, fingerprint truncation, all report sections,
 evidence stripping and ASCII-only JSON in results.json, and the
 allowlisted-script CSP hash; adversarial edges (empty result, hostile
-<script>/unicode payloads exactly escaped, 1200-fixture bulk render,
+`<script>`/unicode payloads exactly escaped, 1200-fixture bulk render,
 contradictory fields pinned, no caller mutation). Mutation gate 6/6
 killed on PID-scoped /tmp copies (incl. an injected time.time() caught
 by the determinism check). No genuine bugs -- CLEAN. README test count
@@ -12400,3 +12400,90 @@ length-capped output IDs, and four EOS-stopped prefixes and retained
 answers. Verification used the measured runtime and rejected changes
 to the tokenizer fingerprint, runtime versions, or declared EOS.
 [Transformers interface](https://huggingface.co/docs/transformers/v5.22.1/en/chat_templating_writing) · [Comparison sources](STATUS_AND_IMPLEMENTATION_PLAN.md#pinned-comparison-sources) · [CPU record](REAL_CHECKPOINT_VALIDATION.md#transformers-template-export-on-cpu-2026-12-02)
+
+## 2026-12-02 comparison refresh
+
+The review used first-party documentation, upstream Git objects and
+research papers. Repository file links pin the exact revision read.
+The review read the primary pages with Crawl4AI. GitHub's file API
+supplied the pinned llama-bench document after the web page returned
+HTTP 503.
+
+| Source | Relevant capability and scope |
+| --- | --- |
+| EleutherAI LM Evaluation Harness | The task interface supports chat templates and multi-turn demonstrations. Its likelihood and multiple-choice adapter suppresses the ordinary target delimiter when a chat template supplies it. That is a direct overlap with the lab's concern about delimiters. [Pinned delimiter design](https://github.com/EleutherAI/lm-evaluation-harness/blob/7158f4f4ab00dcf0155abaea91633c757316b0db/docs/chat-template-readme.md) · [v0.4.13](https://github.com/EleutherAI/lm-evaluation-harness/releases/tag/v0.4.13) |
+| Stanford HELM | HELM Instruct compares instruction-following models across standardized scenarios and rating criteria. The comparable unit is a tested scenario and its recorded result. [HELM Instruct](https://crfm.stanford.edu/helm/instruct/latest/) · [v0.5.16](https://github.com/stanford-crfm/helm/releases/tag/v0.5.16) |
+| DSPy GEPA | GEPA uses training traces and a validation set for reflective prompt optimization and Pareto selection. Its documented metric-call budget and separate final test set are precedents for declaring costs and withholding final evaluation data. [GEPA guide](https://dspy.ai/current/getting-started/gepa-optimization/) · [DSPy 3.5.0](https://github.com/stanfordnlp/dspy/releases/tag/3.5.0) |
+| Promptfoo and OpenAI Evals | Promptfoo runs prompts and providers across test cases with assertions. OpenAI retired its hosted Evals API and dashboard on November 30, 2026 and documents moving those evaluations to Promptfoo. A hosted Evals workflow is now a historical comparator. [Promptfoo configuration](https://www.promptfoo.dev/docs/configuration/guide/) · [Registry version](https://registry.npmjs.org/promptfoo/0.126.0) · [OpenAI migration](https://developers.openai.com/api/docs/guides/evals) |
+| Inspect AI | Evaluation logs include recorded inputs, outputs, scores and run configuration. The documented config export and replay of saved runs overlap with evidence preservation. [Inspect evaluation logs](https://inspect.aisi.org.uk/eval-logs.html) |
+| ChatLint / ChatSpec | Its current README calls the project ChatSpec and documents tokenizer and template checks including exact prefix stability. A rendered-template structure comparison is a legitimate shared workload. [Pinned README](https://github.com/dimondevceo/ChatLint/blob/d1be263a20427ba091bdeade7c0e85db2cb9f234/README.md) |
+| Google DeepMind gBench | The Golden Set pairs four chat-template-sensitive requests with plain-user twins, and checks for forbidden delimiters. Its documentation calls the isolation argument structural and asks for a deliberately corrupted-template control. Both the shared measurement and its uncertainty belong in a comparison. [Pinned Golden Set](https://github.com/google-deepmind/gbench/blob/4f90238c3a44882aba0f192f1a0244bedd99058f/docs/golden-set.md#chat-template-sensitivity-pairs) |
+| llama.cpp | `llama-bench` documents prompt-processing and token-generation benchmarks. Those measurements can ground runtime overhead comparisons with matched lengths and precision. A task-answer comparison needs its own fixtures and score. [Pinned benchmark README](https://github.com/ggml-org/llama.cpp/blob/f39148a953e52d6d14e92b73187e9883544dce49/tools/llama-bench/README.md) |
+| Hugging Face Transformers | The chat-template writer documents `apply_chat_template` and the generation prompt. The cache guide covers reuse of a shared prefilled prefix. Prompt IDs, emitted IDs, and input positions passed through the model have different meanings. [Template writing](https://huggingface.co/docs/transformers/v5.22.1/en/chat_templating_writing) · [Cache guide](https://huggingface.co/docs/transformers/v5.22.1/en/kv_cache) |
+| FormatSpread and Format Sensitivity Index | The ICLR work measures performance variation across plausible formats. The 2026 preprint separates prompt-wrapper accuracy variation from answer parseability variation. Both motivate holding the score and denominator fixed when changing framing. [FormatSpread paper](https://arxiv.org/abs/2310.11324) · [2026 preprint](https://arxiv.org/abs/2607.09665v1) |
+| W3C WAI and Reproducible Builds | WAI's sortable-table example uses buttons in headers and `aria-sort` on the sorted column. Reproducible Builds defines a stable build timestamp through `SOURCE_DATE_EPOCH`. Both give direct controls for release verification. [WAI sortable table](https://www.w3.org/WAI/ARIA/apg/patterns/table/examples/sortable-table/) · [Timestamp specification](https://reproducible-builds.org/docs/source-date-epoch/) · [PyPA packaging tutorial](https://packaging.python.org/en/latest/tutorials/packaging-projects/) |
+
+PromptPerfect's indexed first-party notice announced a September 1,
+2026 end date. The crawler received an empty script shell for the home
+and API pages. Live service behavior remains unverified.
+The Ingot registry provides package metadata for version 0.5.0. That
+metadata alone leaves its parent-template restoration behavior
+unverified. [PromptPerfect](https://promptperfect.jina.ai/) · [Ingot registry](https://registry.npmjs.org/@ingotai%2Fscan/0.5.0)
+
+### Measurement design
+
+Luan et al. found that greater template diversity reduced evaluation
+variance and improved ranking stability in their multi-prompt study.
+Use matched template sets and show how the candidate count changes
+with the inference budget. [EMNLP 2026 paper](https://aclanthology.org/2026.emnlp-main.62/)
+
+Hua et al. found that rigid answer matching and likelihood scoring
+accounted for part of the measured sensitivity in their comparison of
+seven models on six benchmarks. Keep the executable fixture's exact
+answer and boundary score fixed and publish parseability and boundary
+outcomes alongside it. [EMNLP 2025 paper](https://aclanthology.org/2025.emnlp-main.1006/)
+
+Liu and Chu studied changes in next-token log probabilities between
+meaning-preserving prompts. Their logit variance analysis found
+substantial template effects. Keep task content fixed when attributing
+a change to role framing, and use likelihood as a separately labeled
+measurement. [ACL 2026 paper](https://aclanthology.org/2026.acl-long.2053/)
+
+### Product direction
+
+Lead with a measurable workflow. Keep one checkpoint fixed, compare
+bounded role framing and response boundaries on the same fixtures,
+confirm a sole search winner on separate fixtures or abstain, then
+verify exact prompt bytes and IDs before using the exported format.
+The individual operations have precedents in surveyed tools. A
+comparison should test the combined workflow and publish each shared
+measurement with its scope.
+
+Use the unchanged format, the checkpoint's declared template, and
+small documented corrections as baselines before spending inference
+on a broader search. Report case counts and incomplete attempts.
+Keep held-out model calls after the search decision. Dataset admission,
+fixture hashing and token-budget estimation may process the full
+fixture set before inference. Their cost and purpose are distinct from
+held-out generation.
+
+Keep recorded prompt and emitted ID counts separate from full-prefix
+work. For an uncached completed greedy generation with input length
+`L` and `K` outputs, the model received `K * L + K * (K - 1) / 2`
+input positions across its forwards. An interrupted or cached path
+needs its own measured receipt. Preserve per-cell evidence and record
+which runtime and stop behavior were checked.
+
+### Local transport and bounded output
+
+MCP's November 2025 and July 2026 specifications both describe
+request-ID cancellation through `notifications/cancelled`. The July
+2026 revision explicitly identifies the notification as the stdio
+cancellation path. The local controls exercise delivery during an
+outstanding tool, early registration, and the lab's frame-order reply
+convention. [November 2025 cancellation](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation) · [July 2026 cancellation](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/cancellation)
+
+The serving writer now chooses a representation the installed reader
+can reopen. A byte-limited run keeps its completed journal and counts
+only its persisted observations. The artifact test exercises both the
+writer and reader through the public CPU path with a scaled limit.

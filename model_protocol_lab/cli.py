@@ -1964,6 +1964,103 @@ def _backend_failure_message(message: str) -> str:
     )
 
 
+def _probe_cancelled(result: dict[str, Any], section: str, cancel: Event | None) -> bool:
+    """Record an interrupted optional measurement before it can advertise results."""
+    if cancel is None or not cancel.is_set():
+        return False
+    result[section] = {"available": False, "detail": "cancelled"}
+    return True
+
+
+def _run_perturbation_probe(
+    backend: Any,
+    formats: Any,
+    result: dict[str, Any],
+    cases: Any,
+    *,
+    n_variants: int,
+    boundary: Any,
+    boundary_map: Any,
+    max_new_tokens: int,
+    seed: int,
+    cancel: Event | None = None,
+) -> None:
+    """Measure selection stability on deterministically perturbed search fixtures."""
+    if _probe_cancelled(result, "perturbation", cancel):
+        return
+    try:
+        from .experiments import perturbation_robustness, perturbation_stage
+        from .perturbation import PERTURBATION_OPERATORS
+
+        if type(n_variants) is not int or not 1 <= n_variants <= 8:
+            raise ValueError("--perturb must be an integer between 1 and 8")
+        stage = perturbation_stage(
+            backend,
+            formats,
+            cases,
+            n_variants=n_variants,
+            operators=PERTURBATION_OPERATORS,
+            seed=seed,
+            boundary=boundary,
+            boundary_map=boundary_map,
+            max_new_tokens=max_new_tokens,
+            cancel=cancel,
+        )
+        if _probe_cancelled(result, "perturbation", cancel):
+            return
+        result["perturbation"] = perturbation_robustness(
+            result.get("selected_candidate"),
+            result["decision"],
+            tuple(fmt.name for fmt in formats),
+            stage,
+        )
+    except Exception:  # noqa: BLE001 -- perturbation must not fail the run
+        result["perturbation"] = {"available": False, "detail": "perturbation_unavailable"}
+
+
+def _run_token_healing_probe(
+    backend: Any,
+    formats: Any,
+    result: dict[str, Any],
+    cases: Any,
+    *,
+    boundary: Any,
+    boundary_map: Any,
+    max_new_tokens: int,
+    seed: int,
+    cancel: Event | None = None,
+) -> None:
+    """Compare token-healed generation with the recorded native search."""
+    if _probe_cancelled(result, "token_healing", cancel):
+        return
+    try:
+        from .experiments import healing_delta, healing_stage, native_search_outcomes
+
+        names = tuple(fmt.name for fmt in formats)
+        stage = healing_stage(
+            backend,
+            formats,
+            cases,
+            boundary=boundary,
+            boundary_map=boundary_map,
+            max_new_tokens=max_new_tokens,
+            seed=seed,
+            cancel=cancel,
+        )
+        if _probe_cancelled(result, "token_healing", cancel):
+            return
+        result["token_healing"] = healing_delta(
+            result.get("selected_candidate"),
+            result["decision"],
+            names,
+            native_search_outcomes(result.get("search") or [], names),
+            stage,
+            result.get("boundary_audit"),
+        )
+    except Exception:  # noqa: BLE001 -- healing must not fail the run
+        result["token_healing"] = {"available": False, "detail": "token_healing_unavailable"}
+
+
 def _run_hierarchy_probe(
     backend: Any,
     formats: Any,
@@ -2027,6 +2124,7 @@ def _run_position_probe(
     boundary_map: Any,
     max_new_tokens: int,
     seed: int,
+    cancel: Event | None = None,
 ) -> None:
     """Run the position-sensitivity experiment; never raises.
 
@@ -2036,6 +2134,8 @@ def _run_position_probe(
     the ``position`` analysis payload on ``result``. Any failure
     degrades to an "unavailable" marker instead of failing the run.
     """
+    if _probe_cancelled(result, "position", cancel):
+        return
     try:
         from .experiments import position_sensitivity, position_stage
         from .position import (
@@ -2058,7 +2158,10 @@ def _run_position_probe(
                 boundary_map=boundary_map,
                 max_new_tokens=max_new_tokens,
                 seed=seed,
+                cancel=cancel,
             )
+            if _probe_cancelled(result, "position", cancel):
+                return
         result["position"] = position_sensitivity(
             result.get("selected_candidate"),
             result["decision"],
@@ -2119,6 +2222,7 @@ def _run_ws_probe(
     boundary_map: Any,
     max_new_tokens: int,
     seed: int,
+    cancel: Event | None = None,
 ) -> None:
     """Run the whitespace-canonicalization scan; never raises.
 
@@ -2129,6 +2233,8 @@ def _run_ws_probe(
     analysis payload on ``result``. Any failure degrades to an
     "unavailable" marker instead of failing the run.
     """
+    if _probe_cancelled(result, "ws_canonical", cancel):
+        return
     try:
         from .experiments import (
             native_search_input_ids,
@@ -2148,7 +2254,10 @@ def _run_ws_probe(
             boundary_map=boundary_map,
             max_new_tokens=max_new_tokens,
             seed=seed,
+            cancel=cancel,
         )
+        if _probe_cancelled(result, "ws_canonical", cancel):
+            return
         result["ws_canonical"] = ws_canonicalization(
             native_search_outcomes(result.get("search") or [], format_names),
             native_search_input_ids(result.get("search") or [], format_names),
@@ -2171,6 +2280,7 @@ def _run_structured_probe(
     boundary_map: Any,
     max_new_tokens: int,
     seed: int,
+    cancel: Event | None = None,
 ) -> None:
     """Run the structured-output adherence probe; never raises.
 
@@ -2179,6 +2289,8 @@ def _run_structured_probe(
     analysis payload on ``result``. Any failure degrades to an
     "unavailable" marker instead of failing the run.
     """
+    if _probe_cancelled(result, "structured", cancel):
+        return
     try:
         from .experiments import structured_adherence, structured_stage
         from .structured import (
@@ -2200,7 +2312,10 @@ def _run_structured_probe(
             boundary_map=boundary_map,
             max_new_tokens=max_new_tokens,
             seed=seed,
+            cancel=cancel,
         )
+        if _probe_cancelled(result, "structured", cancel):
+            return
         result["structured"] = structured_adherence(
             tuple(fmt.name for fmt in formats),
             stage,
@@ -2312,6 +2427,7 @@ def _run_toolcall_probe(
     boundary_map: Any,
     max_new_tokens: int,
     seed: int,
+    cancel: Event | None = None,
 ) -> None:
     """Run the prompt-only tool-call adherence probe; never raises.
 
@@ -2322,6 +2438,8 @@ def _run_toolcall_probe(
     adherence analysis on ``result``. Any failure degrades to an
     "unavailable" marker instead of failing the run.
     """
+    if _probe_cancelled(result, "toolcall", cancel):
+        return
     try:
         from .experiments import toolcall_adherence, toolcall_stage
         from .toolcall import (
@@ -2347,7 +2465,10 @@ def _run_toolcall_probe(
             boundary_map=boundary_map,
             max_new_tokens=max(128, max_new_tokens),
             seed=seed,
+            cancel=cancel,
         )
+        if _probe_cancelled(result, "toolcall", cancel):
+            return
         result["toolcall"] = toolcall_adherence(format_names, stage)
     except Exception:  # noqa: BLE001 -- toolcall probe must not fail the run
         result["toolcall"] = {
@@ -3819,8 +3940,7 @@ def _run_template_robustness_probe(
     winner selection. Any failure degrades to an "unavailable" marker instead
     of failing the run.
     """
-    if cancel is not None and cancel.is_set():
-        result["template_robustness"] = {"available": False, "detail": "cancelled"}
+    if _probe_cancelled(result, "template_robustness", cancel):
         return
     try:
         from .experiments import template_robustness_stage
@@ -3835,6 +3955,8 @@ def _run_template_robustness_probe(
             seed=seed,
             cancel=cancel,
         )
+        if _probe_cancelled(result, "template_robustness", cancel):
+            return
         result["template_robustness"] = {
             "available": True,
             "candidates": stage["candidates"],
@@ -3869,6 +3991,8 @@ def _run_ablation_probe(
     selection. Any failure degrades to an "unavailable" marker instead of
     failing the run.
     """
+    if _probe_cancelled(result, "ablation", cancel):
+        return
     try:
         from .experiments import ablation_stage
 
@@ -3882,6 +4006,8 @@ def _run_ablation_probe(
             seed=seed,
             cancel=cancel,
         )
+        if _probe_cancelled(result, "ablation", cancel):
+            return
         result["ablation"] = {
             "available": True,
             "candidates": stage["candidates"],
@@ -3956,6 +4082,7 @@ def _run_synthhistory_probe(
     boundary_map: Any,
     max_new_tokens: int,
     seed: int,
+    cancel: Event | None = None,
 ) -> None:
     """Run the synthetic-history stability experiment; never raises.
 
@@ -3965,6 +4092,8 @@ def _run_synthhistory_probe(
     payload on ``result``. Any failure degrades to an "unavailable"
     marker instead of failing the run.
     """
+    if _probe_cancelled(result, "synthhistory", cancel):
+        return
     try:
         from .experiments import synthhistory_stability, synthhistory_stage
         from .synthhistory import CONDITIONS, build_history_fixtures
@@ -3981,7 +4110,10 @@ def _run_synthhistory_probe(
                 boundary_map=boundary_map,
                 max_new_tokens=max_new_tokens,
                 seed=seed,
+                cancel=cancel,
             )
+            if _probe_cancelled(result, "synthhistory", cancel):
+                return
         result["synthhistory"] = synthhistory_stability(
             result.get("selected_candidate"),
             result["decision"],
@@ -4006,6 +4138,7 @@ def _run_fewshot_probe(
     boundary_map: Any,
     max_new_tokens: int,
     seed: int,
+    cancel: Event | None = None,
 ) -> None:
     """Run the few-shot x template experiment; never raises.
 
@@ -4015,6 +4148,8 @@ def _run_fewshot_probe(
     ``result``. Any failure degrades to an "unavailable" marker instead
     of failing the run.
     """
+    if _probe_cancelled(result, "fewshot", cancel):
+        return
     try:
         from .experiments import fewshot_gain, fewshot_stage
 
@@ -4027,7 +4162,10 @@ def _run_fewshot_probe(
             boundary_map=boundary_map,
             max_new_tokens=max_new_tokens,
             seed=seed,
+            cancel=cancel,
         )
+        if _probe_cancelled(result, "fewshot", cancel):
+            return
         result["fewshot"] = fewshot_gain(
             result.get("selected_candidate"),
             result["decision"],
@@ -4807,35 +4945,18 @@ def main(argv: list[str] | None = None) -> int:
                 # "unavailable", never a phantom verdict, and never
                 # fails the run.
                 if args.perturb:
-                    try:
-                        from .experiments import perturbation_robustness, perturbation_stage
-                        from .perturbation import PERTURBATION_OPERATORS
-
-                        _perturb_n = args.perturb
-                        if type(_perturb_n) is not int or not 1 <= _perturb_n <= 8:
-                            raise ValueError("--perturb must be an integer between 1 and 8")
-                        _perturb_stage = perturbation_stage(
-                            backend,
-                            formats,
-                            tuple(split.search),
-                            n_variants=_perturb_n,
-                            operators=PERTURBATION_OPERATORS,
-                            seed=args.seed,
-                            boundary=args.boundary_ids,
-                            boundary_map=boundary_map,
-                            max_new_tokens=args.max_new_tokens,
-                        )
-                        result["perturbation"] = perturbation_robustness(
-                            result.get("selected_candidate"),
-                            result["decision"],
-                            tuple(fmt.name for fmt in formats),
-                            _perturb_stage,
-                        )
-                    except Exception:  # noqa: BLE001 -- perturbation must not fail the run
-                        result["perturbation"] = {
-                            "available": False,
-                            "detail": "perturbation_unavailable",
-                        }
+                    _run_perturbation_probe(
+                        backend,
+                        formats,
+                        result,
+                        tuple(split.search),
+                        n_variants=args.perturb,
+                        boundary=args.boundary_ids,
+                        boundary_map=boundary_map,
+                        max_new_tokens=args.max_new_tokens,
+                        seed=args.seed,
+                        cancel=cancel,
+                    )
                 # Held-out budget floor: post-hoc, exact, no model calls.
                 # Only meaningful when the held-out stage completed; it
                 # degrades to an "unavailable" marker instead of failing.
@@ -4897,39 +5018,17 @@ def main(argv: list[str] | None = None) -> int:
                 # observation (counted, never silent) and never fail
                 # the run.
                 if args.token_healing:
-                    try:
-                        from .experiments import (
-                            healing_delta,
-                            healing_stage,
-                            native_search_outcomes,
-                        )
-
-                        _candidate_names = tuple(fmt.name for fmt in formats)
-                        _healed_stage = healing_stage(
-                            backend,
-                            formats,
-                            tuple(split.search),
-                            boundary=args.boundary_ids,
-                            boundary_map=boundary_map,
-                            max_new_tokens=args.max_new_tokens,
-                            seed=args.seed,
-                        )
-                        _native_outcomes = native_search_outcomes(
-                            result.get("search") or [], _candidate_names
-                        )
-                        result["token_healing"] = healing_delta(
-                            result.get("selected_candidate"),
-                            result["decision"],
-                            _candidate_names,
-                            _native_outcomes,
-                            _healed_stage,
-                            result.get("boundary_audit"),
-                        )
-                    except Exception:  # noqa: BLE001 -- healing must not fail the run
-                        result["token_healing"] = {
-                            "available": False,
-                            "detail": "token_healing_unavailable",
-                        }
+                    _run_token_healing_probe(
+                        backend,
+                        formats,
+                        result,
+                        tuple(split.search),
+                        boundary=args.boundary_ids,
+                        boundary_map=boundary_map,
+                        max_new_tokens=args.max_new_tokens,
+                        seed=args.seed,
+                        cancel=cancel,
+                    )
                 # Instruction-hierarchy adherence probe (research wave-2
                 # idea 1): re-run every search candidate on synthetic
                 # system-vs-user conflict fixtures. The lab never sends
@@ -4993,6 +5092,7 @@ def main(argv: list[str] | None = None) -> int:
                         boundary_map=boundary_map,
                         max_new_tokens=args.max_new_tokens,
                         seed=args.seed,
+                        cancel=cancel,
                     )
                 # Few-shot demonstration gain x template experiment
                 # (research wave-4 idea 2): sample 2 demo fixtures from
@@ -5017,6 +5117,7 @@ def main(argv: list[str] | None = None) -> int:
                         boundary_map=boundary_map,
                         max_new_tokens=args.max_new_tokens,
                         seed=args.seed,
+                        cancel=cancel,
                     )
                 # Batch-invariance audit (opt-in: one solo generation per
                 # search fixture plus one batched call when the backend
@@ -5055,6 +5156,7 @@ def main(argv: list[str] | None = None) -> int:
                         boundary_map=boundary_map,
                         max_new_tokens=args.max_new_tokens,
                         seed=args.seed,
+                        cancel=cancel,
                     )
                 # Stop-cause termination audit (research wave-3 idea 3):
                 # post-hoc classification of every search candidate's
@@ -5090,6 +5192,7 @@ def main(argv: list[str] | None = None) -> int:
                         boundary_map=boundary_map,
                         max_new_tokens=args.max_new_tokens,
                         seed=args.seed,
+                        cancel=cancel,
                     )
                 # Structured-output adherence probe (research wave-3
                 # idea 5): evaluate every search candidate on synthetic
@@ -5104,6 +5207,7 @@ def main(argv: list[str] | None = None) -> int:
                         boundary_map=boundary_map,
                         max_new_tokens=args.max_new_tokens,
                         seed=args.seed,
+                        cancel=cancel,
                     )
                 # Delimiter-authority probe (research wave-4 idea 1):
                 # forged chat-template markers in reserved vs subword
@@ -5150,6 +5254,7 @@ def main(argv: list[str] | None = None) -> int:
                         boundary_map=boundary_map,
                         max_new_tokens=args.max_new_tokens,
                         seed=args.seed,
+                        cancel=cancel,
                     )
                 # Response verbosity profile (research wave-4 idea 5):
                 # per-family excess-token distribution on brevity-ideal

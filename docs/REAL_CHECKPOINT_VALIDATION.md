@@ -323,7 +323,8 @@ What the instruments recorded, per family:
   0.0556; 60 observations (llama3), overall rate 0.0.
 - **Held-out:** not evaluated in either row. With no unique
   all-pass search candidate the selection rule abstains, and
-  the held-out split is never read to break an abstention.
+  it issues no held-out generation after an abstention. Fixture
+  validation and configuration hashing can still read fixture data.
 
 Reading, scoped to the recorded fields: on this template-less
 base checkpoint, neither headline format hypothesis produced
@@ -439,7 +440,7 @@ Reading across both cycles, scoped to the recorded fields:
 the completed matrix is seven rows, 324 generations over
 four checkpoints, and every candidate in every row scored
 0/12 exact-and-boundary passes, so all seven decisions are
-`no_candidate` and the held-out split was never read. The
+`no_candidate` with no held-out generation. The
 failing component the taxonomy records is uniformly the
 token-ID boundary; the variation between checkpoints is in
 how the generations end — GPT-2 rows overwhelmingly produce

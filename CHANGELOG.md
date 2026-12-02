@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (CPU lifecycle and durable output, 2026-12-02)
+
+- Ten optional CPU probes handle cancellation through the run's stop
+  event. An interrupted probe leaves the completed core decision available.
+- The CPU serving adapter initializes once per instance. Standalone,
+  fidelity, and cache measurements share one execution limit and
+  preserve completed records during cancellation.
+- MCP reads cancellation notifications while replies wait for their
+  original order. A stop before tool entry prevents dispatch.
+- Budget-limited serving output remains readable through the regular
+  artifact loader. The research page displays its complete entry list.
+
 ### Fixed (prompt sweeps and cancellation, 2026-12-02)
 
 - Byte and token-depth sweeps reuse a completed main run with the

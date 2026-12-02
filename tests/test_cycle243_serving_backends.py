@@ -31,6 +31,7 @@ import threading
 import types
 import unittest
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -1785,9 +1786,9 @@ class SinkLoaderStageTests(ServingBackendsTestBase):
             {"candidate": "t", "fixture": "t2", "cache_position": "standalone"},
         ]
         record = {"candidate": "t", "fixture": "t1", "cache_position": "standalone"}
-        with mock.patch.object(servingbackends, "MAX_RECORD_BYTES", 10):
-            sink = RecordSink(path, header={"kind": "exec-backends-records", "plan": plan})
-            self.assertFalse(sink.append(record))
+        sink = RecordSink(path, header={"kind": "exec-backends-records", "plan": plan})
+        with mock.patch.object(servingbackends, "MAX_RECORD_BYTES", path.stat().st_size + 256):
+            self.assertFalse(sink.append({**record, "note": "x" * 1024}))
             self.assertFalse(sink.append(record))
             self.assertTrue(sink.budget_tripped)
             sink.finalize({})
@@ -4232,6 +4233,43 @@ class VllmConstructionTests(_VllmBackendCase):
 
 
 class VllmProbeGateTests(_VllmBackendCase):
+    def test_concurrent_probes_share_one_cpu_engine_and_identity(self) -> None:
+        self.install_fake()
+        backend = self.make_backend()
+        constructing = threading.Event()
+        second_entered = threading.Event()
+        overlapping_constructor = threading.Event()
+        finish_construction = threading.Event()
+
+        def construct(**kwargs: Any) -> _FakeLLM:
+            if constructing.is_set():
+                overlapping_constructor.set()
+            constructing.set()
+            if not finish_construction.wait(timeout=5):
+                raise TimeoutError("test did not release CPU engine construction")
+            return _FakeLLM(**kwargs)
+
+        def probe_second() -> servingbackends.StackIdentity:
+            second_entered.set()
+            return backend.probe()
+
+        with (
+            mock.patch.object(sys.modules["vllm"], "LLM", side_effect=construct) as factory,
+            ThreadPoolExecutor(max_workers=2) as workers,
+        ):
+            first = workers.submit(backend.probe)
+            try:
+                self.assertTrue(constructing.wait(timeout=5))
+                second = workers.submit(probe_second)
+                self.assertTrue(second_entered.wait(timeout=5))
+                self.assertFalse(overlapping_constructor.wait(timeout=0.25))
+            finally:
+                finish_construction.set()
+            self.assertIs(first.result(timeout=5), second.result(timeout=5))
+            self.assertIs(backend.identity, first.result(timeout=5))
+        factory.assert_called_once()
+        self.assertTrue(backend.capabilities.raw_token_ids)
+
     def test_identity_config_closed_key_set(self) -> None:
         self.install_fake()
         backend = self.make_backend()
@@ -4509,6 +4547,36 @@ class VllmExecuteTests(_VllmBackendCase):
         self.assertEqual(calls, [True])
         self.assertIsNone(observation.returned_text_digest_no_special)
 
+    def test_cancel_during_engine_call_leaves_the_row_unmeasured(self) -> None:
+        request = servingbackends.StackRequest(prompt_ids=(1,), max_new_tokens=4, seed=0)
+
+        def execute_with_stop(cancel_on: bool, fails: bool) -> list[bool]:
+            cancel = threading.Event()
+            calls: list[bool] = []
+
+            def handler(prompt_ids: list[int], params: Any) -> list[Any]:
+                skip_special = bool(params.skip_special_tokens)
+                calls.append(skip_special)
+                if skip_special == cancel_on:
+                    cancel.set()
+                    if fails:
+                        raise RuntimeError("test engine failure after cancellation")
+                completion = _FakeCompletion([8, 0], "a", "length")
+                return [_FakeRequestOutput("r", prompt_ids, completion)]
+
+            self.llm.generate_handler = handler
+            with self.assertRaises(servingbackends.ExecutionCancelled):
+                self.backend.execute(request, cancel=cancel)
+            return calls
+
+        for cancel_on, fails, expected_calls in (
+            (True, False, [True]),
+            (False, False, [True, False]),
+            (True, True, [True]),
+        ):
+            with self.subTest(cancel_on=cancel_on, fails=fails):
+                self.assertEqual(execute_with_stop(cancel_on, fails), expected_calls)
+
     def test_cancel_raises(self) -> None:
         cancel = threading.Event()
         cancel.set()
@@ -4521,6 +4589,109 @@ class VllmExecuteTests(_VllmBackendCase):
     def test_verify_identity_detects_drift(self) -> None:
         self.llm.vllm_config.cache_config.block_size = 64
         self.assertFalse(self.backend.verify_identity())
+
+
+class VllmStageLifecycleTests(_VllmBackendCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.install_fake()
+        self.backend = self.make_backend()
+        self.backend.probe()
+        self.engine = _FakeLLM.instances[-1]
+
+    def _run_stage(
+        self,
+        *,
+        standalone: tuple[str, ...] = (),
+        fidelity: bool = False,
+        cache: bool = False,
+        cancel: threading.Event | None = None,
+        on_record: Any,
+    ) -> dict[str, Any]:
+        request = servingbackends.StackRequest(prompt_ids=(1,), max_new_tokens=4, seed=7)
+        return servingbackends.run_stage(
+            self.backend,
+            plan_cells=[
+                {"candidate": "base", "fixture": name, "request": request} for name in standalone
+            ],
+            fidelity_input={
+                "observations": [
+                    {"fixture": name, "input_ids": [1], "output_ids": [8, 9]} for name in ("a", "b")
+                ],
+                "stop_texts": ("z",),
+                "eos_id": 0,
+                "min_tokens": 0,
+            }
+            if fidelity
+            else None,
+            cache_prompts={
+                "cold_ids": (1,),
+                "shared_prefix_ids": (1, 2),
+                "divergent_control_ids": (3,),
+            }
+            if cache
+            else None,
+            seed=7,
+            decode=lambda _ids: "a",
+            capabilities=self.backend.capabilities,
+            cancel=cancel,
+            on_record=on_record,
+        )
+
+    def test_stage_cancellation_persists_only_completed_rows(self) -> None:
+        for route, expected_fixture in (
+            ({"standalone": ("a", "b")}, "a"),
+            ({"fidelity": True}, "a"),
+            ({"cache": True}, "cache-cold"),
+        ):
+            with self.subTest(route=route):
+                self._assert_stage_cancellation(route, expected_fixture)
+
+    def _assert_stage_cancellation(self, route: dict[str, Any], expected_fixture: str) -> None:
+        cancel = threading.Event()
+        calls: list[bool] = []
+
+        def generate(ids: list[int], params: Any) -> list[Any]:
+            calls.append(bool(params.skip_special_tokens))
+            if len(calls) == 2:
+                cancel.set()
+                output = [8, 0]
+            else:
+                output = [8]
+            return [_FakeRequestOutput("r", ids, _FakeCompletion(output, "a", "length"))]
+
+        self.engine.generate_handler = generate
+        sink = mock.Mock(return_value=True)
+        with self.assertRaises(servingbackends.ExecutionCancelled):
+            self._run_stage(**route, cancel=cancel, on_record=sink)
+        self.assertEqual(calls, [True, True])
+        sink.assert_called_once()
+        self.assertEqual(sink.call_args.args[0]["fixture"], expected_fixture)
+
+    def test_stage_budgets_limit_optional_dispatch(self) -> None:
+        generate = mock.Mock(
+            side_effect=lambda ids, _params: [
+                _FakeRequestOutput("r", ids, _FakeCompletion([8], "a", "length"))
+            ]
+        )
+        self.engine.generate_handler = generate
+        for route, cap, sink_accepts, expected_calls in (
+            ({"fidelity": True}, 512, False, 1),
+            ({"fidelity": True}, 1, True, 1),
+            ({"standalone": ("a",), "cache": True}, 2, True, 2),
+        ):
+            with (
+                self.subTest(route=route, cap=cap, sink_accepts=sink_accepts),
+                mock.patch.object(servingbackends, "MAX_EXECUTIONS_PER_RUN", cap),
+            ):
+                generate.reset_mock()
+                sink = mock.Mock(return_value=sink_accepts)
+                stage = self._run_stage(**route, on_record=sink)
+                self.assertEqual(generate.call_count, expected_calls)
+                self.assertEqual(sink.call_count, expected_calls)
+                self.assertTrue(stage["audit"]["budget_spent"])
+                self.assertEqual(stage["detail"], servingbackends.EXECUTION_BUDGET_DETAIL)
+                self.assertIsNone(stage["fidelity"])
 
 
 class _ExplodingPlatform:
@@ -5175,6 +5346,79 @@ class VllmHandlerEndToEndTests(_VllmBackendCase):
         section = doc["serving_backends"]
         self.assertTrue(section["available"])
         self.assertEqual(section["identity"]["stack"], "vllm")
+
+    def test_handler_vllm_retains_a_readable_completed_artifact_at_the_byte_limit(self) -> None:
+        import argparse
+        import io
+
+        self.install_fake()
+        model_dir = self.model_dir
+        (model_dir / "config.json").write_text(
+            json.dumps({"eos_token_id": 0, "max_position_embeddings": 8192}), encoding="utf-8"
+        )
+        metadata = Path(self._tmp.name) / "results.json"
+        metadata.write_text(
+            json.dumps(
+                {
+                    "search": [
+                        {
+                            "observations": [
+                                {
+                                    "fixture": "wide-context",
+                                    "input_ids": [1203] * 4000,
+                                    "output_ids": [8, 9],
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        out = Path(self._tmp.name) / "vllm-budget-limited.json"
+        main = argparse.ArgumentParser(prog="exec-backends")
+        args = argparse.Namespace(
+            command="exec-backends",
+            stack="vllm",
+            model=model_dir,
+            out=out,
+            max_model_len=None,
+            kv_cache_mib=512,
+            base_url=None,
+            api_key=None,
+            gguf=None,
+            prompt_ids=None,
+            stops="z",
+            eos_id=None,
+            min_tokens=0,
+            max_new_tokens=8,
+            results=metadata,
+            cache_cold_ids=None,
+            cache_shared_ids=None,
+            cache_divergent_ids=None,
+            seed=0,
+            timeout=None,
+            hardware_class="cpu",
+        )
+        stdout = io.StringIO()
+        with (
+            mock.patch.object(
+                servingbackends, "_load_hf_tokenizer", return_value=_VllmFakeTokenizer()
+            ),
+            mock.patch.object(servingbackends, "MAX_RECORD_BYTES", 8192),
+            mock.patch.object(servingbackends, "_MAX_RECORD_ARTIFACT_BYTES", 10240),
+            contextlib.redirect_stdout(stdout),
+        ):
+            self.assertEqual(servingbackends.run_exec_backends(args, main), 0)
+            loaded = load_records_artifact(out)
+        summary = json.loads(stdout.getvalue())
+        self.assertTrue(loaded["complete"])
+        self.assertFalse(loaded["finalized"])
+        self.assertEqual(loaded["records"], [])
+        self.assertEqual(summary["n_records"], len(loaded["records"]))
+        self.assertEqual(summary["detail"], servingbackends.EXECUTION_BUDGET_DETAIL)
+        self.assertEqual(summary["fidelity_verdict"], "fidelity_unavailable")
+        self.assertLessEqual(out.stat().st_size, 10240)
 
 
 class ConservationPinTests(ServingBackendsTestBase):

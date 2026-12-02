@@ -267,11 +267,13 @@ The format catalog and model-loader support are different things. A Gemma-format
 
 ## How this differs from nearby tools
 
-This is not a benchmark suite and not an inference server. The distinctions
-below are verifiable design differences, grounded in the referenced sources
-(checked 2026-11-04; research log in `docs/RESEARCH_LOG.md`), not superiority
-claims. Where a mechanism is established practice elsewhere, the text says so
-and claims only the combination this lab ships.
+The lab tests a specific question on one local checkpoint. It measures
+changes to role framing and response boundaries, confirms a sole search
+winner on separate fixtures or abstains, and verifies the exported format's
+prompt bytes and token IDs. Promptfoo and Inspect AI cover broader evaluation
+and record keeping. ChatSpec and gBench overlap with template structure and
+paired prompt checks. The references detail what each tool measures.
+[December 2 comparison](docs/RESEARCH_LOG.md#2026-12-02-comparison-refresh)
 
 **Exact token sequences in, exact token sequences out.** General harnesses
 work at the string and message level: lm-eval takes task prompt strings and
