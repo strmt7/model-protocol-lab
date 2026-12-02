@@ -732,6 +732,7 @@ def prompt_sensitivity_sweep(
     max_new_tokens: int = 64,
     seed: int = 0,
     cancel: Event | None = None,
+    eos_id: int | None = None,
     native: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Re-run search with the prompt truncated mid-token at each depth.
@@ -746,18 +747,14 @@ def prompt_sensitivity_sweep(
     skipping. That failed-depth-counts-as-flip behaviour is pinned by
     test_cycle17 and is deliberately NOT changed here; the token-depth
     sweep below carries the corrected status-gated semantics instead.
+    Cancellation leaves the comparison unavailable.
 
-    ``native`` optionally supplies a ``run_experiment`` result for the
-    same backend/formats/split/boundary to reuse as the baseline (the
-    CLI shares one native between the byte and token sweeps, saving
-    exactly one ``run_experiment`` versus two sweep calls). When
-    omitted, the native run is recomputed, as before. A supplied
-    result must carry the ``configuration_digest`` of exactly this
-    sweep's configuration (see ``_require_native_match``): a
-    hand-made dict or a result from another configuration is
-    rejected, because shape alone used to let a foreign baseline
-    through and its ``flips_at`` was then computed against a run
-    that never happened here.
+    ``native`` optionally supplies the result of a ``run_experiment``
+    with the same configuration, including ``eos_id``. The CLI supplies
+    its completed main result so both sweeps can reuse the original
+    observations. With no supplied result, the sweep measures its own
+    baseline. The configuration digest binds any supplied result to the
+    sweep inputs.
     """
     if type(max_drop_bytes) is not int or not 1 <= max_drop_bytes <= 8:
         raise ValueError("max_drop_bytes must be an integer between 1 and 8")
@@ -770,6 +767,7 @@ def prompt_sensitivity_sweep(
         boundary_map=boundary_map,
         max_new_tokens=max_new_tokens,
         seed=seed,
+        eos_id=eos_id,
     )
     if native is None:
         native = run_experiment(
@@ -781,6 +779,7 @@ def prompt_sensitivity_sweep(
             max_new_tokens=max_new_tokens,
             seed=seed,
             cancel=cancel,
+            eos_id=eos_id,
         )
     native_winner = native["selected_candidate"]
     depths: list[dict[str, Any]] = []
@@ -795,6 +794,7 @@ def prompt_sensitivity_sweep(
             max_new_tokens=max_new_tokens,
             seed=seed,
             cancel=cancel,
+            eos_id=eos_id,
         )
         winner = mutated["selected_candidate"]
         changed = winner != native_winner or mutated["decision"] != native["decision"]
@@ -803,7 +803,8 @@ def prompt_sensitivity_sweep(
                 "drop_bytes": drop,
                 "decision": mutated["decision"],
                 "selected_candidate": winner,
-                "winner_changed": changed,
+                "winner_changed": changed
+                and "cancelled" not in (native["decision"], mutated["decision"]),
             }
         )
     return {
@@ -894,6 +895,7 @@ def prompt_token_depth_sweep(
     max_new_tokens: int = 64,
     seed: int = 0,
     cancel: Event | None = None,
+    eos_id: int | None = None,
     native: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Re-run search with the prompt truncated by whole trailing tokens.
@@ -915,15 +917,11 @@ def prompt_token_depth_sweep(
     prompts (a conservative superset: a depth whose truncated winner's
     held_out prompt alone was too short is labelled inapplicable
     rather than claimed as a flip, because the flip claim must never
-    rest on a prompt that never ran). Inapplicable depths keep the
-    run's ``"failed"`` decision for that depth, appear in
-    ``inapplicable_at``, and are excluded from ``flips_at``;
-    ``winner_changed`` is gated on ``status == "applied"``, so no
-    consumer reading ``depths[]`` directly can mistake a never-run
-    depth for a flip. A depth that was applied but whose run failed
-    for another reason keeps ``status == "applied"`` and counts as a
-    change when its decision differs from native -- that is a genuine
-    truncated-run failure, not a labelling artefact.
+    rest on a prompt that never ran). An inapplicable depth records
+    ``"failed"`` as its admission decision without generating. It
+    appears in ``inapplicable_at`` and stays out of ``flips_at``.
+    An admitted depth that fails in execution can still count as a
+    change. Cancellation leaves the comparison unavailable.
 
     Eligibility: the measurement is defined on the base prompt
     encoding. The wrapper refuses prefill-wrapped inners at
@@ -934,10 +932,8 @@ def prompt_token_depth_sweep(
     runs are plumbing-only, never evidence -- the fingerprint chain
     keeps the healing step visible. ``native`` optionally supplies
     a ``run_experiment`` result to reuse as the baseline, as in
-    ``prompt_sensitivity_sweep`` — and under the same digest rule:
-    the supplied result must carry the ``configuration_digest``
-    of exactly this sweep's configuration (see
-    ``_require_native_match``), or it is rejected.
+    ``prompt_sensitivity_sweep``. Its configuration digest must match
+    this sweep's inputs, including ``eos_id``.
 
     Default 4 / cap 8 are provisional working hypotheses (design
     Q1): freezing them awaits A4, per-candidate suffix token counts
@@ -956,6 +952,7 @@ def prompt_token_depth_sweep(
         boundary_map=boundary_map,
         max_new_tokens=max_new_tokens,
         seed=seed,
+        eos_id=eos_id,
     )
     if native is None:
         native = run_experiment(
@@ -967,45 +964,46 @@ def prompt_token_depth_sweep(
             max_new_tokens=max_new_tokens,
             seed=seed,
             cancel=cancel,
+            eos_id=eos_id,
         )
     native_winner = native["selected_candidate"]
     lengths = _token_depth_prompt_lengths(backend, formats, split)
     min_prompt_tokens = min(lengths) if lengths else None
     depths: list[dict[str, Any]] = []
     for drop in range(1, max_drop_tokens + 1):
-        status = (
-            "inapplicable"
-            if min_prompt_tokens is not None and drop >= min_prompt_tokens
-            else "applied"
-        )
+        # Keep the wrapper's backend admission check even for skipped depths.
         wrapped = TokenTruncatedPromptBackend(backend, drop)
-        mutated = run_experiment(
-            wrapped,
-            formats,
-            split,
-            boundary=boundary,
-            boundary_map=boundary_map,
-            max_new_tokens=max_new_tokens,
-            seed=seed,
-            cancel=cancel,
-        )
-        winner = mutated["selected_candidate"]
+        if min_prompt_tokens is not None and drop >= min_prompt_tokens:
+            status, decision, winner = "inapplicable", "failed", None
+        else:
+            mutated = run_experiment(
+                wrapped,
+                formats,
+                split,
+                boundary=boundary,
+                boundary_map=boundary_map,
+                max_new_tokens=max_new_tokens,
+                seed=seed,
+                cancel=cancel,
+                eos_id=eos_id,
+            )
+            status, decision, winner = "applied", mutated["decision"], mutated["selected_candidate"]
         # NOTE: deliberately not the byte sweep's one-line ``changed``
         # formula: test_cycle17's mutation gate anchors on that exact
         # line text with an expected count of 1, so a second copy here
         # would break the gate's anchor even though the semantics are
         # the same. Keep the two spellings distinct.
         winner_differs = winner != native_winner
-        decision_differs = mutated["decision"] != native["decision"]
+        decision_differs = decision != native["decision"]
         depths.append(
             {
                 "drop_tokens": drop,
                 "status": status,
-                "decision": mutated["decision"],
+                "decision": decision,
                 "selected_candidate": winner,
-                "winner_changed": (winner_differs or decision_differs)
-                if status == "applied"
-                else False,
+                "winner_changed": status == "applied"
+                and "cancelled" not in (native["decision"], decision)
+                and (winner_differs or decision_differs),
             }
         )
     return {
@@ -1214,14 +1212,14 @@ def _require_native_match(
     boundary_map: dict[str, tuple[int, ...]] | None,
     max_new_tokens: int,
     seed: int,
+    eos_id: int | None = None,
 ) -> None:
     """Reject a supplied sweep baseline that is not this run's native.
 
     A supplied ``native`` must be a ``run_experiment`` result
     carrying the ``configuration_digest`` of exactly the
     configuration the sweep itself would compute (same backend,
-    formats, split, boundary, seed, ``max_new_tokens``; the sweeps
-    take no ``eos_id``, so the expected digest uses ``None``).
+    formats, split, boundary, seed, ``max_new_tokens`` and ``eos_id``).
     Shape alone used to suffice — a hand-made dict with the two
     keys, or a genuine result from another configuration, was
     silently accepted and its ``flips_at`` computed against a
@@ -1242,7 +1240,7 @@ def _require_native_match(
         boundary_map=boundary_map,
         max_new_tokens=max_new_tokens,
         seed=seed,
-        eos_id=None,
+        eos_id=eos_id,
     )
     if "configuration_digest" not in native:
         raise ValueError("native is missing its configuration_digest")

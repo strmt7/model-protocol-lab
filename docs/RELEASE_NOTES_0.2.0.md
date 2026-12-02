@@ -24,6 +24,11 @@ tree that was never tagged. The headline additions:
   Reload checks exact prompt bytes and input token IDs.
 - **Report-pair bundles** seal the selected JSON and HTML directly with
   `pack --report-pair-only`.
+- **Lower-cost prompt sweeps** reuse the completed run and skip
+  inapplicable token depths. The matched SmolLM CPU test used 20
+  generation calls after earlier code used 28. [Measurement and reproduction](STATUS_AND_IMPLEMENTATION_PLAN.md#token-efficiency-measurements)
+- **Keyboard report navigation** uses native buttons for sortable
+  headings and keeps section destinations visible.
 - **Probe instruments beyond the format catalog**, each with a
   frozen protocol and a diff surface: surface-noise,
   template-robustness, record-notation, canonical-form,

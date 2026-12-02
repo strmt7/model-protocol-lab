@@ -38,6 +38,38 @@ the selected relative paths and bytes. The Git tree also records file
 modes. The artifact hashes bind the physical distributions.
 [Artifact rehearsal](STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)
 
+## Latest verified checkpoint
+
+The December 2 candidate at `ce62600` passed the following checks.
+
+| Check | Result |
+| --- | --- |
+| Full Linux workflow | Python 3.11, 3.12 and 3.13 each ran 10,669 tests with five skips. Combined statement and branch coverage was 67,142 of 70,337 for 3.11 and 67,141 of 70,337 for 3.12 and 3.13. [CI](https://github.com/strmt7/model-protocol-lab/actions/runs/46824703549) |
+| Native Windows 3.12 | The base layer collected 10,049 tests in 279 modules and passed all eight execution chunks. This verifies the temporary path correction. [Windows portable](https://github.com/strmt7/model-protocol-lab/actions/runs/46824703572) |
+| Local exact-source rehearsal | Pytest passed 10,670 with five skips. Unittest ran 10,675 with four skips and covered 67,141 of 70,337 points. All 207 selected sdist modules passed. The rebuilt wheel matched byte for byte. |
+| Installed wheel | Smoke passed on Python 3.11, 3.12 and 3.13. The Transformers contract reproduced seven prompt byte and token-ID pairs on the pinned SmolLM tokenizer. The report-pair ZIP matched manual staging byte for byte. [CPU template evidence](evidence/2026-12-02-template-export.json) |
+
+The non-publishing release rehearsal passed its tests and coverage gate.
+Its receipt rejects the candidate on the Findings guard result.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/ce62600db9f3b0cb8badc9df25345ca16f68518c) · [Readiness receipt](https://github.com/strmt7/model-protocol-lab/actions/runs/46829381736/artifacts/15580839181)
+
+The same wheel matched all seven prompt byte and input-ID pairs with
+Transformers 4.57.1, the declared minimum. The Linux Python 3.12.14
+check used tokenizers 0.22.1, Jinja2 3.1.6 and huggingface-hub 0.36.0.
+It also refused the contract generated under Transformers 5.22.1,
+as the artifact requires its recorded runtime versions.
+A separate `AutoTokenizer.from_pretrained` readback matched the same
+seven cases in both Transformers versions using their respective
+contracts and the full pinned SmolLM tokenizer metadata.
+
+## Report navigation checks
+
+The sample report has sortable column buttons. Tab reaches them and
+Enter and Space change the sort and update the column's direction.
+The contents panel scrolls with the page so keyboard and pointer
+navigation leave headings visible. The table remains readable with
+scripting disabled. [Report usage](USAGE.md#6-read-the-outputs)
+
 ## Completed engineering checkpoints
 
 | Checkpoint | Changes | Exact evidence |
@@ -172,6 +204,29 @@ from 30 to 26 calls and used 274 fewer recorded tokens. Its measurements
 and recovery journal matched. The control also exposed varying order of
 the load-bearing labels in HTML. Sorting those labels gives the same
 presentation across interpreter hash seeds.
+
+With both prompt sweeps enabled, the installed `ce62600` wheel made
+28 generation calls on the pinned SmolLM CPU workload. Reusing the
+completed main result brought this to 20 calls and saved 446 prompt
+IDs and 96 output IDs. The other requests and returned IDs matched
+exactly. The sweep-only check produced byte-identical JSON, HTML and
+recovery journals. The report navigation change updates the embedded
+script and styles and the JSON's corresponding HTML digest. The removed
+calls represent 5,880 full-prefix forward positions for this greedy,
+uncached decode loop. That count comes from the recorded sequence lengths.
+
+To reproduce the sweep comparison, use the same multi-turn CPU command
+and add `--sensitivity-sweep --max-drop-bytes 1 --token-depth-sweep
+--max-drop-tokens 1` to each arm. The main run selected ChatML and
+passed both held-out fixtures. Both truncation arms returned
+`no_candidate`. [CPU setup and fixtures](REAL_CHECKPOINT_VALIDATION.md#reproduce-the-multi-turn-comparison)
+
+A short-fixture control identified two inapplicable depths. The
+previous path generated once at each depth before reaching the
+short fixture. The corrected path makes zero calls at those depths.
+A second control cancelled during the first truncated generation and
+confirmed that both depths are shown as unavailable and excluded from
+the flip count.
 
 An agent-context read returned 192 serialized bytes when it reused a
 known complete range in the same session and revision. A forced read

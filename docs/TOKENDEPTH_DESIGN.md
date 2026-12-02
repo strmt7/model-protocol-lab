@@ -172,6 +172,17 @@ this combination.
   which a future run performs A4 and may raise the cap with
   justification, never silently.
 
+## Current CLI dispatch
+
+Both sweeps use the completed main result as the baseline. The
+configuration digest binds the backend, candidate order, fixtures,
+boundaries, generation cap, seed and EOS. Each truncated arm runs
+separately. When the main result is failed or interrupted, the sweeps
+use their existing separate baseline path. The token sweep makes zero
+generation calls at an inapplicable depth. The report shows a neutral
+unavailable comparison for inapplicable or cancelled depths.
+[Usage](USAGE.md#853-token-depth-sensitivity-sweep-run-token-depth-sweep)
+
 ## What would prove this design wrong
 
 - Token-depth flips turn out to be fully explained by byte-depth flips

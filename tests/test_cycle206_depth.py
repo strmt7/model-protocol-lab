@@ -19,8 +19,8 @@ pin the adjudication's load-bearing points:
 - inapplicability is decided by a pre-run token-length check, never
   inferred post-hoc from a failed decision (a genuinely applied depth
   whose run fails still counts when its decision differs);
-- byte and token sweeps share one native ``run_experiment`` when both
-  are requested (saving exactly one, not two);
+- byte and token sweeps reuse a completed native run with the same
+  configuration, avoiding duplicate generation of the original prompts;
 - the report gains a separate Token-depth section (three touchpoints)
   while the byte section's output is unchanged by the token key.
 """
@@ -206,10 +206,15 @@ class TokenSweepTests(unittest.TestCase):
         self.assertEqual(result["flips_at"], [1])
 
     def test_p2_beyond_length_is_inapplicable_not_a_flip(self) -> None:
-        """Test p2 beyond length is inapplicable not a flip."""
-        # Single-char prompt ">": every drop meets or exceeds its length.
+        """A short fixture makes the depth inapplicable before any calls."""
         fmt = Format(name="tiny", bos="", user_prefix=">", assistant_prefix="", turn_end="")
         search = (
+            Fixture(
+                id="long",
+                messages=(Message(role="user", content="A longer question"),),
+                expected="yes",
+                group="g3",
+            ),
             Fixture(
                 id="s0",
                 messages=(Message(role="user", content=""),),
@@ -219,25 +224,62 @@ class TokenSweepTests(unittest.TestCase):
         )
         split = Split(search=search, held_out=_HELD)
         backend = ScriptedBackend({})
-        result = prompt_token_depth_sweep(
-            backend,
-            (fmt,),
-            split,
-            boundary=(_BOUNDARY,),
-            max_drop_tokens=2,
-            max_new_tokens=_CAP,
-            seed=0,
-        )
+        with mock.patch.object(backend, "generate", wraps=backend.generate) as generate:
+            result = prompt_token_depth_sweep(
+                backend,
+                (fmt,),
+                split,
+                boundary=(_BOUNDARY,),
+                max_drop_tokens=2,
+                max_new_tokens=_CAP,
+                seed=0,
+            )
+        self.assertEqual(generate.call_count, len(search))
         self.assertEqual(result["min_prompt_tokens"], 1)
         for depth in result["depths"]:
             self.assertEqual(depth["status"], "inapplicable")
-            # The run's failed decision is recorded, not skipped...
             self.assertEqual(depth["decision"], "failed")
-            # ...but it is never counted as a flip, even though the
-            # decision differs from the native no_candidate.
+            self.assertIsNone(depth["selected_candidate"])
             self.assertFalse(depth["winner_changed"])
         self.assertEqual(result["flips_at"], [])
         self.assertEqual(result["inapplicable_at"], [1, 2])
+
+    def test_cancelled_depths_are_unavailable_comparisons(self) -> None:
+        """An interrupted depth gives neither a flip nor a stability verdict."""
+
+        def interrupt(_ids, *, max_new_tokens, seed, cancel):
+            cancel.set()
+            return Generation((), "cancelled")
+
+        for sweep, limit, renderer, key in (
+            (
+                prompt_sensitivity_sweep,
+                {"max_drop_bytes": 2},
+                reporting._sweep_section,
+                "sensitivity_sweep",
+            ),
+            (
+                prompt_token_depth_sweep,
+                {"max_drop_tokens": 2},
+                reporting._token_depth_section,
+                "sensitivity_sweep_tokens",
+            ),
+        ):
+            with self.subTest(sweep=sweep.__name__):
+                backend = ScriptedBackend(_script_for_flip_at_1())
+                args = (backend, (_FMT_A, _FMT_B), _SPLIT)
+                settings = {"boundary": (_BOUNDARY,), "max_new_tokens": _CAP, "cancel": Event()}
+                native = run_experiment(*args, **settings)
+                self.assertEqual(native["decision"], "compatible_on_fixture_set")
+                with mock.patch.object(backend, "generate", side_effect=interrupt) as generate:
+                    result = sweep(*args, **settings, **limit, native=native)
+                generate.assert_called_once()
+                self.assertEqual([row["decision"] for row in result["depths"]], ["cancelled"] * 2)
+                self.assertEqual(result["flips_at"], [])
+                self.assertTrue(all(not row["winner_changed"] for row in result["depths"]))
+                html = renderer({key: result})
+                self.assertEqual(html.count('<span class="badge neutral">unavailable</span>'), 2)
+                self.assertNotIn(">stable</span>", html)
 
     def test_mixed_statuses_from_shortest_prompt(self) -> None:
         """Test mixed statuses from shortest prompt."""
@@ -409,45 +451,39 @@ class TokenSweepTests(unittest.TestCase):
             _sweep(max_drop_tokens=1, native=stale)
 
     def test_shared_native_is_used_by_both_sweeps(self) -> None:
-        """Test shared native is used by both sweeps."""
-        # The CLI's shared-native path passes one native dict to both
-        # sweeps; each sweep must honour it rather than recomputing.
-        # Cycle 207: the shared native must be a genuine result for
-        # these parameters (digest-stamped); hand-made dicts no longer
-        # qualify as a shared native.
+        """Reusing a completed native preserves the sweeps and saves its calls."""
         backend = ScriptedBackend(_script_for_flip_at_1())
+        settings = {
+            "boundary": (_BOUNDARY,),
+            "max_new_tokens": _CAP,
+            "seed": 0,
+            "eos_id": 9,
+            "cancel": Event(),
+        }
         native = run_experiment(
             backend,
             (_FMT_A, _FMT_B),
             _SPLIT,
-            boundary=(_BOUNDARY,),
-            max_new_tokens=_CAP,
-            seed=0,
+            **settings,
         )
-        byte_result = prompt_sensitivity_sweep(
-            backend,
-            (_FMT_A, _FMT_B),
-            _SPLIT,
-            boundary=(_BOUNDARY,),
-            max_drop_bytes=1,
-            max_new_tokens=_CAP,
-            seed=0,
-            native=native,
-        )
-        token_result = prompt_token_depth_sweep(
-            backend,
-            (_FMT_A, _FMT_B),
-            _SPLIT,
-            boundary=(_BOUNDARY,),
-            max_drop_tokens=1,
-            max_new_tokens=_CAP,
-            seed=0,
-            native=native,
-        )
-        self.assertEqual(byte_result["native_winner"], native["selected_candidate"])
-        self.assertEqual(token_result["native_winner"], native["selected_candidate"])
-        self.assertEqual(byte_result["native_decision"], native["decision"])
-        self.assertEqual(token_result["native_decision"], native["decision"])
+        with mock.patch.object(backend, "generate", wraps=backend.generate) as generate:
+            for sweep, limit in (
+                (prompt_sensitivity_sweep, {"max_drop_bytes": 1}),
+                (prompt_token_depth_sweep, {"max_drop_tokens": 1}),
+            ):
+                with self.subTest(sweep=sweep.__name__):
+                    args = (backend, (_FMT_A, _FMT_B), _SPLIT)
+                    fresh = sweep(*args, **settings, **limit)
+                    fresh_calls = generate.call_args_list.copy()
+                    generate.reset_mock()
+                    reused = sweep(*args, **settings, **limit, native=native)
+                    self.assertEqual(reused, fresh)
+                    self.assertEqual(generate.call_args_list, fresh_calls[3:])
+                    self.assertEqual(generate.call_count, 2)
+                    generate.reset_mock()
+                    with self.assertRaisesRegex(ValueError, "configuration_digest.*does not match"):
+                        sweep(*args, **{**settings, "eos_id": None}, **limit, native=native)
+                    generate.assert_not_called()
 
 
 class TokenReportingTests(unittest.TestCase):
@@ -488,6 +524,7 @@ class TokenReportingTests(unittest.TestCase):
         self.assertIn("Token-depth sensitivity sweep", html)
         self.assertIn("Dropped tokens", html)
         self.assertIn("inapplicable", html)
+        self.assertIn('<span class="badge neutral">unavailable</span>', html)
         self.assertIn("Depths where the winner or decision changed: [1].", html)
         self.assertIn("Depths that could not be applied (shorter than the depth): [2].", html)
 
@@ -797,13 +834,13 @@ class TokenCliTests(unittest.TestCase):
         self.assertIn("max-drop-tokens", err_text)
 
     @staticmethod
-    def _run_with(argv_extra, exp_patches):
+    def _run_with(argv_extra, exp_patches, *, decision="compatible_on_fixture_set"):
         """Run with."""
         with tempfile.TemporaryDirectory() as tmp:
             fixture = _write_fixture_file(tmp)
             outdir = Path(tmp) / "report"
             result_doc = {
-                "decision": "compatible_on_fixture_set",
+                "decision": decision,
                 "selected_candidate": None,
                 "search": [],
                 "held_out": {},
@@ -841,8 +878,12 @@ class TokenCliTests(unittest.TestCase):
                         experiments, "budget_frontier", return_value={"available": False}
                     )
                 )
-                for name in exp_patches:
-                    stack.enter_context(mock.patch.object(experiments, name, return_value=sentinel))
+                probes = {
+                    name: stack.enter_context(
+                        mock.patch.object(experiments, name, return_value=sentinel)
+                    )
+                    for name in exp_patches
+                }
 
                 def fake_prepare(path):
                     """Fake prepare."""
@@ -877,48 +918,36 @@ class TokenCliTests(unittest.TestCase):
                     kind, code = "exit", exc.code
                 else:
                     kind = "return"
-            return (kind, code), result_doc, sentinel
+            return (kind, code), result_doc, sentinel, probes
 
     def test_token_depth_sweep_dispatches(self) -> None:
         """Test token depth sweep dispatches."""
-        (kind, code), result_doc, sentinel = self._run_with(
+        (kind, code), result_doc, sentinel, probes = self._run_with(
             ["--token-depth-sweep"],
             ["prompt_token_depth_sweep"],
         )
         self.assertEqual((kind, code), ("return", 0))
         self.assertIs(result_doc["sensitivity_sweep_tokens"], sentinel)
+        self.assertIs(probes["prompt_token_depth_sweep"].call_args.kwargs["native"], result_doc)
 
-    def test_both_sweeps_share_one_native(self) -> None:
-        """Test both sweeps share one native."""
-        # Both flags together: the CLI computes one shared native via
-        # experiments.run_experiment and passes it to both sweeps, so
-        # the shared call count is exactly one (not two sweep natives).
-        calls: list = []
-        real_run = experiments.run_experiment
-
-        def counting_run(*args, **kwargs):
-            """Counting run."""
-            # noqa: ANN001, ANN202
-            calls.append(1)
-            return {
-                "decision": "compatible_on_fixture_set",
-                "selected_candidate": None,
-                "search": [],
-                "held_out": {},
-            }
-
-        with mock.patch.object(experiments, "run_experiment", side_effect=counting_run):
-            (kind, code), result_doc, sentinel = self._run_with(
-                ["--sensitivity-sweep", "--token-depth-sweep"],
-                ["prompt_sensitivity_sweep", "prompt_token_depth_sweep"],
-            )
-        self.assertEqual((kind, code), ("return", 0))
-        self.assertIs(result_doc["sensitivity_sweep"], sentinel)
-        self.assertIs(result_doc["sensitivity_sweep_tokens"], sentinel)
-        # The CLI main run is patched at cli_module level in _run_with;
-        # the only experiments.run_experiment call is the shared native.
-        self.assertEqual(len(calls), 1)
-        self.assertIsNot(real_run, None)
+    def test_both_sweeps_reuse_the_completed_run(self) -> None:
+        """Dispatch uses the recorded run and keeps the failed-run fallback."""
+        for decision, expected_extra_runs in (("compatible_on_fixture_set", 0), ("failed", 1)):
+            with (
+                self.subTest(decision=decision),
+                mock.patch.object(experiments, "run_experiment") as fallback,
+            ):
+                _, result_doc, sentinel, probes = self._run_with(
+                    ["--sensitivity-sweep", "--token-depth-sweep"],
+                    ["prompt_sensitivity_sweep", "prompt_token_depth_sweep"],
+                    decision=decision,
+                )
+                self.assertIs(result_doc["sensitivity_sweep"], sentinel)
+                self.assertIs(result_doc["sensitivity_sweep_tokens"], sentinel)
+                self.assertEqual(fallback.call_count, expected_extra_runs)
+                native = fallback.return_value if expected_extra_runs else result_doc
+                for probe in probes.values():
+                    self.assertIs(probe.call_args.kwargs["native"], native)
 
 
 if __name__ == "__main__":

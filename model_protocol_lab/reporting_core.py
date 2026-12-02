@@ -25,8 +25,7 @@ def _escape_text(value: Any) -> str:
 
 _SCRIPT = """/* Sortable tables (progressive enhancement): inert without JavaScript --
    the report is unchanged and fully readable; with it, <table class="sortable">
-   headers sort rows on click by each cell's data-sort key (numeric when both
-   keys parse as numbers). No frameworks, no network, no new DOM nodes. */
+   header buttons sort rows by the data-sort key of each cell. */
 (function () {
   if (!document.querySelectorAll) return;
   document.documentElement.classList.add("has-js");
@@ -44,6 +43,11 @@ _SCRIPT = """/* Sortable tables (progressive enhancement): inert without JavaScr
     var body = table.tBodies[0];
     if (!body) return;
     table.querySelectorAll("thead th").forEach(function (th, index) {
+      var button = document.createElement("button");
+      button.type = "button";
+      button.setAttribute("aria-label", "Sort by " + th.textContent.trim());
+      while (th.firstChild) button.appendChild(th.firstChild);
+      th.appendChild(button);
       th.addEventListener("click", function () {
         var asc = th.getAttribute("aria-sort") !== "ascending";
         var rows = Array.prototype.slice.call(body.rows).sort(function (r, s) {
@@ -144,15 +148,18 @@ _CSS = (
     "dl.config{grid-template-columns:1fr}}"
     "html.has-js table.sortable thead th{cursor:pointer}"
     "html.has-js table.sortable thead th:hover{text-decoration:underline}"
-    "table.sortable thead th:focus-visible{outline:2px solid #38bdf8;outline-offset:-2px}"
+    "table.sortable thead th button{appearance:none;padding:0;border:0;background:none;"
+    "color:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit;"
+    "text-align:inherit;cursor:pointer}"
+    "table.sortable thead th button:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}"
     'table.sortable thead th[aria-sort=ascending]::after{content:" \\25B2"}'
     'table.sortable thead th[aria-sort=descending]::after{content:" \\25BC"}'
-    "nav.toc{position:sticky;top:0;z-index:1;background:#0f172a;"
+    "nav.toc{background:#0f172a;"
     "border:1px solid #334155;border-radius:.75rem;padding:.75rem 1.25rem;margin:0 0 2rem}"
     "nav.toc ul{list-style:none;display:flex;flex-wrap:wrap;gap:.2rem 1.25rem;"
     "margin:0;padding:0}"
     "nav.toc a{color:#a9bcd2;font-size:.9rem}"
-    "section{scroll-margin-top:6rem}"
+    "section{scroll-margin-top:1rem}"
     "section:target{outline:2px solid #38bdf8;outline-offset:.4rem;border-radius:.25rem}"
     ".spark-svg{display:block;max-width:100%;height:auto}"
     ".spark-svg rect{fill:#38bdf8}"
@@ -162,7 +169,6 @@ _CSS = (
     ".chart-note{color:#a9bcd2;font-size:.9rem;max-width:75ch}"
     "@media print{:root{color-scheme:light}"
     "body{background:#fff;color:#111;max-width:none}"
-    "nav.toc{position:static}"
     ".decision{border:2px solid #111;background:#fff!important}"
     ".decision-help,.subtitle,footer,dl.config dt{color:#333}"
     "table{background:#fff}th,td{border-color:#999}thead th{background:#eee;color:#111}}"
@@ -952,6 +958,20 @@ def _backend_divergence_section(result: dict[str, Any]) -> str:
     )
 
 
+def _sweep_comparison(depth: dict[str, Any], native_decision: object) -> str:
+    """Render whether a depth gave a completed comparison."""
+    if depth.get("status") == "inapplicable" or "cancelled" in (
+        native_decision,
+        depth.get("decision"),
+    ):
+        label, state = "unavailable", "neutral"
+    elif depth.get("winner_changed"):
+        label, state = "changed", "fail"
+    else:
+        label, state = "stable", "pass"
+    return f'<td data-sort="{label}"><span class="badge {state}">{label}</span></td>'
+
+
 def _sweep_section(result: dict[str, Any]) -> str:
     """Return the sweep section."""
     sweep = result.get("sensitivity_sweep")
@@ -961,7 +981,6 @@ def _sweep_section(result: dict[str, Any]) -> str:
     for depth in sweep.get("depths") or []:
         if type(depth) is not dict:
             continue
-        changed = depth.get("winner_changed")
         drop = depth.get("drop_bytes")
         rows.append(
             '<tr><th scope="row" data-sort="'
@@ -976,15 +995,9 @@ def _sweep_section(result: dict[str, Any]) -> str:
             + _escape_text(str(depth.get("selected_candidate", "?")))
             + '">'
             + _escape_text(str(depth.get("selected_candidate", "?")))
-            + '</td><td data-sort="'
-            + ("changed" if changed else "stable")
-            + '">'
-            + (
-                '<span class="badge fail">changed</span>'
-                if changed
-                else '<span class="badge pass">stable</span>'
-            )
-            + "</td></tr>"
+            + "</td>"
+            + _sweep_comparison(depth, sweep.get("native_decision"))
+            + "</tr>"
         )
     table = (
         '<div class="table-wrap"><table class="sortable">'
@@ -1028,7 +1041,6 @@ def _token_depth_section(result: dict[str, Any]) -> str:
     for depth in sweep.get("depths") or []:
         if type(depth) is not dict:
             continue
-        changed = depth.get("winner_changed")
         drop = depth.get("drop_tokens")
         status = depth.get("status", "?")
         rows.append(
@@ -1044,15 +1056,9 @@ def _token_depth_section(result: dict[str, Any]) -> str:
             + _escape_text(str(depth.get("selected_candidate", "?")))
             + '">'
             + _escape_text(str(depth.get("selected_candidate", "?")))
-            + '</td><td data-sort="'
-            + ("changed" if changed else "stable")
-            + '">'
-            + (
-                '<span class="badge fail">changed</span>'
-                if changed
-                else '<span class="badge pass">stable</span>'
-            )
-            + '</td><td data-sort="'
+            + "</td>"
+            + _sweep_comparison(depth, sweep.get("native_decision"))
+            + '<td data-sort="'
             + _escape_text(str(status))
             + '">'
             + _escape_text(str(status))

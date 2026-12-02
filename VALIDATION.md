@@ -908,6 +908,16 @@ reproducible from the repository root in a fresh virtual environment.
   surveyed harnesses; it is this lab's own discipline, not an industry
   standard.
 
+## Cloud checks (2026-12-02)
+
+- `python -m pytest --collect-only -q -p no:cacheprovider` collected
+  **10,676 tests** with the hashed `dev-hf` lock after the sweep regressions.
+
+The exact-source verification record for `ce62600` covers the Linux
+and Windows tests, local reproducible distributions, and installed
+Transformers export. It also links the non-publishing release verdict.
+[Verified checkpoint](docs/STATUS_AND_IMPLEMENTATION_PLAN.md#latest-verified-checkpoint)
+
 ## Cloud checks (2026-12-01)
 
 - `python -m pytest --collect-only -q -p no:cacheprovider` collected
@@ -942,8 +952,10 @@ reproducible from the repository root in a fresh virtual environment.
   unmeasured.
 - Broader browser and viewport coverage for `report.html`.
 - No full-codebase mutation-testing run (scoped cosmic-ray trials on
-  `fixtures.py` and `core.py` only; see `docs/RESEARCH_LOG.md` Cycles 3–4);
-  no benchmark of any kind.
+  `fixtures.py` and `core.py` only; see `docs/RESEARCH_LOG.md` Cycles 3–4).
+- The matched CPU comparisons cover specific fixtures and checkpoints.
+  The results do not establish comparative performance on broader
+  tasks or serving runtimes. [Measured comparisons](docs/STATUS_AND_IMPLEMENTATION_PLAN.md#token-efficiency-measurements)
 
 ## Important limitations
 
@@ -959,8 +971,15 @@ reproducible from the repository root in a fresh virtual environment.
 7. Asset hashes provide identity checks, not a sandbox or a guarantee against concurrent file substitution. Use immutable trusted model assets.
 8. Default JSON omits observations but still contains metadata and format strings. Opt-in evidence can reveal text through token IDs. There is no guaranteed secure erasure.
 9. Report creation is not a multi-file atomic transaction. A write failure may leave a partial output directory; retry with a new directory after inspection.
-10. Current counts do not measure model FLOPs, repeated prefix processing, total wall time or equal search budgets. Fair-compute comparisons are future work.
-11. There is no live training instrumentation, arbitrary template inference, Jinja export, model-weight reverse engineering, distributed execution or production web service.
+10. The run token cap covers recorded prompt and output IDs. Estimates of
+    repeated forward positions and measured elapsed time have separate
+    meanings and cannot establish equal compute across runtimes.
+11. Transformers template export covers alternating user and assistant
+    text with a single configured EOS. Its template and tokenizer checks
+    establish prompt parity. Generation parity needs a matched trace for
+    the checkpoint and runtime. [Export scope](docs/USAGE.md#16-export-and-verify-a-transformers-template)
+12. There is no live training instrumentation, arbitrary template inference,
+    model-weight reverse engineering, distributed execution or production web service.
 
 ## Release gate
 

@@ -35,7 +35,7 @@ installation and the offline CLI on macOS and Windows. The Windows lane
 installs the hashed HF test stack and runs the manifest's base layer.
 Checkpoint template rendering uses a worker deadline on all three
 platforms. Some MCP and doctor resource limits depend on OS capabilities.
-[Validation commands, counts and support limits](VALIDATION.md)
+[Validation commands, counts and support limits](VALIDATION.md) · [Status and implementation plan](docs/STATUS_AND_IMPLEMENTATION_PLAN.md)
 
 A CPU run with SmolLM-360M selected native ChatML against two prefix
 variants and passed two independently authored held-out fixtures.
@@ -121,6 +121,10 @@ next, with limits fitted to the checkpoint's declared context window. Read
 [docs/USAGE.md](docs/USAGE.md) before running a model — boundary token IDs must
 be established from the **actual checkpoint tokenizer**.
 
+After selecting a format, `template export` and `template verify` check
+its prompt bytes and input IDs before you use it in Transformers.
+[Export a measured format](docs/USAGE.md#16-export-and-verify-a-transformers-template)
+
 No checkpoint handy? Generate the synthetic sample report (a scripted backend
 stands in for a model; clearly labeled, deterministic):
 
@@ -155,31 +159,14 @@ measuring a checkpoint requires the optional `hf` extra
 
 ## What the report looks like
 
-`examples/sample-report/report.html` is a committed, byte-deterministic example
-produced from `examples/fixtures.json`: a decision banner (the sample run
-passes cleanly; a failure-mode diagnosis joins the banner when a run fails
-or abstains), a section table of contents, run configuration, a color-coded
-candidate heatmap with pass-rate bars, a per-fixture outcome grid, decisive
-fixtures, a token-overhead table, a selection-robustness matrix under stop
-semantics, token-budget robustness curves with a deterministic SVG frontier
-chart, decision ribbon, selection-margin trajectory chart, safe budget floor
-readout and per-flip-span attribution, a prompt-boundary canonicality
-section, a chat-marker isolation matrix, a template-firewall verdict block,
-a cross-checkpoint transfer matrix, a fixture-perturbation robustness
-section, and sections for instruction hierarchy, assistant prefill, the
-protocol portfolio, synthetic history, batch invariance, position
-sensitivity, stop cause, whitespace canonicalization, structured-output
-adherence, delimiter authority, few-shot, fake-turn history tampering,
-tool-call adherence, verbosity, suspected refusals, prefix-cache
-sharability, confidentiality, the answer-collision audit, and the held-out
-stage with its verification-floor callout. Sections whose inputs a run does
-not produce (template conformance, backend divergence, the stop matrix,
-sensitivity sweep, the log-likelihood diagnostic, token healing, template
-robustness, field ablation, scorer lens, candidate aliasing, prompt repetition, distractor dilution, leading-claim caving, numeric surface form, date-line sensitivity, multi-turn drift, needle depth, question/payload placement, context rotation, instruction density, schema field order, choice-scoring audit, canonical-form sensitivity, antonym-negated description discordance, instruction distance, history frame, prune sweep, record notation, invisible characters, confusable skeleton, compatibility form, enumeration convention) render only when the data exists and are absent
-from the sample. It is one self-contained file — a single
-tiny inline table-sorting script (hash-allowlisted in its
-Content-Security-Policy), no fonts or remote assets — and it never embeds
-raw prompts or generations.
+Open `examples/sample-report/report.html` to explore a synthetic run. The
+decision banner gives the outcome. The candidate table and per-fixture grid
+show where the formats differ. The held-out section shows what the selected
+format did on the separate confirmation fixtures. Follow the token-budget
+chart to see where shortening the recorded continuations changes the decision.
+Sort tables with their column heading buttons. The report is a self-contained
+HTML file. Optional diagnostics appear when
+the run supplies their data. [Interpret a result](#how-to-interpret-a-result) · [Command reference](docs/USAGE.md)
 
 ## Capabilities
 
@@ -443,8 +430,5 @@ JSON and HTML, then use `model-protocol-lab pack REPORT_DIR
 --report-pair-only`. The bundle preserves their selected evidence
 profile. Keep reports, weights, credentials and personal configuration
 out of source control.
-
-The local `template` command exports and verifies a selected format
-with the Transformers tokenizer. [Template export](docs/USAGE.md#16-export-and-verify-a-transformers-template) · [Status and implementation plan](docs/STATUS_AND_IMPLEMENTATION_PLAN.md)
 
 See [docs/SECURITY.md](docs/SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md). Licensed under MIT — see [LICENSE](LICENSE). If you use this software, please cite it via [CITATION.cff](CITATION.cff).

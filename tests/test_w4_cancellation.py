@@ -478,7 +478,7 @@ class CliCancelDispatchTests(unittest.TestCase):
             self.assertIsNot(saved["handler_at_save"], before)
             self.assertEqual(signal.getsignal(signal.SIGINT), before)
 
-    def test_signal_after_core_skips_prefill_and_second_model_load(self):
+    def test_signal_after_core_skips_optional_generation(self):
         from model_protocol_lab import backends as backends_module
 
         constructed = []
@@ -529,6 +529,7 @@ class CliCancelDispatchTests(unittest.TestCase):
                 "8",
                 "--prefill",
                 "--precision",
+                "--template-robustness",
             ]
             with (
                 mock.patch.object(backends_module, "LocalHFBackend", Backend),
@@ -542,6 +543,9 @@ class CliCancelDispatchTests(unittest.TestCase):
             self.assertEqual(result["decision"], "compatible_on_fixture_set")
             self.assertFalse(result["prefill"]["available"])
             self.assertFalse(result["precision"]["available"])
+            self.assertEqual(
+                result["template_robustness"], {"available": False, "detail": "cancelled"}
+            )
             (primary,) = constructed
             self.assertEqual(primary.generations, 2)
 

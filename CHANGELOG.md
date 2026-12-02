@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (prompt sweeps and cancellation, 2026-12-02)
+
+- Byte and token-depth sweeps reuse a completed main run with the
+  same EOS, fixtures, and generation settings. Each truncated arm
+  still runs independently.
+- Token-depth sweeps skip generation at inapplicable depths. Both
+  sweeps report cancelled comparisons as unavailable.
+- The template surface-noise probe honors the run's cancellation signal.
+- Report table headers support keyboard sorting. The contents panel
+  scrolls with the report so it leaves destination headings visible.
+
 ### Added (template export and report sharing, 2026-12-02)
 
 - `template export` and `template verify` bind a local Transformers

@@ -3807,6 +3807,7 @@ def _run_template_robustness_probe(
     boundary_map: Any,
     max_new_tokens: int,
     seed: int,
+    cancel: Event | None = None,
 ) -> None:
     """Run the per-template surface-noise robustness stage; never raises.
 
@@ -3818,6 +3819,9 @@ def _run_template_robustness_probe(
     winner selection. Any failure degrades to an "unavailable" marker instead
     of failing the run.
     """
+    if cancel is not None and cancel.is_set():
+        result["template_robustness"] = {"available": False, "detail": "cancelled"}
+        return
     try:
         from .experiments import template_robustness_stage
 
@@ -3829,6 +3833,7 @@ def _run_template_robustness_probe(
             boundary_map=boundary_map,
             max_new_tokens=max_new_tokens,
             seed=seed,
+            cancel=cancel,
         )
         result["template_robustness"] = {
             "available": True,
@@ -5731,6 +5736,7 @@ def main(argv: list[str] | None = None) -> int:
                         boundary_map=boundary_map,
                         max_new_tokens=args.max_new_tokens,
                         seed=args.seed,
+                        cancel=cancel,
                     )
                 # Template field ablation (cycle 167): per-field causal
                 # attribution for the top-2 candidates. Informational
@@ -5773,18 +5779,18 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     from .experiments import run_experiment as _diagnostics_run_experiment
 
-                    # One native shared by both sweeps when both are
-                    # requested: saving exactly one run_experiment
-                    # versus two sweep calls (the CLI main run is a
-                    # separate native and is not reused here). Each
-                    # sweep alone recomputes its native, as before.
-                    # Token mode inherits this block's
-                    # diagnostics_unavailable fallback, documented in
-                    # USAGE §8.53 -- a sweep failure degrades the
-                    # diagnostics, never the run.
-                    _shared_native = None
-                    if args.sensitivity_sweep and args.token_depth_sweep:
-                        _shared_native = _diagnostics_run_experiment(
+                    # Completed core cells already used the bound sweep settings.
+                    # An interrupted or failed core result cannot be the baseline.
+                    native = None
+                    if not cancel.is_set() and result["decision"] in (
+                        "compatible_on_fixture_set",
+                        "held_out_failed",
+                        "ambiguous",
+                        "no_candidate",
+                    ):
+                        native = result
+                    if native is None and args.sensitivity_sweep and args.token_depth_sweep:
+                        native = _diagnostics_run_experiment(
                             backend,
                             formats,
                             split,
@@ -5793,6 +5799,7 @@ def main(argv: list[str] | None = None) -> int:
                             max_new_tokens=args.max_new_tokens,
                             seed=args.seed,
                             cancel=cancel,
+                            eos_id=eos_id,
                         )
                     if args.sensitivity_sweep:
                         result["sensitivity_sweep"] = prompt_sensitivity_sweep(
@@ -5805,7 +5812,8 @@ def main(argv: list[str] | None = None) -> int:
                             max_new_tokens=args.max_new_tokens,
                             seed=args.seed,
                             cancel=cancel,
-                            native=_shared_native,
+                            eos_id=eos_id,
+                            native=native,
                         )
                     if args.token_depth_sweep:
                         result["sensitivity_sweep_tokens"] = prompt_token_depth_sweep(
@@ -5818,7 +5826,8 @@ def main(argv: list[str] | None = None) -> int:
                             max_new_tokens=args.max_new_tokens,
                             seed=args.seed,
                             cancel=cancel,
-                            native=_shared_native,
+                            eos_id=eos_id,
+                            native=native,
                         )
             except Exception:  # noqa: BLE001 -- diagnostics must not fail the run
                 result["diagnostics_unavailable"] = True

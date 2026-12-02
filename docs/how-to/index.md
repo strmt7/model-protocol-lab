@@ -57,6 +57,9 @@ from the task you have.
   separately kept digest.
 - **Audit determinism** — `verify --determinism` re-runs the
   report pipeline and compares bytes: [USAGE §13.2](../USAGE.md).
+- **Install a measured format in Transformers** — use `template export`
+  and `template verify` to compare prompt bytes and input IDs before
+  using the template with the same tokenizer. [Template export](../USAGE.md#16-export-and-verify-a-transformers-template)
 
 ## Troubleshoot
 

@@ -1,13 +1,12 @@
 # Model Protocol Lab — documentation
 
-Model Protocol Lab answers one question with measurements: is a local
-language model failing because of its weights, or because its
-conversations are formatted incorrectly? It renders chat-format
-hypotheses — a 29-family catalog, plus bounded BOS, prefix and
-thinking-mode mutations — as exact token sequences, sends them to a
-local checkpoint, and compares task answers and response boundaries
-token-for-token. A strict search/held-out fixture discipline selects a
-single winning format or abstains.
+Model Protocol Lab compares how a fixed local language model answers
+the same fixtures under different conversation formats. It renders
+candidates from a 29-family catalog and bounded BOS, prefix and
+thinking-mode variations. It records exact token sequences, answers,
+and response boundaries. If search has a sole winner, the lab tests it
+once on separate held-out fixtures. It reports an abstention when the
+evidence cannot support a choice.
 
 This documentation is organised in four parts, by what you are trying
 to do:

@@ -93,9 +93,11 @@ full divergence write-up.
 ## What happens if I interrupt a run with Ctrl+C?
 
 Cancellation is cooperative: the run stops after the current backend
-operation, keeps a partial report (exit 130), and the output directory stays
-claimed so a retry needs a fresh path. Model loading itself may not be
-promptly interruptible (USAGE §5, §6).
+operation and saves the observations it has (exit 130). A completed report
+pair calls for a new output directory on the next run. After an abrupt
+exit before the report was saved, use `--resume` with the same inputs and
+output directory to reuse journaled cells. Model loading can take time to
+return after a signal. [Run and resume](USAGE.md#5-run-a-bounded-experiment)
 
 ## Can I share the report? What's in it?
 

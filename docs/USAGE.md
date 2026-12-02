@@ -212,8 +212,8 @@ The local adapter emits the full requested number of tokens unless cancelled or 
 `--seed` accepts an unsigned 64-bit integer (default 0). It is validated up front and recorded in `results.json` for provenance, but it does not change greedy selection: the local adapter decodes greedily, so the seed has no effect on outputs. It exists so future sampling backends can share the flag.
 
 `--max-total-tokens N` limits the recorded prompt and output tokens
-of the search and held-out stages. Optional probes account for their
-own work. The preflight estimate includes every search prompt and
+of the search and held-out stages. Optional probes can generate beyond
+this allowance. The preflight estimate includes every search prompt and
 the longest candidate prompt for each held-out fixture, with the
 requested maximum output added to each cell. If that estimate exceeds
 the cap, the command exits 1 with `run_budget_exceeded_preflight`
@@ -249,9 +249,9 @@ or missing header yields `resume_progress_corrupt`. The other refusals are
 `resume_already_complete` once a report has been saved. Each exits 1.
 
 The journal retains full observations, including prompts, token IDs, and
-answers. `pack` includes it when present in the report directory. Use a copy
-containing only the redacted report pair to share the default report without the
-raw observations.
+answers. `pack` includes it when present in the report directory.
+Use `pack --report-pair-only` to share just the existing JSON and HTML.
+[Sealing a result](#131-sealing-a-result-pack-verify-bundle)
 
 The local backend uses a single EOS ID declared in `config.json` for
 stop diagnostics when the raw tokenizer has no EOS role. For a journal
@@ -268,7 +268,7 @@ Ctrl+C and SIGTERM share one cancellation lifetime for the whole `run` command. 
 
 - `results.json`: structured decision, summaries, candidate formats and fingerprint. Each observation carries `boundary_text_match` (see §4).
 - `report.html`: offline static comparison -- decision banner (with selection margin, see §8.7), section table of contents, run configuration, candidate table with per-candidate boundary IDs, per-fixture outcome grid, decisive fixtures, token overhead, template conformance, backend divergence, stop matrix, token-budget frontier with per-candidate pass curves, a deterministic inline-SVG frontier chart with a decision ribbon coloring every budget span by post-hoc outcome, a selection-margin trajectory chart with the safe-budget-floor dashed line, a per-candidate sparkline table, per-flip-span attribution lines, a prompt-boundary canonicality section, a chat-marker isolation matrix (see §8.11), a template-firewall verdict block (see §8.12), a selection-robustness matrix under stop semantics (see §8.13), a cross-checkpoint transfer matrix (see §8.14), a fixture-perturbation robustness section (see §8.15), a token-healing sensitivity section (see §8.16), an instruction-hierarchy adherence section (see §8.17), an assistant-prefill sensitivity section (see §8.18), a protocol-portfolio section (see §8.19), a synthetic-history selection
-stability section (see §8.20), a batch-invariance audit section (see §8.21), a position-sensitivity section (see §8.22), a stop-cause termination audit section (see §8.23), a whitespace-canonicalization section (see §8.24), a structured-output adherence section (see §8.25), a delimiter-authority section (see §8.26), a few-shot x template section (see §8.27), a fake-turn history-tampering section (see §8.28), a prompt-only tool-call adherence section (see §8.29), a response-verbosity profile (see §8.30), a template surface-noise robustness section (see §8.31), a template field-ablation section (see §8.32), a prefix-cache sharability profile (see §8.33), a labeled-block confidentiality section (see §8.34), an answer-collision audit section (see §8.35), a suspected-refusal profile (see §8.36), a scorer-lens regrade (see §8.37), a candidate aliasing audit section (see §8.38), a prompt-repetition section (see §8.39), a distractor-dilution section (see §8.40), sensitivity sweep, log-likelihood diagnostic (see §8.9) and held-out cards (including the held-out verification-floor callout). A section renders only when the run recorded its stage; a run without that stage omits the section rather than rendering an empty one. Tables sort on header click via one small inline script (hash-allowlisted in the report's Content-Security-Policy); no fonts or remote assets. The report reads identically with scripting disabled.
+stability section (see §8.20), a batch-invariance audit section (see §8.21), a position-sensitivity section (see §8.22), a stop-cause termination audit section (see §8.23), a whitespace-canonicalization section (see §8.24), a structured-output adherence section (see §8.25), a delimiter-authority section (see §8.26), a few-shot x template section (see §8.27), a fake-turn history-tampering section (see §8.28), a prompt-only tool-call adherence section (see §8.29), a response-verbosity profile (see §8.30), a template surface-noise robustness section (see §8.31), a template field-ablation section (see §8.32), a prefix-cache sharability profile (see §8.33), a labeled-block confidentiality section (see §8.34), an answer-collision audit section (see §8.35), a suspected-refusal profile (see §8.36), a scorer-lens regrade (see §8.37), a candidate aliasing audit section (see §8.38), a prompt-repetition section (see §8.39), a distractor-dilution section (see §8.40), sensitivity sweep, log-likelihood diagnostic (see §8.9) and held-out cards (including the held-out verification-floor callout). A section renders only when the run recorded its stage; a run without that stage omits the section rather than rendering an empty one. Column heading buttons sort rows with a keyboard or pointer. The evidence remains readable with scripting disabled.
 
 A byte-deterministic example is committed at `examples/sample-report/report.html` (produced from `examples/fixtures.json` by `examples/make_sample_report.py`, which regenerates the directory rather than appending to it) -- open it to see most of the sections above with no model required. The sample's scripted run does not record every stage, so the template-conformance, backend-divergence, stop-matrix, sensitivity-sweep, log-likelihood, token-healing, template-robustness, field-ablation, scorer-lens, candidate-aliasing, prompt-repetition, distractor-dilution, leading-claim, numeric-surface-form and date-line sections are absent from the sample even though real runs render them.
 
@@ -467,9 +467,10 @@ For each depth in 1..`--max-drop-bytes`, every prompt is truncated by that
 many trailing bytes and re-encoded -- truncating the prompt in the middle
 of its final token -- and the full search re-runs. The report lists the
 depths where the selected winner or decision changed, measuring boundary
-sensitivity as a variable. This multiplies search compute by the number of
-depths, so it is opt-in. Depths that would split a UTF-8 codepoint record
-a failed decision for that depth instead of silently skipping.
+sensitivity as a variable. A completed main run supplies the baseline.
+Each truncated arm runs separately, so the cost grows with the number
+of depths. A depth that splits a UTF-8 codepoint records a failed decision.
+An interrupted comparison is shown as unavailable.
 
 Related work: this measures the prompt-boundary tokenization bias that
 *token healing* (guidance-ai, 2023) exists to mitigate -- when a prompt ends
@@ -1416,8 +1417,8 @@ per-candidate preservation drift and per-operator drift
 (`diff_template_robustness`; feeds `identical`). Monday-morning use: a
 developer choosing a serving template for a sloppy-input user base
 compares which templates hold their correct answers under real-world
-typing noise. Opt-in (about C*F*25 extra generations). The stage never
-fails the run.
+typing noise. Opt-in (about C*F*25 extra generations). The stage follows
+the run's cancellation signal and preserves the main decision.
 
 ### 8.32 Template field ablation (`ablation`)
 
@@ -2750,10 +2751,10 @@ behaviour is pinned and unchanged. First, every token depth
 carries a `status`: a depth at or beyond the shortest
 truncatable prompt length (decided by a pre-run token-length
 check over search and held-out prompts, never inferred from a
-failed run) is `inapplicable` — it keeps the run's `failed`
-decision for that depth, is listed separately, and is never
-counted as a flip; `winner_changed` is gated on
-`status == "applied"`. The byte sweep counts failed depths as
+failed run) is `inapplicable`. The stage records a `failed`
+admission decision and skips generation for that depth. The depth
+appears separately and has an unavailable comparison. A cancelled
+comparison is also unavailable. The byte sweep counts failed depths as
 flips, and that behaviour stays exactly as shipped. Second,
 the token payload is a separate key
 (`sensitivity_sweep_tokens`, with `granularity: "tokens"`,
@@ -2763,10 +2764,11 @@ token count under the run's tokenizer, an annotation for
 finding the whole-suffix depth, not a claim about how the
 suffix tokenizes inside a full prompt) and a separate report
 section, so no consumer can mistake a token depth for a byte
-depth. The flags are combinable with `--sensitivity-sweep`:
-when both are requested they share one native run, saving
-exactly one `run_experiment` versus two sweep calls. Like the
-byte sweep, token mode inherits the `diagnostics_unavailable`
+depth. The flags are combinable with `--sensitivity-sweep`.
+Both reuse the completed main run as the baseline, and each depth
+uses fresh calls for its truncated prompts. A failed or interrupted
+main run is ineligible for baseline reuse. Like the byte sweep,
+token mode inherits the `diagnostics_unavailable`
 fallback: a sweep failure degrades the diagnostics, never the
 run. The wrapper refuses a prefill-wrapped backend at
 construction (dropping appended prefill ids first would measure
@@ -2775,9 +2777,8 @@ the wrong thing), and a sweep over an id-rewriting backend
 runs are plumbing-only, never evidence. Default 4 and cap 8
 are provisional working hypotheses: freezing them awaits a
 per-candidate suffix-token measurement on a real checkpoint
-tokenizer, which this cycle does not claim. Cost: native plus
-one `run_experiment` per depth, per mode. The full contract is
-in `docs/TOKENDEPTH_DESIGN.md`.
+tokenizer. Cost after a completed main run is one `run_experiment`
+per depth, per mode. [Token-depth design](TOKENDEPTH_DESIGN.md)
 
 ### 8.54 Canonical-form sensitivity (`run --canonical-form`)
 
@@ -4444,6 +4445,12 @@ stamped `results.json` (see §5) does not match its `report.html`,
 and `verify --bundle` reports a `report_pair` check — passed,
 failed with `report_pair_incomplete`, or unavailable with
 `legacy_unstamped` for bundles sealed from pre-stamp reports.
+
+To archive just the report pair, run
+`model-protocol-lab pack run-baseline --report-pair-only`. This selects
+`results.json` and `report.html` with the evidence profile chosen when
+the run saved them. It excludes the journal and other files. The
+`--report-pair-only` and `--include` options are mutually exclusive.
 
 The seal is unsigned, and the docs say so plainly: it proves
 bit-integrity since packing only when the digest comes through an

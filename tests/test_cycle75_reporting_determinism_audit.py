@@ -55,7 +55,7 @@ from model_protocol_lab.diffbackends import MAX_DIVERGENCE_OBSERVATIONS
 # ---------------------------------------------------------------------------
 
 # Allowlisted script hash embedded in the report's Content-Security-Policy.
-_CSP_SCRIPT_SHA256 = "WdNqqXTmjFU7IIw2w/LHX2rjE5+VTUTTCo08g0bykhI="
+_CSP_SCRIPT_SHA256 = "fxK+Kkw+i9ZUoGHyVeX4QRIBCO79NGe75TnK+UmGzYo="
 
 # Marker the evidence-excluded JSON view substitutes for raw diagnostics.
 _WITHHELD = "[withheld without --include-evidence]"
