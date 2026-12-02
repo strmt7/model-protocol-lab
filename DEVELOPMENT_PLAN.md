@@ -15,6 +15,10 @@ This document is an implementation and validation plan for contributors. It does
 
 ## Current design decisions
 
+The current status and implementation plan records the exact evidence,
+the first export target, and the steps for hardware and release work.
+[Status and implementation plan](docs/STATUS_AND_IMPLEMENTATION_PLAN.md)
+
 The stable workflow compares formats on a fixed checkpoint. It tests a
 sole search winner on held-out fixtures and shows when no choice is
 supported. Compare a native format with a larger search on the same

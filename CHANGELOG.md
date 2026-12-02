@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (template export and report sharing, 2026-12-02)
+
+- `template export` and `template verify` bind a local Transformers
+  chat template to its format, tokenizer, runtime versions, and scalar
+  EOS. Use `--candidate` for the bounded format name and `--boundary-id`
+  for the declared EOS. Reload verifies exact prompt bytes and token IDs.
+- `pack --report-pair-only` seals the existing JSON and HTML directly.
+- The status and implementation plan records exact checkpoints, CPU
+  measurements, and acceptance steps for the remaining work.
+
+### Fixed (reproducible rendering and Windows test paths, 2026-12-02)
+
+- Ablation HTML orders load-bearing labels deterministically.
+- The artifact-smoke test compares resolved scratch parents on native
+  Windows. Installed smoke checks the expected CLI command names.
+
 ### Fixed (release readback and serving identity, 2026-12-01)
 
 - Release policy requires complete job inventories and rechecks the

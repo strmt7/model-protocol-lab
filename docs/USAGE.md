@@ -4609,3 +4609,47 @@ error lines go to stderr. A command's JSON on stdout stays
 parseable in both success and verdict-failure cases — scripts
 should branch on the exit code and the report's verdict field, not
 on stderr text.
+
+## 16. Export and verify a Transformers template
+
+Use the `template` command after selecting a format to install in a local
+Transformers workflow. It writes a versioned JSON contract containing the
+format, its Jinja chat template, the tokenizer digest, target runtime
+versions, and the checkpoint's single declared EOS ID. Choose the
+candidate name and boundary from the verified comparison report.
+
+```sh
+python -m model_protocol_lab verify run-baseline
+python -m model_protocol_lab template export --family chatml --candidate chatml \
+  --boundary-id 2 --model "$MPL_MODEL" --dataset examples/fixtures.json \
+  --output chatml.template.json
+python -m model_protocol_lab template verify chatml.template.json \
+  --model "$MPL_MODEL" --dataset examples/fixtures.json
+```
+
+The command uses the local tokenizer files and the `hf` extra. The
+built-in cases cover empty content, whitespace, Unicode and a multi-turn
+history. The optional dataset adds its validated search and held-out
+conversations to the prompt parity check. The JSON result reports how
+many UTF-8 prompts and input-ID sequences matched. Both commands use
+Transformers' `apply_chat_template` with an open assistant prompt and
+reference encoding with `add_special_tokens=False`.
+
+The supported input has alternating user and assistant text turns and
+ends at a user turn. The target stops on a single EOS ID that agrees
+with the local checkpoint configuration. The contract preserves literal
+role markers, BOS placement, per-role ending overrides and the final
+open suffix. Reload requires the recorded tokenizer and target runtime
+versions. The artifact carries the framing fields and identities.
+Local fixture text stays in the fixture file.
+
+Install the contract's `chat_template` string in the target tokenizer or
+pass it as the `chat_template` argument to `apply_chat_template`.
+Use the scalar `eos_token_id` for the target generation configuration.
+The export verifies prompt construction and the declared EOS.
+An operational stop claim requires a matched generation trace on that
+runtime and checkpoint. [Transformers chat templates](https://huggingface.co/docs/transformers/v5.22.1/en/chat_templating_writing)
+
+Both operations exit 0 on a verified contract, 1 on input, output or
+parity failure, and 2 for invalid arguments. Successful counts go to
+stdout as JSON.

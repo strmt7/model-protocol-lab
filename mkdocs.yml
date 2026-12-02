@@ -52,6 +52,7 @@ nav:
       - Real-checkpoint validation: REAL_CHECKPOINT_VALIDATION.md
       - Stability contract: STABILITY_CONTRACT.md
       - Stable-release ledger: STABLE_RELEASE_LEDGER.md
+      - Status and implementation plan: STATUS_AND_IMPLEMENTATION_PLAN.md
       - Agent tooling notes: crawl4ai.md
       - Evidence notes: evidence/README.md
       - Design documents:

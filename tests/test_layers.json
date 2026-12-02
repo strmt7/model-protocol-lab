@@ -260,6 +260,7 @@
       "test_round3.py",
       "test_sample_report.py",
       "test_semantic_key_repairs.py",
+      "test_template_contract.py",
       "test_w2_exact_type.py",
       "test_w2_input_boundary.py",
       "test_w2_negation.py",
@@ -424,6 +425,9 @@
       "torch",
       "transformers"
     ],
+    "test_template_contract.py": [
+      "tokenizers"
+    ],
     "test_w3_platform_caps.py": [
       "resource"
     ],
@@ -478,8 +482,8 @@
     ]
   },
   "module_counts": {
-    "total": 291,
-    "base": 278,
+    "total": 292,
+    "base": 279,
     "hf": 12,
     "posix": 1
   }

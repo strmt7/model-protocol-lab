@@ -131,17 +131,17 @@ def _reject_asset_lone_surrogates(value: Any) -> None:
             stack.extend(item)
 
 
-def _read_json(path: Path) -> dict[str, Any]:
-    """Read json."""
+def _read_json(path: Path, *, max_bytes: int = 128 * 1024 * 1024) -> dict[str, Any]:
+    """Read a bounded strict JSON object from a regular asset file."""
     fd = _open_regular_read(path)
     try:
         with os.fdopen(fd, "rb") as handle:
             fd = -1  # ownership moved to the file object
-            content = handle.read(128 * 1024 * 1024 + 1)
+            content = handle.read(max_bytes + 1)
     finally:
         if fd != -1:
             os.close(fd)
-    if len(content) > 128 * 1024 * 1024:
+    if len(content) > max_bytes:
         raise ValueError("oversized_asset_json")
     try:
         value = json.loads(

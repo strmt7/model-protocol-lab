@@ -473,6 +473,17 @@
    "skipcq": 0,
    "type_ignore": 0
   },
+  "model_protocol_lab/template_contract.py": {
+   "file_noqa_flake8": 0,
+   "file_noqa_flake8_coded": 0,
+   "file_noqa_ruff": 0,
+   "file_noqa_ruff_coded": 0,
+   "noqa": 0,
+   "nosec": 1,
+   "pragma_no_cover": 0,
+   "skipcq": 0,
+   "type_ignore": 0
+  },
   "model_protocol_lab/typographicemphasis.py": {
    "file_noqa_flake8": 0,
    "file_noqa_flake8_coded": 0,
@@ -525,7 +536,7 @@
    "file_noqa_ruff": 0,
    "file_noqa_ruff_coded": 0,
    "noqa": 247,
-   "nosec": 79,
+   "nosec": 80,
    "pragma_no_cover": 4,
    "skipcq": 0,
    "type_ignore": 1

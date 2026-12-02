@@ -1,0 +1,87 @@
+{
+  "cases": [
+    {
+      "fixture": "w6-demo-search-copy",
+      "matched_length_capped_ids": 12,
+      "matched_prompt_ids": 51,
+      "retained_answer": "blue",
+      "target_stop_ids": [
+        16591,
+        2
+      ]
+    },
+    {
+      "fixture": "w6-demo-search-next-digit",
+      "matched_length_capped_ids": 12,
+      "matched_prompt_ids": 61,
+      "retained_answer": "6",
+      "target_stop_ids": [
+        38,
+        2
+      ]
+    },
+    {
+      "fixture": "w6-demo-held-letter-count",
+      "matched_length_capped_ids": 12,
+      "matched_prompt_ids": 56,
+      "retained_answer": "4",
+      "target_stop_ids": [
+        36,
+        2
+      ]
+    },
+    {
+      "fixture": "w6-demo-held-animal-class",
+      "matched_length_capped_ids": 12,
+      "matched_prompt_ids": 58,
+      "retained_answer": "bird",
+      "target_stop_ids": [
+        14833,
+        2
+      ]
+    }
+  ],
+  "checkpoint_files": [
+    {
+      "file": "config.json",
+      "sha256": "f69621f6439de2576bcf22374385ea4455b69b4d5a967f91e49289493bf62b7f"
+    },
+    {
+      "file": "generation_config.json",
+      "sha256": "4170e608b2f3a437a8620bcb815ca8e0fcf932812c4681a2e0b199a377cd804e"
+    },
+    {
+      "file": "model.safetensors",
+      "sha256": "7f841de9bf656ea5af3c8d89e5647ee0f39121b28adf4202d1eec02f69619c5e"
+    },
+    {
+      "file": "special_tokens_map.json",
+      "sha256": "33725cb94317e674e9dad3007c35cedecf5928a4d3c9533598d9d3add76838a8"
+    },
+    {
+      "file": "tokenizer.json",
+      "sha256": "9ca9acddb6525a194ec8ac7a87f24fbba7232a9a15ffa1af0c1224fcd888e47c"
+    },
+    {
+      "file": "tokenizer_config.json",
+      "sha256": "75668bda11eb0d5ece137b4eb3fb2ad679f847fd19846b726369a26d92f9f28e"
+    }
+  ],
+  "checkpoint_revision": "f208704b329bb362d3df06b0da251075b17ab7b0",
+  "contract_sha256": "e10bffc19ee1f1f5cf5d74072bd81e69029e58e31fcdca7754cd4c0faf54af53",
+  "device": "cpu",
+  "fixtures_sha256": "23c8b70c6cd320a698e75f983549fc19a4edfc397ce159d812b04541f8f8d01a",
+  "matched_arms": 8,
+  "precision": "float32",
+  "reference_commit": "3c2bf4e6e6339c7ecce0ed4d2f4b1566f3140364",
+  "reference_sha256": "624e83ab2e9254ccaa90b9aa947d1e07351f233db65271fdc81d68626dca3608",
+  "template_parity": {
+    "eos_token_id": 2,
+    "format_fingerprint": "sha256:6cad42602ea840a4c901269e7301aa8243929c2432e46e89628ec3b949effd8d",
+    "input_token_ids_matched": 7,
+    "prompt_bytes_matched": 7,
+    "target": "transformers-chat-template"
+  },
+  "torch": "2.15.0+cu132",
+  "transformers": "5.22.1"
+}

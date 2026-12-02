@@ -12384,3 +12384,19 @@ the retained text matched the SHA-256 of `1`. The stage's stop
 predictor recorded agreement on both the winner and stripping. This
 measures one stop text on one fixture and one native build.
 [Lab source](https://github.com/strmt7/model-protocol-lab/commit/54f666ba8677ee1db3fb347cd7014916a0fb4ffe)
+
+## 2026-12-02 — Verified first target export
+
+Transformers 5.22.1 documents the standalone chat template, the open
+generation prompt, and the template exception API. ChatLint checks the
+structure of existing templates. llama.cpp's autoparser infers
+delimiters and a PEG from its own controlled renders. The lab's first
+target generates the literal Jinja template from its typed Format,
+binds the local tokenizer and scalar EOS, and checks the reloaded prompt
+bytes and input IDs through Transformers.
+
+The pinned SmolLM CPU control matched the exported prompt IDs, 48
+length-capped output IDs, and four EOS-stopped prefixes and retained
+answers. Verification used the measured runtime and rejected changes
+to the tokenizer fingerprint, runtime versions, or declared EOS.
+[Transformers interface](https://huggingface.co/docs/transformers/v5.22.1/en/chat_templating_writing) · [Comparison sources](STATUS_AND_IMPLEMENTATION_PLAN.md#pinned-comparison-sources) · [CPU record](REAL_CHECKPOINT_VALIDATION.md#transformers-template-export-on-cpu-2026-12-02)

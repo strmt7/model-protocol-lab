@@ -221,8 +221,24 @@ class ProbeSabotageTests(unittest.TestCase):
             )
             artifact_smoke.check_origin(probe["files"], probe["purelib"])
             artifact_smoke.check_version(probe["version"], PACKAGE_VERSION)
-            self.assertIn("catalog", probe["commands"])
-            self.assertEqual(len(probe["commands"]), 12)
+            self.assertEqual(
+                probe["commands"],
+                [
+                    "catalog",
+                    "debug",
+                    "diff-backends",
+                    "diff-reports",
+                    "doctor",
+                    "exec-backends",
+                    "fixtures",
+                    "inspect",
+                    "pack",
+                    "run",
+                    "surface-noise",
+                    "template",
+                    "verify",
+                ],
+            )
 
 
 class ArtifactSmokeEndToEndTests(unittest.TestCase):
@@ -291,7 +307,7 @@ class ArtifactSmokeEndToEndTests(unittest.TestCase):
             def run(snapshot: Path, _source: Path, scratch: Path) -> list[str]:
                 self.assertEqual(snapshot, scratch / wheel.name)
                 self.assertEqual(snapshot.read_bytes(), wheel.read_bytes())
-                self.assertEqual(scratch.parent, parent)
+                self.assertEqual(scratch.parent, parent.resolve())
                 self.assertFalse((scratch / "venv").exists())
                 (scratch / "venv").mkdir()
                 scratch_paths.append(scratch)

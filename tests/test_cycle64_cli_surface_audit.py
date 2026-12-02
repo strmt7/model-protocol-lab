@@ -213,6 +213,7 @@ class TopLevelSurfaceTests(unittest.TestCase):
                 "pack",
                 "run",
                 "surface-noise",
+                "template",
                 "verify",
             ],
         )

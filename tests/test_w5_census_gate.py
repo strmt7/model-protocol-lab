@@ -16,7 +16,7 @@ documented surface cannot silently diverge from the shipped one:
   ``model_protocol_lab/`` fails the build with the member named,
   whether or not the build backend would have packaged it.
 - Surface counts are pinned from the source registries, not from
-  docs: 12 CLI commands, 4 MCP tools, 65 report sections (57
+  docs: 13 CLI commands, 4 MCP tools, 65 report sections (57
   dispatched + 8 undispatched-with-reasons; the W0 audit's "62" was
   the count at that head, and the W7 census measured 64). The 29
   catalog families are pinned by their exact list in
@@ -90,6 +90,7 @@ _EXPECTED_COMMANDS = (
     "pack",
     "run",
     "surface-noise",
+    "template",
     "verify",
 )
 _EXPECTED_MCP_TOOLS = (
@@ -652,8 +653,8 @@ class TestReleaseBuildMemberDigests(unittest.TestCase):
 class TestSurfaceCensus(unittest.TestCase):
     """Test surface census."""
 
-    def test_cli_12_commands_exact(self) -> None:
-        """Test cli 12 commands exact."""
+    def test_cli_commands_exact(self) -> None:
+        """Test the exact CLI command surface."""
         import argparse
 
         parser = cli_module.build_parser()

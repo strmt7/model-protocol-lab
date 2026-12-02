@@ -83,6 +83,36 @@ The single-turn and tie inputs use the same adapter and budget. Their
 fixture files and protocol settings are retained with the result.
 [Single-turn fixtures](evidence/2026-11-30-rr13/rr13-fixtures.json) · [Single-turn protocol](evidence/2026-11-30-rr13/rr13-protocol.json) · [Multi-turn fixtures](evidence/2026-11-30-rr13/rr13-demo-fixtures.json) · [Multi-turn protocol](evidence/2026-11-30-rr13/rr13-demo-protocol.json) · [Tie fixtures](evidence/2026-11-30-rr13/rr13-tie-fixtures.json)
 
+## Transformers template export on CPU (2026-12-02)
+
+The first export target uses Transformers 5.22.1 on the pinned
+SmolLM tokenizer. The export and reload each matched seven prompt
+byte strings and all their input IDs. The cases comprise three
+built-in golden prompts and the four pinned multi-turn fixtures.
+The format is native ChatML with scalar EOS ID 2.
+[Export procedure](USAGE.md#16-export-and-verify-a-transformers-template)
+
+A separate CPU float32 control fed the emitted chat template to
+the target tokenizer and compared its generated IDs with the raw
+trace from the exact 3c2bf4e wheel. The four length arms each matched
+all 12 raw IDs. Each EOS-stopped arm retained the first response
+token and completing EOS. Decoding the prefix before EOS produced
+the same answer as the lab's raw trace on all four cases.
+
+| Fixture | Prompt IDs | Stopped IDs | Retained answer |
+| --- | --- | --- | --- |
+| Search copy | 51 | `[16591, 2]` | blue |
+| Search next digit | 61 | `[38, 2]` | 6 |
+| Held-out letter count | 56 | `[36, 2]` | 4 |
+| Held-out animal class | 58 | `[14833, 2]` | bird |
+
+The comparison used greedy decoding, cache disabled, the same
+tokenizer files and a 12-token cap. The length control cleared
+the target's loaded default EOS. The stopped run set EOS 2. The
+actual command emitted the same contract bytes that the independent
+target comparison used.
+[Hashes and CPU traces](evidence/2026-12-02-template-export.json) · [Reference wheel commit](https://github.com/strmt7/model-protocol-lab/commit/3c2bf4e6e6339c7ecce0ed4d2f4b1566f3140364)
+
 ## Frozen TinyLlama Llama 3 battery on CPU (2026-12-01)
 
 The cloud run completed the TinyLlama row interrupted during Cycle 240.

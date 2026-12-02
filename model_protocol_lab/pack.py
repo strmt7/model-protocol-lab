@@ -337,7 +337,7 @@ def _read_regular_file(path: Path, *, too_large_code: str, cap: int) -> bytes:
 
 
 def collect_pack_files(
-    report_dir: Path, includes: list[Path]
+    report_dir: Path, includes: list[Path], *, report_pair_only: bool = False
 ) -> tuple[list[tuple[str, bytes]], dict[str, Any]]:
     """Read every file to seal (single-read, fail-closed) and parse the
     report's ``results.json`` through the shared bounded reader.
@@ -350,6 +350,21 @@ def collect_pack_files(
 
     if not report_dir.is_dir():
         raise ValueError("pack_report_dir_missing")
+    if report_pair_only:
+        if includes:
+            raise ValueError("pack_report_pair_only_with_include")
+        pair = [
+            (
+                name,
+                _read_regular_file(
+                    report_dir / name,
+                    too_large_code="pack_entry_too_large",
+                    cap=MAX_BUNDLE_FILE_BYTES,
+                ),
+            )
+            for name in sorted((RESULTS_NAME, "report.html"))
+        ]
+        return pair, parse_results_bytes(dict(pair)[RESULTS_NAME])
     entries: list[tuple[str, bytes]] = []
     seen: set[str] = set()
     with os.scandir(report_dir) as scan:
@@ -404,11 +419,15 @@ def _role_for(arcname: str) -> str:
     return "report"
 
 
-def pack_bundle(report_dir: Path, includes: list[Path]) -> tuple[bytes, dict[str, Any], str]:
+def pack_bundle(
+    report_dir: Path, includes: list[Path], *, report_pair_only: bool = False
+) -> tuple[bytes, dict[str, Any], str]:
     """Build the bundle bytes for a report directory (pure given the
     directory contents): returns ``(bundle_bytes, manifest, digest)``.
     """
-    entries, results_data = collect_pack_files(report_dir, includes)
+    entries, results_data = collect_pack_files(
+        report_dir, includes, report_pair_only=report_pair_only
+    )
     if len(entries) + 1 > MAX_BUNDLE_ENTRIES:
         # RTI-02: the manifest is an archive entry too — before this
         # check the producer happily emitted 1,025-entry bundles its
@@ -885,12 +904,18 @@ def build_pack_parser(sub: Any) -> None:
         help="Bundle file to create (default: <report-dir>.bundle.zip as a "
         "sibling); an existing file is never overwritten",
     )
-    pack_cmd.add_argument(
+    selection = pack_cmd.add_mutually_exclusive_group()
+    selection.add_argument(
         "--include",
         type=Path,
         action="append",
         default=None,
         help="Extra file to seal under inputs/<name> (repeatable)",
+    )
+    selection.add_argument(
+        "--report-pair-only",
+        action="store_true",
+        help="Seal only results.json and report.html with their existing evidence profile",
     )
 
 
@@ -932,7 +957,9 @@ def run_pack(args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
             print("pack: include_is_output", file=sys.stderr)
             return 1
     try:
-        bundle_bytes, manifest, digest = pack_bundle(report_dir, includes)
+        bundle_bytes, manifest, digest = pack_bundle(
+            report_dir, includes, report_pair_only=getattr(args, "report_pair_only", False)
+        )
     except ValueError as exc:
         print(f"pack: {exc}", file=sys.stderr)
         return 1

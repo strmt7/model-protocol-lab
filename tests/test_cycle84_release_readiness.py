@@ -61,7 +61,7 @@ class CatalogCountTest(unittest.TestCase):
 
 
 class SubcommandSurfaceTest(unittest.TestCase):
-    def test_eleven_subcommands(self) -> None:
+    def test_expected_subcommands(self) -> None:
         parser = build_parser()
         actions = list(parser._subparsers._group_actions)
         names = sorted(actions[0].choices.keys())
@@ -79,6 +79,7 @@ class SubcommandSurfaceTest(unittest.TestCase):
                 "pack",
                 "run",
                 "surface-noise",
+                "template",
                 "verify",
             ],
         )

@@ -1556,6 +1556,41 @@ def build_parser() -> argparse.ArgumentParser:
     from .pack import build_pack_parser
 
     build_pack_parser(sub)
+    template_epilog = (
+        "Exit codes are 0 when verified, 1 on input, output or parity failure, "
+        "and 2 for invalid arguments. Successful counts go to stdout as JSON."
+    )
+    template_cmd = sub.add_parser(
+        "template",
+        help="Export or verify a format with a local target tokenizer",
+        allow_abbrev=False,
+        epilog=template_epilog,
+    )
+    template_operations = template_cmd.add_subparsers(dest="template_operation", required=True)
+    template_export = template_operations.add_parser(
+        "export", allow_abbrev=False, epilog=template_epilog
+    )
+    template_export.add_argument("--family", choices=sorted(CATALOG), required=True)
+    template_export.add_argument(
+        "--candidate", help="Format name from the family's bounded candidates"
+    )
+    template_export.add_argument(
+        "--boundary-id", type=int, required=True, help="Declared scalar EOS token ID"
+    )
+    template_export.add_argument(
+        "--output", type=Path, required=True, help="New contract JSON file"
+    )
+    template_verify = template_operations.add_parser(
+        "verify", allow_abbrev=False, epilog=template_epilog
+    )
+    template_verify.add_argument(
+        "contract", type=Path, help="Contract JSON file from template export"
+    )
+    for operation in (template_export, template_verify):
+        operation.add_argument(
+            "--model", type=Path, required=True, help="Local checkpoint directory"
+        )
+        operation.add_argument("--dataset", type=Path, help="Additional local comparison fixtures")
     diff_reports_cmd = sub.add_parser(
         "diff-reports",
         help="Compare two experiment result directories (or results.json files)",
@@ -4110,6 +4145,10 @@ def main(argv: list[str] | None = None) -> int:
             from .pack import run_pack
 
             return run_pack(args, parser)
+        if args.command == "template":
+            from .template_contract import run_template
+
+            return run_template(args)
         if args.command == "diff-reports":
             from .diffreports import run_diff_reports
 

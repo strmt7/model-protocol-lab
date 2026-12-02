@@ -106,9 +106,9 @@ report before sharing. Summary metadata, candidate names, format markers and
 fingerprints are always present (USAGE §6, README "Privacy").
 
 The `progress.jsonl` recovery journal retains full observations, and
-`pack` includes it when present. For a redacted bundle, copy only the
-inspected `results.json` and `report.html` files to a fresh directory
-and run `pack` there.
+the default `pack` includes it when present. Inspect the report pair
+before sharing it. Use `pack REPORT_DIR --report-pair-only` to seal
+the existing JSON and HTML with their selected evidence profile.
 
 ## Can I compare candidates that need different boundary IDs?
 

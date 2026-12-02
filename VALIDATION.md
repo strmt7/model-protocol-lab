@@ -623,7 +623,7 @@ parent enforces on every platform).
   cross-pin test guards the §6/§15 split.
 - `ruff check model_protocol_lab tests examples` — clean;
   `ruff format --check model_protocol_lab tests examples` — clean
-  (391 files in that CI scope; the repo-root scope counts more.
+  (393 files in that CI scope; the repo-root scope counts more.
   A pin test in `tests/test_cycle178_docs_currency.py` compares
   this count against a live CI-scope run).
 - `mypy model_protocol_lab` — clean (78 source files).
@@ -911,7 +911,7 @@ reproducible from the repository root in a fresh virtual environment.
 ## Cloud checks (2026-12-01)
 
 - `python -m pytest --collect-only -q -p no:cacheprovider` collected
-  **10,668 tests** with the hashed `dev-hf` lock.
+  **10,675 tests** with the hashed `dev-hf` lock.
 - The frozen TinyLlama Llama 3 CPU row completed 60 search cells and
   returned `no_candidate`. The report pair and redacted bundle verified.
   [Checkpoint evidence](docs/REAL_CHECKPOINT_VALIDATION.md#frozen-tinyllama-llama-3-battery-on-cpu-2026-12-01)

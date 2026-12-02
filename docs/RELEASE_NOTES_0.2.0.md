@@ -19,6 +19,11 @@ bounded variations in BOS tokens, prefixes and thinking markers.
 Everything since the 0.1.0 notes (2026-10-16), which described a
 tree that was never tagged. The headline additions:
 
+- **Verified Transformers template export** produces a versioned local
+  artifact for alternating user and assistant text and one declared EOS.
+  Reload checks exact prompt bytes and input token IDs.
+- **Report-pair bundles** seal the selected JSON and HTML directly with
+  `pack --report-pair-only`.
 - **Probe instruments beyond the format catalog**, each with a
   frozen protocol and a diff surface: surface-noise,
   template-robustness, record-notation, canonical-form,

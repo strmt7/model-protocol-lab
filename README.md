@@ -437,10 +437,14 @@ text and traces. Summary metadata, candidate names, format markers and
 fingerprints remain in the default JSON.
 
 The `progress.jsonl` recovery journal retains full observations even
-when the report pair is redacted. A bundle includes the journal when it
-is present. To share the redacted pair, inspect it and copy only
-`results.json` and `report.html` to a fresh directory before running
-`pack` there. Keep reports, weights, credentials and personal
-configuration out of source control.
+when the report pair is redacted. The default bundle includes the
+journal when it is present. To share a redacted pair, inspect the
+JSON and HTML, then use `model-protocol-lab pack REPORT_DIR
+--report-pair-only`. The bundle preserves their selected evidence
+profile. Keep reports, weights, credentials and personal configuration
+out of source control.
+
+The local `template` command exports and verifies a selected format
+with the Transformers tokenizer. [Template export](docs/USAGE.md#16-export-and-verify-a-transformers-template) · [Status and implementation plan](docs/STATUS_AND_IMPLEMENTATION_PLAN.md)
 
 See [docs/SECURITY.md](docs/SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md). Licensed under MIT — see [LICENSE](LICENSE). If you use this software, please cite it via [CITATION.cff](CITATION.cff).

@@ -275,6 +275,7 @@ class TestParserContract(unittest.TestCase):
                 "debug",
                 "verify",
                 "surface-noise",
+                "template",
                 "pack",
             },
         )

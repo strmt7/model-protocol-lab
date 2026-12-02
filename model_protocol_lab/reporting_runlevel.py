@@ -1821,7 +1821,7 @@ def _ablation_section(result: dict[str, Any]) -> str:
             "<h3>" + _display_id(name) + "</h3>"
             "<p>Base accuracy: " + escape(str(rep.get("base_accuracy"))) + "; "
             "load-bearing fields: "
-            + escape(", ".join(load_set) if load_set else "none")
+            + escape(", ".join(sorted(load_set)) if load_set else "none")
             + ".</p>"
             + note
             + table

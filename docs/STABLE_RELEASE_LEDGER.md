@@ -679,3 +679,20 @@ found zero advisories across 243 distinct pinned package versions. The
 local CodeQL analyses API returned HTTP 403, and the verified archive
 retained the earlier observation. The local receipt recorded
 `not-ready` and the same hosted Findings guard failure.
+
+Commit `3c2bf4e` passed its corrected exact gate with 10,662 tests,
+five skips, and 66,937 of 70,091 combined coverage points. The
+artifact lane executed all 206 selected sdist modules and reproduced
+the wheel byte for byte. The retained wheel passed smoke and closed
+stdout on Python 3.11, 3.12 and 3.13. Hosted Fuzz completed 20,000
+inputs. The guard archive recorded zero open alerts after CodeQL
+analysis 2292240521 and matched GitHub's original artifact digest.
+DeepSource remained unavailable under RR-05.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/3c2bf4e6e6339c7ecce0ed4d2f4b1566f3140364) · [Fuzz](https://github.com/strmt7/model-protocol-lab/actions/runs/46761258631) · [CodeQL archive](https://github.com/strmt7/model-protocol-lab/actions/runs/46761142567/artifacts/15546453353)
+
+The exact native Windows run passed its first seven chunks. Chunk
+eight failed one smoke test assertion because Windows resolved its
+temporary short path to the long spelling. The same directory was
+present at the expected path. The follow-up compares resolved parent
+paths and retains both repeated scratch and byte-binding checks.
+[Windows job](https://github.com/strmt7/model-protocol-lab/actions/runs/46761142540/job/143049740718) · [Original diagnostic artifact](https://github.com/strmt7/model-protocol-lab/actions/runs/46761142540/artifacts/15549522263)

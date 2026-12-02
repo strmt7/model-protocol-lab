@@ -402,6 +402,22 @@ class AblationReportingTests(unittest.TestCase):
         # Load-bearing star marker.
         self.assertIn("&#9733;", html)
 
+    def test_load_bearing_labels_are_in_canonical_order(self):
+        from model_protocol_lab import reporting
+
+        result = self._result(
+            {
+                "t1": {
+                    "status": "ok",
+                    "base_accuracy": 1.0,
+                    "arms": {},
+                    "load_bearing_fields": ["user_prefix", "turn_end", "assistant_prefix", "bos"],
+                }
+            }
+        )
+        html = reporting._ablation_section(result)
+        self.assertIn("load-bearing fields: assistant_prefix, bos, turn_end, user_prefix.", html)
+
     def test_section_escapes_hostile_names(self):
         """Test section escapes hostile names."""
         from model_protocol_lab import reporting

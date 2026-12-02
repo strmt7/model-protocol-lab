@@ -393,6 +393,26 @@ class PackPairTests(unittest.TestCase):
             self.assertEqual(out["verdict"], "ok")
             self.assertEqual(_checks_by_id(out)["report_pair"]["status"], "passed")
 
+    def test_pair_selection_matches_the_existing_clean_directory_workflow(self):
+        with TemporaryDirectory() as tmp:
+            results, html = _save(tmp)
+            (results.parent / "progress.jsonl").write_bytes(b"raw recovery data")
+            (results.parent / "extra").mkdir()
+            clean = Path(tmp) / "sharing"
+            clean.mkdir()
+            for path in (results, html):
+                (clean / path.name).write_bytes(path.read_bytes())
+            chosen, _, digest = pack.pack_bundle(results.parent, [], report_pair_only=True)
+            expected, _, expected_digest = pack.pack_bundle(clean, [])
+            self.assertEqual(chosen, expected)
+            self.assertEqual(digest, expected_digest)
+            self.assertEqual(pack.verify_bundle_bytes(chosen)["verdict"], "ok")
+            with self.assertRaisesRegex(ValueError, "pack_report_pair_only_with_include"):
+                pack.pack_bundle(results.parent, [results], report_pair_only=True)
+            html.write_bytes(html.read_bytes() + b"changed")
+            with self.assertRaisesRegex(ValueError, "report_pair_incomplete"):
+                pack.pack_bundle(results.parent, [], report_pair_only=True)
+
     def test_pack_refuses_mismatched_pair(self):
         """Test pack refuses mismatched pair."""
         with TemporaryDirectory() as tmp:
