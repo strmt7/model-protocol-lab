@@ -1448,6 +1448,10 @@ is informational -- it never changes winner selection. `results.json`
 carries `ablation` with per-candidate arms, flip counts, and
 load-bearing fields. `diff-reports` compares per-field attribution
 drift and load-bearing-set drift (`diff_ablation`; feeds `identical`).
+
+The CLI can rank candidates from the complete search it just ran.
+Each modified arm still generates independently. A resumed run or an
+incomplete search uses a fresh ranking pass.
 Monday-morning use: a platform engineer writing the next template asks
 not "which template won" but "what about it won" -- because only the
 causal field transfers to the template they write next. The stage never

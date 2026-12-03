@@ -3980,6 +3980,7 @@ def _run_ablation_probe(
     max_new_tokens: int,
     seed: int,
     cancel: Event | None = None,
+    expected_digest: str | None = None,
 ) -> None:
     """Run the template field ablation stage; never raises.
 
@@ -3994,17 +3995,45 @@ def _run_ablation_probe(
     if _probe_cancelled(result, "ablation", cancel):
         return
     try:
-        from .experiments import ablation_stage
+        from .experiments import ablation_stage, native_search_outcomes
+
+        fixtures = tuple(search_fixtures)
+        baseline = None
+        search = result.get("search")
+        # Only the current invocation can supply this digest. A resumed run
+        # keeps the independent ranking pass used by earlier versions.
+        if (
+            expected_digest is not None
+            and result.get("configuration_digest") == expected_digest
+            and "resumed" not in result
+            and type(search) is list
+            and len(search) == len(formats)
+            and all(
+                type(entry) is dict
+                and type(summary := entry.get("summary")) is dict
+                and summary.get("aggregate_eligible") is True
+                and type(observations := entry.get("observations")) is list
+                and len(observations) == len(fixtures)
+                and all(type(o) is dict and o.get("status") == "completed" for o in observations)
+                for entry in search
+            )
+        ):
+            names = tuple(fmt.name for fmt in formats)
+            fixture_ids = tuple(fixture.id for fixture in fixtures)
+            outcomes = native_search_outcomes(search, names)
+            if all(tuple(outcomes[name]["per_fixture"]) == fixture_ids for name in names):
+                baseline = {name: tuple(outcomes[name]["per_fixture"].values()) for name in names}
 
         stage = ablation_stage(
             tuple(formats),
-            tuple(search_fixtures),
+            fixtures,
             backend,
             boundary=tuple(boundary),
             boundary_map=boundary_map,
             max_new_tokens=max_new_tokens,
             seed=seed,
             cancel=cancel,
+            _search_verdicts=baseline,
         )
         if _probe_cancelled(result, "ablation", cancel):
             return
@@ -5857,6 +5886,7 @@ def main(argv: list[str] | None = None) -> int:
                         max_new_tokens=args.max_new_tokens,
                         seed=args.seed,
                         cancel=cancel,
+                        expected_digest=_digest,
                     )
                 # Teacher-forced log-likelihood diagnostic (opt-in: one extra
                 # forward pass per candidate x fixture). Scores each

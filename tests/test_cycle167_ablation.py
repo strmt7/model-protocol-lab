@@ -321,6 +321,60 @@ class AblationStageTests(unittest.TestCase):
 class AblationCliTests(unittest.TestCase):
     """Ablation cli tests."""
 
+    def test_probe_reuses_only_complete_matching_live_search(self):
+        """Keep the chosen arms and measurements with fewer generations."""
+        from copy import deepcopy
+        from unittest import mock
+
+        from model_protocol_lab import cli, core, experiments
+
+        formats = tuple(_fmt(name) for name in ("c", "b", "a"))
+        search = _fixtures()
+        confirm = Fixture(
+            id="confirm",
+            messages=(Message(role="user", content="Say MAGICWORD once"),),
+            expected="BLUE",
+            group="confirm",
+        )
+        backend = PrefixBackend()
+        settings = {"boundary": (7,), "max_new_tokens": 8, "seed": 5}
+        live = experiments.run_experiment(
+            backend, formats, core.Split(search, (confirm,)), **settings
+        )
+        standalone = experiments.ablation_stage(formats, search, backend, **settings)
+        digest = live["configuration_digest"]
+        expected = {"available": True, **standalone}
+
+        partial = deepcopy(live)
+        partial["search"][0]["observations"].pop()
+        reordered = deepcopy(live)
+        reordered["search"][0]["observations"].reverse()
+        for result, supplied_digest, should_reuse in (
+            (live, digest, True),
+            (live, "different", False),
+            (partial, digest, False),
+            (reordered, digest, False),
+            ({**live, "resumed": {"cells_reused": 2}}, digest, False),
+        ):
+            with self.subTest(digest=supplied_digest, reuse=should_reuse):
+                report = deepcopy(result)
+                with mock.patch.object(core, "evaluate", wraps=core.evaluate) as evaluate:
+                    cli._run_ablation_probe(
+                        report,
+                        formats,
+                        backend=backend,
+                        search_fixtures=search,
+                        boundary_map=None,
+                        expected_digest=supplied_digest,
+                        **settings,
+                    )
+                baselines = [
+                    call.args[1] for call in evaluate.call_args_list if call.args[1] in formats
+                ]
+                self.assertEqual(baselines, [] if should_reuse else list(formats))
+                self.assertEqual(report["ablation"], expected)
+                self.assertEqual(report["decision"], "ambiguous")
+
     def test_probe_runner_records_payload(self):
         """Test probe runner records payload."""
         from model_protocol_lab import cli

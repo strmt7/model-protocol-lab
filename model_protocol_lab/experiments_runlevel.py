@@ -3737,13 +3737,15 @@ def ablation_stage(
     max_new_tokens: int = 64,
     seed: int = 0,
     cancel: Event | None = None,
+    _search_verdicts: dict[str, tuple[bool, ...]] | None = None,
 ) -> dict[str, Any]:
     """Template field ablation (cycle 167, informational).
 
     For the top-2 candidates by search accuracy (ties broken by name, so
     the focus is deterministic), evaluates the base format and one
     single-field ablation arm per structural field via ``core.evaluate``,
-    reusing the ranking observations as the unmodified baseline. It
+    reusing the ranking observations as the unmodified baseline. The CLI
+    can supply verdicts from its complete, matching live search. It
     attributes verdict flips per field with
     ``ablation.summarize_arm``. A field is *load-bearing* for a candidate
     when the base passes every search fixture but the arm does not --
@@ -3788,7 +3790,7 @@ def ablation_stage(
     # Rank candidates by search accuracy; ties broken by name (deterministic).
     scored: list[tuple[float, str, Any, tuple[bool, ...]]] = []
     for fmt in formats:
-        verdicts = _verdicts(fmt)
+        verdicts = _search_verdicts[fmt.name] if _search_verdicts is not None else _verdicts(fmt)
         if verdicts is None:
             continue
         rate = sum(verdicts) / len(verdicts) if verdicts else 0.0

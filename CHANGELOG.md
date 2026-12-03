@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (ablation ranking, 2026-12-03)
+
+- `run --ablate-fields` reuses a complete, matching live search for
+  ranking and baseline verdicts. Modified arms keep their own generation.
+
 ### Fixed (CPU lifecycle and durable output, 2026-12-02)
 
 - Ten optional CPU probes handle cancellation through the run's stop

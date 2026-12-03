@@ -40,6 +40,17 @@ modes. The artifact hashes bind the physical distributions.
 
 ## Latest verified checkpoint
 
+The December 2 `87e5931` checkpoint passed the local exact gate and all
+three Linux CI versions. Each ran 10,678 tests with five skips at
+95.49% combined statement and branch coverage. Native Windows passed
+all eight chunks after collecting 10,058 tests across 279 modules.
+The cross-OS wheel smoke and documentation workflows passed. The
+extracted sdist passed 207 selected modules and rebuilt the same wheel
+byte for byte. The installed real CPU report passed all 14 bundle
+checks. [Commit](https://github.com/strmt7/model-protocol-lab/commit/87e5931309b1248ac5347267e82dbdd10fc1cb55) · [Linux](https://github.com/strmt7/model-protocol-lab/actions/runs/46875948999) · [Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/46875949005)
+
+### Sweep and report checkpoint
+
 The December 2 `9466c8a` checkpoint passed the local exact gate with
 10,670 tests and five skips. It covered 67,164 of 70,358 statement and
 branch points (95.46%). Ruff, strict mypy and the strict documentation
@@ -319,6 +330,16 @@ from 30 to 26 calls and used 274 fewer recorded tokens. Its measurements
 and recovery journal matched. The control also exposed varying order of
 the load-bearing labels in HTML. Sorting those labels gives the same
 presentation across interpreter hash seeds.
+
+A December 3 SmolLM CPU control compared `87e5931` with reuse of the
+completed main search. With `--family chatml --mutate --ablate-fields`,
+the 26-call baseline dropped to 20 calls. The six skipped ranking
+requests matched the main search in prompt IDs, seed and output cap.
+They accounted for 332 prompt IDs and 72 output IDs. Every retained
+request and returned ID matched, as did the report pair and recovery
+journal bytes. The modified arms ran independently. A resumed run or
+an incomplete or mismatched search keeps the independent ranking pass.
+[CPU setup and fixtures](REAL_CHECKPOINT_VALIDATION.md#reproduce-the-multi-turn-comparison)
 
 With both prompt sweeps enabled, the installed `ce62600` wheel made
 28 generation calls on the pinned SmolLM CPU workload. Reusing the

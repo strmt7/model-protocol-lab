@@ -908,6 +908,12 @@ reproducible from the repository root in a fresh virtual environment.
   surveyed harnesses; it is this lab's own discipline, not an industry
   standard.
 
+## Cloud checks (2026-12-03)
+
+- `python -m pytest --collect-only -q -p no:cacheprovider` collected
+  **10,685 tests** with the hashed `dev-hf` lock after the ablation
+  baseline regression.
+
 ## Cloud checks (2026-12-02)
 
 - `python -m pytest --collect-only -q -p no:cacheprovider` collected
