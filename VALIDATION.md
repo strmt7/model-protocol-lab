@@ -911,6 +911,9 @@ reproducible from the repository root in a fresh virtual environment.
 ## Cloud checks (2026-12-03)
 
 - `python -m pytest --collect-only -q -p no:cacheprovider` collected
+  **10,690 tests** with the hashed `dev-hf` lock after adding CPU
+  forward-position caps and the fully excluded few-shot report control.
+- `python -m pytest --collect-only -q -p no:cacheprovider` collected
   **10,688 tests** with the hashed `dev-hf` lock after adding the CPU
   forward-accounting and journal-reuse controls.
 - `python -m pytest --collect-only -q -p no:cacheprovider` collected

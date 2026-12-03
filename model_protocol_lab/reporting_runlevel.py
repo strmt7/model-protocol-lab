@@ -3421,7 +3421,7 @@ def _fewshot_section(result: dict[str, Any]) -> str:
                 '<tr><td><span class="mono">'
                 + escape(str(arm))
                 + "</span></td><td>"
-                + escape(str(cell.get("decision")))
+                + escape(str(arm_cell.get("decision")))
                 + "</td><td>"
                 + (
                     '<span class="mono">' + escape(str(winner)) + "</span>"
@@ -3429,7 +3429,7 @@ def _fewshot_section(result: dict[str, Any]) -> str:
                     else "n/a"
                 )
                 + "</td><td>"
-                + escape(str(cell.get("n_evaluable")))
+                + escape(str(arm_cell.get("n_evaluable")))
                 + "</td></tr>"
             )
     flips = audit.get("flips")

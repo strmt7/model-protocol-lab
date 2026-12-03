@@ -55,6 +55,13 @@ the held-out set is never used to break ties — it only validates the single
 search winner. This is the conservative selection rule (USAGE §5); there is
 no flag to change it.
 
+## How do I cap CPU work separately for search and confirmation?
+
+Use the phase-specific forward-position caps for the primary CPU
+backend. A request enters the model only when its full uncached
+generation fits the phase's remaining allowance. Recovered journal
+cells consume no positions on resume. [CPU forward work and caps](USAGE.md#5-run-a-bounded-experiment)
+
 ## The stop matrix disagrees with real vLLM / HF — which is right?
 
 The matrix cells are emulations with documented approximations, not

@@ -1708,6 +1708,18 @@ class FewshotReportingTests(unittest.TestCase):
         html = _fewshot_section(result)
         self.assertIn('id="few-shot"', html)
 
+    def test_section_renders_arm_verdicts_without_evaluable_candidates(self):
+        """A fully capped diagnostic still has a per-arm result."""
+        from model_protocol_lab.reporting import _fewshot_section
+
+        result = self._result()
+        result["fewshot"]["per_candidate"] = {}
+        result["fewshot"]["excluded_candidates"] = ["tmpl_a"]
+        html = _fewshot_section(result)
+        self.assertIn("baseline</span></td><td>selected</td>", html)
+        self.assertIn("order_a</span></td><td>no_candidate</td><td>n/a</td><td>1</td>", html)
+        self.assertIn("Candidates with no fully evaluable fixture", html)
+
     def test_toc_links_to_section(self):
         """Test toc links to section."""
         from model_protocol_lab import reporting

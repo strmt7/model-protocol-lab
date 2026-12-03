@@ -11,6 +11,15 @@ All notable changes to this project are documented here. The format follows
 - `run --measure-forward-work` records positions for the primary CPU
   backend's submitted and returned forwards, by phase and operation.
   A resumed run measures forwards dispatched by the current invocation.
+- `run` accepts `--max-search-forward-positions`,
+  `--max-held-out-forward-positions`, and `--max-diagnostic-forward-positions`
+  for the primary CPU backend. Generation starts only when the whole
+  request fits the phase's remaining allowance.
+
+### Fixed (few-shot reporting, 2026-12-03)
+
+- Few-shot HTML shows each arm's own decision and evaluable count,
+  including runs where every candidate is excluded.
 
 ### Changed (few-shot confirmation, 2026-12-03)
 

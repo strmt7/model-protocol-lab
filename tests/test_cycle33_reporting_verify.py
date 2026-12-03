@@ -857,6 +857,7 @@ def _check_failure_diagnosis(rep):
         "encode_failed",
         "invalid_input_ids",
         "generate_failed",
+        "forward_position_cap_exceeded",
         "backend_reported_error",
         "invalid_or_empty_input",
         "invalid_output_cap",

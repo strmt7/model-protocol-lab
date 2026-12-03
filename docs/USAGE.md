@@ -247,6 +247,31 @@ own categories. A cancelled request can process positions without
 retaining an output token. Use these counters alongside the existing
 recorded-token allowance when investigating CPU cost.
 
+Set `--max-search-forward-positions N`, `--max-held-out-forward-positions N`,
+or `--max-diagnostic-forward-positions N` to limit the primary CPU backend's
+work in that phase. Supply any combination of the caps. Each accepts
+zero, which prevents that phase from submitting any positions. The
+receipt measures the primary checkpoint. Extra backend instances used
+by diagnostics such as cross-checkpoint transfer have separate execution.
+
+The adapter admits generation only when the whole request fits. For
+an uncached request with `K` output steps, the reservation is
+`K * L + K * (K - 1) / 2` positions for prompt width `L`. For a batch,
+multiply by the number of rows and use the longest prompt as `L`.
+Scoring and token-healing forwards check the actual tensor width.
+The cap charges submitted positions, including a forward that raises
+or returns during cancellation. The unused part of an interrupted
+request remains available for later work.
+
+Setting a cap enables the forward-work receipt. The
+`budget.forward_position_caps` object records each configured phase's
+`limit`, `submitted_positions`, and `refused_requests`. A refusal
+in search or held-out confirmation ends that experiment with
+`forward_position_cap_exceeded` and preserves earlier cells. Diagnostic
+refusals appear in the receipt alongside the completed core decision.
+On resume, each phase starts with this invocation's allowance. Cells
+recovered from the journal cost zero new forward positions.
+
 Each run writes a header, hash-chained cell records, and a completion footer to
 `progress.jsonl` in its output directory. It syncs each cell record to disk
 before moving to the next cell and writes the footer after saving the report pair.

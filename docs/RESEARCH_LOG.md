@@ -12521,3 +12521,16 @@ sequence that grows during decoding. The lab's CPU adapter uses
 uncached decoding, so the first forward counts the prompt and each
 following forward counts the full sequence width passed to the model.
 [Transformers cache strategies](https://huggingface.co/docs/transformers/v5.22.1/en/kv_cache)
+
+## 2026-12-03 CPU phase reservations
+
+DSPy GEPA accounts for evaluation effort in metric calls. EleutherAI's
+harness documents how a chat template changes the token sequence fed
+to the scorer. Transformers documents cache strategies that change
+the widths a growing sequence passes through the model. The lab's
+primary CPU backend uses uncached decoding, so it can bound the full
+generation from the encoded width and requested output steps. The
+measurement is submitted tensor positions, including batch padding.
+[DSPy GEPA](https://dspy.ai/current/getting-started/gepa-optimization/) ·
+[LM Evaluation Harness](https://github.com/EleutherAI/lm-evaluation-harness/blob/7158f4f4ab00dcf0155abaea91633c757316b0db/docs/chat-template-readme.md) ·
+[Transformers 5.22.1 cache strategies](https://huggingface.co/docs/transformers/v5.22.1/en/kv_cache)

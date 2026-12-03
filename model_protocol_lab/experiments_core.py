@@ -1337,6 +1337,7 @@ def run_experiment(
     max_total_tokens: int | None = None,
     on_observation: Callable[[str, str, Observation], None] | None = None,
     resume_observations: Mapping[tuple[str, str, str], Observation] | None = None,
+    before_held_out: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Run the full protocol experiment and return the result dict.
 
@@ -1372,6 +1373,9 @@ def run_experiment(
     cells. Per-cell seeds are position-independent, so a resumed
     run's result equals the uninterrupted run's apart from that
     block.
+
+    ``before_held_out`` runs after selection and before evaluation of the
+    held-out fixtures, including when search cells come from the journal.
     """
     if type(formats) is not tuple or not 1 <= len(formats) <= 24:
         raise ValueError("Supply between 1 and 24 candidates")
@@ -1391,6 +1395,8 @@ def run_experiment(
         raise ValueError("max_total_tokens must be a positive integer or None")
     if on_observation is not None and not callable(on_observation):
         raise ValueError("on_observation must be callable")
+    if before_held_out is not None and not callable(before_held_out):
+        raise ValueError("before_held_out must be callable")
     if resume_observations is not None:
         if not isinstance(resume_observations, Mapping):
             raise ValueError("resume_observations must be a mapping")
@@ -1577,6 +1583,8 @@ def run_experiment(
         """Forward one held-out observation to the journal hook."""
         _emit("held_out", selected.name, observation)
 
+    if before_held_out is not None:
+        before_held_out()
     held = evaluate(
         backend,
         selected,

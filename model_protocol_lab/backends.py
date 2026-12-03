@@ -9,7 +9,7 @@ import os
 import re
 import stat
 from bisect import bisect_left
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 from importlib.metadata import version
@@ -17,7 +17,14 @@ from pathlib import Path
 from threading import Event, RLock
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from .core import Backend, Generation, _valid_token_ids, truncate_text_tail
+from .core import (
+    FORWARD_POSITION_CAP_ERROR,
+    Backend,
+    Generation,
+    _valid_token_ids,
+    truncate_text_tail,
+)
+from .report_schema import FORWARD_PHASES
 
 if TYPE_CHECKING:
     import torch
@@ -1007,6 +1014,8 @@ class TokenHealingBackend:
             # feed malformed ids into generation.
             if type(healed) is not tuple or not all(type(t) is int and t >= 0 for t in healed):
                 raise ValueError("healing_contract_violated")
+        except _ForwardPositionCapExceeded:
+            return Generation((), "error", FORWARD_POSITION_CAP_ERROR)
         except Exception:  # noqa: BLE001 -- healing failure degrades, not the run
             healed = input_ids
             self.n_fallback += 1
@@ -1077,6 +1086,25 @@ class _ForwardCount:
     returned_positions: int = 0
 
 
+class _ForwardPositionCapExceeded(RuntimeError):
+    """The pending request cannot fit its phase's remaining positions."""
+
+
+@dataclass(slots=True)
+class _ForwardPositionBudget:
+    """Admission and submitted work under the adapter's request lock."""
+
+    limit: int
+    submitted_positions: int = 0
+    refused_requests: int = 0
+
+    def admit(self, positions: int) -> None:
+        """Check the whole request while it owns the model lock."""
+        if positions > self.limit - self.submitted_positions:
+            self.refused_requests += 1
+            raise _ForwardPositionCapExceeded(FORWARD_POSITION_CAP_ERROR)
+
+
 class LocalHFBackend:
     """Built-in GPT-2/Llama only; self-contained local assets; no download fallback.
 
@@ -1102,6 +1130,8 @@ class LocalHFBackend:
         self._lock = RLock()
         self._model = self._tokenizer = None
         self._forward_work: dict[str, _ForwardCount] | None = None
+        self._forward_budgets: dict[str, _ForwardPositionBudget] = {}
+        self._active_forward_budget: _ForwardPositionBudget | None = None
         try:
             if type(max_context) is not int or not 1 <= max_context <= 32768:
                 raise ValueError("invalid_context_limit")
@@ -1326,6 +1356,40 @@ class LocalHFBackend:
         with self._lock:
             return {kind: asdict(count) for kind, count in (self._forward_work or {}).items()}
 
+    def configure_forward_position_caps(self, caps: Mapping[str, int]) -> None:
+        """Enable a primary CPU invocation's explicit phase caps."""
+        if not caps or any(
+            phase not in FORWARD_PHASES or type(limit) is not int or limit < 0
+            for phase, limit in caps.items()
+        ):
+            raise ValueError("invalid_forward_position_caps")
+        self.enable_forward_work()
+        with self._lock:
+            if self._forward_budgets:
+                raise ValueError("forward_position_caps_already_configured")
+            self._forward_budgets = {
+                phase: _ForwardPositionBudget(limit) for phase, limit in caps.items()
+            }
+            self._active_forward_budget = self._forward_budgets.get("search")
+
+    def select_forward_phase(self, phase: str) -> None:
+        """Select an invocation phase without replenishing its allowance."""
+        if phase not in FORWARD_PHASES:
+            raise ValueError("invalid_forward_phase")
+        with self._lock:
+            self._active_forward_budget = self._forward_budgets.get(phase)
+
+    def forward_position_caps_snapshot(self) -> dict[str, dict[str, int]]:
+        """Read the capped phases, including phases with no submitted work."""
+        with self._lock:
+            return {phase: asdict(budget) for phase, budget in self._forward_budgets.items()}
+
+    def _admit_generation(self, rows: int, width: int, cap: int) -> None:
+        """Admit an uncached request whose lock excludes competing submissions."""
+        budget: _ForwardPositionBudget | None = getattr(self, "_active_forward_budget", None)
+        if budget is not None:
+            budget.admit(rows * (width * cap + cap * (cap - 1) // 2))
+
     def _forward_uncached(
         self,
         model: Any,
@@ -1341,10 +1405,14 @@ class LocalHFBackend:
         width = 0
         work: dict[str, _ForwardCount] | None = getattr(self, "_forward_work", None)
         if work is not None:
+            width = sequence.numel()
+            budget = self._active_forward_budget
+            if budget is not None:
+                budget.admit(width)
+                budget.submitted_positions += width
             count = work.get(kind)
             if count is None:
                 count = work[kind] = _ForwardCount()
-            width = sequence.numel()
             count.submitted_calls += 1
             count.submitted_positions += width
         result = model(
@@ -1540,6 +1608,8 @@ class LocalHFBackend:
                         logits.detach().to(device="cpu", dtype=torch.float32).contiguous()
                     )
                     return output
+            except _ForwardPositionCapExceeded:
+                raise
             except Exception:  # noqa: BLE001 -- inference errors become fixed codes
                 raise RuntimeError("local_forward_failed") from None
 
@@ -1571,6 +1641,7 @@ class LocalHFBackend:
                 acquired = self._lock.acquire(timeout=0.05)
             if cancel.is_set():
                 return Generation((), "cancelled")
+            self._admit_generation(1, len(input_ids), max_new_tokens)
             with torch.inference_mode():
                 sequence = torch.tensor([input_ids], dtype=torch.long, device=self._device)
                 for step in range(max_new_tokens):
@@ -1603,6 +1674,8 @@ class LocalHFBackend:
                             dim=1,
                         )
             return Generation(tuple(output), "cancelled" if cancel.is_set() else "limit")
+        except _ForwardPositionCapExceeded:
+            return Generation(tuple(output), "error", FORWARD_POSITION_CAP_ERROR)
         except Exception:  # noqa: BLE001 -- inference errors become fixed codes
             return Generation(tuple(output), "error", "local_inference_failed")
         finally:
@@ -1676,6 +1749,7 @@ class LocalHFBackend:
         try:
             if cancel.is_set():
                 raise RuntimeError("local_batch_cancelled")
+            self._admit_generation(rows, longest, max_new_tokens)
             cancelled = False
             failed = False
             sequence = mask = result = logits = None
@@ -1738,6 +1812,8 @@ class LocalHFBackend:
                                 ),
                                 dim=1,
                             )
+            except _ForwardPositionCapExceeded:
+                raise
             except Exception:  # noqa: BLE001 -- inference errors become the fixed code below
                 failed = True
             finally:

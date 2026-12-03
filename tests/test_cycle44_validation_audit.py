@@ -437,13 +437,12 @@ class ValidationConfigFileTests(unittest.TestCase):
 class ValidationDocsTests(unittest.TestCase):
     """Validation docs tests."""
 
-    def test_faq_has_20_qas_not_12(self):
-        # Doc claims 12 Q&As; the file grew to 15 by cycle 44 and to
-        # 20 in cycle 178 (docs-currency backfill entries).
-        """Faq has 20 qas not 12."""
+    def test_faq_includes_cpu_forward_caps(self):
+        """Record the expanded FAQ and its CPU budget question."""
         lines = (REPO_ROOT / "docs" / "FAQ.md").read_text(encoding="utf-8").splitlines()
         headings = [line for line in lines if line.startswith("## ")]
-        self.assertEqual(len(headings), 20)
+        self.assertEqual(len(headings), 21)
+        self.assertIn("## How do I cap CPU work separately for search and confirmation?", headings)
 
     def test_usage_stop_isolation_matrix_section(self):
         """Usage stop isolation matrix section."""

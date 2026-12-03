@@ -40,6 +40,16 @@ modes. The artifact hashes bind the physical distributions.
 
 ## Latest verified checkpoint
 
+The December 3 `dc91d95` checkpoint passed 10,682 tests with five skips
+and 95.49% exact coverage locally and on Python 3.11–3.13 in Linux CI.
+Native Windows passed all eight execution chunks across 279 modules
+and 10,062 collected tests. The sdist passed its 207-module selection
+and rebuilt an identical wheel. The rebuilt wheel reproduced the CPU
+forward receipts and passed all 14 bundle checks.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/dc91d95065ed45bcfabb153fc90662e733de6908) · [Linux](https://github.com/strmt7/model-protocol-lab/actions/runs/47114431870) · [Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47114431851)
+
+### Few-shot and hierarchy checkpoint
+
 The December 3 `bec3b90` checkpoint passed 10,680 tests with five skips
 and 95.49% exact coverage locally and on Python 3.11–3.13 in Linux CI.
 Native Windows passed all eight execution chunks across 279 modules and
@@ -224,7 +234,9 @@ corrected page exposed 271 and resolved the link to the December review.
    positions for the primary CPU backend. Preserve separate phase counts
    and include batch padding. Cross-check the metrics with a forward
    hook and keep journal reuse outside the current invocation's work.
-   Add conservative per-phase reservations before enforcing caps.
+   The search, held-out, and diagnostic caps now reserve each request
+   under the primary CPU backend's lock. Preserve that boundary when
+   extending budget coverage to auxiliary checkpoints or other runtimes.
 7. Use a matched checkpoint, candidate set and fixture split to compare
    selection, abstention and cost. Extend the candidate set after the
    native and small-correction baselines reproduce from the installed
@@ -393,6 +405,19 @@ positions. The requests, output IDs, HTML, and journal matched the
 previous wheel. When `SIGTERM` stopped the first hierarchy generation,
 the diagnostic receipt recorded one returned forward and 62 positions.
 That request retained zero output IDs.
+
+On the same pinned CPU workload, a search allowance of 1,475
+positions admitted the first 678-position generation and refused the
+next 798-position request. A held-out allowance of 737 positions
+refused the first 738-position confirmation after all 4,380 search
+positions had been submitted. On resume, the run reused six search
+observations with a zero-position search cap, submitted 1,500 new
+held-out positions, and preserved the compatible core decision with
+a zero-position diagnostic cap. With phase caps set to 4,380, 1,500,
+and 26,640, all 288 forwards fit and returned the same output IDs as
+the uncapped control. Independent hooks confirmed the submitted
+positions in each case.
+[CPU setup and fixtures](REAL_CHECKPOINT_VALIDATION.md#reproduce-the-multi-turn-comparison)
 
 With both prompt sweeps enabled, the installed `ce62600` wheel made
 28 generation calls on the pinned SmolLM CPU workload. Reusing the

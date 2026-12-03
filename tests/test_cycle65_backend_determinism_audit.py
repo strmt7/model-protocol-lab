@@ -346,6 +346,80 @@ class BackendDeterminismAuditTests(unittest.TestCase):
             },
         )
 
+    def test_forward_position_caps_admit_whole_requests_and_charge_submissions(self):
+        """Check reservation, phase isolation and partial work on the adapter."""
+        from unittest import mock
+
+        from model_protocol_lab import healing
+        from model_protocol_lab.backends import LocalHFBackend
+        from model_protocol_lab.core import FORWARD_POSITION_CAP_ERROR
+
+        backend = LocalHFBackend(self.root, device="cpu", max_context=64)
+        backend.configure_forward_position_caps({"search": 8, "held_out": 9, "diagnostics": 16})
+        event = Event()
+        submitted = []
+        cancel_next = False
+        fail_next = False
+
+        def observe(_module, _args, kwargs):
+            submitted.append(kwargs["input_ids"].numel())
+            if cancel_next:
+                event.set()
+            if fail_next:
+                raise RuntimeError("failed forward")
+
+        def generate(ids=(1, 2), cap=2):
+            return backend.generate(ids, max_new_tokens=cap, seed=0, cancel=event)
+
+        def force_heal(_ids, *, biased_argmax, **_kwargs):
+            biased_argmax((1, 2), {})
+            return (1, 2)
+
+        with backend._model.register_forward_pre_hook(observe, with_kwargs=True):
+            self.assertEqual(generate(cap=3).error, FORWARD_POSITION_CAP_ERROR)
+            self.assertEqual(submitted, [])
+            self.assertEqual(generate(), self._generate(self.backend_a, (1, 2), 0, cap=2))
+            self.assertEqual(generate((1, 2, 3, 4), cap=1).error, FORWARD_POSITION_CAP_ERROR)
+            self.assertEqual(submitted, [2, 3])
+            backend.forward_logits((1, 2, 3))
+
+            backend.select_forward_phase("held_out")
+            cancel_next = True
+            cancelled = generate(cap=3)
+            self.assertEqual((cancelled.reason, cancelled.token_ids), ("cancelled", ()))
+            self.assertEqual(generate().reason, "cancelled")
+            cancel_next = False
+            event.clear()
+            self.assertEqual(generate().reason, "limit")
+            fail_next = True
+            self.assertEqual(generate(cap=1).error, "local_inference_failed")
+            fail_next = False
+            self.assertEqual(generate(cap=1).error, FORWARD_POSITION_CAP_ERROR)
+
+            backend.select_forward_phase("diagnostics")
+            with mock.patch.object(healing, "heal_prompt_ids", side_effect=force_heal):
+                self.assertEqual(backend.heal_input_ids((1, 2)), (1, 2))
+            with self.assertRaisesRegex(RuntimeError, FORWARD_POSITION_CAP_ERROR):
+                backend.generate_batch(((1, 2), (1, 2, 3)), max_new_tokens=3, seed=0, cancel=event)
+            self.assertEqual(submitted[-1], 2)
+            backend.generate_batch(((1, 2), (1, 2, 3)), max_new_tokens=2, seed=0, cancel=event)
+            with self.assertRaisesRegex(RuntimeError, FORWARD_POSITION_CAP_ERROR):
+                backend.forward_logits((1,))
+            backend.select_forward_phase("search")
+            self.assertEqual(generate(cap=1).error, FORWARD_POSITION_CAP_ERROR)
+
+        self.assertEqual(submitted, [2, 3, 3, 2, 2, 3, 2, 2, 6, 8])
+        self.assertEqual(
+            backend.forward_position_caps_snapshot(),
+            {
+                "search": {"limit": 8, "submitted_positions": 8, "refused_requests": 3},
+                "held_out": {"limit": 9, "submitted_positions": 9, "refused_requests": 1},
+                "diagnostics": {"limit": 16, "submitted_positions": 16, "refused_requests": 2},
+            },
+        )
+        prefill = backend.forward_work_snapshot()["prefill"]
+        self.assertEqual(prefill["submitted_positions"] - prefill["returned_positions"], 2)
+
     # -- 3. use_cache=False / no hidden global or memoized state ---------
 
     def test_no_module_level_or_class_level_memoization(self):

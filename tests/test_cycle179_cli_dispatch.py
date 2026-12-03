@@ -830,12 +830,35 @@ class TestForwardWorkReport(unittest.TestCase):
             def __init__(self, *_args, **_kwargs):
                 super().__init__(cancel_during=False)
                 self.widths: list[int] = []
+                self.phase = "search"
+                self.phase_widths: dict[str, int] = {}
+                self.caps: dict[str, int] = {}
 
             def enable_forward_work(self):
                 self.widths.clear()
 
+            def configure_forward_position_caps(self, caps):
+                self.caps = dict(caps)
+                self.enable_forward_work()
+
+            def select_forward_phase(self, phase):
+                self.phase = phase
+
+            def forward_position_caps_snapshot(self):
+                return {
+                    phase: {
+                        "limit": limit,
+                        "submitted_positions": self.phase_widths.get(phase, 0),
+                        "refused_requests": 0,
+                    }
+                    for phase, limit in self.caps.items()
+                }
+
             def generate(self, input_ids, *, max_new_tokens, seed, cancel):
                 self.widths.append(len(input_ids))
+                self.phase_widths[self.phase] = self.phase_widths.get(self.phase, 0) + len(
+                    input_ids
+                )
                 return super().generate(
                     input_ids, max_new_tokens=max_new_tokens, seed=seed, cancel=cancel
                 )
@@ -889,7 +912,18 @@ class TestForwardWorkReport(unittest.TestCase):
             journal.write_bytes(b"".join(prefix[:3]))
             saved.unlink()
             (output / "report.html").unlink()
-            kind, code, _, err = _run_cli([*argv, "--resume", "--hierarchy"])
+            held_positions = fresh["held_out"]["prefill"]["submitted_positions"]
+            kind, code, _, err = _run_cli(
+                [
+                    *argv,
+                    "--resume",
+                    "--hierarchy",
+                    "--max-search-forward-positions",
+                    "0",
+                    "--max-held-out-forward-positions",
+                    str(held_positions),
+                ]
+            )
             self.assertEqual((kind, code), ("return", 0), err)
             resumed = json.loads(saved.read_bytes())
             self.assertEqual(resumed["resumed"]["cells_reused"], 2)
@@ -897,6 +931,15 @@ class TestForwardWorkReport(unittest.TestCase):
             self.assertEqual(measured["search"], {})
             self.assertEqual(measured["held_out"], fresh["held_out"])
             self.assertEqual(measured["diagnostics"]["prefill"]["submitted_calls"], 16)
+            caps = resumed["budget"]["forward_position_caps"]
+            self.assertEqual(
+                caps["search"], {"limit": 0, "submitted_positions": 0, "refused_requests": 0}
+            )
+            self.assertEqual(caps["held_out"]["submitted_positions"], held_positions)
+            caps["held_out"]["submitted_positions"] -= 1
+            with self.assertRaisesRegex(ValueError, "invalid forward_position_caps receipt"):
+                cli_module.save_report(resumed, Path(tmp) / "unwritten")
+            caps["held_out"]["submitted_positions"] += 1
             kind, code, _, err = _run_cli([*argv, "--device", "cuda"])
             self.assertEqual((kind, code), ("exit", 2))
             self.assertIn("--measure-forward-work requires --device cpu", err)

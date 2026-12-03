@@ -14,7 +14,6 @@ from typing import Any, TextIO
 
 from . import __version__, platform_caps
 from .catalog import CATALOG, candidates
-from .core import Observation
 from .datasets import load_dataset
 from .experiments import run_experiment
 from .report_schema import FORWARD_WORK_SCHEMA, FORWARD_WORK_SCOPE
@@ -267,6 +266,21 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Record the main CPU backend's submitted and returned forward calls and "
         "input positions by phase in results.json",
+    )
+    run.add_argument(
+        "--max-search-forward-positions",
+        type=int,
+        help="Cap the primary CPU backend's submitted positions during search",
+    )
+    run.add_argument(
+        "--max-held-out-forward-positions",
+        type=int,
+        help="Cap the primary CPU backend's submitted positions during held-out confirmation",
+    )
+    run.add_argument(
+        "--max-diagnostic-forward-positions",
+        type=int,
+        help="Cap the primary CPU backend's submitted positions during diagnostics",
     )
     run.add_argument("--output", required=True, type=Path, help="New local report directory")
     run.add_argument(
@@ -4556,6 +4570,18 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--max-drop-tokens must be between 1 and 8")
         if args.measure_forward_work and args.device != "cpu":
             parser.error("--measure-forward-work requires --device cpu")
+        forward_caps = {
+            phase: limit
+            for phase, limit in (
+                ("search", args.max_search_forward_positions),
+                ("held_out", args.max_held_out_forward_positions),
+                ("diagnostics", args.max_diagnostic_forward_positions),
+            )
+            if limit is not None
+        }
+        if forward_caps and (args.device != "cpu" or any(n < 0 for n in forward_caps.values())):
+            parser.error("Forward position caps require --device cpu and nonnegative limits")
+        measure_forward_work = args.measure_forward_work or bool(forward_caps)
         from .runprogress import PROGRESS_FILENAME, PROGRESS_SCHEMA, ProgressSink
 
         if args.resume:
@@ -4719,22 +4745,19 @@ def main(argv: list[str] | None = None) -> int:
                         _rf.write("ready")
                 except OSError:
                     pass
-            search_work: dict[str, dict[str, int]] = {}
-            append_observation = _sink.append
-            record_observation = append_observation
-            if args.measure_forward_work:
+            search_work: dict[str, dict[str, int]] | None = None
+            if forward_caps:
+                backend.configure_forward_position_caps(forward_caps)
+            elif measure_forward_work:
                 backend.enable_forward_work()
 
-                def _record_measured_observation(
-                    stage: str, candidate: str, observation: Observation
-                ) -> None:
-                    """Keep the last fresh search snapshot as the phase boundary."""
-                    nonlocal search_work
-                    append_observation(stage, candidate, observation)
-                    if stage == "search":
-                        search_work = backend.forward_work_snapshot()
+            def _begin_held_out() -> None:
+                """Capture search work before any held-out request can run."""
+                nonlocal search_work
+                search_work = backend.forward_work_snapshot()
+                if forward_caps:
+                    backend.select_forward_phase("held_out")
 
-                record_observation = _record_measured_observation
             result = run_experiment(
                 backend,
                 formats,
@@ -4746,10 +4769,13 @@ def main(argv: list[str] | None = None) -> int:
                 cancel=cancel,
                 eos_id=eos_id,
                 max_total_tokens=args.max_total_tokens,
-                on_observation=record_observation,
+                on_observation=_sink.append,
                 resume_observations=_resume_observations,
+                before_held_out=_begin_held_out if measure_forward_work else None,
             )
-            core_work = backend.forward_work_snapshot() if args.measure_forward_work else {}
+            core_work = backend.forward_work_snapshot() if measure_forward_work else {}
+            if forward_caps:
+                backend.select_forward_phase("diagnostics")
             # Fixture hygiene (pure, advisory): search/held-out
             # near-duplicate overlap, so the report records whether the
             # held-out split was contaminated. Never fails the run.
@@ -6054,7 +6080,9 @@ def main(argv: list[str] | None = None) -> int:
                         )
             except Exception:  # noqa: BLE001 -- diagnostics must not fail the run
                 result["diagnostics_unavailable"] = True
-            if args.measure_forward_work:
+            if measure_forward_work:
+                if search_work is None:
+                    search_work = core_work
                 result["budget"]["forward_work"] = {
                     "schema": FORWARD_WORK_SCHEMA,
                     "scope": FORWARD_WORK_SCOPE,
@@ -6062,6 +6090,8 @@ def main(argv: list[str] | None = None) -> int:
                     "held_out": _forward_work_diff(core_work, search_work),
                     "diagnostics": _forward_work_diff(backend.forward_work_snapshot(), core_work),
                 }
+            if forward_caps:
+                result["budget"]["forward_position_caps"] = backend.forward_position_caps_snapshot()
             results_path, report_path = save_report(
                 result,
                 args.output,

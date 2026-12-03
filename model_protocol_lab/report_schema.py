@@ -5,7 +5,7 @@ from typing import Any
 
 FORWARD_WORK_SCHEMA = "model-protocol-lab.forward-work.v1"
 FORWARD_WORK_SCOPE = "primary_cpu_backend"
-_FORWARD_PHASES = frozenset({"search", "held_out", "diagnostics"})
+FORWARD_PHASES = frozenset({"search", "held_out", "diagnostics"})
 _FORWARD_KINDS = frozenset(
     {"prefill", "context_rebuild", "batch_prefill", "batch_context_rebuild", "healing", "scoring"}
 )
@@ -18,14 +18,14 @@ def valid_forward_work(work: Any) -> bool:
     """Admit only aggregate counters for primary CPU forward work."""
     if (
         type(work) is not dict
-        or work.keys() != _FORWARD_PHASES | {"schema", "scope"}
+        or work.keys() != FORWARD_PHASES | {"schema", "scope"}
         or type(work["schema"]) is not str
         or work["schema"] != FORWARD_WORK_SCHEMA
         or type(work["scope"]) is not str
         or work["scope"] != FORWARD_WORK_SCOPE
     ):
         return False
-    for phase in _FORWARD_PHASES:
+    for phase in FORWARD_PHASES:
         section = work[phase]
         if type(section) is not dict or not section.keys() <= _FORWARD_KINDS:
             return False
@@ -50,6 +50,25 @@ def valid_forward_work(work: Any) -> bool:
                 or (returned == sent and returned_positions != sent_positions)
             ):
                 return False
+    return True
+
+
+def valid_forward_position_caps(caps: Any, work: Any) -> bool:
+    """Reconcile the cap receipt with each capped phase's submitted work."""
+    if type(caps) is not dict or not caps or not caps.keys() <= FORWARD_PHASES:
+        return False
+    if not valid_forward_work(work):
+        return False
+    for phase, receipt in caps.items():
+        if (
+            type(receipt) is not dict
+            or receipt.keys() != {"limit", "submitted_positions", "refused_requests"}
+            or any(type(value) is not int or value < 0 for value in receipt.values())
+        ):
+            return False
+        submitted = sum(row["submitted_positions"] for row in work[phase].values())
+        if receipt["submitted_positions"] != submitted or submitted > receipt["limit"]:
+            return False
     return True
 
 

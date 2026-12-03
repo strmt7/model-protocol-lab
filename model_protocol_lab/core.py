@@ -752,6 +752,8 @@ def _boundary_text_match(
     return retained_text.endswith(boundary_text)
 
 
+FORWARD_POSITION_CAP_ERROR = "forward_position_cap_exceeded"
+
 # Fixed-vocabulary backend error codes that may be recorded verbatim in an
 # Observation. Anything else a backend reports in ``Generation.error``
 # (None, the empty string, or arbitrary text) collapses to
@@ -765,6 +767,7 @@ _BACKEND_ERROR_CODES = frozenset(
         "invalid_seed",
         "invalid_cancellation_event",
         "context_limit_exceeded",
+        FORWARD_POSITION_CAP_ERROR,
     }
 )
 

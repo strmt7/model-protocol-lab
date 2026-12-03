@@ -10,7 +10,7 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
-from .report_schema import supports_report_schema, valid_forward_work
+from .report_schema import supports_report_schema, valid_forward_position_caps, valid_forward_work
 
 """Local JSON and escaped HTML reports with no external assets."""
 
@@ -221,6 +221,10 @@ _FAILURE_GUIDANCE = {
         "Prompt tokens plus --max-new-tokens exceeded the checkpoint's "
         "declared context window. Retry with a smaller --max-new-tokens "
         "(the doctor suggestion sizes it to fit the fixtures)."
+    ),
+    "forward_position_cap_exceeded": (
+        "The next model request exceeded this phase's remaining CPU forward positions. "
+        "See the phase cap in results.json."
     ),
     "render_failed": ("A fixture prompt could not be rendered. Re-run doctor on the dataset."),
     "encode_failed": (
@@ -3297,6 +3301,14 @@ def _check_report_admission(result: dict[str, Any]) -> None:
         and not valid_forward_work(budget["forward_work"])
     ):
         raise ValueError("invalid forward_work section")
+    if (
+        type(budget) is dict
+        and "forward_position_caps" in budget
+        and not valid_forward_position_caps(
+            budget["forward_position_caps"], budget.get("forward_work")
+        )
+    ):
+        raise ValueError("invalid forward_position_caps receipt")
 
 
 def _write_staged(path: Path, text: str) -> None:
