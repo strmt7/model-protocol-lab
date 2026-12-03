@@ -40,6 +40,16 @@ modes. The artifact hashes bind the physical distributions.
 
 ## Latest verified checkpoint
 
+The December 3 `bec3b90` checkpoint passed 10,680 tests with five skips
+and 95.49% exact coverage locally and on Python 3.11–3.13 in Linux CI.
+Native Windows passed all eight execution chunks across 279 modules and
+10,060 collected tests. The sdist passed its full 207-module selection
+and rebuilt an identical wheel. The rebuilt wheel reproduced the
+few-shot and hierarchy CPU controls. Its real few-shot bundle passed
+all 14 checks. [Commit](https://github.com/strmt7/model-protocol-lab/commit/bec3b903a103222181eaf52b003290ec73fe94b5) · [Linux](https://github.com/strmt7/model-protocol-lab/actions/runs/47092217624) · [Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47092217711)
+
+### Ablation checkpoint
+
 The December 3 `bef5a36` checkpoint passed the local exact gate and all
 three Linux CI versions. Each ran 10,679 tests with five skips at
 95.49% combined statement and branch coverage. Native Windows passed
@@ -210,10 +220,11 @@ corrected page exposed 271 and resolved the link to the December review.
 5. Keep JSON projection, HTML presentation, bundle verification and
    measurement scoring independently testable. Retain the report
    readers and arithmetic controls where they corroborate the producer.
-6. Measure CPU work at the adapter seam before adding a compute cap.
-   Count submitted and completed forward positions, including padding,
-   and separate resumed records from work on the current invocation.
-   Cross-check the metrics against an instrumented deterministic backend.
+6. Use `--measure-forward-work` to count submitted and returned forward
+   positions for the primary CPU backend. Preserve separate phase counts
+   and include batch padding. Cross-check the metrics with a forward
+   hook and keep journal reuse outside the current invocation's work.
+   Add conservative per-phase reservations before enforcing caps.
 7. Use a matched checkpoint, candidate set and fixture split to compare
    selection, abstention and cost. Extend the candidate set after the
    native and small-correction baselines reproduce from the installed
@@ -373,6 +384,15 @@ forward input length matched. The JSON, HTML, and journal were byte
 identical. Both demo orders and the other templates' zero-shot arms
 were measured separately.
 [CPU setup and fixtures](REAL_CHECKPOINT_VALIDATION.md#reproduce-the-multi-turn-comparison)
+
+With `--measure-forward-work` enabled, a replay of that few-shot run
+recorded 288 submitted and returned forwards. It counted 4,380
+positions for search, 1,500 for held-out confirmation, and 26,640 for
+diagnostics. An independent forward hook agreed with all 32,520
+positions. The requests, output IDs, HTML, and journal matched the
+previous wheel. When `SIGTERM` stopped the first hierarchy generation,
+the diagnostic receipt recorded one returned forward and 62 positions.
+That request retained zero output IDs.
 
 With both prompt sweeps enabled, the installed `ce62600` wheel made
 28 generation calls on the pinned SmolLM CPU workload. Reusing the

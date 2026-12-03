@@ -822,6 +822,100 @@ class TestOptionalProbeCancellation(unittest.TestCase):
                     self.assertEqual(result[key], {"available": False, "detail": "cancelled"})
 
 
+class TestForwardWorkReport(unittest.TestCase):
+    """Keep the phase accounting local to the current invocation."""
+
+    def test_report_separates_new_work_from_reused_observations(self):
+        class MeasuredBackend(_RecordingProbeBackend):
+            def __init__(self, *_args, **_kwargs):
+                super().__init__(cancel_during=False)
+                self.widths: list[int] = []
+
+            def enable_forward_work(self):
+                self.widths.clear()
+
+            def generate(self, input_ids, *, max_new_tokens, seed, cancel):
+                self.widths.append(len(input_ids))
+                return super().generate(
+                    input_ids, max_new_tokens=max_new_tokens, seed=seed, cancel=cancel
+                )
+
+            def forward_work_snapshot(self):
+                if not self.widths:
+                    return {}
+                return {
+                    "prefill": {
+                        "submitted_calls": len(self.widths),
+                        "submitted_positions": sum(self.widths),
+                        "returned_calls": len(self.widths),
+                        "returned_positions": sum(self.widths),
+                    }
+                }
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(backends, "LocalHFBackend", MeasuredBackend),
+        ):
+            fixture = _write_fixture_file(tmp)
+            output = Path(tmp) / "report"
+            argv = [
+                "run",
+                "--model",
+                tmp,
+                "--dataset",
+                str(fixture),
+                "--family",
+                "chatml",
+                "--boundary-ids",
+                "999",
+                "--max-new-tokens",
+                "8",
+                "--output",
+                str(output),
+                "--measure-forward-work",
+            ]
+            kind, code, _, err = _run_cli(argv)
+            self.assertEqual((kind, code), ("return", 0), err)
+            saved = output / "results.json"
+            fresh = json.loads(saved.read_bytes())["budget"]["forward_work"]
+            self.assertEqual(fresh["scope"], "primary_cpu_backend")
+            self.assertEqual(fresh["search"]["prefill"]["submitted_calls"], 2)
+            self.assertEqual(fresh["held_out"]["prefill"]["submitted_calls"], 1)
+            self.assertEqual(fresh["diagnostics"], {})
+
+            journal = output / "progress.jsonl"
+            prefix = journal.read_bytes().splitlines(keepends=True)
+            self.assertEqual(len(prefix), 5)
+            journal.write_bytes(b"".join(prefix[:3]))
+            saved.unlink()
+            (output / "report.html").unlink()
+            kind, code, _, err = _run_cli([*argv, "--resume", "--hierarchy"])
+            self.assertEqual((kind, code), ("return", 0), err)
+            resumed = json.loads(saved.read_bytes())
+            self.assertEqual(resumed["resumed"]["cells_reused"], 2)
+            measured = resumed["budget"]["forward_work"]
+            self.assertEqual(measured["search"], {})
+            self.assertEqual(measured["held_out"], fresh["held_out"])
+            self.assertEqual(measured["diagnostics"]["prefill"]["submitted_calls"], 16)
+            kind, code, _, err = _run_cli([*argv, "--device", "cuda"])
+            self.assertEqual((kind, code), ("exit", 2))
+            self.assertIn("--measure-forward-work requires --device cpu", err)
+
+            row = measured["held_out"]["prefill"]
+            for change in (
+                {"prompt": "embedded text"},
+                {"returned_calls": 2},
+                {"submitted_calls": True},
+            ):
+                with (
+                    self.subTest(change=change),
+                    self.assertRaisesRegex(ValueError, "invalid forward_work section"),
+                ):
+                    measured["held_out"]["prefill"] = {**row, **change}
+                    cli_module.save_report(resumed, Path(tmp) / "unwritten")
+            self.assertFalse((Path(tmp) / "unwritten").exists())
+
+
 class AblationMutationGateTests(unittest.TestCase):
     """Tempdir mutation gates on ablation.py's exactness-critical
     lines (cycle-169 pattern: the scenario passes on the real module

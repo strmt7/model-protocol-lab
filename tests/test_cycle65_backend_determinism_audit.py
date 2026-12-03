@@ -280,6 +280,72 @@ class BackendDeterminismAuditTests(unittest.TestCase):
         self.assertTrue(torch.equal(first, third))
         self.assertEqual(first.shape, (len(self.ids_a), self.backend_a.vocab_size))
 
+    def test_forward_work_counts_returns_cancellation_and_batch_padding(self):
+        """Reconcile the adapter ledger against actual CPU forward inputs."""
+        from unittest import mock
+
+        from model_protocol_lab import healing
+        from model_protocol_lab.backends import LocalHFBackend
+
+        backend = LocalHFBackend(self.root, device="cpu", max_context=64)
+        backend.enable_forward_work()
+        event = Event()
+        submitted = []
+        cancel_next = False
+        fail_next = False
+
+        def observe(_module, _args, kwargs):
+            self.assertFalse(kwargs["use_cache"])
+            submitted.append(kwargs["input_ids"].numel())
+            if cancel_next:
+                event.set()
+            if fail_next:
+                raise RuntimeError("failed forward")
+
+        def force_heal(_ids, *, biased_argmax, **_kwargs):
+            biased_argmax((1, 2), {})
+            return (1, 2)
+
+        with backend._model.register_forward_pre_hook(observe, with_kwargs=True):
+            completed = backend.generate((1, 2), max_new_tokens=3, seed=0, cancel=event)
+            self.assertEqual(completed.reason, "limit")
+            backend.forward_logits((1, 2, 3))
+            with mock.patch.object(healing, "heal_prompt_ids", side_effect=force_heal):
+                self.assertEqual(backend.heal_input_ids((1, 2)), (1, 2))
+            backend.generate_batch(((1, 2), (1, 2, 3)), max_new_tokens=2, seed=0, cancel=event)
+            cancel_next = True
+            cancelled = backend.generate((1, 2), max_new_tokens=3, seed=0, cancel=event)
+            self.assertEqual((cancelled.reason, cancelled.token_ids), ("cancelled", ()))
+            backend.generate((1, 2), max_new_tokens=3, seed=0, cancel=event)
+            event.clear()
+            cancel_next = False
+            fail_next = True
+            failed = backend.generate((1, 2), max_new_tokens=3, seed=0, cancel=event)
+            self.assertEqual((failed.reason, failed.error), ("error", "local_inference_failed"))
+
+        def counts(calls, positions, *, returned_calls=None, returned_positions=None):
+            return {
+                "submitted_calls": calls,
+                "submitted_positions": positions,
+                "returned_calls": calls if returned_calls is None else returned_calls,
+                "returned_positions": positions
+                if returned_positions is None
+                else returned_positions,
+            }
+
+        self.assertEqual(submitted, [2, 3, 4, 3, 2, 6, 8, 2, 2])
+        self.assertEqual(
+            backend.forward_work_snapshot(),
+            {
+                "prefill": counts(3, 6, returned_calls=2, returned_positions=4),
+                "context_rebuild": counts(2, 7),
+                "scoring": counts(1, 3),
+                "healing": counts(1, 2),
+                "batch_prefill": counts(1, 6),
+                "batch_context_rebuild": counts(1, 8),
+            },
+        )
+
     # -- 3. use_cache=False / no hidden global or memoized state ---------
 
     def test_no_module_level_or_class_level_memoization(self):

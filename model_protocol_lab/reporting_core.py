@@ -10,7 +10,7 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
-from .report_schema import supports_report_schema
+from .report_schema import supports_report_schema, valid_forward_work
 
 """Local JSON and escaped HTML reports with no external assets."""
 
@@ -3290,6 +3290,13 @@ def _check_report_admission(result: dict[str, Any]) -> None:
     if unknown:
         names = ", ".join(key if type(key) is str else repr(key) for key in unknown)
         raise ValueError(f"unknown report section keys: {names}")
+    budget = result.get("budget")
+    if (
+        type(budget) is dict
+        and "forward_work" in budget
+        and not valid_forward_work(budget["forward_work"])
+    ):
+        raise ValueError("invalid forward_work section")
 
 
 def _write_staged(path: Path, text: str) -> None:

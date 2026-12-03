@@ -229,6 +229,24 @@ Uncapped runs compute actuals without a preflight pass. When the report
 includes raw observations, `diff-reports` checks the recorded total
 against those inputs and outputs.
 
+Add `--measure-forward-work` to a CPU run to see how much input the
+primary backend processed. `results.json` records this invocation's work
+under `budget.forward_work`, with `search`, `held_out`, and `diagnostics`
+groups. The counters cover the main CPU backend.
+Each phase omits categories that made zero calls. A resumed run can
+therefore have an empty `search` receipt while retaining its search
+observations from the journal.
+
+Each measured category records `submitted_calls`, `submitted_positions`,
+`returned_calls`, and `returned_positions`. A model call adds its input
+tensor size when it starts. A call that returns adds that same size to
+the returned count. Single and batched generation separate the initial
+prefill from subsequent full-context recomputation. Batched positions
+include padding. Token healing and teacher-forced scoring have their
+own categories. A cancelled request can process positions without
+retaining an output token. Use these counters alongside the existing
+recorded-token allowance when investigating CPU cost.
+
 Each run writes a header, hash-chained cell records, and a completion footer to
 `progress.jsonl` in its output directory. It syncs each cell record to disk
 before moving to the next cell and writes the footer after saving the report pair.

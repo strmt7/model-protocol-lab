@@ -12504,3 +12504,20 @@ few-shot comparison checks generated replies using its exact-answer and
 boundary verdicts. The CPU control compares the retained token traces
 and the report bytes as well as the headline scores.
 [Pinned delimiter documentation](https://github.com/EleutherAI/lm-evaluation-harness/blob/7158f4f4ab00dcf0155abaea91633c757316b0db/docs/chat-template-readme.md)
+
+## 2026-12-03 CPU forward accounting
+
+PyTorch's forward pre-hook API exposes the keyword input tensors before
+the implementation runs. The CPU validation uses an independent hook
+to reconcile submitted widths against the adapter's own counters. The
+adapter counts a return before checking logits or appending output
+tokens. A forward may therefore return during cancellation even when
+the response retains zero IDs.
+[PyTorch module hooks](https://docs.pytorch.org/docs/stable/generated/torch.nn.Module.html#torch.nn.Module.register_forward_pre_hook)
+
+Transformers 5.22.1 documents dynamic, static, offloaded, and quantized
+cache strategies. Each changes the state or memory behavior of a
+sequence that grows during decoding. The lab's CPU adapter uses
+uncached decoding, so the first forward counts the prompt and each
+following forward counts the full sequence width passed to the model.
+[Transformers cache strategies](https://huggingface.co/docs/transformers/v5.22.1/en/kv_cache)

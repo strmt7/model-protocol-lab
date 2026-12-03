@@ -14,8 +14,10 @@ from typing import Any, TextIO
 
 from . import __version__, platform_caps
 from .catalog import CATALOG, candidates
+from .core import Observation
 from .datasets import load_dataset
 from .experiments import run_experiment
+from .report_schema import FORWARD_WORK_SCHEMA, FORWARD_WORK_SCOPE
 from .reporting import save_report
 
 _CONTROL_CHARS = re.compile(
@@ -260,6 +262,12 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--max-context", type=int, default=2048)
     run.add_argument("--seed", type=int, default=0)
     run.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    run.add_argument(
+        "--measure-forward-work",
+        action="store_true",
+        help="Record the main CPU backend's submitted and returned forward calls and "
+        "input positions by phase in results.json",
+    )
     run.add_argument("--output", required=True, type=Path, help="New local report directory")
     run.add_argument(
         "--transfer-model",
@@ -1970,6 +1978,18 @@ def _probe_cancelled(result: dict[str, Any], section: str, cancel: Event | None)
         return False
     result[section] = {"available": False, "detail": "cancelled"}
     return True
+
+
+def _forward_work_diff(
+    current: dict[str, dict[str, int]], previous: dict[str, dict[str, int]]
+) -> dict[str, dict[str, int]]:
+    """Attribute changes in the primary backend's counters to one phase."""
+    difference = {}
+    for kind, counts in current.items():
+        earlier = previous.get(kind, {})
+        if counts != earlier:
+            difference[kind] = {key: value - earlier.get(key, 0) for key, value in counts.items()}
+    return difference
 
 
 def _run_perturbation_probe(
@@ -4534,6 +4554,8 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--max-drop-bytes must be between 1 and 8")
         if not 1 <= args.max_drop_tokens <= 8:
             parser.error("--max-drop-tokens must be between 1 and 8")
+        if args.measure_forward_work and args.device != "cpu":
+            parser.error("--measure-forward-work requires --device cpu")
         from .runprogress import PROGRESS_FILENAME, PROGRESS_SCHEMA, ProgressSink
 
         if args.resume:
@@ -4697,6 +4719,22 @@ def main(argv: list[str] | None = None) -> int:
                         _rf.write("ready")
                 except OSError:
                     pass
+            search_work: dict[str, dict[str, int]] = {}
+            append_observation = _sink.append
+            record_observation = append_observation
+            if args.measure_forward_work:
+                backend.enable_forward_work()
+
+                def _record_measured_observation(
+                    stage: str, candidate: str, observation: Observation
+                ) -> None:
+                    """Keep the last fresh search snapshot as the phase boundary."""
+                    nonlocal search_work
+                    append_observation(stage, candidate, observation)
+                    if stage == "search":
+                        search_work = backend.forward_work_snapshot()
+
+                record_observation = _record_measured_observation
             result = run_experiment(
                 backend,
                 formats,
@@ -4708,9 +4746,10 @@ def main(argv: list[str] | None = None) -> int:
                 cancel=cancel,
                 eos_id=eos_id,
                 max_total_tokens=args.max_total_tokens,
-                on_observation=_sink.append,
+                on_observation=record_observation,
                 resume_observations=_resume_observations,
             )
+            core_work = backend.forward_work_snapshot() if args.measure_forward_work else {}
             # Fixture hygiene (pure, advisory): search/held-out
             # near-duplicate overlap, so the report records whether the
             # held-out split was contaminated. Never fails the run.
@@ -6015,6 +6054,14 @@ def main(argv: list[str] | None = None) -> int:
                         )
             except Exception:  # noqa: BLE001 -- diagnostics must not fail the run
                 result["diagnostics_unavailable"] = True
+            if args.measure_forward_work:
+                result["budget"]["forward_work"] = {
+                    "schema": FORWARD_WORK_SCHEMA,
+                    "scope": FORWARD_WORK_SCOPE,
+                    "search": search_work,
+                    "held_out": _forward_work_diff(core_work, search_work),
+                    "diagnostics": _forward_work_diff(backend.forward_work_snapshot(), core_work),
+                }
             results_path, report_path = save_report(
                 result,
                 args.output,

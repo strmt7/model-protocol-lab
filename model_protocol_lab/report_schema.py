@@ -3,6 +3,55 @@
 from collections.abc import Mapping
 from typing import Any
 
+FORWARD_WORK_SCHEMA = "model-protocol-lab.forward-work.v1"
+FORWARD_WORK_SCOPE = "primary_cpu_backend"
+_FORWARD_PHASES = frozenset({"search", "held_out", "diagnostics"})
+_FORWARD_KINDS = frozenset(
+    {"prefill", "context_rebuild", "batch_prefill", "batch_context_rebuild", "healing", "scoring"}
+)
+_FORWARD_COUNTS = frozenset(
+    {"submitted_calls", "submitted_positions", "returned_calls", "returned_positions"}
+)
+
+
+def valid_forward_work(work: Any) -> bool:
+    """Admit only aggregate counters for primary CPU forward work."""
+    if (
+        type(work) is not dict
+        or work.keys() != _FORWARD_PHASES | {"schema", "scope"}
+        or type(work["schema"]) is not str
+        or work["schema"] != FORWARD_WORK_SCHEMA
+        or type(work["scope"]) is not str
+        or work["scope"] != FORWARD_WORK_SCOPE
+    ):
+        return False
+    for phase in _FORWARD_PHASES:
+        section = work[phase]
+        if type(section) is not dict or not section.keys() <= _FORWARD_KINDS:
+            return False
+        for counts in section.values():
+            if (
+                type(counts) is not dict
+                or counts.keys() != _FORWARD_COUNTS
+                or any(type(value) is not int or value < 0 for value in counts.values())
+            ):
+                return False
+            sent, returned = counts["submitted_calls"], counts["returned_calls"]
+            sent_positions, returned_positions = (
+                counts["submitted_positions"],
+                counts["returned_positions"],
+            )
+            if (
+                sent == 0
+                or returned > sent
+                or returned_positions < returned
+                or sent_positions - returned_positions < sent - returned
+                or (returned == 0 and returned_positions != 0)
+                or (returned == sent and returned_positions != sent_positions)
+            ):
+                return False
+    return True
+
 
 def supports_report_schema(report: Mapping[str, Any]) -> bool:
     """Accept unstamped legacy reports and the explicitly supported version."""

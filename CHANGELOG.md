@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (CPU forward work, 2026-12-03)
+
+- `run --measure-forward-work` records positions for the primary CPU
+  backend's submitted and returned forwards, by phase and operation.
+  A resumed run measures forwards dispatched by the current invocation.
+
 ### Changed (few-shot confirmation, 2026-12-03)
 
 - `run --few-shot` reuses the selected template's complete, matching live

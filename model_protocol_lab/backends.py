@@ -10,7 +10,7 @@ import re
 import stat
 from bisect import bisect_left
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from hashlib import sha256
 from importlib.metadata import version
 from pathlib import Path
@@ -1067,6 +1067,16 @@ def _batch_peak_bytes(rows: int, length: int, vocab_size: int, heads: int) -> in
     )
 
 
+@dataclass(slots=True)
+class _ForwardCount:
+    """Count submitted tensors and forwards that returned on CPU."""
+
+    submitted_calls: int = 0
+    submitted_positions: int = 0
+    returned_calls: int = 0
+    returned_positions: int = 0
+
+
 class LocalHFBackend:
     """Built-in GPT-2/Llama only; self-contained local assets; no download fallback.
 
@@ -1091,6 +1101,7 @@ class LocalHFBackend:
         """Load the local Hugging Face checkpoint at ``model_path``."""
         self._lock = RLock()
         self._model = self._tokenizer = None
+        self._forward_work: dict[str, _ForwardCount] | None = None
         try:
             if type(max_context) is not int or not 1 <= max_context <= 32768:
                 raise ValueError("invalid_context_limit")
@@ -1302,6 +1313,55 @@ class LocalHFBackend:
             raise RuntimeError("local_backend_not_initialized")
         return tokenizer, model
 
+    def enable_forward_work(self) -> None:
+        """Start measuring forward calls on this CPU backend instance."""
+        if self._device.type != "cpu":
+            raise ValueError("forward_work_requires_cpu")
+        with self._lock:
+            if self._forward_work is None:
+                self._forward_work = {}
+
+    def forward_work_snapshot(self) -> dict[str, dict[str, int]]:
+        """Read an independent snapshot of the measured counters."""
+        with self._lock:
+            return {kind: asdict(count) for kind, count in (self._forward_work or {}).items()}
+
+    def _forward_uncached(
+        self,
+        model: Any,
+        sequence: _TorchTensor,
+        mask: _TorchTensor,
+        *,
+        kind: str,
+        position_ids: _TorchTensor | None = None,
+    ) -> Any:
+        """Call the model under the owning request's backend lock."""
+        extra = {} if position_ids is None else {"position_ids": position_ids}
+        count = None
+        width = 0
+        work: dict[str, _ForwardCount] | None = getattr(self, "_forward_work", None)
+        if work is not None:
+            count = work.get(kind)
+            if count is None:
+                count = work[kind] = _ForwardCount()
+            width = sequence.numel()
+            count.submitted_calls += 1
+            count.submitted_positions += width
+        result = model(
+            input_ids=sequence,
+            attention_mask=mask,
+            past_key_values=None,
+            use_cache=False,
+            output_attentions=False,
+            output_hidden_states=False,
+            return_dict=True,
+            **extra,
+        )
+        if count is not None:
+            count.returned_calls += 1
+            count.returned_positions += width
+        return result
+
     def encode(self, text: str) -> tuple[int, ...]:
         """Encode the complete rendered prompt into raw token IDs."""
         if type(text) is not str:
@@ -1411,14 +1471,8 @@ class LocalHFBackend:
                 raise ValueError("heal_context_limit_exceeded")
             with torch.inference_mode():
                 sequence = torch.tensor([trimmed], dtype=torch.long, device=self._device)
-                result = model(
-                    input_ids=sequence,
-                    attention_mask=torch.ones_like(sequence),
-                    past_key_values=None,
-                    use_cache=False,
-                    output_attentions=False,
-                    output_hidden_states=False,
-                    return_dict=True,
+                result = self._forward_uncached(
+                    model, sequence, torch.ones_like(sequence), kind="healing"
                 )
                 logits = result.logits[0, -1, :]
                 if (
@@ -1471,14 +1525,8 @@ class LocalHFBackend:
             try:
                 with torch.inference_mode():
                     sequence = torch.tensor([input_ids], dtype=torch.long, device=self._device)
-                    result = model(
-                        input_ids=sequence,
-                        attention_mask=torch.ones_like(sequence),
-                        past_key_values=None,
-                        use_cache=False,
-                        output_attentions=False,
-                        output_hidden_states=False,
-                        return_dict=True,
+                    result = self._forward_uncached(
+                        model, sequence, torch.ones_like(sequence), kind="scoring"
                     )
                     logits: _TorchTensor = result.logits[0]
                     if (
@@ -1528,14 +1576,11 @@ class LocalHFBackend:
                 for step in range(max_new_tokens):
                     if cancel.is_set():
                         return Generation(tuple(output), "cancelled")
-                    result = model(
-                        input_ids=sequence,
-                        attention_mask=torch.ones_like(sequence),
-                        past_key_values=None,
-                        use_cache=False,
-                        output_attentions=False,
-                        output_hidden_states=False,
-                        return_dict=True,
+                    result = self._forward_uncached(
+                        model,
+                        sequence,
+                        torch.ones_like(sequence),
+                        kind="prefill" if step == 0 else "context_rebuild",
                     )
                     logits = result.logits[0, -1, :]
                     if (
@@ -1653,15 +1698,12 @@ class LocalHFBackend:
                         # the mask, and each row's next position is its
                         # own count of real tokens, as in its solo run.
                         positions = (mask.cumsum(-1) - 1).clamp(min=0)
-                        result = model(
-                            input_ids=sequence,
-                            attention_mask=mask,
+                        result = self._forward_uncached(
+                            model,
+                            sequence,
+                            mask,
+                            kind="batch_prefill" if step == 0 else "batch_context_rebuild",
                             position_ids=positions,
-                            past_key_values=None,
-                            use_cache=False,
-                            output_attentions=False,
-                            output_hidden_states=False,
-                            return_dict=True,
                         )
                         logits = result.logits[:, -1, :]
                         if (
