@@ -585,6 +585,7 @@ class StackCapabilities:
     include_stop_str_in_output: bool
 
     def as_dict(self) -> dict[str, bool]:
+        """Return the probed booleans under the serving receipt's capability keys."""
         return {
             "raw_token_ids": self.raw_token_ids,
             "stop_token_ids": self.stop_token_ids,
@@ -616,6 +617,7 @@ class StackIdentity:
     config_fingerprint: str
 
     def as_dict(self) -> dict[str, Any]:
+        """Return the serialized identity, including its configuration and digest."""
         return {
             "stack": self.stack,
             "stack_version": self.stack_version,
@@ -660,6 +662,7 @@ class StackObservation:
     returned_text_digest_no_special: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
+        """Return the observation fields with token IDs represented as a JSON list."""
         return {
             "returned_ids": list(self.returned_ids) if self.returned_ids is not None else None,
             "finish_class": self.finish_class,
@@ -690,17 +693,54 @@ class ExecutionBackend(Protocol):
     identity: StackIdentity | None
 
     @property
-    def capabilities(self) -> StackCapabilities: ...
+    def capabilities(self) -> StackCapabilities:
+        """Return the current capability flags for this backend."""
+        ...
 
-    def probe(self) -> StackIdentity: ...
+    def probe(self) -> StackIdentity:
+        """Verify the serving stack and return the identity used to bind its observations.
+
+        Raises
+        ------
+        ValueError
+            An admission check rejects the checkpoint, runtime, or configuration.
+        """
+        ...
 
     def execute(
         self, request: StackRequest, *, cancel: threading.Event | None = None
-    ) -> StackObservation: ...
+    ) -> StackObservation:
+        """Run one request through an admitted serving backend.
 
-    def reset_cache(self) -> bool: ...
+        Parameters
+        ----------
+        request
+            Prompt IDs and explicit stop, sampler, and cache settings.
+        cancel
+            Optional event used to prevent dispatch and to stop follow-up work.
 
-    def verify_identity(self) -> bool: ...
+        Returns
+        -------
+        StackObservation
+            Returned tokens and counters, or a fixed detail code for an absent
+            capability or failed request.
+
+        Raises
+        ------
+        ValueError
+            No stack identity is available for this execution.
+        ExecutionCancelled
+            The call stopped at a cancellation boundary.
+        """
+        ...
+
+    def reset_cache(self) -> bool:
+        """Return whether the stack completed a cache reset for the next measurement."""
+        ...
+
+    def verify_identity(self) -> bool:
+        """Return whether the stack still matches the admitted identity."""
+        ...
 
 
 def _absent_observation() -> StackObservation:
@@ -962,6 +1002,17 @@ class LlamacppHttpBackend:
     # -- probe: gates A3, G1–G5 in order --
 
     def probe(self) -> StackIdentity:
+        """Verify the loopback server and return the admitted llama.cpp identity.
+
+        The probe checks authentication, engine and model identity, request
+        echo, and sentinel behavior. It attempts to clear the serving slot
+        before the cold-cache sentinel.
+
+        Raises
+        ------
+        ValueError
+            A server posture or measurement admission check failed.
+        """
         self._wait_health()
         # A3 (auth posture): the slot/props surface must reject an
         # unauthenticated caller and accept the operator key. C-1(a)
@@ -1331,6 +1382,27 @@ class LlamacppHttpBackend:
     def execute(
         self, request: StackRequest, *, cancel: threading.Event | None = None
     ) -> StackObservation:
+        """Execute a raw-token request against the admitted llama.cpp server.
+
+        Parameters
+        ----------
+        request
+            Pinned request with stop and cache settings to exercise.
+        cancel
+            Optional event checked before the synchronous server request.
+
+        Returns
+        -------
+        StackObservation
+            Classified completion or an absent-capability or failure observation.
+
+        Raises
+        ------
+        ValueError
+            The stack identity is unavailable.
+        ExecutionCancelled
+            Cancellation was requested before dispatch.
+        """
         if self.identity is None:
             raise ValueError("stack_identity_unavailable")
         if cancel is not None and cancel.is_set():
@@ -1938,6 +2010,28 @@ class VllmOfflineBackend:
     def execute(
         self, request: StackRequest, *, cancel: threading.Event | None = None
     ) -> StackObservation:
+        """Execute a raw-token request in the admitted offline vLLM engine.
+
+        Parameters
+        ----------
+        request
+            Pinned prompt, sampler, stop conditions, and cache settings.
+        cancel
+            Optional event checked at synchronous engine boundaries.
+
+        Returns
+        -------
+        StackObservation
+            Classified continuation or fixed failure detail. A special-token
+            stream may add a paired detokenization digest.
+
+        Raises
+        ------
+        ValueError
+            The stack has no verified identity or initialized engine.
+        ExecutionCancelled
+            Cancellation interrupted the request or its paired measurement.
+        """
         if self.identity is None or self._llm is None:
             raise ValueError("stack_identity_unavailable")
         if cancel is not None and cancel.is_set():
@@ -2956,9 +3050,11 @@ class RecordSink:
 
     @property
     def budget_tripped(self) -> bool:
+        """Return whether the sink has stopped admitting records at its byte limit."""
         return self._budget_tripped
 
     def finalize(self, summary: Mapping[str, Any]) -> None:
+        """Write ``summary`` in the completion footer and close an open sink."""
         if not self._closed:
             footer = {"footer": {"complete": True, **dict(summary)}}
             self._write_line((canonical_json(footer) + "\n").encode("utf-8"))
@@ -2966,6 +3062,7 @@ class RecordSink:
             self._closed = True
 
     def close(self) -> None:
+        """Close the sink, preserving the records written so far."""
         if not self._closed:
             self._handle.close()
             self._closed = True

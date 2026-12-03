@@ -79,14 +79,25 @@ def _fixture(value: Any, label: str) -> Fixture:
 
 
 def parse_dataset(text: str) -> Split:
-    """Parse dataset JSON text into a validated Split.
+    """Parse and validate a JSON dataset within the fixture byte limit.
 
-    Enforces the byte cap, rejects duplicate object keys and non-JSON
-    constants, requires the "search"/"held_out" partitions with bounded
-    fixture counts, and lets Split enforce the anti-leakage guarantees.
-    Raises ValueError on any malformed input: structural problems use
-    this module's fixed messages, while JSON syntax errors keep the
-    standard parser's wording (still ValueError).
+    Parameters
+    ----------
+    text
+        JSON text encodable as UTF-8. Object keys must be unique. The top-level
+        object holds ``search`` and ``held_out`` arrays with bounded fixture counts.
+
+    Returns
+    -------
+    Split
+        Admitted search and held-out fixtures with validated message order
+        and split isolation.
+
+    Raises
+    ------
+    ValueError
+        The input exceeds the byte limit, has invalid JSON syntax, or fails
+        structural or fixture validation.
     """
     if type(text) is not str:
         raise ValueError("Dataset exceeds size limit")
@@ -131,11 +142,22 @@ def _stat_not_regular(path: Path) -> bool:
 
 
 def load_dataset(path: str | Path) -> Split:
-    """Load a dataset file from disk into a validated Split.
+    """Read and validate a size-bounded UTF-8 JSON dataset file.
 
-    Opens the path defensively: only regular files are accepted (never FIFOs,
-    devices, sockets, or directories), reads are size-capped, and the file is
-    validated through parse_dataset. Raises ValueError on any problem.
+    Parameters
+    ----------
+    path
+        Path to an existing regular file within the fixture byte limit.
+
+    Returns
+    -------
+    Split
+        The search and held-out fixtures validated by ``parse_dataset``.
+
+    Raises
+    ------
+    ValueError
+        The path, contents, encoding, or fixture structure is inadmissible.
     """
     if not isinstance(path, (str, Path)):
         raise ValueError("Invalid fixture path")

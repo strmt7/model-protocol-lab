@@ -1106,16 +1106,13 @@ class _ForwardPositionBudget:
 
 
 class LocalHFBackend:
-    """Built-in GPT-2/Llama only; self-contained local assets; no download fallback.
+    """Run greedy GPT-2 or Llama inference from a local safetensors checkpoint.
 
-    Greedy decoding recomputes the full prefix and ignores automatic stops.
-    The load dtype defaults to fp32 (the primary measurement); bfloat16 is
-    available for the precision probe (cycle 198, docs/PRECISION_DESIGN.md)
-    and is recorded in the backend identity. The seed is validated but does
-    not change greedy selection. Constructor loading may affect global RNG
-    state; requests do not seed global generators. Full-content fingerprints
-    read selected assets twice during initialization. Cancellation is
-    cooperative between forwards, not an interruption of kernels.
+    Recompute the full prefix on each generation step. EOS and format markers
+    remain in the returned continuation IDs. Initialization hashes the model and
+    tokenizer assets and verifies their file identities after loading. The
+    backend identity includes the verified dtype. Loading can affect global
+    RNG state. Greedy requests use no randomness.
     """
 
     def __init__(
@@ -1126,7 +1123,27 @@ class LocalHFBackend:
         max_context: int = 2048,
         dtype: str = "float32",
     ) -> None:
-        """Load the local Hugging Face checkpoint at ``model_path``."""
+        """Load a local checkpoint and verify its execution settings.
+
+        Parameters
+        ----------
+        model_path
+            Directory with a supported model configuration, safetensors
+            weights, and a self-contained ``tokenizer.json``.
+        device
+            Explicit ``cpu`` or ``cuda``. CUDA selects device zero.
+        max_context
+            Maximum input length plus requested continuation length.
+            It must fit the checkpoint's declared window and the lab limit.
+        dtype
+            Parameter precision, ``float32`` or ``bfloat16``.
+
+        Raises
+        ------
+        RuntimeError
+            The configuration or assets are unsupported, the optional HF
+            stack is unavailable, or loading cannot be verified.
+        """
         self._lock = RLock()
         self._model = self._tokenizer = None
         self._forward_work: dict[str, _ForwardCount] | None = None
@@ -1344,7 +1361,13 @@ class LocalHFBackend:
         return tokenizer, model
 
     def enable_forward_work(self) -> None:
-        """Start measuring forward calls on this CPU backend instance."""
+        """Start CPU forward accounting, preserving any existing counters.
+
+        Raises
+        ------
+        ValueError
+            This backend uses a device other than CPU.
+        """
         if self._device.type != "cpu":
             raise ValueError("forward_work_requires_cpu")
         with self._lock:
@@ -1352,12 +1375,25 @@ class LocalHFBackend:
                 self._forward_work = {}
 
     def forward_work_snapshot(self) -> dict[str, dict[str, int]]:
-        """Read an independent snapshot of the measured counters."""
+        """Return copied submitted and returned counts keyed by forward operation."""
         with self._lock:
             return {kind: asdict(count) for kind, count in (self._forward_work or {}).items()}
 
     def configure_forward_position_caps(self, caps: Mapping[str, int]) -> None:
-        """Enable a primary CPU invocation's explicit phase caps."""
+        """Enable forward accounting and install the CPU invocation's caps.
+
+        Parameters
+        ----------
+        caps
+            Nonempty mapping from ``search``, ``held_out``, or ``diagnostics``
+            to nonnegative forward-position limits. Search starts active.
+
+        Raises
+        ------
+        ValueError
+            The mapping is invalid, the backend uses another device, or caps
+            are already installed.
+        """
         if not caps or any(
             phase not in FORWARD_PHASES or type(limit) is not int or limit < 0
             for phase, limit in caps.items()
@@ -1373,14 +1409,26 @@ class LocalHFBackend:
             self._active_forward_budget = self._forward_budgets.get("search")
 
     def select_forward_phase(self, phase: str) -> None:
-        """Select an invocation phase without replenishing its allowance."""
+        """Switch to the existing allowance for ``phase``.
+
+        Parameters
+        ----------
+        phase
+            One of ``search``, ``held_out``, or ``diagnostics``. A phase with
+            no configured allowance can submit uncapped work.
+
+        Raises
+        ------
+        ValueError
+            ``phase`` is unknown.
+        """
         if phase not in FORWARD_PHASES:
             raise ValueError("invalid_forward_phase")
         with self._lock:
             self._active_forward_budget = self._forward_budgets.get(phase)
 
     def forward_position_caps_snapshot(self) -> dict[str, dict[str, int]]:
-        """Read the capped phases, including phases with no submitted work."""
+        """Return copied limits, submitted positions, and refusals for all capped phases."""
         with self._lock:
             return {phase: asdict(budget) for phase, budget in self._forward_budgets.items()}
 
@@ -1431,7 +1479,7 @@ class LocalHFBackend:
         return result
 
     def encode(self, text: str) -> tuple[int, ...]:
-        """Encode the complete rendered prompt into raw token IDs."""
+        """Return unpadded raw IDs for ``text`` using its exact conversation framing."""
         if type(text) is not str:
             raise ValueError("invalid_text")
         tokenizer, _ = self._ready()
@@ -1449,7 +1497,7 @@ class LocalHFBackend:
             raise RuntimeError("local_encode_failed") from None
 
     def decode(self, token_ids: tuple[int, ...]) -> str:
-        """Decode token IDs without dropping special tokens."""
+        """Return tokenizer text for ``token_ids``, preserving whitespace and specials."""
         if not _ids_valid(token_ids, self._vocab_size) or any(
             t not in self._tokenizer_ids for t in token_ids
         ):
@@ -1468,25 +1516,35 @@ class LocalHFBackend:
 
     @property
     def vocab_size(self) -> int:
-        """Model vocabulary size: valid token IDs satisfy ``0 <= t < vocab_size``."""
+        """Return the model vocabulary size, the exclusive upper bound on token IDs."""
         size: int = self._vocab_size
         return size
 
     def heal_input_ids(self, input_ids: tuple[int, ...]) -> tuple[int, ...]:
-        """Apply HF-style token healing to a prompt (preprocessing step).
+        """Re-encode a prompt and apply the documented HF-style tail biases.
 
-        Faithful port of ``transformers.GenerationMixin.heal_tokens`` into
-        the lab's manual greedy loop (which never calls HF ``generate()``,
-        so the documented ``token_healing`` flag has no native plumbing
-        here): decode + strip + re-encode the prompt (re-canonicalization),
-        find every vocabulary token extending the tail token's text, trim
-        the tail, and greedily re-choose it with HF's sequence biases
-        (+10.0 per extension, +1.0 on the original tail token).
+        Parameters
+        ----------
+        input_ids
+            Nonempty raw prompt IDs inside the model vocabulary.
 
-        Deliberate, documented adaptations live in
-        :mod:`model_protocol_lab.healing`. Raises ``ValueError`` /
-        ``RuntimeError`` with fixed codes on any failure so the caller can
-        fail closed to the native prompt.
+        Returns
+        -------
+        tuple[int, ...]
+            Re-encoded IDs, with a replacement tail when the vocabulary
+            supplies multiple extensions. The scoring forward adds 10 to
+            each extension's logit and 1 more to the original tail's logit.
+
+        Raises
+        ------
+        ValueError, RuntimeError
+            The prompt is invalid or healing cannot finish. The wrapper can
+            fall back to the original IDs and record the fallback.
+
+        See Also
+        --------
+        model_protocol_lab.healing.heal_prompt_ids
+            Pure adaptation of the upstream token-healing algorithm.
         """
         from .healing import heal_prompt_ids
 
@@ -1571,17 +1629,25 @@ class LocalHFBackend:
                 raise RuntimeError("local_heal_failed") from exc
 
     def forward_logits(self, input_ids: tuple[int, ...]) -> torch.Tensor:
-        """Run one full-sequence forward pass; return ``[T, vocab]`` fp32 logits.
+        """Run one full-sequence forward for teacher-forced scoring.
 
-        This is the teacher-forcing primitive for likelihood scoring: unlike
-        :meth:`generate` -- which exposes only the last position's logits
-        and samples greedily -- it returns every position's logits so a
-        caller can gather the causal-shifted log-probabilities of a target
-        span from a single pass. Runs under the backend lock in inference
-        mode on CPU; the returned tensor is detached and contiguous.
-        Malformed input or a failed/degenerate forward raises ValueError or
-        RuntimeError with the adapter's fixed error vocabulary, never a
-        partial tensor.
+        Parameters
+        ----------
+        input_ids
+            Nonempty prompt and target IDs within the configured context.
+
+        Returns
+        -------
+        torch.Tensor
+            Detached, contiguous float32 CPU logits of shape ``(T, vocab)``.
+            Row ``i`` predicts the token following input position ``i``.
+
+        Raises
+        ------
+        ValueError
+            The sequence is invalid or exceeds the context limit.
+        RuntimeError
+            The forward is refused by the active cap or cannot return valid logits.
         """
         if not _ids_valid(input_ids, self._vocab_size) or not input_ids:
             raise ValueError("invalid_input_ids")
@@ -1616,7 +1682,26 @@ class LocalHFBackend:
     def generate(
         self, input_ids: tuple[int, ...], *, max_new_tokens: int, seed: int, cancel: Event
     ) -> Generation:
-        """Generate exactly the cap unless cancelled or failed."""
+        """Generate a greedy continuation with full-prefix recomputation.
+
+        Parameters
+        ----------
+        input_ids
+            Nonempty tuple of valid prompt IDs.
+        max_new_tokens
+            Output length from 1 to 4,096. Input and output must fit the context.
+        seed
+            Unsigned 64-bit request seed validated for the backend contract.
+        cancel
+            Cooperative stop event checked before dispatch and between forwards.
+
+        Returns
+        -------
+        Generation
+            Greedy output IDs and status. A refused cap reports
+            ``forward_position_cap_exceeded`` before the first forward.
+            Cancellation and forward errors preserve IDs already accepted.
+        """
         if not _ids_valid(input_ids, self._vocab_size) or not input_ids:
             return Generation((), "error", "invalid_or_empty_input")
         if type(max_new_tokens) is not int or not 1 <= max_new_tokens <= 4096:
@@ -1692,24 +1777,33 @@ class LocalHFBackend:
         seed: int,
         cancel: Event,
     ) -> tuple[tuple[int, ...], ...]:
-        """Greedy-generate every prompt together in one batched execution.
+        """Greedy-generate a left-padded batch with one forward per output step.
 
-        The batch path the batch-invariance audit (cycle 153) probes
-        for: all prompts are decoded together -- left-padded, one
-        forward per generation step over the whole batch -- under the
-        same fp32 full-prefix recompute discipline as :meth:`generate`,
-        so the audit compares solo vs batched continuations of
-        identical token sequences. Returns one continuation tuple per
-        prompt, in input order, each exactly ``max_new_tokens`` long.
+        Parameters
+        ----------
+        prompts
+            Ordered tuple of nonempty raw prompt-ID tuples.
+        max_new_tokens
+            Output length from 1 to 4,096, fitting every row's context.
+        seed
+            Unsigned 64-bit request seed validated for the backend contract.
+        cancel
+            Cooperative stop event shared across the batch.
 
-        Raises ``ValueError`` / ``RuntimeError`` with the fixed
-        vocabulary of docs/BATCH_PATH_DESIGN.md, validated in the
-        order pinned there. The audit stage fails closed on any raise,
-        so this method never returns partial rows: a cancelled batch
-        raises the ``local_batch_cancelled`` code rather than returning
-        rows a caller could mistake for a complete measurement, and a
-        batch whose estimated forward peak exceeds the byte budget
-        raises ``batch_size_exceeded`` before any forward runs.
+        Returns
+        -------
+        tuple[tuple[int, ...], ...]
+            Complete continuations in prompt order. Each has exactly
+            ``max_new_tokens`` IDs. An empty prompt batch returns an empty tuple.
+
+        Raises
+        ------
+        ValueError
+            Arguments are invalid or the estimated forward peak exceeds the byte
+            budget. The ``batch_size_exceeded`` error precedes model dispatch.
+        RuntimeError
+            The whole batch is refused by the active cap, cancelled, or fails.
+            The caller receives an error in place of partial rows.
         """
         if type(prompts) is not tuple or any(
             not _ids_valid(prompt, self._vocab_size) or not prompt for prompt in prompts

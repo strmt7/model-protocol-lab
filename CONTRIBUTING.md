@@ -162,6 +162,19 @@ Then run the full verification above before opening the pull request.
 
 ## Documentation obligations
 
+Give a callable an imperative summary. For a short, self-contained operation,
+name the input and result directly in that sentence. Use NumPy-style
+`Parameters`, `Returns` or `Yields`, and `Raises` sections for public entry
+points with several arguments or a result callers must interpret. List
+parameters in signature order and use their exact names. Describe accepted
+values, units, defaults with behavioral consequences, mutation, and
+cancellation where applicable. Keep annotations authoritative for input
+types. Describe successful results and distinguish returned failure statuses
+from raised exceptions. Document a `None` return through the side effect
+the call performs.
+[PEP 257](https://peps.python.org/pep-0257/) ·
+[NumPy docstring guide](https://numpydoc.readthedocs.io/en/latest/format.html)
+
 The docs are part of the change, and several of their invariants are
 enforced by tests, so a code change that skips them fails the gate:
 

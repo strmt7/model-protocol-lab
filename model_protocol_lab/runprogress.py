@@ -196,7 +196,27 @@ class ProgressSink:
 
     @classmethod
     def create(cls, path: Path, *, header: dict[str, Any]) -> ProgressSink:
-        """Create a fresh journal and write its identity header."""
+        """Claim and create a fresh journal with a synced identity header.
+
+        Parameters
+        ----------
+        path
+            New journal file within an available output directory.
+        header
+            JSON-compatible identity record for the run configuration.
+
+        Returns
+        -------
+        ProgressSink
+            Open writer that owns the output directory claim.
+
+        Raises
+        ------
+        ValueError
+            The destination directory is inadmissible or already claimed.
+        OSError
+            The new file cannot be created or its header cannot be synced.
+        """
         sink = cls(path, mode="xb")
         try:
             line = _canonical({"header": dict(header)})
@@ -210,7 +230,11 @@ class ProgressSink:
 
     @classmethod
     def claim_resume(cls, path: Path) -> ProgressSink:
-        """Claim an interrupted journal before setting up the backend."""
+        """Return an exclusive writer for the interrupted journal at ``path``.
+
+        Call ``recover`` after constructing the backend and its expected run
+        identity. The claim rejects completed outputs or an invalid journal path.
+        """
         return cls(path, mode="r+b")
 
     def recover(
@@ -222,7 +246,32 @@ class ProgressSink:
         split: Split,
         legacy_digest: str | None = None,
     ) -> LoadedProgress:
-        """Verify and truncate the journal through the same locked handle."""
+        """Recover the verified journal prefix while holding the output claim.
+
+        Parameters
+        ----------
+        expected_digest
+            Digest of the current run's measurement configuration.
+        expected_package_version
+            Package version required by the journal header.
+        formats
+            Candidates in the current run's search order.
+        split
+            Current run's search and held-out fixtures.
+        legacy_digest
+            Optional compatible digest for an older configuration encoding.
+
+        Returns
+        -------
+        LoadedProgress
+            Validated observations and position after the last complete record.
+            This call truncates a torn tail and initializes the append position.
+
+        Raises
+        ------
+        ValueError
+            The journal is already initialized, complete, corrupt, or mismatched.
+        """
         if self._last_hash is not None:
             raise ValueError("progress_journal_initialized")
         self._handle.seek(0)
@@ -245,17 +294,32 @@ class ProgressSink:
 
     @property
     def records_written(self) -> int:
-        """Records in the journal, including any resumed prefix."""
+        """Return the number of journal observations, including the recovered prefix."""
         return self._records
 
     def _write_raw(self, line: str) -> None:
-        """Write raw."""
+        """Append one UTF-8 line and sync it to disk before returning."""
         self._handle.write((line + "\n").encode("utf-8"))
         self._handle.flush()
         os.fsync(self._handle.fileno())
 
     def append(self, stage: str, candidate: str, observation: Observation) -> None:
-        """Journal one freshly produced observation."""
+        """Hash-chain and sync one freshly produced observation.
+
+        Parameters
+        ----------
+        stage
+            Stage identifier, ``search`` or ``held_out``.
+        candidate
+            Name of the format used for this observation.
+        observation
+            Retained measurement and status for the attempted fixture.
+
+        Raises
+        ------
+        ValueError
+            The writer is closed or its chain is uninitialized.
+        """
         if self._handle.closed:
             raise ValueError("progress_journal_closed")
         if self._last_hash is None:
@@ -271,7 +335,7 @@ class ProgressSink:
         self._records += 1
 
     def finalize(self, summary: dict[str, Any]) -> None:
-        """Write the completion footer and close."""
+        """Sync ``summary`` in the completion footer and close the open writer."""
         if not self._handle.closed:
             if self._last_hash is None:
                 raise ValueError("progress_journal_uninitialized")
@@ -279,7 +343,7 @@ class ProgressSink:
             self.close()
 
     def close(self, *, discard_empty: bool = False) -> None:
-        """Release ownership and optionally remove a new journal with no cells."""
+        """Release the claim and discard a new cell-free journal if ``discard_empty`` is set."""
         if not self._handle.closed:
             try:
                 if discard_empty and self._created and self._records == 0:
@@ -479,7 +543,35 @@ def load_progress(
     split: Split,
     legacy_digest: str | None = None,
 ) -> LoadedProgress:
-    """Read a journal for inspection without claiming it for writes."""
+    """Inspect and validate an on-disk progress journal using a read-only handle.
+
+    Parameters
+    ----------
+    path
+        Existing journal file.
+    expected_digest
+        Digest of the run's measurement configuration.
+    expected_package_version
+        Package version required by the header.
+    formats
+        Candidate definitions in search order.
+    split
+        Search and held-out fixtures bound to the run.
+    legacy_digest
+        Optional compatible digest for an older configuration encoding.
+
+    Returns
+    -------
+    LoadedProgress
+        Observations from the valid prefix, its extent, and any completion footer.
+
+    Raises
+    ------
+    ValueError
+        The journal is corrupt or fails identity or fixture validation.
+    OSError
+        The file cannot be opened or read.
+    """
     with Path(path).open("rb") as handle:
         return _read_progress(
             handle,

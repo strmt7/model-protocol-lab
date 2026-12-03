@@ -76,11 +76,25 @@ class Format:
                 raise ValueError("Optional Format fields must be strings or None")
 
     def render(self, messages: tuple[Message, ...]) -> str:
-        """repeat_bos means BOS before every message, including the open reply.
+        """Render alternate user and assistant turns with an open reply slot.
 
-        Per-role turn terminators (user_turn_end/assistant_turn_end) fall
-        back to turn_end when unset; the open-reply suffix (open_suffix)
-        falls back to assistant_prefix when unset.
+        Parameters
+        ----------
+        messages
+            Nonempty conversation starting and ending with a user turn.
+
+        Returns
+        -------
+        str
+            Exact prompt text, including the configured turn framing and
+            open-reply suffix. With ``repeat_bos``, BOS precedes every turn
+            and the open reply. Unset role terminators use ``turn_end`` and
+            an unset ``open_suffix`` uses ``assistant_prefix``.
+
+        Raises
+        ------
+        ValueError
+            ``messages`` has an invalid shape or role order.
         """
         if (
             type(messages) is not tuple
@@ -109,7 +123,7 @@ class Format:
 
 
 def local_repairs(base: Format) -> tuple[Format, ...]:
-    """Small, explicit search space; no automatic discovery claim."""
+    """Return ``base`` followed by distinct BOS and assistant-prefix variants."""
     variants = [
         base,
         replace(base, name=base.name + "/toggle-bos", repeat_bos=not base.repeat_bos),
@@ -250,11 +264,11 @@ class Backend(Protocol):
     fingerprint: str
 
     def encode(self, text: str) -> tuple[int, ...]:
-        """Encode the complete rendered prompt into raw token IDs."""
+        """Return raw IDs for the rendered ``text`` with explicit framing."""
         ...
 
     def decode(self, token_ids: tuple[int, ...]) -> str:
-        """Decode token IDs without dropping special tokens."""
+        """Return text for ``token_ids``, preserving special tokens."""
         ...
 
     def generate(
@@ -265,7 +279,25 @@ class Backend(Protocol):
         seed: int,
         cancel: Event,
     ) -> Generation:
-        """Generate exactly the cap unless cancelled or failed."""
+        """Generate continuation tokens using the backend's explicit token cap.
+
+        Parameters
+        ----------
+        input_ids
+            Complete encoded prompt, including any format markers.
+        max_new_tokens
+            Requested continuation length. An uninterrupted successful
+            request returns this many tokens, including any EOS tokens.
+        seed
+            Unsigned 64-bit seed for request-local randomness, if used.
+        cancel
+            Shared event that the backend checks while running inference.
+
+        Returns
+        -------
+        Generation
+            Continuation IDs and the limit, cancellation, or error status.
+        """
         ...
 
 
@@ -364,17 +396,17 @@ class EvaluationReport:
 
     @property
     def attempted_count(self) -> int:
-        """Return the attempted count."""
+        """Return the number of retained observations, including an incomplete final attempt."""
         return len(self.observations)
 
     @property
     def complete(self) -> bool:
-        """Return the complete."""
+        """Return whether the evaluation completed every planned fixture."""
         return self.status == "completed" and self.attempted_count == self.planned_count
 
     @property
     def aggregate_eligible(self) -> bool:
-        """Aggregate eligible."""
+        """Return whether the report can contribute to rankings and aggregates."""
         return self.complete
 
 
@@ -785,22 +817,44 @@ def evaluate(
     prior_observations: Mapping[str, Observation] | None = None,
     _token_budget: _TokenBudget | None = None,
 ) -> EvaluationReport:
-    """Measure a frozen candidate, retaining incomplete-run evidence.
+    """Evaluate one conversation format on an ordered set of fixtures.
 
-    Only aggregate_eligible reports may be ranked or aggregated. Exact match and
-    boundary presence are separate. A limit result has exactly the requested cap.
-    No backend exception text is exported. Total compute accounting, confidence,
-    provenance and candidate selection remain separate unimplemented features.
-    Boundary IDs must be verified in context; suffix tokens remain in evidence.
+    Parameters
+    ----------
+    backend
+        Adapter for raw tokenization, generation, and decoding.
+    candidate
+        Frozen format hypothesis used to render every fixture.
+    cases
+        Nonempty tuple of fixtures with unique IDs after NFC normalization.
+    boundary
+        Nonempty token-ID sequence verified for the tokenizer in context.
+    max_new_tokens
+        Requested continuation length between 1 and 4,096 tokens.
+    seed
+        Unsigned 64-bit run seed used to derive a stable seed for each fixture.
+    cancel
+        Optional event shared with the adapter and the enclosing run.
+    on_observation
+        Optional callback for each fresh observation, in production order.
+    prior_observations
+        Observations from the same configuration, keyed by fixture ID. Reused
+        observations bypass generation and the callback. A reused incomplete
+        observation ends the evaluation with its recorded status.
+    _token_budget
+        Internal ledger for admitting requests and charging newly retained IDs.
 
-    ``on_observation`` fires once per freshly produced observation, in
-    production order (the resume journal's write hook); it never fires
-    for reused observations. ``prior_observations`` maps fixture IDs to
-    observations a previous, identically configured run already
-    produced: those cells are not re-executed, and a non-completed
-    prior ends the evaluation with that prior's status, exactly as
-    the original run ended there — a resumed evaluation therefore
-    reproduces the uninterrupted report.
+    Returns
+    -------
+    EvaluationReport
+        Planned count, status, and retained evidence through the last attempt.
+        Answer equality and boundary presence have separate fields. Evidence
+        retains suffix tokens, and only complete reports can rank or aggregate.
+
+    Raises
+    ------
+    ValueError
+        Arguments or replay observations violate the evaluation contract.
     """
     if type(candidate) is not Format:
         raise ValueError("candidate must be a Format")
@@ -826,7 +880,7 @@ def evaluate(
     records: list[Observation] = []
 
     def report(status: RunStatus) -> EvaluationReport:
-        """Return the report."""
+        """Freeze the retained records at the requested terminal status."""
         return EvaluationReport(tuple(records), len(cases), status)
 
     def record(
@@ -843,7 +897,7 @@ def evaluate(
     ) -> None:
         # All per-attempt state is passed explicitly: these helpers are defined
         # once outside the loop so they can never capture a stale loop variable.
-        """Record."""
+        """Append one attempt, charge its retained IDs, and notify the observer."""
         observation = Observation(
             candidate=candidate.name,
             fixture=case.id,

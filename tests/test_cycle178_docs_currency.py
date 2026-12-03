@@ -116,7 +116,7 @@ class DocsCurrencyTests(unittest.TestCase):
         # of pairs that do NOT re-encode. The pre-178 bullet called
         # the complementary (success) fraction the PBP rate.
         """Readme canonicality bullet not inverted."""
-        self.assertIn("does *not* re-encode to the recorded ids", README)
+        self.assertRegex(README, r"whose combined text yields different\s+IDs when re-encoded")
         self.assertNotIn(
             "whose concatenated text re-encodes to the recorded ids",
             README,

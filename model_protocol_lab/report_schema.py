@@ -15,7 +15,12 @@ _FORWARD_COUNTS = frozenset(
 
 
 def valid_forward_work(work: Any) -> bool:
-    """Admit only aggregate counters for primary CPU forward work."""
+    """Return whether ``work`` is a consistent primary CPU counter receipt.
+
+    Each invocation phase contains operation counts for submitted and returned
+    calls and positions. The receipt must identify the supported schema and
+    account for any forward that was submitted and did not return.
+    """
     if (
         type(work) is not dict
         or work.keys() != FORWARD_PHASES | {"schema", "scope"}
@@ -54,7 +59,22 @@ def valid_forward_work(work: Any) -> bool:
 
 
 def valid_forward_position_caps(caps: Any, work: Any) -> bool:
-    """Reconcile the cap receipt with each capped phase's submitted work."""
+    """Return whether the recorded caps agree with submitted forward work.
+
+    Parameters
+    ----------
+    caps
+        Report object containing per-phase limits, submitted positions, and
+        request-refusal counts.
+    work
+        Report object containing the primary CPU backend's phase counters.
+
+    Returns
+    -------
+    bool
+        True when all capped phases match ``work`` and fit their limits.
+        Malformed, empty, or inconsistent cap receipts return False.
+    """
     if type(caps) is not dict or not caps or not caps.keys() <= FORWARD_PHASES:
         return False
     if not valid_forward_work(work):
@@ -73,13 +93,29 @@ def valid_forward_position_caps(caps: Any, work: Any) -> bool:
 
 
 def supports_report_schema(report: Mapping[str, Any]) -> bool:
-    """Accept unstamped legacy reports and the explicitly supported version."""
+    """Return whether ``report`` is unstamped or declares integer schema version 1."""
     version = report.get("schema_version", 1)
     return type(version) is int and version == 1
 
 
 def valid_attempted_count(summary: Mapping[str, Any], planned: int, passes: int) -> bool:
-    """Check declared counts even when the report omits raw observations."""
+    """Check the summary's optional attempted count against planned and passed cells.
+
+    Parameters
+    ----------
+    summary
+        Result summary with optional ``attempted`` and ``aggregate_eligible`` fields.
+    planned
+        Number of fixtures in the evaluation plan.
+    passes
+        Number of fixtures meeting the relevant success criterion.
+
+    Returns
+    -------
+    bool
+        True for legacy summaries or counts between ``passes`` and ``planned``.
+        An aggregate-eligible summary must show every planned fixture attempted.
+    """
     if "attempted" not in summary:
         return True
     attempted = summary["attempted"]

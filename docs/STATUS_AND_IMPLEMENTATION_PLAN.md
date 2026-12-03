@@ -40,6 +40,17 @@ modes. The artifact hashes bind the physical distributions.
 
 ## Latest verified checkpoint
 
+The December 3 `045e09d` checkpoint completed 10,684 tests with 5 skips
+and 95.47% coverage locally and on the Python 3.11–3.13 Linux matrix.
+Windows passed all 8 chunks across 279 modules and 10,064 collected tests.
+The sdist passed its 207-module selection and rebuilt the same wheel. The
+installed wheel reproduced all four SmolLM cap cases and the GPT-2
+batch, scoring, and token-healing controls. The real report bundle
+passed all 14 verification checks.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/045e09dabf0eefd7a19388b1baf188a4c3f2b649) · [Linux](https://github.com/strmt7/model-protocol-lab/actions/runs/47138952400) · [Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47138952153)
+
+### Forward accounting checkpoint
+
 The December 3 `dc91d95` checkpoint passed 10,682 tests with five skips
 and 95.49% exact coverage locally and on Python 3.11–3.13 in Linux CI.
 Native Windows passed all eight execution chunks across 279 modules
@@ -241,6 +252,33 @@ corrected page exposed 271 and resolved the link to the December review.
    selection, abstention and cost. Extend the candidate set after the
    native and small-correction baselines reproduce from the installed
    package. [December 2 research](RESEARCH_LOG.md#2026-12-02-comparison-refresh)
+
+### Documentation and callable contracts
+
+The December 3 callable inventory parsed 96 package modules and 2,765
+function and method definitions at `045e09d`. It found 1,037 public-named
+callables, including 14 methods with no docstring in the serving layer.
+The inventory flagged 639 public-named callables whose prose omitted at
+least one argument name. Reviewers verify each contract against the
+implementation and its tests.
+
+| Review pass | Source and documentation | Acceptance check |
+| --- | --- | --- |
+| Execution and serving | Local backend, model protocol, core evaluator, experiment entry point, result schema, and serving protocol. Update the architecture and reference navigation. | Describe input domains, return status, raises, cancellation, caps, and replay at the owning boundary. Review against the implementation and its backend tests. |
+| Fixture and format authoring | Dataset loaders, authoring, contamination checks, format registry, rendering, inspection, and template export. Review the tutorial and fixture examples. | Exercise commands from a wheel with current synthetic inputs. Match exact prompt bytes, token IDs, split rules, and validation errors. |
+| Experiment and report contracts | Search, confirmation, probes, report projection, comparison, and independent verification. Work through each diagnostic's entry point and usage anchor. | Reconcile configuration, planned and attempted counts, missing values, error statuses, and evidence redaction. Recheck real and synthetic report examples. |
+| Command and tool reference | CLI help, exit codes, MCP tools, serving commands, and contributor tooling. | Compare live parsers and schemas with the reference, run install examples, and verify paths and anchors from the strict MkDocs output. |
+| Readiness and research | README, validation, stability contract, support matrix, design indexes, research notes, and release ledger. | Check claims against exact commit receipts and pinned sources. Date evidence and link from the current recommendation or support scope. |
+
+For each pass, read the implementation and relevant tests before rewriting.
+Use the callable's signature names in order and describe the observed
+return value, side effects, and failures. Give simple operations one clear
+sentence. Use named sections for contracts that need further detail. Review
+private helpers when their mutation, ordering, or error behavior matters to
+their callers. Run the existing portability, documentation, and exact CI
+gates for the resulting tree.
+[Contributor conventions](https://github.com/strmt7/model-protocol-lab/blob/main/CONTRIBUTING.md#documentation-obligations) ·
+[Public architecture](explanation/architecture.md) · [Command reference](reference/index.md)
 
 ### Transport and artifact controls
 
@@ -447,6 +485,25 @@ known complete range in the same session and revision. A forced read
 returned 1,276 bytes for the same request. The saved output count measures
 the tool response bytes. Keep agent read state outside the distributed artifacts.
 
+### Request-local cache feasibility
+
+A scratch CPU control used a fresh Transformers cache for each request.
+It submitted the complete prompt once and one newly generated ID per later
+forward. Torch 2.15.0 and Transformers 5.22.1 ran in float32 with eager
+attention. Forward hooks counted submitted positions in both policies.
+
+| Checkpoint and fixture scope | Matching output streams | Full-prefix positions | Cached positions |
+| --- | ---: | ---: | ---: |
+| Pinned SmolLM-360M-Instruct, few-shot run's retained requests | 24/24 | 32,520 | 2,842 |
+| Pinned GPT-2, four context and output edges | 4/4 | 7,209 | 357 |
+
+The GPT-2 cases include a one-token output, EOS in the prompt, and a
+request reaching the configured context limit. The parity evidence covers
+the tested request IDs and library versions. The next implementation step
+is an explicit CPU cache mode with its own generation-policy fingerprint.
+[Transformers cache strategies](https://huggingface.co/docs/transformers/v5.22.1/en/kv_cache) ·
+[Pinned checkpoints](REAL_CHECKPOINT_VALIDATION.md)
+
 ## Implementation steps for token and compute efficiency
 
 1. Choose the smallest candidate set that answers the release question.
@@ -476,6 +533,13 @@ the tool response bytes. Keep agent read state outside the distributed artifacts
    forced read after truncation or context loss. Measure serialized response
    bytes and keep the successful forced read available for verification.
    [Run budgets](USAGE.md) · [Resource design](https://github.com/strmt7/model-protocol-lab/blob/main/DEVELOPMENT_PLAN.md#8-actual-compute-budget-accounting)
+7. Scope the experimental CPU cache to one request. Bind the mode to the
+   backend and journal identity. Reserve `L + K - 1` positions for a prompt
+   of length `L` and `K` positive output steps. Record one full prefill and
+   the one-position decode forwards independently. Exercise exact-fit and
+   cap-minus-one requests, cancellation after a submitted forward, and
+   reset between requests. Repeat the pinned raw-ID controls from a clean
+   wheel before adding a supported mode to the documentation.
 
 ## Implementation steps for checkpoint and GPU coverage
 

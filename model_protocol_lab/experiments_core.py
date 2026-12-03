@@ -1271,7 +1271,7 @@ def _preflight_estimate(
     """
 
     def input_len(fmt: Format, case: Fixture) -> int:
-        """Input len."""
+        """Measure the encoded prompt width for one planned generation."""
         try:
             encoded = backend.encode(fmt.render(case.messages))
         except Exception:  # noqa: BLE001 -- sanitization boundary, see pyproject
@@ -1300,16 +1300,33 @@ def configuration_digest(
     seed: int = 0,
     eos_id: int | None = None,
 ) -> str:
-    """The configuration identity a run's progress journal binds to.
+    """Compute the measurement identity used by the progress journal.
 
-    Public wrapper over :func:`_configuration_digest` with
-    ``run_experiment``'s own defaults, so the CLI can stamp the
-    journal header before the run starts and a later ``--resume``
-    can prove it is continuing the same configuration (audit
-    adjudication D-3: digest + progress schema + package version;
-    the budget cap is deliberately NOT part of the identity — the
-    resuming invocation's cap governs, enforced by the same
-    full-run preflight bound).
+    Parameters
+    ----------
+    backend
+        Adapter supplying the checkpoint and execution fingerprint.
+    formats
+        Candidate format definitions in evaluation order.
+    split
+        Validated search and held-out fixtures, including expected answers.
+    boundary
+        Default response-boundary token IDs.
+    boundary_map
+        Optional format-specific overrides to ``boundary``.
+    max_new_tokens
+        Requested continuation length for each cell.
+    seed
+        Run seed used to derive each request seed.
+    eos_id
+        Optional EOS ID used by post-hoc diagnostics.
+
+    Returns
+    -------
+    str
+        Stable ``sha256:`` digest of the supplied measurement configuration.
+        Resume checks also bind the progress schema and package version.
+        Each invocation supplies its own resource caps.
     """
     return _configuration_digest(
         backend,
@@ -1339,43 +1356,56 @@ def run_experiment(
     resume_observations: Mapping[tuple[str, str, str], Observation] | None = None,
     before_held_out: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
-    """Run the full protocol experiment and return the result dict.
+    """Search candidate formats and confirm a unique winner on held-out fixtures.
 
-    Renders each candidate format over the search split, generates with the
-    backend (greedy, exact token sequences), scores exact answers and
-    response boundaries, then applies the conservative selection rule: one
-    candidate must pass every search fixture or the decision abstains
-    ("ambiguous" on ties, "no_candidate" when all fail). The returned dict
-    carries the decision, per-candidate observations, and the failure
-    taxonomy on every return path, plus ``configuration_digest``: the
-    stable identity of this run's configuration (see
-    ``_configuration_digest``), stamped on every return path so a
-    later consumer can prove a baseline belongs to this
-    configuration before comparing against it.
+    Parameters
+    ----------
+    backend
+        Adapter supplying generation, tokenization, and checkpoint identity.
+    formats
+        Ordered tuple of 1 to 24 uniquely named candidates.
+    split
+        Validated search and held-out fixture sets, each with at most 100 cases.
+    boundary
+        Default nonempty response-boundary token IDs.
+    boundary_map
+        Optional candidate-name overrides for the boundary IDs.
+    max_new_tokens
+        Requested continuation length for each generation, between 1 and 4,096.
+    seed
+        Unsigned 64-bit run seed used to derive a stable seed for each fixture.
+    cancel
+        Optional event shared across search, confirmation, and the adapter.
+    eos_id
+        Optional EOS token ID used by the failure taxonomy.
+    max_total_tokens
+        Optional positive cap on accepted input and output IDs. Rendering and
+        encoding establish a conservative full-run bound before generation.
+        Each dispatch checks the remaining preflight allowance against its planned work.
+    on_observation
+        Optional callback receiving ``(stage, candidate, observation)`` for each
+        fresh observation, in evaluation order.
+    resume_observations
+        Observations from the same configuration keyed by
+        ``(stage, candidate, fixture)``. Reused observations bypass generation
+        and the fresh-observation callback.
+    before_held_out
+        Optional callback after selection and before evaluating held-out fixtures.
+        It runs even when all search observations came from the journal.
 
-    ``max_total_tokens`` optionally caps the run's total token spend
-    (the run budget ledger, RR-14a). :func:`_preflight_estimate`
-    computes a bound from renders and encodes alone. The run refuses
-    a bound above the cap with ``run_budget_exceeded_preflight``.
-    Each later dispatch checks the remaining accepted estimate against
-    its actual input length and maximum output length. Every
-    return path carries the ``budget`` ledger (cap, estimate —
-    ``None`` when no cap was set, since accounting without
-    enforcement does not pay for a preflight pass — actual spend,
-    planned vs executed cells).
+    Returns
+    -------
+    dict[str, Any]
+        Decision, observations, configuration digest, failure taxonomy, and
+        recorded-token ledger. Success requires exactly one all-pass search
+        candidate and an all-pass held-out result. A resumed result adds the
+        number of reused and fresh cells.
 
-    ``on_observation`` fires as ``(stage, candidate, observation)``
-    once per freshly produced observation (the progress journal's
-    write hook). ``resume_observations`` maps ``(stage, candidate,
-    fixture)`` to observations a previous, identically configured
-    run already produced; those cells are not re-executed, and the
-    result gains a ``resumed`` block splitting reused vs generated
-    cells. Per-cell seeds are position-independent, so a resumed
-    run's result equals the uninterrupted run's apart from that
-    block.
-
-    ``before_held_out`` runs after selection and before evaluation of the
-    held-out fixtures, including when search cells come from the journal.
+    Raises
+    ------
+    ValueError
+        The plan or replay observations are invalid, or the preflight cannot
+        establish a full-run bound within ``max_total_tokens``.
     """
     if type(formats) is not tuple or not 1 <= len(formats) <= 24:
         raise ValueError("Supply between 1 and 24 candidates")
@@ -1495,7 +1525,7 @@ def run_experiment(
     def finish() -> dict[str, Any]:
         # Every return path carries the failure taxonomy so the decision
         # banner can cite it; it is deterministic from the stored records.
-        """Return the finish."""
+        """Attach the taxonomy and recorded-token ledger to the terminal result."""
         output["failure_taxonomy"] = failure_taxonomy(output, eos_id)
         # The budget ledger rides the same every-return-path discipline:
         # actuals are summed from the stored observations, so a
