@@ -911,6 +911,12 @@ reproducible from the repository root in a fresh virtual environment.
 ## Cloud checks (2026-12-03)
 
 - `python -m pytest --collect-only -q -p no:cacheprovider` collected
+  **10,695 tests** after adding the local adapter shutdown and MCP model
+  lifetime controls. The focused backend, MCP, and mutation suites
+  passed 107 tests. The mutation tests released their scratch copies
+  on completion.
+
+- `python -m pytest --collect-only -q -p no:cacheprovider` collected
   **10,693 tests** with the hashed `dev-hf` lock after adding the
   request-local cache accounting and determinism replay controls.
 

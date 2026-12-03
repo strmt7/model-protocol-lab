@@ -4644,11 +4644,11 @@ server. Configure a client with:
 }
 ```
 
-The server speaks newline-delimited JSON-RPC 2.0 over stdio, needs
-no model by itself (`--backend selftest` in `probe` exercises the
-loop without a checkpoint), and caps prompts at 1 MiB and any single
-content block at 64 KiB. Run `model-protocol-lab-mcp --self-test`
-to verify it before wiring it up.
+The server speaks newline-delimited JSON-RPC 2.0 over stdio. Run
+`model-protocol-lab-mcp --self-test` to exercise the installed server
+with a scripted backend. The wire accepts request lines up to 16 MiB.
+The prompt limit is 1,048,576 characters. Text summaries retain up to
+65,536 characters and append a marker when cut.
 
 The server registers the request's cancellation event before
 starting its tool worker. A `notifications/cancelled` frame can reach
@@ -4656,6 +4656,9 @@ an in-flight tool even when a ping response is waiting its turn.
 Replies follow frame order. A pre-start cancellation skips the tool.
 A running surface-noise sweep polls the event between variants and
 reports how many variants completed before it stopped.
+Local model construction, measurement, and cleanup run under the
+probe lock. Each probe releases its adapter before another probe
+loads a checkpoint.
 
 Closing stdin gives in-flight calls one shared two-second grace
 period. The server then sets the remaining events and gives workers

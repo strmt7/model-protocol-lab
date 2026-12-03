@@ -41,7 +41,6 @@ from model_protocol_lab import reporting
 from model_protocol_lab.reporting import _frontier_chart_svg
 
 _REPO_ROOT = Path(reporting.__file__).resolve().parent.parent
-_SCRATCH = Path(tempfile.gettempdir()) / f"cycle121_frontier_{os.getpid()}"
 
 
 def _example_frontier() -> dict:
@@ -85,8 +84,8 @@ def _paths(svg: str) -> list[tuple[str, str, str]]:
     )
 
 
-def _load_mutant(source_path: Path, old: str, new: str, tag: str):
-    """Load a mutated copy of reporting.py from a PID-scoped tmp dir.
+def _load_mutant(scratch: Path, source_path: Path, old: str, new: str, tag: str):
+    """Load a mutated copy of reporting.py from the test-owned scratch directory.
 
     W7-2: reporting.py is a facade over five family modules since
     the split, so the copy is a scratch package holding all six
@@ -94,7 +93,7 @@ def _load_mutant(source_path: Path, old: str, new: str, tag: str):
     the anchor. The returned module is the package's facade, whose
     surface is the original reporting surface.
     """
-    workdir = _SCRATCH / tag
+    workdir = scratch / tag
     if workdir.exists():
         shutil.rmtree(workdir)
     pkgdir = workdir / "mutpkg"
@@ -234,8 +233,10 @@ class TestDeterminism(unittest.TestCase):
 
     def test_byte_identical_across_hash_seeds(self) -> None:
         """Test byte identical across hash seeds."""
-        _SCRATCH.mkdir(parents=True, exist_ok=True)
-        payload = _SCRATCH / "frontier.json"
+        scratch = Path(
+            self.enterContext(tempfile.TemporaryDirectory(prefix="cycle121-determinism-"))
+        )
+        payload = scratch / "frontier.json"
         payload.write_text(json.dumps(_example_frontier()), encoding="utf-8")
         script = (
             "import json, sys; "
@@ -259,11 +260,6 @@ class TestDeterminism(unittest.TestCase):
             outs.append(proc.stdout)
         self.assertEqual(outs[0], outs[1])
         self.assertEqual(outs[0], _frontier_chart_svg(_example_frontier()))
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        """Tear down the test fixture."""
-        shutil.rmtree(_SCRATCH, ignore_errors=True)
 
 
 class TestRobustness(unittest.TestCase):
@@ -370,9 +366,15 @@ class TestMutationGate(unittest.TestCase):
 
     SOURCE = _REPO_ROOT / "model_protocol_lab" / "reporting.py"
 
+    def setUp(self) -> None:
+        """Keep each mutation package alive for this test."""
+        self.scratch = Path(
+            self.enterContext(tempfile.TemporaryDirectory(prefix="cycle121-frontier-"))
+        )
+
     def test_control_passes(self) -> None:
         """Test control passes."""
-        module = _load_mutant(self.SOURCE, "", "", "control")
+        module = _load_mutant(self.scratch, self.SOURCE, "", "", "control")
         svg = module._frontier_chart_svg(_example_frontier())
         self.assertEqual(_paths(svg)[1][0], "M 0 160 H 186 V 80 H 497 V 0 H 560")
 
@@ -381,6 +383,7 @@ class TestMutationGate(unittest.TestCase):
         # The sort lives in _sorted_str_keys (hostile-payload hardening):
         # mutating it to preserve insertion order must change the chart.
         module = _load_mutant(
+            self.scratch,
             self.SOURCE,
             "    return sorted(key for key in candidates if type(key) is str)",
             "    return [key for key in candidates if type(key) is str]",
@@ -401,6 +404,7 @@ class TestMutationGate(unittest.TestCase):
     def test_shifted_x_mapping_caught(self) -> None:
         """Test shifted x mapping caught."""
         module = _load_mutant(
+            self.scratch,
             self.SOURCE,
             "return (budget - 1) * width // denom_x",
             "return budget * width // max_tokens",
@@ -412,6 +416,7 @@ class TestMutationGate(unittest.TestCase):
     def test_rotated_palette_caught(self) -> None:
         """Test rotated palette caught."""
         module = _load_mutant(
+            self.scratch,
             self.SOURCE,
             '    "#38bdf8",\n    "#22c55e",',
             '    "#22c55e",\n    "#38bdf8",',
@@ -424,6 +429,7 @@ class TestMutationGate(unittest.TestCase):
     def test_unescaped_legend_name_caught(self) -> None:
         """Test unescaped legend name caught."""
         module = _load_mutant(
+            self.scratch,
             self.SOURCE,
             '+ escape(name)\n            + "</text>"',
             '+ name\n            + "</text>"',
@@ -446,6 +452,7 @@ class TestMutationGate(unittest.TestCase):
     def test_flipped_y_mapping_caught(self) -> None:
         """Test flipped y mapping caught."""
         module = _load_mutant(
+            self.scratch,
             self.SOURCE,
             "return (y_total - count) * height // y_total",
             "return count * height // y_total",

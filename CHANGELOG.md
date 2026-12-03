@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (backend and test resource lifetimes, 2026-12-03)
+
+- Local requests obtain the model and tokenizer under the same lock
+  that owns adapter shutdown. Valid queued work checks the closed state
+  before it can use either component.
+- MCP probes load, measure, and release one backend under the sweep lock.
+- Reporting mutation tests release their temporary copies after each test.
+
 ### Added (request-local CPU cache, 2026-12-03)
 
 - `run --request-cache` uses a fresh cache per generation and records

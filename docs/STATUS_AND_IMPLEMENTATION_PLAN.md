@@ -40,6 +40,20 @@ modes. The artifact hashes bind the physical distributions.
 
 ## Latest verified checkpoint
 
+The December 3 `0e31210` cache checkpoint passed 10,687 local tests
+with five skips and 95.47% coverage. The exact tree passed the four
+uncached controls, the two cached Transformers pins, and the cached
+report-pair bundle checks. The extracted source distribution passed its
+207-module test scope and rebuilt the same wheel. The installed wheel
+reproduced the source result bytes on both Transformers pins, with
+24 matched raw token streams and all 14 bundle checks per pin. All 112
+live long options appear in usage and the changelog.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/0e312100935048d5aab8d6e28675c75268712fe9) ·
+[Linux](https://github.com/strmt7/model-protocol-lab/actions/runs/47203036577) ·
+[Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47203036545)
+
+### Fixture and template checkpoint
+
 The December 3 `5c5219f` fixture checkpoint passed the exact local
 gate with 10,685 tests, five skips, and 95.47% coverage. The common local
 reader preserved the example fixture and audit sidecar bytes and the
@@ -47,7 +61,8 @@ reader preserved the example fixture and audit sidecar bytes and the
 local links across 70 pages. The extracted source distribution ran
 its 207-module scope and rebuilt the same wheel. The installed wheel
 passed all 133 loader cases and reproduced seven template byte and
-token-ID pairs.
+token-ID pairs. The Linux, Windows, documentation, and cross-platform
+smoke jobs passed.
 [Commit](https://github.com/strmt7/model-protocol-lab/commit/5c5219fe46677a13420e5b5800880ee26fbb561e) ·
 [Linux](https://github.com/strmt7/model-protocol-lab/actions/runs/47188034109) ·
 [Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47188034035)
@@ -283,10 +298,10 @@ function and method definitions at `045e09d`. It found 1,037 public-named
 callables, including 14 methods with no docstring in the serving layer.
 The inventory flagged 639 public-named callables whose prose omitted at
 least one argument name. After the contract passes for execution, serving,
-reports, fixture authoring, contamination checks, and template probes, all
-1,038 public-named callables have a docstring and 589 are flagged for
-argument review. The inventory flags missing names. It cannot judge the
-accuracy of the prose. Reviewers check each contract against source and tests.
+reports, fixture authoring, contamination checks, template probes, and
+MCP handlers, all 1,039 public-named callables have a docstring and
+582 are flagged for argument review based on missing names. Reviewers
+check each contract's meaning against source and tests.
 
 | Review pass | Source and documentation | Acceptance check |
 | --- | --- | --- |
@@ -323,19 +338,27 @@ fixture build and inspect the resulting split from the installed wheel.
 
 A pinned tiny GPT-2 control queued a generation behind the adapter lock,
 closed the adapter, then released the lock. The queued call submitted two
-positions after close. A subsequent call returned
-`local_backend_not_initialized`. Move initialization checks and component
-acquisition into the request lock for generation, scoring, healing, and
-tokenizer calls. Preserve the existing cancellation, validation, and
-error behavior. Check queued work,
-work already inside the lock, repeated close, and calls after close.
+positions after close. The adapter now takes component references only
+after the request owns the lock. Queued generation, batch generation,
+scoring, healing, and tokenizer calls return the closed-adapter error.
+Work already holding the lock can finish before shutdown. A request
+whose adapter has no admission lock receives the established
+uninitialized-backend error. The controls exercise both cache
+policies, repeated close, and incomplete initialization.
+[Python reentrant locks](https://docs.python.org/3/library/threading.html#rlock-objects)
 
-Two reporting mutation suites left reusable source copies under the temp
-directory after successful runs. Their copies occupied about 32 MB per
-full test process. Keep mutation files until their assertions finish,
-then clean each test's owned directory with the unittest cleanup API.
-Exercise success and failure paths and run both discovery commands.
-This saves disk space for the isolated source-distribution install.
+The MCP sweep owns its backend under one lock through construction,
+measurement, and cleanup. The two-call control observed one live backend
+at a time. An injected tool failure released the adapter and preserved
+the JSON-RPC error code. Keep cancellation and frame-order checks in the
+stdio lane.
+[MCP stdio cancellation](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/cancellation)
+
+Two reporting mutation suites left about 32 MB of temporary source
+copies per full test process. They now own those copies through each
+test's cleanup context. The targeted unittest and pytest runs both
+passed 66 tests and left the mutation directory empty.
+[Unittest cleanup contexts](https://docs.python.org/3/library/unittest.html#unittest.TestCase.enterContext)
 
 ### CLI startup dependencies
 

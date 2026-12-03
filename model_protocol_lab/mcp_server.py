@@ -45,6 +45,7 @@ keeps working from a repository root.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import os
@@ -62,11 +63,10 @@ SERVER_INFO = {"name": "mpl-surface-noise-probe", "version": "1.0.0"}
 
 # Sweep bounds. Rationale documented per bound; none is user-raisable
 # (a free n_seeds / timeout parameter would be a self-DoS primitive).
-MAX_REQUEST_CHARS = 1024 * 1024  # 1 MiB prompt cap: memory-DoS prevention;
-# the sweep multiplies input size across variants, so the cap is on the subject.
+MAX_REQUEST_CHARS = 1024 * 1024  # The sweep repeats the bounded prompt across variants.
 SWEEP_TIMEOUT_SECONDS = 600.0  # wall-clock budget per probe call; large
 # fixture sets should be split across calls rather than given more time.
-MAX_CONTENT_BYTES = 64 * 1024  # cap on any single text content block.
+MAX_CONTENT_BYTES = 64 * 1024  # Character cutoff for the text summary.
 
 _sweep_lock = threading.Lock()
 
@@ -101,7 +101,24 @@ def _reject_surrogates(value: str, field: str) -> None:
 
 
 def _build_backend(spec: dict[str, Any]) -> Backend:
-    """Build backend."""
+    """Construct the backend requested by a probe call.
+
+    Parameters
+    ----------
+    spec
+        Object declaring ``selftest`` with an optional marker, or
+        ``local_hf`` with a checkpoint directory and optional device.
+
+    Returns
+    -------
+    Backend
+        Scripted control or verified local checkpoint adapter.
+
+    Raises
+    ------
+    MCPError
+        Invalid configuration or an unavailable checkpoint yields -32602.
+    """
     if type(spec) is not dict:
         raise MCPError(-32602, "params.backend must be an object")
     kind = spec.get("kind")
@@ -247,14 +264,14 @@ def _parse_optional_int(raw: object, name: str, lo: int, hi: int, default: int) 
 
 
 def _text_block(text: str) -> dict[str, Any]:
-    """Return the text block."""
+    """Wrap bounded summary ``text`` in an MCP text content block."""
     if len(text) > MAX_CONTENT_BYTES:
         text = text[:MAX_CONTENT_BYTES] + "\n…[truncated]"
     return {"type": "text", "text": text}
 
 
 def _result(content_text: str, structured: dict[str, Any]) -> dict[str, Any]:
-    """Return the result."""
+    """Return an MCP result with summary ``content_text`` and ``structured`` data."""
     return {"content": [_text_block(content_text)], "structuredContent": structured}
 
 
@@ -264,7 +281,27 @@ def _result(content_text: str, structured: dict[str, Any]) -> dict[str, Any]:
 
 
 def tool_probe(params: dict[str, Any]) -> dict[str, Any]:
-    """Run the frozen surface-noise protocol on one prompt (one sweep at a time)."""
+    """Measure one prompt against the frozen surface-noise protocol.
+
+    Parameters
+    ----------
+    params
+        Prompt, fixture list and boundary IDs. An optional backend selects a
+        local checkpoint or scripted control. The output cap defaults to 64
+        and the deterministic seed to zero.
+
+    Returns
+    -------
+    dict[str, Any]
+        MCP content summary and structured probe report. Cancellation or
+        unavailable work yields its terminal status and completed counts
+        where available.
+
+    Raises
+    ------
+    MCPError
+        Invalid probe input or checkpoint configuration yields -32602.
+    """
     prompt = _parse_prompt(params.get("prompt"))
     fixtures = _parse_fixtures(params.get("fixtures"))
     boundary = _parse_boundary(params.get("boundary"))
@@ -283,47 +320,55 @@ def tool_probe(params: dict[str, Any]) -> dict[str, Any]:
     # for a non-object spec; a bare ValueError here was mapped to
     # -32603 (internal error) by the generic handler, reporting a
     # client-caused invalid-params error as a server fault (cycle 202).
-    backend = _build_backend(backend_spec)
+    with _sweep_lock:
+        backend = _build_backend(backend_spec)
+        try:
+            fingerprint = backend.fingerprint
+            protocol = sn.freeze_surface_noise_protocol(
+                backend_fingerprint=fingerprint, fixtures=fixtures
+            )
+            cancel = threading.Event()
+            # Client cancellation (ORCH-02): when this call was dispatched
+            # through handle_request, its registered event is merged in -- a
+            # daemon watcher copies it into the sweep's own event, so the
+            # SIGALRM budget and the client share one cancellation surface.
+            client_cancel = current_call_event()
+            if client_cancel is not None and client_cancel is not cancel:
 
-    fingerprint = backend.fingerprint
-    protocol = sn.freeze_surface_noise_protocol(backend_fingerprint=fingerprint, fixtures=fixtures)
-    cancel = threading.Event()
-    # Client cancellation (ORCH-02): when this call was dispatched
-    # through handle_request, its registered event is merged in -- a
-    # daemon watcher copies it into the sweep's own event, so the
-    # SIGALRM budget and the client share one cancellation surface.
-    client_cancel = current_call_event()
-    if client_cancel is not None and client_cancel is not cancel:
+                def _watch_client() -> None:
+                    """Watch client."""
+                    client_cancel.wait()
+                    cancel.set()
 
-        def _watch_client() -> None:
-            """Watch client."""
-            client_cancel.wait()
-            cancel.set()
+                threading.Thread(target=_watch_client, daemon=True).start()
 
-        threading.Thread(target=_watch_client, daemon=True).start()
-
-    # The budget deadline is platform_caps.alarm_deadline -- the single
-    # typed implementation doctor's render watchdog also uses.
-    # SIGALRM/ITIMER_REAL do not exist on Windows, and signal calls are
-    # main-thread-only: where the deadline cannot arm, the context
-    # manager yields unarmed and the sweep runs unbounded (the
-    # best-effort degradation documented above) rather than letting a
-    # signal error escape as -32603 from a worker thread (BH2B-10).
-    # Expiry only sets the cancel event; the sweep polls it between
-    # forwards. A pre-existing host timer is saved before arming and
-    # re-armed at teardown by the context manager (BH2B-09) -- the
-    # host's alarm is never silently eaten.
-    with _sweep_lock, platform_caps.alarm_deadline(SWEEP_TIMEOUT_SECONDS, cancel.set):
-        report = sn.probe_surface_noise(
-            prompt,
-            fixtures,
-            backend,
-            protocol,
-            boundary=boundary,
-            max_new_tokens=max_new_tokens,
-            seed=seed,
-            cancel=cancel,
-        )
+            # The budget deadline is platform_caps.alarm_deadline -- the single
+            # typed implementation doctor's render watchdog also uses.
+            # SIGALRM/ITIMER_REAL do not exist on Windows, and signal calls are
+            # main-thread-only: where the deadline cannot arm, the context
+            # manager yields unarmed and the sweep runs unbounded (the
+            # best-effort degradation documented above) rather than letting a
+            # signal error escape as -32603 from a worker thread (BH2B-10).
+            # Expiry only sets the cancel event; the sweep polls it between
+            # forwards. A pre-existing host timer is saved before arming and
+            # re-armed at teardown by the context manager (BH2B-09) -- the
+            # host's alarm is never silently eaten.
+            with platform_caps.alarm_deadline(SWEEP_TIMEOUT_SECONDS, cancel.set):
+                report = sn.probe_surface_noise(
+                    prompt,
+                    fixtures,
+                    backend,
+                    protocol,
+                    boundary=boundary,
+                    max_new_tokens=max_new_tokens,
+                    seed=seed,
+                    cancel=cancel,
+                )
+        finally:
+            close = getattr(backend, "close", None)
+            if callable(close):
+                with contextlib.suppress(Exception):
+                    close()
 
     status = report.get("status")
     if status == "cancelled" and client_cancel is not None and client_cancel.is_set():
@@ -355,7 +400,24 @@ def tool_probe(params: dict[str, Any]) -> dict[str, Any]:
 
 
 def tool_hardening_notes(params: dict[str, Any]) -> dict[str, Any]:
-    """Surface a probe report's counterfactuals (informational, not a loop)."""
+    """Summarize the counterfactuals recorded by an existing probe.
+
+    Parameters
+    ----------
+    params
+        Object with a structured surface-noise probe report in ``report``.
+
+    Returns
+    -------
+    dict[str, Any]
+        MCP text summary and structured notes about the weakest operator,
+        measured counterfactuals, and guidance.
+
+    Raises
+    ------
+    MCPError
+        Invalid report structure yields -32602.
+    """
     report = params.get("report")
     if type(report) is not dict:
         raise MCPError(-32602, "params.report must be a probe result object")
@@ -377,7 +439,19 @@ def tool_hardening_notes(params: dict[str, Any]) -> dict[str, Any]:
 
 
 def tool_protocol_info(_params: dict[str, Any]) -> dict[str, Any]:
-    """Return the frozen instrument descriptor (no fixtures, no scoring)."""
+    """Return the frozen instrument descriptor.
+
+    Parameters
+    ----------
+    _params
+        Arguments object accepted by the tool handler. Values are ignored.
+
+    Returns
+    -------
+    dict[str, Any]
+        MCP summary and descriptor with the protocol version, operator plan,
+        and adapter rule.
+    """
     descriptor = sn.describe_instrument()
     summary = (
         f"{descriptor['instrument']}/{descriptor['protocol_version']}: "
@@ -388,7 +462,24 @@ def tool_protocol_info(_params: dict[str, Any]) -> dict[str, Any]:
 
 
 def tool_controls(params: dict[str, Any]) -> dict[str, Any]:
-    """Run the built-in control harness; check sturdy > fragile."""
+    """Check that the instrument distinguishes its built-in control adapters.
+
+    Parameters
+    ----------
+    params
+        Boundary IDs and optional boolean ``include_heldout`` switch.
+
+    Returns
+    -------
+    dict[str, Any]
+        MCP summary and structured control results, including the comparison
+        verdict and the limits of the scripted controls.
+
+    Raises
+    ------
+    MCPError
+        Invalid boundary IDs or held-out switch yields -32602.
+    """
     boundary = _parse_boundary(params.get("boundary"))
     include_heldout = params.get("include_heldout", False)
     if type(include_heldout) is not bool:
@@ -532,8 +623,7 @@ _CURRENT_CALL = threading.local()
 
 
 def current_call_event() -> threading.Event | None:
-    """Return the cancellation event of the tool call running on
-    this thread, or None outside a tools/call dispatch."""
+    """Return the current thread's tool cancellation event, or None outside a call."""
     return getattr(_CURRENT_CALL, "event", None)
 
 
@@ -574,7 +664,23 @@ def _cancel_all_calls() -> None:
 def handle_request(
     request: dict[str, Any], *, _call_event: threading.Event | None = None
 ) -> dict[str, Any] | None:
-    """Dispatch one JSON-RPC request; notifications are never executed."""
+    """Dispatch a JSON-RPC frame after validating its request envelope.
+
+    Parameters
+    ----------
+    request
+        Decoded JSON-RPC object containing a method and optional ID and
+        parameters. A cancellation notification sets the named call event.
+    _call_event
+        Event reserved for this request by the transport. A direct tool
+        call registers and retires its own event.
+
+    Returns
+    -------
+    dict[str, Any] | None
+        JSON-RPC success or error response. Notifications and calls cancelled
+        before dispatch may return None.
+    """
     # JSON-RPC notification discipline (oversight security S-13): a
     # frame with NO "id" member is a notification — it is never
     # answered and, for this server, never executed (a misdirected
@@ -708,7 +814,7 @@ def handle_request(
 
 
 def self_test() -> int:
-    """Run one embedded probe end-to-end (offline) and exit 0 on success."""
+    """Run the offline probe and discovery checks, returning zero on success."""
 
     backend = sn.SelfTestBackend()
     fixtures = (
@@ -835,13 +941,23 @@ _EOF_DRAIN_SECONDS = 10.0
 
 
 def serve(argv: list[str] | None = None) -> int:
-    """Serve newline-delimited JSON-RPC on stdio until EOF, or self-test.
+    """Serve newline-delimited JSON-RPC on stdio or run the offline self-test.
 
-    Arguments are parsed, never silently ignored (cycle 226, B-18):
-    ``--help`` prints usage and exits 0, ``--version`` prints the
-    server version and exits 0, and an unknown argument exits 2 —
-    previously any argument other than ``--self-test`` was dropped
-    and the server blocked on stdin as if serving.
+    Parameters
+    ----------
+    argv
+        Arguments after the executable name. None uses the process arguments.
+
+    Returns
+    -------
+    int
+        Zero after the stream ends and the time-limited drain completes, or
+        the self-test exit status when requested.
+
+    Raises
+    ------
+    SystemExit
+        Argparse exits after help, version output, or a usage error.
     """
     parser = argparse.ArgumentParser(
         prog="model-protocol-lab-mcp",

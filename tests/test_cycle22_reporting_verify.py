@@ -83,7 +83,6 @@ import copy
 import importlib
 import importlib.util
 import json
-import os
 import random
 import shutil
 import sys
@@ -726,10 +725,8 @@ _REPORTING_FAMILY = (
     "reporting_runlevel.py",
 )
 
-_MUTANT_SCRATCH = Path(tempfile.gettempdir()) / f"cycle22_mutants_{os.getpid()}"
 
-
-def _load_mutant(name, replacements):
+def _load_mutant(scratch: Path, name, replacements):
     """Load a mutated copy of the reporting family from source text.
 
     W7-2: reporting.py is a facade over five family modules since
@@ -741,7 +738,7 @@ def _load_mutant(name, replacements):
     registered in sys.modules so the core module's call-time lazy
     imports resolve to the mutated copies, not the real family.
     """
-    workdir = _MUTANT_SCRATCH / name
+    workdir = scratch / name
     if workdir.exists():
         shutil.rmtree(workdir)
     pkgdir = workdir / "mutpkg"
@@ -793,8 +790,15 @@ def _prefix_public_view(result, include_evidence):
 
 
 class SensitivityTests(unittest.TestCase):
+    def setUp(self) -> None:
+        """Keep mutation copies through each assertion and clean them on exit."""
+        self.scratch = Path(
+            self.enterContext(tempfile.TemporaryDirectory(prefix="cycle22-mutants-"))
+        )
+
     def test_margin_direction_mutation_is_caught(self):
         mutant = _load_mutant(
+            self.scratch,
             "margin_direction",
             [
                 (
@@ -814,6 +818,7 @@ class SensitivityTests(unittest.TestCase):
 
     def test_margin_tiebreak_mutation_is_caught(self):
         mutant = _load_mutant(
+            self.scratch,
             "margin_tiebreak",
             [
                 (
@@ -838,6 +843,7 @@ class SensitivityTests(unittest.TestCase):
 
     def test_overhead_tax_sign_mutation_is_caught(self):
         mutant = _load_mutant(
+            self.scratch,
             "tax_sign",
             [
                 (
@@ -858,6 +864,7 @@ class SensitivityTests(unittest.TestCase):
 
     def test_attach_diagnostics_input_mutation_is_caught(self):
         mutant = _load_mutant(
+            self.scratch,
             "attach_mutates",
             [("enriched = dict(result)", "enriched = result")],
         )

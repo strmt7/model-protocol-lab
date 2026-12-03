@@ -42,6 +42,46 @@ def _req(id_, method, params=None):
 class MCPContractTests(unittest.TestCase):
     """Mcp contract tests."""
 
+    def test_probe_owns_and_releases_the_backend_under_the_sweep_lock(self):
+        """Keep one loaded probe backend through both completion paths."""
+        from unittest import mock
+
+        from model_protocol_lab import mcp_server as server
+
+        params = {
+            "prompt": "MAGICWORD please",
+            "fixtures": [
+                {
+                    "id": "f1",
+                    "group": "g1",
+                    "messages": [{"role": "user", "content": "Input"}],
+                    "expected": "BLUE",
+                }
+            ],
+            "boundary": [7],
+        }
+        backend = server.sn.SelfTestBackend()
+        backend.close = mock.Mock(side_effect=lambda: self.assertTrue(server._sweep_lock.locked()))
+
+        def build(_spec):
+            self.assertTrue(server._sweep_lock.locked())
+            return backend
+
+        with mock.patch.object(server, "_build_backend", side_effect=build):
+            result = server.tool_probe(params)
+            self.assertEqual(result["structuredContent"]["status"], "ok")
+            backend.close.assert_called_once()
+            backend.close.reset_mock()
+
+            with (
+                mock.patch.object(
+                    server.sn, "probe_surface_noise", side_effect=RuntimeError("probe failure")
+                ),
+                self.assertRaisesRegex(RuntimeError, "probe failure"),
+            ):
+                server.tool_probe(params)
+            backend.close.assert_called_once()
+
     def test_self_test_flag(self):
         """Test self test flag."""
         proc = subprocess.run(

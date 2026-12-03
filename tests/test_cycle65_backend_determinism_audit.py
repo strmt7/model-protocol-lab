@@ -73,7 +73,7 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event
+from threading import Event, RLock, Thread, current_thread
 
 from model_protocol_lab import backends as backends_module
 
@@ -499,6 +499,79 @@ class BackendDeterminismAuditTests(unittest.TestCase):
         self.assertEqual(counts["decode"]["submitted_positions"], 3)
         self.assertEqual(counts["decode"]["returned_positions"], 2)
         self.assertEqual(counts["batch_decode"]["submitted_positions"], 4)
+
+    def test_closed_adapter_refuses_operations_that_were_waiting_for_the_lock(self):
+        """Withhold component references until the operation owns the backend lock."""
+        from model_protocol_lab.backends import LocalHFBackend
+
+        class ObservedLock:
+            def __init__(self):
+                self.lock = RLock()
+                self.waiting = Event()
+
+            def acquire(self, timeout=-1):
+                if current_thread().name == "waiting-request":
+                    self.waiting.set()
+                return self.lock.acquire(timeout=timeout)
+
+            def release(self):
+                self.lock.release()
+
+            def __enter__(self):
+                self.acquire()
+                return self
+
+            def __exit__(self, *_):
+                self.release()
+
+        operations = {
+            "encode": lambda backend: backend.encode("w1 w2"),
+            "decode": lambda backend: backend.decode((1, 2)),
+            "generate": lambda backend: backend.generate(
+                (1, 2), max_new_tokens=2, seed=0, cancel=Event()
+            ),
+            "generate_batch": lambda backend: backend.generate_batch(
+                ((1, 2), (1, 2, 3)), max_new_tokens=2, seed=0, cancel=Event()
+            ),
+            "forward_logits": lambda backend: backend.forward_logits((1, 2)),
+            "heal_input_ids": lambda backend: backend.heal_input_ids((1, 2)),
+        }
+
+        def call(invoke, backend, outcomes):
+            try:
+                outcomes.append(invoke(backend))
+            except RuntimeError as error:
+                outcomes.append(str(error))
+
+        for request_cache in (False, True):
+            for operation, invoke in operations.items():
+                with self.subTest(operation=operation, request_cache=request_cache):
+                    backend = LocalHFBackend(
+                        self.root, device="cpu", max_context=64, request_cache=request_cache
+                    )
+                    self.addCleanup(backend.close)
+                    guard = ObservedLock()
+                    backend._lock = guard
+                    outcomes = []
+                    forwarded = []
+
+                    with backend._model.register_forward_pre_hook(
+                        lambda *_, forwarded=forwarded: forwarded.append(True)
+                    ):
+                        with guard:
+                            worker = Thread(
+                                target=call,
+                                args=(invoke, backend, outcomes),
+                                name="waiting-request",
+                                daemon=True,
+                            )
+                            worker.start()
+                            self.assertTrue(guard.waiting.wait(timeout=10))
+                            backend.close()
+                        worker.join(timeout=10)
+                    self.assertFalse(worker.is_alive())
+                    self.assertEqual(outcomes, ["local_backend_not_initialized"])
+                    self.assertEqual(forwarded, [])
 
     # -- 3. use_cache=False / no hidden global or memoized state ---------
 

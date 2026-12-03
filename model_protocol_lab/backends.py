@@ -1385,16 +1385,10 @@ class LocalHFBackend:
             raise RuntimeError("local_backend_initialization_failed") from None
 
     def close(self) -> None:
-        """Release the loaded model and tokenizer (idempotent).
+        """Release the model and tokenizer after admitted work finishes.
 
-        Drops the component references so the weight memory returns
-        to the OS or device; on a CUDA device the allocator cache is
-        emptied on a best-effort basis. The backend must not be used
-        after closing -- ``_ready`` refuses a closed backend with
-        ``local_backend_not_initialized``, the same refusal an
-        unloaded one gets. Callers that hold a backend per task
-        (the transfer stage, ORCH-03) close each one as soon as its
-        work is done so at most one secondary load is ever live.
+        Repeated calls are safe. Pending requests check that the components
+        are loaded once they obtain the same lock used here.
         """
         with self._lock:
             self._model = None
@@ -1406,18 +1400,44 @@ class LocalHFBackend:
                 with contextlib.suppress(Exception):
                     torch.cuda.empty_cache()
 
-    def _ready(self) -> tuple[Any, Any]:
-        """Return initialized components, narrowing the None-able attributes.
+    def _request_lock(self) -> RLock:
+        """Return the admission lock or raise the uninitialized-adapter error."""
+        try:
+            return self._lock
+        except AttributeError:
+            raise RuntimeError("local_backend_not_initialized") from None
 
-        __init__ either completes (leaving both set) or raises, so reaching
-        here with a None component means a programming error, not a state
-        the caller can produce through the public API. The components are
-        typed Any because they come from the optional, untyped HF stack.
-        """
+    def _ready(self) -> tuple[Any, Any]:
+        """Return the loaded components or raise ``local_backend_not_initialized``."""
         tokenizer, model = self._tokenizer, self._model
         if tokenizer is None or model is None:
             raise RuntimeError("local_backend_not_initialized")
         return tokenizer, model
+
+    @contextlib.contextmanager
+    def _generation_components(self, cancel: Event) -> Iterator[tuple[Any, Any] | None]:
+        """Admit a generation request under the backend lock.
+
+        Parameters
+        ----------
+        cancel
+            Stop event polled while waiting for admission.
+
+        Yields
+        ------
+        tuple[Any, Any] | None
+            Loaded tokenizer and model protected by the lock until the caller
+            exits the context. None signifies cancellation before admission.
+        """
+        while not cancel.is_set():
+            lock = self._request_lock()
+            if lock.acquire(timeout=0.05):
+                try:
+                    yield None if cancel.is_set() else self._ready()
+                finally:
+                    lock.release()
+                return
+        yield None
 
     def enable_forward_work(self) -> None:
         """Start CPU forward accounting, preserving any existing counters.
@@ -1583,40 +1603,76 @@ class LocalHFBackend:
         return result
 
     def encode(self, text: str) -> tuple[int, ...]:
-        """Return unpadded raw IDs for ``text`` using its exact conversation framing."""
+        """Encode text using the checkpoint's tokenizer.
+
+        Parameters
+        ----------
+        text
+            Exact prompt text, including any caller-supplied framing.
+
+        Returns
+        -------
+        tuple[int, ...]
+            Unpadded IDs with no automatic special-token insertion.
+
+        Raises
+        ------
+        ValueError
+            ``text`` is not a string.
+        RuntimeError
+            The backend is closed or the tokenizer cannot produce valid IDs.
+        """
         if type(text) is not str:
             raise ValueError("invalid_text")
-        tokenizer, _ = self._ready()
-        try:
-            with self._lock:
+        with self._request_lock():
+            tokenizer, _ = self._ready()
+            try:
                 values = tuple(
                     tokenizer.encode(
                         text, add_special_tokens=False, truncation=False, padding=False
                     )
                 )
-            if not _ids_valid(values, self._vocab_size):
-                raise ValueError("invalid_encoded_ids")
-            return values
-        except Exception:  # noqa: BLE001 -- sanitization boundary, see pyproject
-            raise RuntimeError("local_encode_failed") from None
+                if not _ids_valid(values, self._vocab_size):
+                    raise ValueError("invalid_encoded_ids")
+                return values
+            except Exception:  # noqa: BLE001 -- sanitization boundary, see pyproject
+                raise RuntimeError("local_encode_failed") from None
 
     def decode(self, token_ids: tuple[int, ...]) -> str:
-        """Return tokenizer text for ``token_ids``, preserving whitespace and specials."""
+        """Decode IDs with the checkpoint's tokenizer.
+
+        Parameters
+        ----------
+        token_ids
+            Ordered tuple of IDs present in the tokenizer's vocabulary.
+
+        Returns
+        -------
+        str
+            Decoded text retaining special tokens and tokenizer whitespace.
+
+        Raises
+        ------
+        ValueError
+            The ID tuple is invalid or contains IDs outside the vocabulary.
+        RuntimeError
+            The backend is closed or the tokenizer cannot decode the IDs.
+        """
         if not _ids_valid(token_ids, self._vocab_size) or any(
             t not in self._tokenizer_ids for t in token_ids
         ):
             raise ValueError("invalid_decode_ids")
-        tokenizer, _ = self._ready()
-        try:
-            with self._lock:
+        with self._request_lock():
+            tokenizer, _ = self._ready()
+            try:
                 text: str = tokenizer.decode(
                     list(token_ids),
                     skip_special_tokens=False,
                     clean_up_tokenization_spaces=False,
                 )
                 return text
-        except Exception:  # noqa: BLE001 -- sanitization boundary, see pyproject
-            raise RuntimeError("local_decode_failed") from None
+            except Exception:  # noqa: BLE001 -- sanitization boundary, see pyproject
+                raise RuntimeError("local_decode_failed") from None
 
     @property
     def vocab_size(self) -> int:
@@ -1654,69 +1710,71 @@ class LocalHFBackend:
 
         if not _ids_valid(input_ids, self._vocab_size) or not input_ids:
             raise ValueError("invalid_input_ids")
-        tokenizer, model = self._ready()
-        torch = self._torch
-        try:
-            vocab = dict(tokenizer.get_vocab())
-        except Exception as exc:  # noqa: BLE001 -- tokenizer introspection
-            raise RuntimeError("local_heal_failed") from exc
-        space_token_text: str | None = None
-        try:
-            space_id = tokenizer.convert_tokens_to_ids(" ")
-            if type(space_id) is int:
-                texts = tokenizer.convert_ids_to_tokens([space_id])
-                if texts and type(texts[0]) is str:
-                    space_token_text = texts[0]
-        except Exception:  # noqa: BLE001 -- optional whitespace trick
-            space_token_text = None
+        with self._request_lock():
+            tokenizer, model = self._ready()
+            torch = self._torch
+            try:
+                vocab = dict(tokenizer.get_vocab())
+            except Exception as exc:  # noqa: BLE001 -- tokenizer introspection
+                raise RuntimeError("local_heal_failed") from exc
+            space_token_text: str | None = None
+            try:
+                space_id = tokenizer.convert_tokens_to_ids(" ")
+                if type(space_id) is int:
+                    texts = tokenizer.convert_ids_to_tokens([space_id])
+                    if texts and type(texts[0]) is str:
+                        space_token_text = texts[0]
+            except Exception:  # noqa: BLE001 -- optional whitespace trick
+                space_token_text = None
 
-        def _decode_prompt(ids: tuple[int, ...]) -> str:
-            # Skip-specials is False (deliberate adaptation, see healing):
-            # the lab's prompts are exact id sequences that must round-trip.
-            """Return the decode prompt."""
-            text: str = tokenizer.decode(
-                list(ids),
-                skip_special_tokens=False,
-                clean_up_tokenization_spaces=False,
-            )
-            return text
-
-        def _decode_token(token_id: int) -> str:
-            """Return the decode token."""
-            text: str = tokenizer.decode([token_id], clean_up_tokenization_spaces=False)
-            return text
-
-        def _reencode(text: str) -> tuple[int, ...]:
-            """Return the reencode."""
-            values = tuple(
-                tokenizer.encode(text, add_special_tokens=False, truncation=False, padding=False)
-            )
-            if not _ids_valid(values, self._vocab_size):
-                raise ValueError("invalid_healed_ids")
-            return values
-
-        def _biased_argmax(trimmed: tuple[int, ...], biases: dict[int, float]) -> int:
-            """Return the biased argmax."""
-            if len(trimmed) > self._context_limit:
-                raise ValueError("heal_context_limit_exceeded")
-            with torch.inference_mode():
-                sequence = torch.tensor([trimmed], dtype=torch.long, device=self._device)
-                result = self._forward_model(
-                    model, sequence, torch.ones_like(sequence), kind="healing"
+            def _decode_prompt(ids: tuple[int, ...]) -> str:
+                # Skip-specials is False (deliberate adaptation, see healing):
+                # the lab's prompts are exact id sequences that must round-trip.
+                """Return the decode prompt."""
+                text: str = tokenizer.decode(
+                    list(ids),
+                    skip_special_tokens=False,
+                    clean_up_tokenization_spaces=False,
                 )
-                logits = result.logits[0, -1, :]
-                if (
-                    logits.ndim != 1
-                    or logits.numel() != self._vocab_size
-                    or not bool(torch.isfinite(logits).all().item())
-                ):
-                    raise RuntimeError("local_heal_failed")
-                for token_id, bias in biases.items():
-                    if type(token_id) is int and 0 <= token_id < self._vocab_size:
-                        logits[token_id] = logits[token_id] + bias
-                return int(torch.argmax(logits).item())
+                return text
 
-        with self._lock:
+            def _decode_token(token_id: int) -> str:
+                """Return the decode token."""
+                text: str = tokenizer.decode([token_id], clean_up_tokenization_spaces=False)
+                return text
+
+            def _reencode(text: str) -> tuple[int, ...]:
+                """Return the reencode."""
+                values = tuple(
+                    tokenizer.encode(
+                        text, add_special_tokens=False, truncation=False, padding=False
+                    )
+                )
+                if not _ids_valid(values, self._vocab_size):
+                    raise ValueError("invalid_healed_ids")
+                return values
+
+            def _biased_argmax(trimmed: tuple[int, ...], biases: dict[int, float]) -> int:
+                """Return the biased argmax."""
+                if len(trimmed) > self._context_limit:
+                    raise ValueError("heal_context_limit_exceeded")
+                with torch.inference_mode():
+                    sequence = torch.tensor([trimmed], dtype=torch.long, device=self._device)
+                    result = self._forward_model(
+                        model, sequence, torch.ones_like(sequence), kind="healing"
+                    )
+                    logits = result.logits[0, -1, :]
+                    if (
+                        logits.ndim != 1
+                        or logits.numel() != self._vocab_size
+                        or not bool(torch.isfinite(logits).all().item())
+                    ):
+                        raise RuntimeError("local_heal_failed")
+                    for token_id, bias in biases.items():
+                        if type(token_id) is int and 0 <= token_id < self._vocab_size:
+                            logits[token_id] = logits[token_id] + bias
+                    return int(torch.argmax(logits).item())
+
             try:
                 return heal_prompt_ids(
                     input_ids,
@@ -1751,15 +1809,16 @@ class LocalHFBackend:
         ValueError
             The sequence is invalid or exceeds the context limit.
         RuntimeError
-            The forward is refused by the active cap or cannot return valid logits.
+            The backend is closed, the active cap refuses the forward, or the
+            model cannot return valid logits.
         """
         if not _ids_valid(input_ids, self._vocab_size) or not input_ids:
             raise ValueError("invalid_input_ids")
         if len(input_ids) > self._context_limit:
             raise ValueError("context_limit_exceeded")
-        _, model = self._ready()
         torch = self._torch
-        with self._lock:
+        with self._request_lock():
+            _, model = self._ready()
             try:
                 with torch.inference_mode():
                     sequence = torch.tensor([input_ids], dtype=torch.long, device=self._device)
@@ -1805,6 +1864,11 @@ class LocalHFBackend:
             Greedy output IDs and status. A refused cap reports
             ``forward_position_cap_exceeded`` before the first forward.
             Cancellation and forward errors preserve IDs already accepted.
+
+        Raises
+        ------
+        RuntimeError
+            The backend closed before a valid request could be admitted.
         """
         if not _ids_valid(input_ids, self._vocab_size) or not input_ids:
             return Generation((), "error", "invalid_or_empty_input")
@@ -1818,69 +1882,63 @@ class LocalHFBackend:
             return Generation((), "cancelled")
         if len(input_ids) + max_new_tokens > self._context_limit:
             return Generation((), "error", "context_limit_exceeded")
-        _, model = self._ready()
-        acquired = False
         output: list[int] = []
         sequence = mask = result = logits = cache = None
         torch = self._torch
         use_cache: bool = getattr(self, "_request_cache", False)
         continuation_kind = "decode" if use_cache else "context_rebuild"
         width = len(input_ids)
-        try:
-            while not acquired:
-                if cancel.is_set():
-                    return Generation((), "cancelled")
-                acquired = self._lock.acquire(timeout=0.05)
-            if cancel.is_set():
+        with self._generation_components(cancel) as components:
+            if components is None:
                 return Generation((), "cancelled")
-            self._admit_generation(1, width, max_new_tokens, use_cache=use_cache)
-            with torch.inference_mode():
-                sequence = torch.tensor([input_ids], dtype=torch.long, device=self._device)
-                for step in range(max_new_tokens):
-                    if cancel.is_set():
-                        return Generation(tuple(output), "cancelled")
-                    mask = (
-                        torch.ones((1, width + step), dtype=sequence.dtype, device=self._device)
-                        if use_cache
-                        else torch.ones_like(sequence)
-                    )
-                    result = self._forward_model(
-                        model,
-                        sequence,
-                        mask,
-                        kind="prefill" if step == 0 else continuation_kind,
-                        past_key_values=cache,
-                        use_cache=use_cache,
-                    )
-                    logits = result.logits[0, -1, :]
-                    if (
-                        logits.ndim != 1
-                        or logits.numel() != self._vocab_size
-                        or not bool(torch.isfinite(logits).all().item())
-                    ):
-                        return Generation(tuple(output), "error", "invalid_next_token_logits")
-                    token = int(torch.argmax(logits).item())
-                    if cancel.is_set():
-                        return Generation(tuple(output), "cancelled")
-                    if use_cache:
-                        cache = result.past_key_values
-                        if cache is None:
-                            return Generation(tuple(output), "error", "local_inference_failed")
-                    output.append(token)
-                    result = logits = None
-                    if step + 1 < max_new_tokens:
-                        column = torch.tensor([[token]], dtype=torch.long, device=self._device)
-                        sequence = column if use_cache else torch.cat((sequence, column), dim=1)
-            return Generation(tuple(output), "cancelled" if cancel.is_set() else "limit")
-        except _ForwardPositionCapExceeded:
-            return Generation(tuple(output), "error", FORWARD_POSITION_CAP_ERROR)
-        except Exception:  # noqa: BLE001 -- inference errors become fixed codes
-            return Generation(tuple(output), "error", "local_inference_failed")
-        finally:
-            sequence = mask = result = logits = cache = None
-            output.clear()
-            if acquired:
-                self._lock.release()
+            _, model = components
+            try:
+                self._admit_generation(1, width, max_new_tokens, use_cache=use_cache)
+                with torch.inference_mode():
+                    sequence = torch.tensor([input_ids], dtype=torch.long, device=self._device)
+                    for step in range(max_new_tokens):
+                        if cancel.is_set():
+                            return Generation(tuple(output), "cancelled")
+                        mask = (
+                            torch.ones((1, width + step), dtype=sequence.dtype, device=self._device)
+                            if use_cache
+                            else torch.ones_like(sequence)
+                        )
+                        result = self._forward_model(
+                            model,
+                            sequence,
+                            mask,
+                            kind="prefill" if step == 0 else continuation_kind,
+                            past_key_values=cache,
+                            use_cache=use_cache,
+                        )
+                        logits = result.logits[0, -1, :]
+                        if (
+                            logits.ndim != 1
+                            or logits.numel() != self._vocab_size
+                            or not bool(torch.isfinite(logits).all().item())
+                        ):
+                            return Generation(tuple(output), "error", "invalid_next_token_logits")
+                        token = int(torch.argmax(logits).item())
+                        if cancel.is_set():
+                            return Generation(tuple(output), "cancelled")
+                        if use_cache:
+                            cache = result.past_key_values
+                            if cache is None:
+                                return Generation(tuple(output), "error", "local_inference_failed")
+                        output.append(token)
+                        result = logits = None
+                        if step + 1 < max_new_tokens:
+                            column = torch.tensor([[token]], dtype=torch.long, device=self._device)
+                            sequence = column if use_cache else torch.cat((sequence, column), dim=1)
+                return Generation(tuple(output), "cancelled" if cancel.is_set() else "limit")
+            except _ForwardPositionCapExceeded:
+                return Generation(tuple(output), "error", FORWARD_POSITION_CAP_ERROR)
+            except Exception:  # noqa: BLE001 -- inference errors become fixed codes
+                return Generation(tuple(output), "error", "local_inference_failed")
+            finally:
+                sequence = mask = result = logits = cache = None
+                output.clear()
 
     def generate_batch(
         self,
@@ -1915,8 +1973,8 @@ class LocalHFBackend:
             Arguments are invalid or the estimated forward peak exceeds the byte
             budget. The ``batch_size_exceeded`` error precedes model dispatch.
         RuntimeError
-            The whole batch is refused by the active cap, cancelled, or fails.
-            The caller receives an error in place of partial rows.
+            The backend is closed, the active cap refuses the batch, or its
+            execution fails or is cancelled. The error carries no partial rows.
         """
         if type(prompts) is not tuple or any(
             not _ids_valid(prompt, self._vocab_size) or not prompt for prompt in prompts
@@ -1932,35 +1990,30 @@ class LocalHFBackend:
             raise RuntimeError("local_batch_cancelled")
         if any(len(prompt) + max_new_tokens > self._context_limit for prompt in prompts):
             raise ValueError("context_limit_exceeded")
-        _, model = self._ready()
-        if not prompts:
-            return ()
-        config = model.config
-        heads = getattr(config, "num_attention_heads", None)
-        if type(heads) is not int or heads < 1:
-            heads = getattr(config, "n_head", None)
-        if type(heads) is not int or heads < 1:
-            raise RuntimeError("local_batch_failed")
-        longest = max(len(prompt) for prompt in prompts)
-        rows = len(prompts)
-        length = longest + max_new_tokens
-        use_cache: bool = getattr(self, "_request_cache", False)
-        continuation_kind = "batch_decode" if use_cache else "batch_context_rebuild"
-        peak = _batch_peak_bytes(rows, length, self._vocab_size, heads)
-        if use_cache:
-            peak += _batch_cache_bytes(config, rows, length, heads)
-        if peak > _BATCH_FORWARD_BYTE_BUDGET:
-            raise ValueError("batch_size_exceeded")
-        torch = self._torch
-        outputs: list[list[int]] = [[] for _ in prompts]
-        acquired = False
-        while not acquired:
-            if cancel.is_set():
+        with self._generation_components(cancel) as components:
+            if components is None:
                 raise RuntimeError("local_batch_cancelled")
-            acquired = self._lock.acquire(timeout=0.05)
-        try:
-            if cancel.is_set():
-                raise RuntimeError("local_batch_cancelled")
+            _, model = components
+            if not prompts:
+                return ()
+            config = model.config
+            heads = getattr(config, "num_attention_heads", None)
+            if type(heads) is not int or heads < 1:
+                heads = getattr(config, "n_head", None)
+            if type(heads) is not int or heads < 1:
+                raise RuntimeError("local_batch_failed")
+            longest = max(len(prompt) for prompt in prompts)
+            rows = len(prompts)
+            length = longest + max_new_tokens
+            use_cache: bool = getattr(self, "_request_cache", False)
+            continuation_kind = "batch_decode" if use_cache else "batch_context_rebuild"
+            peak = _batch_peak_bytes(rows, length, self._vocab_size, heads)
+            if use_cache:
+                peak += _batch_cache_bytes(config, rows, length, heads)
+            if peak > _BATCH_FORWARD_BYTE_BUDGET:
+                raise ValueError("batch_size_exceeded")
+            torch = self._torch
+            outputs: list[list[int]] = [[] for _ in prompts]
             self._admit_generation(rows, longest, max_new_tokens, use_cache=use_cache)
             cancelled = False
             failed = False
@@ -2044,5 +2097,3 @@ class LocalHFBackend:
             if failed:
                 raise RuntimeError("local_batch_failed")
             return tuple(tuple(row) for row in outputs)
-        finally:
-            self._lock.release()
