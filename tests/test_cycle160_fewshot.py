@@ -1468,6 +1468,84 @@ class FewshotRenderSummaryTests(unittest.TestCase):
 class FewshotCliProbeTests(unittest.TestCase):
     """Fewshot cli probe tests."""
 
+    def test_probe_reuses_only_the_matching_live_confirmation(self):
+        """Keep every demo arm and the other candidate's zero-shot arm."""
+        from copy import deepcopy
+        from dataclasses import replace
+        from unittest import mock
+
+        from model_protocol_lab import cli, core, experiments, experiments_runlevel
+
+        formats = (_format("other", bos="NOP"), _format("winner"))
+        demo_cases = tuple(
+            replace(
+                _fixture(f"demo_{index}", content=f"Say the word. Demo {index}."), group="demos"
+            )
+            for index in range(2)
+        )
+        backend = FewshotScriptedBackend()
+        settings = {"boundary": BOUNDARY, "max_new_tokens": 16, "seed": 7}
+        for eval_cases in (_eval_cases(), (_fixture("held_fail", expected="WRONG"),)):
+            live = experiments.run_experiment(
+                backend, formats, core.Split(demo_cases, eval_cases), **settings
+            )
+            self.assertEqual(live["selected_candidate"], "winner")
+            digest = live["configuration_digest"]
+            standalone = experiments.fewshot_stage(
+                backend, formats, demo_cases, eval_cases, **settings
+            )
+            expected = experiments.fewshot_gain(
+                "winner", live["decision"], ("other", "winner"), standalone
+            )
+            incomplete = deepcopy(live)
+            incomplete["held_out"]["observations"].pop()
+            foreign = deepcopy(live)
+            foreign["held_out"]["observations"][0]["candidate"] = "other"
+            ineligible = deepcopy(live)
+            ineligible["held_out"]["summary"]["aggregate_eligible"] = False
+            malformed = deepcopy(live)
+            malformed["held_out"]["observations"][0]["exact_match"] = 1
+            reordered = deepcopy(live)
+            if len(eval_cases) > 1:
+                reordered["held_out"]["observations"].reverse()
+            controls = [
+                ("live", live, digest, [formats[0]]),
+                ("digest", live, "different", list(formats)),
+                ("incomplete", incomplete, digest, list(formats)),
+                ("foreign", foreign, digest, list(formats)),
+                ("ineligible", ineligible, digest, list(formats)),
+                ("malformed", malformed, digest, list(formats)),
+                ("resumed", {**live, "resumed": {}}, digest, list(formats)),
+            ]
+            if len(eval_cases) > 1:
+                controls.append(("reordered", reordered, digest, list(formats)))
+            for name, result, supplied_digest, expected_baselines in controls:
+                with self.subTest(decision=live["decision"], condition=name):
+                    result = deepcopy(result)
+                    with mock.patch.object(
+                        experiments_runlevel, "evaluate", wraps=experiments_runlevel.evaluate
+                    ) as evaluate:
+                        cli._run_fewshot_probe(
+                            backend,
+                            formats,
+                            result,
+                            demo_cases,
+                            eval_cases,
+                            boundary_map=None,
+                            expected_digest=supplied_digest,
+                            **settings,
+                        )
+                    actual_baselines = [
+                        call.args[1]
+                        for call in evaluate.call_args_list
+                        if call.args[2] == eval_cases
+                    ]
+                    self.assertEqual(actual_baselines, expected_baselines)
+                    self.assertEqual(
+                        evaluate.call_count, len(expected_baselines) + 2 * len(formats)
+                    )
+                    self.assertEqual(result["fewshot"], expected)
+
     def test_flag_registered(self):
         """Test flag registered."""
         from model_protocol_lab import cli

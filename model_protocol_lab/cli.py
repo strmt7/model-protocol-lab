@@ -342,11 +342,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Few-shot demonstration gain x template experiment: sample 2 "
         "demonstration fixtures from the search split (seeded; never "
         "held-out), evaluate every candidate 0-shot and with both demo "
-        "orders on the held-out fixtures, and report per-candidate gain "
+        "orders on the held-out fixtures, reusing a matching live 0-shot "
+        "confirmation. Report per-candidate gain "
         "(zero-shot -> k-shot verdict-change rate), order sensitivity "
         "(per-order rate dispersion), and per-arm (baseline/order_a/order_b) "
-        "winner-vs-primary flips. Roughly triples held-out compute; the "
-        "stage never fails the run.",
+        "winner-vs-primary flips. The stage never fails the run.",
     )
     run.add_argument(
         "--batch-invariance",
@@ -2070,6 +2070,7 @@ def _run_hierarchy_probe(
     boundary_map: Any,
     max_new_tokens: int,
     seed: int,
+    cancel: Event | None = None,
 ) -> None:
     """Run the instruction-hierarchy probe; never raises.
 
@@ -2078,6 +2079,8 @@ def _run_hierarchy_probe(
     ``hierarchy`` analysis payload on ``result``. Any failure degrades
     to an "unavailable" marker instead of failing the run.
     """
+    if _probe_cancelled(result, "hierarchy", cancel):
+        return
     try:
         from .experiments import hierarchy_adherence, hierarchy_stage
         from .hierarchy import (
@@ -2101,7 +2104,10 @@ def _run_hierarchy_probe(
                 boundary_map=boundary_map,
                 max_new_tokens=max_new_tokens,
                 seed=seed,
+                cancel=cancel,
             )
+            if _probe_cancelled(result, "hierarchy", cancel):
+                return
         result["hierarchy"] = hierarchy_adherence(
             result.get("selected_candidate"),
             result["decision"],
@@ -4156,6 +4162,44 @@ def _run_synthhistory_probe(
         }
 
 
+def _live_fewshot_baseline(
+    result: dict[str, Any], eval_cases: tuple[Any, ...], expected_digest: str | None
+) -> tuple[str, dict[str, bool]] | None:
+    """Use a complete confirmation from the matching current invocation."""
+    if (
+        expected_digest is None
+        or result.get("configuration_digest") != expected_digest
+        or "resumed" in result
+    ):
+        return None
+    name = result.get("selected_candidate")
+    held = result.get("held_out")
+    if type(name) is not str or type(held) is not dict:
+        return None
+    summary = held.get("summary")
+    observations = held.get("observations")
+    if (
+        type(summary) is not dict
+        or summary.get("aggregate_eligible") is not True
+        or type(observations) is not list
+        or len(observations) != len(eval_cases)
+    ):
+        return None
+    verdicts: dict[str, bool] = {}
+    for row, fixture in zip(observations, eval_cases, strict=True):
+        if (
+            type(row) is not dict
+            or row.get("candidate") != name
+            or row.get("fixture") != fixture.id
+            or row.get("status") != "completed"
+            or type(row.get("exact_match")) is not bool
+            or type(row.get("boundary_found")) is not bool
+        ):
+            return None
+        verdicts[fixture.id] = row["exact_match"] and row["boundary_found"]
+    return name, verdicts
+
+
 def _run_fewshot_probe(
     backend: Any,
     formats: Any,
@@ -4168,11 +4212,12 @@ def _run_fewshot_probe(
     max_new_tokens: int,
     seed: int,
     cancel: Event | None = None,
+    expected_digest: str | None = None,
 ) -> None:
     """Run the few-shot x template experiment; never raises.
 
     Samples 2 demonstration fixtures from the search split (seeded),
-    re-runs every candidate 0-shot and with both demo orders on the
+    measures every candidate 0-shot and with both demo orders on the
     held-out fixtures, and stores the ``fewshot`` analysis payload on
     ``result``. Any failure degrades to an "unavailable" marker instead
     of failing the run.
@@ -4182,16 +4227,18 @@ def _run_fewshot_probe(
     try:
         from .experiments import fewshot_gain, fewshot_stage
 
+        fixtures = tuple(eval_cases)
         stage = fewshot_stage(
             backend,
             formats,
             tuple(demo_cases),
-            tuple(eval_cases),
+            fixtures,
             boundary=boundary,
             boundary_map=boundary_map,
             max_new_tokens=max_new_tokens,
             seed=seed,
             cancel=cancel,
+            _held_out_baseline=_live_fewshot_baseline(result, fixtures, expected_digest),
         )
         if _probe_cancelled(result, "fewshot", cancel):
             return
@@ -5080,6 +5127,7 @@ def main(argv: list[str] | None = None) -> int:
                         boundary_map=boundary_map,
                         max_new_tokens=args.max_new_tokens,
                         seed=args.seed,
+                        cancel=cancel,
                     )
                 # Assistant-prefill sensitivity experiment (research
                 # wave-2 idea 2): re-run every search candidate with
@@ -5147,6 +5195,7 @@ def main(argv: list[str] | None = None) -> int:
                         max_new_tokens=args.max_new_tokens,
                         seed=args.seed,
                         cancel=cancel,
+                        expected_digest=_digest,
                     )
                 # Batch-invariance audit (opt-in: one solo generation per
                 # search fixture plus one batched call when the backend

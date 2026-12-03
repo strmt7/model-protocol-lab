@@ -911,8 +911,8 @@ reproducible from the repository root in a fresh virtual environment.
 ## Cloud checks (2026-12-03)
 
 - `python -m pytest --collect-only -q -p no:cacheprovider` collected
-  **10,685 tests** with the hashed `dev-hf` lock after the ablation
-  baseline regression.
+  **10,686 tests** with the hashed `dev-hf` lock after the few-shot
+  confirmation regression and the hierarchy cancellation controls.
 
 ## Cloud checks (2026-12-02)
 

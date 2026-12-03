@@ -12487,3 +12487,20 @@ The serving writer now chooses a representation the installed reader
 can reopen. A byte-limited run keeps its completed journal and counts
 only its persisted observations. The artifact test exercises both the
 writer and reader through the public CPU path with a scaled limit.
+
+## 2026-12-03 few-shot measurement follow-up
+
+Li et al. compared example selection and ordering on classification
+and generation tasks. Their reported ordering variance was comparable
+to the variance from changing the example set. Both demonstration
+orders therefore remain separate measurements in the lab. The only
+reused result is the selected format's zero-shot confirmation on the
+same fixtures, using the same model, prompt, output cap, seed and
+scoring rule. [Preprint](https://arxiv.org/abs/2511.09700)
+
+LM Evaluation Harness documents the effect of chat templates on target
+delimiters for likelihood and multiple-choice requests. The lab's
+few-shot comparison checks generated replies using its exact-answer and
+boundary verdicts. The CPU control compares the retained token traces
+and the report bytes as well as the headline scores.
+[Pinned delimiter documentation](https://github.com/EleutherAI/lm-evaluation-harness/blob/7158f4f4ab00dcf0155abaea91633c757316b0db/docs/chat-template-readme.md)

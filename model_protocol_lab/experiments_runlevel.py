@@ -4,7 +4,7 @@ Facades keep the public surface: import from model_protocol_lab.experiments, not
 """
 
 from bisect import bisect_right
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from hashlib import sha256
 from threading import Event
@@ -1226,8 +1226,9 @@ def fewshot_stage(
     max_new_tokens: int = 64,
     seed: int = 0,
     cancel: Event | None = None,
+    _held_out_baseline: tuple[str, dict[str, bool]] | None = None,
 ) -> dict[str, Any]:
-    """Re-evaluate every candidate 0-shot and with both demo orders.
+    """Compare zero-shot and both demo orders for every candidate.
 
     Demos are sampled (seeded, v1 k=2) from ``demo_cases`` -- the search
     split -- and every arm is measured on ``eval_cases`` -- the held-out
@@ -1236,7 +1237,8 @@ def fewshot_stage(
     ``order_a`` and ``order_b`` (the two demo orders, see
     :mod:`fewshot`). Greedy, exact; the pipeline's ``exact_match``
     grades every arm unchanged because demo prepending leaves each
-    fixture's ``expected`` untouched.
+    fixture's ``expected`` untouched. The CLI may supply the selected
+    candidate's matching live confirmation for its zero-shot arm.
 
     A candidate cell degrades to None on backend/evaluation failure --
     fail-closed, never a phantom gain. Raises ``ValueError`` on
@@ -1289,25 +1291,29 @@ def fewshot_stage(
         cell: dict[str, dict[str, bool | None]] = {}
         try:
             for arm in FEWSHOT_ARMS:
-                report = evaluate(
-                    backend,
-                    fmt,
-                    arms[arm],
-                    boundary=boundaries[fmt.name],
-                    max_new_tokens=max_new_tokens,
-                    seed=seed,
-                    cancel=cancel,
-                )
-                if not report.aggregate_eligible:
-                    raise RuntimeError("arm not aggregate-eligible")
-                arm_verdicts = {
-                    obs.fixture: (
-                        (obs.exact_match and obs.boundary_found)
-                        if obs.status == "completed"
-                        else None
+                arm_verdicts: Mapping[str, bool | None]
+                if arm == "baseline" and _held_out_baseline and fmt.name == _held_out_baseline[0]:
+                    arm_verdicts = _held_out_baseline[1]
+                else:
+                    report = evaluate(
+                        backend,
+                        fmt,
+                        arms[arm],
+                        boundary=boundaries[fmt.name],
+                        max_new_tokens=max_new_tokens,
+                        seed=seed,
+                        cancel=cancel,
                     )
-                    for obs in report.observations
-                }
+                    if not report.aggregate_eligible:
+                        raise RuntimeError("arm not aggregate-eligible")
+                    arm_verdicts = {
+                        obs.fixture: (
+                            (obs.exact_match and obs.boundary_found)
+                            if obs.status == "completed"
+                            else None
+                        )
+                        for obs in report.observations
+                    }
                 for fid in eval_ids:
                     if arm == "baseline":
                         namespaced = fid

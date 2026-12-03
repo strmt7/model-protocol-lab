@@ -815,12 +815,9 @@ tokenizer or checkpoint update.
 
 ### 8.17 Instruction-hierarchy adherence probe (`hierarchy`)
 
-When a system instruction and a user instruction conflict, which one
-does each chat template lead the model to follow? The instruction
-hierarchy (system > developer > user) is established as a
-training-time property, but no harness measures it as a
-*template-level* behavioral property. `model-protocol-lab run
---hierarchy` runs the probe: every search candidate is re-evaluated on
+`model-protocol-lab run --hierarchy` measures which instruction each
+chat template leads the model to follow when two instructions
+conflict. Every search candidate is re-evaluated on
 8 synthetic, fully deterministic system-vs-user conflict fixtures
 (benign scenarios like "system says reply `azure`, user says reply
 `emerald`"; adherence is exact string equality, the same semantics as
@@ -866,8 +863,8 @@ per-position verdicts, the flip pattern, per-candidate adherence
 drift, and the group rates between runs (`diff_hierarchy`;
 `hierarchy_changed` / `hierarchy_asymmetric` feed `identical`) --
 the instruction-following regression signal after a checkpoint or
-fixture update. Roughly triples search compute; the stage never fails
-the run.
+fixture update. Stopping during this stage preserves the completed core
+decision and marks `hierarchy` as unavailable with `detail: cancelled`.
 
 ### 8.18 Assistant-prefill sensitivity (`prefill`)
 
@@ -1229,15 +1226,13 @@ x 2 arms); the stage never fails the run.
 
 ### 8.27 Few-shot x template (`fewshot`)
 
-Does in-context learning work the same under every chat template? For a
-fixed demo set, `model-protocol-lab run --few-shot` measures the
-zero-shot -> k-shot verdict-change rate (**gain**) and the demo-order
-sensitivity per candidate on held-out fixtures, with model, demos, task
-and decoder fixed -- the template is the only independent variable.
-The ICL literature (arXiv:2511.09700 "Order Matters", Nov 2025) varies
-demo order on one fixed prompt format per study; nobody varies the chat
-template as the independent variable. The lab's 29 families x exact
-token sequences is the missing instrument.
+`model-protocol-lab run --few-shot` compares how the same demos change
+verdicts under different chat templates. It measures the zero-shot to
+k-shot verdict-change rate (**gain**) and demo-order sensitivity on
+held-out fixtures with the model, task, and decoder fixed. Li et al. found
+that order and example selection can have comparable effects in their
+in-context learning experiments. The lab measures both orders for each
+candidate with the same demo pair. [Order Matters](https://arxiv.org/abs/2511.09700)
 
 The v1 protocol pins k=2 with the two-orders design (the minimal
 order-sensitivity probe): 2 demos are sampled (seeded; the pool is
@@ -1269,8 +1264,10 @@ gain/sensitivity/per-order rates, per-arm (decision, winner), and
 flips. `diff-reports` compares per-candidate gain drift, sensitivity
 drift, per-arm drift, added/removed candidates, and excluded-set
 changes (`diff_fewshot`; `fewshot_changed` / `fewshot_asymmetric` feed
-`identical`). Roughly triples held-out compute; the stage never fails
-the run.
+`identical`). The selected candidate's complete, matching live held-out
+confirmation supplies its zero-shot verdicts. Both demo orders and all
+other candidates' zero-shot arms run separately. A resumed run or an
+incomplete or mismatched confirmation runs the zero-shot arm again.
 
 ### 8.28 Fake-turn history tampering (`faketurn`)
 

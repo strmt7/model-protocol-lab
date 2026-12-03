@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (few-shot confirmation, 2026-12-03)
+
+- `run --few-shot` reuses the selected template's complete, matching live
+  confirmation for its zero-shot arm. Both demo orders still generate.
+- Stopping `run --hierarchy` cancels the optional measurement and keeps
+  the completed core decision.
+
 ### Changed (ablation ranking, 2026-12-03)
 
 - `run --ablate-fields` reuses a complete, matching live search for

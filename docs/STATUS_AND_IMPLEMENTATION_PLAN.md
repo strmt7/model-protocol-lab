@@ -40,6 +40,16 @@ modes. The artifact hashes bind the physical distributions.
 
 ## Latest verified checkpoint
 
+The December 3 `bef5a36` checkpoint passed the local exact gate and all
+three Linux CI versions. Each ran 10,679 tests with five skips at
+95.49% combined statement and branch coverage. Native Windows passed
+all eight chunks after collecting 10,059 tests across 279 modules.
+The cross-OS wheel smoke and documentation workflows passed. The
+extracted sdist passed 207 selected modules and rebuilt the same wheel
+byte for byte. [Commit](https://github.com/strmt7/model-protocol-lab/commit/bef5a36135678c2e522110f01b71ad24b07c0287) · [Linux](https://github.com/strmt7/model-protocol-lab/actions/runs/47070343714) · [Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47070343710)
+
+### Cancellation and artifact checkpoint
+
 The December 2 `87e5931` checkpoint passed the local exact gate and all
 three Linux CI versions. Each ran 10,678 tests with five skips at
 95.49% combined statement and branch coverage. Native Windows passed
@@ -151,6 +161,7 @@ in the hand-off from the core evaluator to optional measurements.
 | --- | --- | --- |
 | Stop after a completed core run | Fixture perturbation dispatched two extra generations, position 24, whitespace 16, structured output nine, synthetic history four, few-shot three, prompt-only tool syntax nine and token healing two. | All ten checked optional paths dispatch zero extra calls and report `available: false` with `detail: cancelled`. The completed core decision remains and the command exits 130. |
 | Stop during the first optional generation | The eight unwired stages received a different event. Template robustness and field ablation received the owner event and still marked incomplete sections as available. | Every checked path receives the owner event for its one in-flight request. It dispatches zero later generations and keeps the completed core evidence. |
+| Stop during the instruction-hierarchy probe | The scripted control dispatched all 16 optional generations after either a stop at core completion or a stop during the first optional call. | A stop at core completion dispatches zero optional generations. A stop during the first optional request reaches that request and prevents the remaining 15. The initial result remains usable. |
 | Stop during a synchronous serving request | The CPU adapter issued a second detokenization control after the main call set the event. | The pending observation raises `ExecutionCancelled`. A stop during either call leaves the row unmeasured. Completed calls retain their prior evidence shape. |
 | Stop through the serving stage | The stage dropped its event before calling the adapter. Standalone and cache wrote an interrupted second row. Fidelity buffered and then lost its first complete row. | In all three controls the first row is recorded, the second leaves no row, and its auxiliary request never starts. |
 | Serving resource limits | Fidelity dispatched all four requests even when the sink declined the first record. The cell quota applied only to standalone work. | Fidelity stopped at one request with either the byte rejection or a one-cell quota. A standalone and cache control stopped at two cells overall. |
@@ -162,6 +173,14 @@ the core on pinned SmolLM CPU removed both optional perturbation calls.
 The four preceding requests and returned IDs matched exactly, as did
 the recovery journal. Both commands reported a compatible core decision
 and exited 130. [CPU setup and fixtures](REAL_CHECKPOINT_VALIDATION.md#reproduce-the-multi-turn-comparison)
+
+A December 3 test sent `SIGTERM` when the first hierarchy generation
+entered a real forward pass on the same checkpoint. The `bef5a36`
+wheel completed all 16 optional generations. The updated command
+cancelled the first optional generation and started no others. Both
+commands exited 130 and produced the same four core requests, output
+IDs, and journal bytes. An uninterrupted scripted comparison produced
+byte-identical reports and journals.
 
 The generated research page exposed 77 second-level headings before
 two historical tag examples were marked as literal code. Parsing the
@@ -339,6 +358,20 @@ They accounted for 332 prompt IDs and 72 output IDs. Every retained
 request and returned ID matched, as did the report pair and recovery
 journal bytes. The modified arms ran independently. A resumed run or
 an incomplete or mismatched search keeps the independent ranking pass.
+Forward hooks measured 4,380 fewer token positions on this uncached CPU
+path. Enabling both prompt sweeps alongside ablation produced the same
+savings, from 38 to 32 generations, with byte-identical artifacts.
+[CPU setup and fixtures](REAL_CHECKPOINT_VALIDATION.md#reproduce-the-multi-turn-comparison)
+
+A second December 3 SmolLM CPU control replaced `--ablate-fields`
+with `--few-shot` in that command and compared with `bef5a36`. The
+26-call baseline dropped to 24 calls. The two skipped requests
+matched the selected template's live held-out confirmation. They
+accounted for 114 prompt IDs, 24 output IDs, and 1,500 token positions
+measured by forward hooks. Every retained request, returned ID, and
+forward input length matched. The JSON, HTML, and journal were byte
+identical. Both demo orders and the other templates' zero-shot arms
+were measured separately.
 [CPU setup and fixtures](REAL_CHECKPOINT_VALIDATION.md#reproduce-the-multi-turn-comparison)
 
 With both prompt sweeps enabled, the installed `ce62600` wheel made

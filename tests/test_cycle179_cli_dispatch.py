@@ -800,6 +800,7 @@ class TestOptionalProbeCancellation(unittest.TestCase):
     def test_optional_probes_honor_the_run_event(self) -> None:
         probes = (
             (("--perturb", "1"), "perturbation"),
+            (("--hierarchy",), "hierarchy"),
             (("--position",), "position"),
             (("--ws-scan",), "ws_canonical"),
             (("--structured",), "structured"),
