@@ -39,6 +39,7 @@ import inspect
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -446,6 +447,29 @@ HELPER_DISPATCH = [
 
 class TestFlagParsing(unittest.TestCase):
     """Test flag parsing."""
+
+    def test_catalog_avoids_experiment_and_reporting_facades(self) -> None:
+        """Keep the catalog entry point independent of the full probe and report facades."""
+        result = subprocess.run(
+            [sys.executable, "-B", "-X", "importtime", "-m", "model_protocol_lab", "catalog"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+        modules = {
+            line.rpartition("|")[2].strip()
+            for line in result.stderr.splitlines()
+            if line.startswith("import time:")
+        }
+        self.assertIn("model_protocol_lab.cli", modules)
+        self.assertTrue(
+            {"model_protocol_lab.experiments", "model_protocol_lab.reporting"}.isdisjoint(modules)
+        )
+        self.assertEqual(
+            {row["name"] for row in json.loads(result.stdout)}, set(cli_module.CATALOG)
+        )
 
     def test_every_stage_flag_sets_its_dest(self):
         """Every stage flag sets its dest."""

@@ -59,6 +59,15 @@ and rebuilt an identical wheel. The rebuilt wheel reproduced the CPU
 forward receipts and passed all 14 bundle checks.
 [Commit](https://github.com/strmt7/model-protocol-lab/commit/dc91d95065ed45bcfabb153fc90662e733de6908) · [Linux](https://github.com/strmt7/model-protocol-lab/actions/runs/47114431870) · [Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47114431851)
 
+### Callable documentation checkpoint
+
+The December 3 `006bf6a` documentation tree passed the exact local gate
+with 10,684 tests, five skips, and 95.47% coverage. Its source distribution
+passed the 207-module selection and rebuilt the same wheel. The installed
+checks reproduced seven template byte and token-ID pairs. The rendered
+documentation resolved all 7,397 local links across 70 pages.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/006bf6a3030ca4fedbe953ceb69a1160556450b5) · [Linux](https://github.com/strmt7/model-protocol-lab/actions/runs/47154630296) · [Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47154629960)
+
 ### Few-shot and hierarchy checkpoint
 
 The December 3 `bec3b90` checkpoint passed 10,680 tests with five skips
@@ -280,6 +289,16 @@ gates for the resulting tree.
 [Contributor conventions](https://github.com/strmt7/model-protocol-lab/blob/main/CONTRIBUTING.md#documentation-obligations) ·
 [Public architecture](explanation/architecture.md) · [Command reference](reference/index.md)
 
+### CLI startup dependencies
+
+The CLI can use the defining modules for `run_experiment` and `save_report`.
+Those imports resolve to the same callable objects exposed through the
+public facades. On Python 3.12.14, the source-level control loaded 16 package
+submodules for `--help` and `catalog`, down from 40, and 17 for `inspect`, down
+from 41. All three commands matched stdout, stderr, and exit status in five
+paired starts per command. The catalog regression exercises the ordinary
+module entry point and checks its import boundary and output names.
+
 ### Transport and artifact controls
 
 - A queued MCP ping previously blocked the read loop behind a running
@@ -499,8 +518,12 @@ attention. Forward hooks counted submitted positions in both policies.
 
 The GPT-2 cases include a one-token output, EOS in the prompt, and a
 request reaching the configured context limit. The parity evidence covers
-the tested request IDs and library versions. The next implementation step
-is an explicit CPU cache mode with its own generation-policy fingerprint.
+the tested request IDs and library versions. Replaying all 24 SmolLM
+requests on Transformers 4.57.1 also matched the full-prefix control and
+the retained Transformers 5.22.1 output IDs. Submitted positions were
+32,520 for full prefixes and 2,842 with a per-request cache in both
+versions. The next implementation step is an explicit CPU cache mode
+with its own generation-policy fingerprint.
 [Transformers cache strategies](https://huggingface.co/docs/transformers/v5.22.1/en/kv_cache) ·
 [Pinned checkpoints](REAL_CHECKPOINT_VALIDATION.md)
 

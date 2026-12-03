@@ -15,9 +15,9 @@ from typing import Any, TextIO
 from . import __version__, platform_caps
 from .catalog import CATALOG, candidates
 from .datasets import load_dataset
-from .experiments import run_experiment
+from .experiments_core import run_experiment
 from .report_schema import FORWARD_WORK_SCHEMA, FORWARD_WORK_SCOPE
-from .reporting import save_report
+from .reporting_core import save_report
 
 _CONTROL_CHARS = re.compile(
     r"[\x00-\x1f\x7f-\x9f\ud800-\udfff\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]"
@@ -87,11 +87,23 @@ def _warn_contamination(command: str, contamination: dict[str, Any]) -> None:
 
 
 def parse_boundary(value: str) -> tuple[int, ...]:
-    """Argparse type: parse 1-16 comma-separated ASCII token IDs.
+    """Parse a response-boundary token sequence from a CLI argument.
 
-    Only ASCII digits are accepted (Unicode digits would silently coerce via
-    int()); IDs must fit below 2**31. Raises argparse.ArgumentTypeError on
-    any malformed input.
+    Parameters
+    ----------
+    value
+        One to sixteen comma-separated nonnegative IDs in ASCII decimal.
+        Each ID must fit below ``2**31``. Spaces around IDs are accepted.
+
+    Returns
+    -------
+    tuple[int, ...]
+        Boundary IDs in their original order.
+
+    Raises
+    ------
+    argparse.ArgumentTypeError
+        The argument violates the sequence or numeric constraints.
     """
     parts = value.split(",")
     # ASCII digits only: isdecimal() accepts Unicode digits (e.g. fullwidth),
@@ -110,10 +122,23 @@ def parse_boundary(value: str) -> tuple[int, ...]:
 
 
 def parse_boundary_map(value: str) -> tuple[str, tuple[int, ...]]:
-    """Parse one NAME=ID,ID per-candidate boundary override.
+    """Parse one candidate-specific response boundary.
 
-    Candidate names may contain "/" (e.g. "chatml/toggle-bos") but never
-    "=", so the split is on the first "=".
+    Parameters
+    ----------
+    value
+        A nonblank candidate name, an equals sign, and the token list
+        accepted by ``parse_boundary``. Names can include a slash.
+
+    Returns
+    -------
+    tuple[str, tuple[int, ...]]
+        The stripped candidate name and the ordered boundary IDs.
+
+    Raises
+    ------
+    argparse.ArgumentTypeError
+        The name, separator, or token list is invalid.
     """
     name, separator, ids = value.partition("=")
     name = name.strip()
@@ -123,12 +148,7 @@ def parse_boundary_map(value: str) -> tuple[str, tuple[int, ...]]:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Build the top-level argument parser with all subcommands.
-
-    Abbreviation is disabled on every parser so option prefixes can never
-    silently resolve to the wrong flag. New top-level commands are dispatched
-    in main() at the ANCHOR comment.
-    """
+    """Return the complete command parser, with long options matched by exact name."""
     parser = argparse.ArgumentParser(
         prog="model-protocol-lab",
         allow_abbrev=False,
@@ -4374,10 +4394,23 @@ def _run_batch_probe(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entry point: parse argv and dispatch to the requested subcommand.
+    """Execute a command and report its exit status.
 
-    Returns the process exit code (0 on success). Accepts an optional argv
-    list for programmatic/testing use; defaults to sys.argv.
+    Parameters
+    ----------
+    argv
+        Arguments after the program name. ``None`` uses the process arguments.
+
+    Returns
+    -------
+    int
+        Command-specific exit status. The command writes its output to stdout
+        or to the requested destination and sends diagnostics to stderr.
+
+    Raises
+    ------
+    SystemExit
+        Argparse exits after help, version output, or a usage error.
     """
     parser = build_parser()
     args = parser.parse_args(argv)

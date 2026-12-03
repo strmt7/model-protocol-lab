@@ -1,3 +1,5 @@
+"""Build local JSON evidence and self-contained HTML reports."""
+
 import base64
 import contextlib
 import hashlib
@@ -11,9 +13,6 @@ from pathlib import Path
 from typing import Any
 
 from .report_schema import supports_report_schema, valid_forward_position_caps, valid_forward_work
-
-"""Local JSON and escaped HTML reports with no external assets."""
-
 
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
 
@@ -1766,11 +1765,14 @@ def token_overhead(result: dict[str, Any]) -> dict[str, Any]:
 
 
 def attach_diagnostics(result: dict[str, Any]) -> dict[str, Any]:
-    """Copy of ``result`` with the automatic diagnostics attached.
+    """Return a copy of ``result`` with derived selection margin and token overhead.
 
-    Adds ``selection_margin`` and ``token_overhead`` (both pure functions
-    of the recorded search outcomes; see their docstrings) as top-level
-    keys so ``results.json`` carries them. The input dict is not mutated.
+    Both fields use the stored search observations and become top-level report keys.
+
+    Raises
+    ------
+    ValueError
+        ``result`` is outside the experiment dict contract.
     """
     if type(result) is not dict:
         raise ValueError("result must be a dict")
@@ -2538,11 +2540,10 @@ def _template_firewall_section(result: dict[str, Any]) -> str:
 
 
 def render_html(result: dict[str, Any]) -> str:
-    """Render an experiment result dict as a self-contained HTML report string.
+    """Render ``result`` as self-contained HTML with escaped report content.
 
-    All dynamic content is HTML-escaped (injection-safe); the output embeds
-    its own styling and needs no external assets. Expects the enriched result
-    shape produced by attach_diagnostics.
+    Pass the enriched result from ``attach_diagnostics``. The output contains
+    its stylesheet and navigation controls for offline viewing.
     """
     # Family functions, resolved lazily at call time:
     # the module graph stays acyclic (families import
@@ -3368,26 +3369,40 @@ def save_report(
     _allow_empty_existing: bool = False,
     _allow_progress_journal: bool = False,
 ) -> tuple[Path, Path]:
-    """Write the report as results.json + report.html into a fresh directory.
+    """Render and publish a bound JSON and HTML report pair.
 
-    The directory is created with owner-only permissions. Publication
-    is staged (ORCH-D02): both texts are rendered in memory, written
-    to ``.part`` staging files (O_EXCL, 0o600, flush + fsync), then
-    published by rename — HTML first, JSON last — followed by a
-    directory fsync. The final ``results.json`` is the pair's commit
-    point: it is stamped with ``report_pair.html_sha256`` over the
-    exact HTML bytes and ``complete: true``, so a crash between the
-    renames leaves an orphan that no consumer can mistake for a
-    complete pair (see ``diffreports.load_results``). On any
-    Python-level failure the staging files and any already-published
-    sibling are unlinked. The JSON holds the public view (raw
-    observations stripped unless include_evidence is set); the HTML is the
-    full enriched rendering. Returns the (json_path, html_path) tuple.
-    Raises ValueError if the payload fails the admission gate (not a
-    dict, an unsupported schema_version, or unknown top-level section
-    keys), if the directory is not fresh and empty, and
-    FileExistsError if the leaf is (or resolves through) a symlink -- report
-    files are never written through a symlinked leaf.
+    Parameters
+    ----------
+    result
+        Experiment dict with the supported report schema and sections. The
+        writer adds derived diagnostics to a copy.
+    directory
+        Destination for ``results.json`` and ``report.html``. The default
+        contract expects a fresh directory.
+    include_evidence
+        Include raw observations in the JSON export when true. The default
+        projects the result to its public view.
+    _allow_empty_existing
+        Internal option for an empty directory already claimed by the CLI.
+    _allow_progress_journal
+        Internal option to admit a claimed directory with its recovery journal.
+
+    Returns
+    -------
+    tuple[Path, Path]
+        JSON path followed by HTML path. The writer stages and syncs files
+        with mode ``0o600`` on POSIX, then renames HTML first. JSON commits
+        the pair with the SHA-256 digest of the published HTML.
+
+    Raises
+    ------
+    ValueError
+        The input fails report admission or cannot be serialized as strict JSON.
+    FileExistsError
+        The destination already exists outside the admitted claim rules, or
+        its leaf is a symlink.
+    OSError
+        Staging or publication failed. The writer attempts to remove partial output.
     """
     _check_report_admission(result)
     # Automatic diagnostics: pure functions of the recorded search

@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (CLI startup, 2026-12-03)
+
+- The CLI imports core experiment and report functions directly. Lightweight
+  commands load the smaller core dependency set.
+
 ### Added (CPU forward work, 2026-12-03)
 
 - `run --measure-forward-work` records positions for the primary CPU
