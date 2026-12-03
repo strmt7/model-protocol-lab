@@ -39,6 +39,7 @@ from typing import Any
 from .report_schema import (
     invalid_forward_budget_field,
     supports_report_schema,
+    uses_request_cache,
     valid_attempted_count,
 )
 
@@ -695,17 +696,22 @@ def _append_determinism_check(report: dict[str, Any], audit: dict[str, Any]) -> 
 
 
 def run_verify(args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
-    """Implement ``mpl verify``; returns the process exit code.
+    """Verify stored results or a sealed report bundle.
 
-    JSON goes to stdout, the human-readable summary to stderr (mirroring
-    ``diff-reports``). Exit 0 when every applicable check passes, 2 when
-    any check fails, 1 for unreadable/invalid input. With ``--bundle`` the
-    bundle path is verified by ``pack.run_verify_bundle`` instead. With
-    ``--determinism`` the recorded search observations are additionally
-    re-executed against the ``--model`` checkpoint (see
-    ``determinism.py``); the audit's check is appended before the
-    verdict is recomputed, and backend construction is skipped entirely
-    when the artifact precheck fails.
+    Parameters
+    ----------
+    args
+        Parsed verification command. A determinism audit replays search
+        observations using the local checkpoint and recorded cache policy.
+    _parser
+        Root parser accepted for the common CLI handler signature.
+
+    Returns
+    -------
+    int
+        Zero when the applicable checks pass, two when a check fails,
+        and one for invalid input or an operational failure. Writes JSON
+        to stdout and the summary to stderr.
     """
     from .diffreports import load_results
 
@@ -759,9 +765,14 @@ def run_verify(args: argparse.Namespace, _parser: argparse.ArgumentParser) -> in
         else:
             from .backends import LocalHFBackend
 
+            request_cache = uses_request_cache(data.get("budget"))
+            if request_cache and args.device != "cpu":
+                print("verify: a request-cache replay requires --device cpu", file=sys.stderr)
+                return 1
+            cache_options: dict[str, Any] = {"request_cache": True} if request_cache else {}
             try:
                 backend = LocalHFBackend(
-                    args.model, device=args.device, max_context=args.max_context
+                    args.model, device=args.device, max_context=args.max_context, **cache_options
                 )
             except Exception:  # noqa: BLE001 -- fixed message, never a traceback
                 print(

@@ -58,9 +58,10 @@ no flag to change it.
 ## How do I cap CPU work separately for search and confirmation?
 
 Use the phase-specific forward-position caps for the primary CPU
-backend. A request enters the model only when its full uncached
-generation fits the phase's remaining allowance. Recovered journal
-cells consume no positions on resume. [CPU forward work and caps](USAGE.md#5-run-a-bounded-experiment)
+backend. A request enters the model only when its generation fits the
+phase's remaining allowance. `--request-cache` uses a whole-prompt
+prefill and one position per decode step per row. Recovered journal
+cells consume zero new positions. [CPU forward work and caps](USAGE.md#5-run-a-bounded-experiment)
 
 ## The stop matrix disagrees with real vLLM / HF — which is right?
 

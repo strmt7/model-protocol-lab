@@ -361,9 +361,10 @@ held-out cases for this configuration. `ambiguous` means several candidates
 passed search. `no_candidate` means zero candidates passed search. Aggregate
 comparisons require complete observations.
 
-The primary measurement uses float32, greedy selection, and full-prefix
-recomputation through the requested output length. EOS stays in the raw
-continuation. `run --precision` adds a bfloat16 comparison. For CPU cost,
+By default the primary measurement uses float32, greedy selection, and
+full-prefix recomputation through the requested output length. EOS stays
+in the raw continuation. `run --request-cache` opts into a fresh CPU cache
+per request. `run --precision` adds a bfloat16 comparison. For CPU cost,
 read the measured forward positions alongside the recorded prompt and
 continuation IDs. [CPU forward work and caps](docs/USAGE.md#5-run-a-bounded-experiment)
 

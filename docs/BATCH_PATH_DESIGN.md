@@ -7,6 +7,12 @@ token-for-token — the audit that since cycle 153 could only
 answer `batch_unsupported` on the real backend — before
 trusting a winner measured one request at a time.
 
+The December 3 CPU cache option applies the same cache policy to the solo
+and batch arms. In a cached batch the padded prompt is submitted once.
+Each decode sends one token and position index per row. The attention
+mask spans the full cached and new sequence.
+[CPU forward accounting](USAGE.md#5-run-a-bounded-experiment)
+
 This is a capability cycle, not a new probe. Cycle 153 built
 the audit (`model_protocol_lab/batchinv.py`,
 `experiments.batch_stage`, `run --batch-invariance`) around

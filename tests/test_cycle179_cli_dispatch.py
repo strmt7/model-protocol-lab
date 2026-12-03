@@ -849,6 +849,97 @@ class TestOptionalProbeCancellation(unittest.TestCase):
 class TestForwardWorkReport(unittest.TestCase):
     """Keep the phase accounting local to the current invocation."""
 
+    def test_cached_receipt_drives_determinism_replay(self) -> None:
+        """Use the recorded policy and reject decode counters under the old schema."""
+        from model_protocol_lab.diffreports import parse_results_bytes
+        from model_protocol_lab.report_schema import CACHED_FORWARD_WORK_SCHEMA, FORWARD_WORK_SCHEMA
+
+        initialized = []
+
+        class MeasuredBackend(_RecordingProbeBackend):
+            def __init__(self, *_args, request_cache=False, **_kwargs):
+                super().__init__(cancel_during=False)
+                initialized.append((request_cache, _kwargs.get("dtype")))
+                self.fingerprint = f"measured-cache:{request_cache}"
+
+            def enable_forward_work(self):
+                self.events.clear()
+
+            def forward_work_snapshot(self):
+                steps = len(self.events) * 7
+                return (
+                    {
+                        "decode": {
+                            "submitted_calls": steps,
+                            "submitted_positions": steps,
+                            "returned_calls": steps,
+                            "returned_positions": steps,
+                        }
+                    }
+                    if steps
+                    else {}
+                )
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(backends, "LocalHFBackend", MeasuredBackend),
+        ):
+            fixture = _write_fixture_file(tmp)
+            output = Path(tmp) / "report"
+            run = [
+                "run",
+                "--model",
+                tmp,
+                "--dataset",
+                str(fixture),
+                "--family",
+                "chatml",
+                "--boundary-ids",
+                "999",
+                "--max-new-tokens",
+                "8",
+                "--output",
+                str(output),
+                "--request-cache",
+                "--include-evidence",
+                "--precision",
+            ]
+            kind, code, _, err = _run_cli([*run, "--device", "cuda"])
+            self.assertEqual((kind, code), ("exit", 2))
+            self.assertIn("--request-cache requires --device cpu", err)
+            self.assertEqual(initialized, [])
+
+            kind, code, _, err = _run_cli(run)
+            self.assertEqual((kind, code), ("return", 0), err)
+            saved = output / "results.json"
+            data = parse_results_bytes(saved.read_bytes())
+            receipt = data["budget"]["forward_work"]
+            self.assertEqual(receipt["schema"], CACHED_FORWARD_WORK_SCHEMA)
+            self.assertEqual(receipt["search"]["decode"]["submitted_positions"], 14)
+
+            verify = ["verify", str(saved), "--determinism", "--model", tmp]
+            kind, code, stdout, err = _run_cli(verify)
+            self.assertEqual((kind, code), ("return", 0), err)
+            audit = json.loads(stdout)["determinism"]
+            self.assertEqual(audit["recorded_backend_fingerprint"], "measured-cache:True")
+            self.assertEqual(audit["replay_backend_fingerprint"], "measured-cache:True")
+            expected_initializations = [(True, None), (True, "bfloat16"), (True, None)]
+            self.assertEqual(initialized, expected_initializations)
+
+            kind, code, _, err = _run_cli([*verify, "--device", "cuda"])
+            self.assertEqual((kind, code), ("return", 1))
+            self.assertIn("a request-cache replay requires --device cpu", err)
+            self.assertEqual(initialized, expected_initializations)
+
+            decode = receipt["search"]["decode"]
+            for schema, skew in ((FORWARD_WORK_SCHEMA, 0), (CACHED_FORWARD_WORK_SCHEMA, 1)):
+                with self.subTest(schema=schema, skew=skew):
+                    receipt["schema"] = schema
+                    decode["submitted_positions"] += skew
+                    decode["returned_positions"] += skew
+                    with self.assertRaisesRegex(ValueError, "results_invalid_forward_work"):
+                        parse_results_bytes(json.dumps(data).encode("utf-8"))
+
     def test_report_separates_new_work_from_reused_observations(self) -> None:
         """Replay recorded observations and verify the resulting CPU receipts."""
         from model_protocol_lab.diffreports import parse_results_bytes

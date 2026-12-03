@@ -420,6 +420,86 @@ class BackendDeterminismAuditTests(unittest.TestCase):
         prefill = backend.forward_work_snapshot()["prefill"]
         self.assertEqual(prefill["submitted_positions"] - prefill["returned_positions"], 2)
 
+    def test_request_cache_counts_prefill_and_decode_and_resets_after_exit(self):
+        """Check exact admission, raw-ID parity, and request cache isolation."""
+        from model_protocol_lab.backends import LocalHFBackend
+        from model_protocol_lab.core import FORWARD_POSITION_CAP_ERROR
+
+        backend = LocalHFBackend(self.root, device="cpu", max_context=64, request_cache=True)
+        self.addCleanup(backend.close)
+        self.assertNotEqual(backend.fingerprint, self.backend_a.fingerprint)
+        backend.configure_forward_position_caps({"search": 3, "held_out": 4, "diagnostics": 18})
+        prompts = ((1, 2), (1, 2, 3))
+        event = Event()
+        observed = []
+        cancel_prefill = False
+        fail_decode = False
+
+        def watch(_module, _args, kwargs):
+            cached = kwargs["past_key_values"] is not None
+            observed.append((kwargs["use_cache"], cached, kwargs["input_ids"].numel()))
+            if cancel_prefill:
+                event.set()
+            if fail_decode and cached:
+                raise RuntimeError("interrupted decode")
+
+        def generate():
+            return backend.generate(prompts[0], max_new_tokens=3, seed=0, cancel=event)
+
+        expected = self._generate(self.backend_a, prompts[0], 0, cap=3)
+        expected_batch = self.backend_a.generate_batch(
+            prompts, max_new_tokens=3, seed=0, cancel=event
+        )
+        with backend._model.register_forward_pre_hook(watch, with_kwargs=True):
+            self.assertEqual(generate().error, FORWARD_POSITION_CAP_ERROR)
+            self.assertEqual(observed, [])
+            backend.select_forward_phase("held_out")
+            self.assertEqual(generate(), expected)
+            backend.select_forward_phase("diagnostics")
+            cancel_prefill = True
+            cancelled = generate()
+            self.assertEqual((cancelled.reason, cancelled.token_ids), ("cancelled", ()))
+            cancel_prefill = False
+            event.clear()
+            fail_decode = True
+            failed = generate()
+            self.assertEqual((failed.reason, failed.error), ("error", "local_inference_failed"))
+            self.assertEqual(failed.token_ids, expected.token_ids[:1])
+            fail_decode = False
+            self.assertEqual(
+                backend.generate_batch(prompts, max_new_tokens=3, seed=0, cancel=event),
+                expected_batch,
+            )
+            backend.forward_logits(prompts[1])
+
+        self.assertEqual(
+            observed,
+            [
+                (True, False, 2),
+                (True, True, 1),
+                (True, True, 1),
+                (True, False, 2),
+                (True, False, 2),
+                (True, True, 1),
+                (True, False, 6),
+                (True, True, 2),
+                (True, True, 2),
+                (False, False, 3),
+            ],
+        )
+        self.assertEqual(
+            backend.forward_position_caps_snapshot(),
+            {
+                "search": {"limit": 3, "submitted_positions": 0, "refused_requests": 1},
+                "held_out": {"limit": 4, "submitted_positions": 4, "refused_requests": 0},
+                "diagnostics": {"limit": 18, "submitted_positions": 18, "refused_requests": 0},
+            },
+        )
+        counts = backend.forward_work_snapshot()
+        self.assertEqual(counts["decode"]["submitted_positions"], 3)
+        self.assertEqual(counts["decode"]["returned_positions"], 2)
+        self.assertEqual(counts["batch_decode"]["submitted_positions"], 4)
+
     # -- 3. use_cache=False / no hidden global or memoized state ---------
 
     def test_no_module_level_or_class_level_memoization(self):

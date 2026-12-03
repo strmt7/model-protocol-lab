@@ -46,7 +46,8 @@ table instead of an assertion.
   Inference", Thinking Machines Lab, 2025, DOI 10.64434/tml.20250910:
   1,000 greedy completions of one prompt produced 80 distinct outputs;
   batch-invariant kernels produced 1,000 identical ones). The lab's
-  backend is sequential, batch size 1, full-prefix recompute, fp32 —
+  replay uses sequential, batch-size-one float32 inference with the
+  recorded cache policy. In that setting
   that mechanism is largely absent in-process, so divergence under
   this backend points more at checkpoint, library-version, device, or
   context drift. The fingerprint gate (below) rules most of those out

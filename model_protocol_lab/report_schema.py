@@ -4,37 +4,49 @@ from collections.abc import Mapping
 from typing import Any, Literal
 
 FORWARD_WORK_SCHEMA = "model-protocol-lab.forward-work.v1"
+CACHED_FORWARD_WORK_SCHEMA = "model-protocol-lab.forward-work.v2"
 FORWARD_WORK_SCOPE = "primary_cpu_backend"
 FORWARD_PHASES = frozenset({"search", "held_out", "diagnostics"})
-_FORWARD_KINDS = frozenset(
-    {"prefill", "context_rebuild", "batch_prefill", "batch_context_rebuild", "healing", "scoring"}
-)
+_COMMON_FORWARD_KINDS = frozenset({"prefill", "batch_prefill", "healing", "scoring"})
+_SCHEMA_FORWARD_KINDS = {
+    FORWARD_WORK_SCHEMA: _COMMON_FORWARD_KINDS | {"context_rebuild", "batch_context_rebuild"},
+    CACHED_FORWARD_WORK_SCHEMA: _COMMON_FORWARD_KINDS | {"decode", "batch_decode"},
+}
 _FORWARD_COUNTS = frozenset(
     {"submitted_calls", "submitted_positions", "returned_calls", "returned_positions"}
 )
 
 
 def valid_forward_work(work: Any) -> bool:
-    """Return whether ``work`` is a consistent primary CPU counter receipt.
+    """Validate a primary CPU forward-work receipt.
 
-    Each invocation phase contains operation counts for submitted and returned
-    calls and positions. The receipt must identify the supported schema and
-    account for any forward that was submitted and did not return.
+    Parameters
+    ----------
+    work
+        JSON object with a schema identifying the generation policy and a
+        mapping of operation counts for each execution phase.
+
+    Returns
+    -------
+    bool
+        True when all phases use the schema's permitted operations and
+        consistently account for submitted and returned forwards.
     """
     if (
         type(work) is not dict
         or work.keys() != FORWARD_PHASES | {"schema", "scope"}
         or type(work["schema"]) is not str
-        or work["schema"] != FORWARD_WORK_SCHEMA
+        or work["schema"] not in _SCHEMA_FORWARD_KINDS
         or type(work["scope"]) is not str
         or work["scope"] != FORWARD_WORK_SCOPE
     ):
         return False
+    allowed_kinds = _SCHEMA_FORWARD_KINDS[work["schema"]]
     for phase in FORWARD_PHASES:
         section = work[phase]
-        if type(section) is not dict or not section.keys() <= _FORWARD_KINDS:
+        if type(section) is not dict or not section.keys() <= allowed_kinds:
             return False
-        for counts in section.values():
+        for kind, counts in section.items():
             if (
                 type(counts) is not dict
                 or counts.keys() != _FORWARD_COUNTS
@@ -53,9 +65,28 @@ def valid_forward_work(work: Any) -> bool:
                 or sent_positions - returned_positions < sent - returned
                 or (returned == 0 and returned_positions != 0)
                 or (returned == sent and returned_positions != sent_positions)
+                or (kind == "decode" and (sent_positions, returned_positions) != (sent, returned))
             ):
                 return False
     return True
+
+
+def uses_request_cache(budget: Any) -> bool:
+    """Return whether a report's budget declares the request-local cache policy.
+
+    Parameters
+    ----------
+    budget
+        Report budget, typically checked by the report reader.
+
+    Returns
+    -------
+    bool
+        True when the forward-work schema identifies cached decoding.
+        Legacy reports and absent budgets default to full-prefix decoding.
+    """
+    work = budget.get("forward_work") if type(budget) is dict else None
+    return type(work) is dict and work.get("schema") == CACHED_FORWARD_WORK_SCHEMA
 
 
 def valid_forward_position_caps(caps: Any, work: Any) -> bool:

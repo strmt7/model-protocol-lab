@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (request-local CPU cache, 2026-12-03)
+
+- `run --request-cache` uses a fresh cache per generation and records
+  prefill and decode work in a versioned receipt. Resume and determinism
+  replay bind the generation policy to the backend fingerprint.
+
 ### Changed (fixture and template contracts, 2026-12-03)
 
 - CSV authoring and JSON fixture loading share the bounded UTF-8 reader.

@@ -40,6 +40,20 @@ modes. The artifact hashes bind the physical distributions.
 
 ## Latest verified checkpoint
 
+The December 3 `5c5219f` fixture checkpoint passed the exact local
+gate with 10,685 tests, five skips, and 95.47% coverage. The common local
+reader preserved the example fixture and audit sidecar bytes and the
+133 loader outcomes at four seeds. The strict site resolved 7,415
+local links across 70 pages. The extracted source distribution ran
+its 207-module scope and rebuilt the same wheel. The installed wheel
+passed all 133 loader cases and reproduced seven template byte and
+token-ID pairs.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/5c5219fe46677a13420e5b5800880ee26fbb561e) ·
+[Linux](https://github.com/strmt7/model-protocol-lab/actions/runs/47188034109) ·
+[Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47188034035)
+
+### CPU phase-cap checkpoint
+
 The December 3 `045e09d` checkpoint completed 10,684 tests with 5 skips
 and 95.47% coverage locally and on the Python 3.11–3.13 Linux matrix.
 Windows passed all 8 chunks across 279 modules and 10,064 collected tests.
@@ -305,6 +319,24 @@ fixture build and inspect the resulting split from the installed wheel.
 [CSV authoring](USAGE.md#9-authoring-fixtures-fixtures-build) ·
 [Template export](USAGE.md#16-export-and-verify-a-transformers-template)
 
+### Backend shutdown and test storage
+
+A pinned tiny GPT-2 control queued a generation behind the adapter lock,
+closed the adapter, then released the lock. The queued call submitted two
+positions after close. A subsequent call returned
+`local_backend_not_initialized`. Move initialization checks and component
+acquisition into the request lock for generation, scoring, healing, and
+tokenizer calls. Preserve the existing cancellation, validation, and
+error behavior. Check queued work,
+work already inside the lock, repeated close, and calls after close.
+
+Two reporting mutation suites left reusable source copies under the temp
+directory after successful runs. Their copies occupied about 32 MB per
+full test process. Keep mutation files until their assertions finish,
+then clean each test's owned directory with the unittest cleanup API.
+Exercise success and failure paths and run both discovery commands.
+This saves disk space for the isolated source-distribution install.
+
 ### CLI startup dependencies
 
 The CLI can use the defining modules for `run_experiment` and `save_report`.
@@ -566,8 +598,19 @@ the retained Transformers 5.22.1 output IDs. Submitted positions were
 32,520 for full prefixes and 2,842 with a per-request cache in both
 versions. Both versions also matched each row's raw output IDs in the
 batch with prompt lengths 48, 154, and 164 and six output steps per row.
-The next implementation step is an explicit CPU cache mode with its own
-generation-policy fingerprint, followed by the installed wheel control.
+The opt-in `--request-cache` binds the policy to the backend and journal
+identities and records it in the forward-work receipt. On both tested
+Transformers versions the normal CLI account matched independent hooks at
+398 search, 136 held-out, and 2,308 diagnostics positions. The recorded
+selection, held-out outcome, and few-shot results matched the uncached
+control. Determinism replay matched six search cells. A matching resume
+reused those six cells and spent zero new search positions. The mismatched
+policy refused the journal before generation.
+The real batch and precision probes kept their generation policy matched
+across arms. The padded batch submitted 122 prefill positions and 22
+decode positions. Teacher-forced scoring kept its independent full
+sequence forwards. The bfloat16 peer's positions stayed outside the
+primary receipt.
 [Transformers cache strategies](https://huggingface.co/docs/transformers/v5.22.1/en/kv_cache) ·
 [Pinned checkpoints](REAL_CHECKPOINT_VALIDATION.md)
 

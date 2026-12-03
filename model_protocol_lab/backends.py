@@ -1076,6 +1076,54 @@ def _batch_peak_bytes(rows: int, length: int, vocab_size: int, heads: int) -> in
     )
 
 
+def _batch_cache_bytes(config: Any, rows: int, length: int, heads: int) -> int:
+    """Estimate the upper bound for a growing batch's cache allocations.
+
+    Parameters
+    ----------
+    config
+        Model configuration declaring layers, key/value heads and head width.
+    rows
+        Number of padded requests in the batch.
+    length
+        Maximum padded sequence width, including the continuation allowance.
+    heads
+        Attention head count when the configuration omits key/value heads.
+
+    Returns
+    -------
+    int
+        Byte allowance for resident and replacement key/value tensors.
+
+    Raises
+    ------
+    RuntimeError
+        If the configured dimensions cannot describe the supported cache.
+    """
+    layers = getattr(config, "num_hidden_layers", None)
+    kv_heads = getattr(config, "num_key_value_heads", None)
+    if kv_heads is None:
+        kv_heads = heads
+    head_dim = getattr(config, "head_dim", None)
+    if head_dim is None:
+        hidden_size = getattr(config, "hidden_size", None)
+        if type(hidden_size) is not int or hidden_size % heads:
+            raise RuntimeError("local_batch_failed")
+        head_dim = hidden_size // heads
+    if (
+        type(layers) is not int
+        or layers < 1
+        or type(kv_heads) is not int
+        or kv_heads < 1
+        or type(head_dim) is not int
+        or head_dim < 1
+    ):
+        raise RuntimeError("local_batch_failed")
+    # Key and value tensors, at up to four bytes per value, can coexist
+    # with their replacements while the dynamic cache grows.
+    return 16 * rows * length * layers * kv_heads * head_dim
+
+
 @dataclass(slots=True)
 class _ForwardCount:
     """Count submitted tensors and forwards that returned on CPU."""
@@ -1108,11 +1156,11 @@ class _ForwardPositionBudget:
 class LocalHFBackend:
     """Run greedy GPT-2 or Llama inference from a local safetensors checkpoint.
 
-    Recompute the full prefix on each generation step. EOS and format markers
-    remain in the returned continuation IDs. Initialization hashes the model and
-    tokenizer assets and verifies their file identities after loading. The
-    backend identity includes the verified dtype. Loading can affect global
-    RNG state. Greedy requests use no randomness.
+    By default, generation recomputes the full prefix at each step. The CPU
+    cache option keeps key and value tensors within one request. EOS and format
+    markers remain in the returned continuation IDs. Initialization hashes
+    the model and tokenizer assets and verifies their identities after loading.
+    Loading can advance global RNG state. Generation selects tokens by argmax.
     """
 
     def __init__(
@@ -1122,6 +1170,7 @@ class LocalHFBackend:
         device: str = "cpu",
         max_context: int = 2048,
         dtype: str = "float32",
+        request_cache: bool = False,
     ) -> None:
         """Load a local checkpoint and verify its execution settings.
 
@@ -1137,6 +1186,9 @@ class LocalHFBackend:
             It must fit the checkpoint's declared window and the lab limit.
         dtype
             Parameter precision, ``float32`` or ``bfloat16``.
+        request_cache
+            Enable request-local key and value caching for greedy CPU generation.
+            The default recomputes the full prefix for each output step.
 
         Raises
         ------
@@ -1156,6 +1208,9 @@ class LocalHFBackend:
                 raise ValueError("invalid_explicit_device")
             if dtype not in ("float32", "bfloat16"):
                 raise ValueError("invalid_dtype")
+            if type(request_cache) is not bool or (request_cache and device != "cpu"):
+                raise ValueError("invalid_request_cache")
+            self._request_cache = request_cache
             effective_device = "cuda:0" if device == "cuda" else "cpu"
             root = _directory(model_path)
             model_names = _model_assets(root)
@@ -1289,7 +1344,11 @@ class LocalHFBackend:
                 "context_limit": max_context,
                 "seed_used_for_selection": False,
                 "tokenizer_policy": "raw-tokenizer-json-no-added-specials",
-                "generation_policy": "greedy-full-prefix-no-stops-no-cache",
+                "generation_policy": (
+                    "greedy-request-cache-no-stops"
+                    if request_cache
+                    else "greedy-full-prefix-no-stops-no-cache"
+                ),
             }
             payload = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode("utf-8")
             self.fingerprint = "sha256:" + sha256(payload).hexdigest()
@@ -1432,13 +1491,32 @@ class LocalHFBackend:
         with self._lock:
             return {phase: asdict(budget) for phase, budget in self._forward_budgets.items()}
 
-    def _admit_generation(self, rows: int, width: int, cap: int) -> None:
-        """Admit an uncached request whose lock excludes competing submissions."""
+    def _admit_generation(self, rows: int, width: int, cap: int, *, use_cache: bool) -> None:
+        """Check a whole request against the active phase's position allowance.
+
+        Parameters
+        ----------
+        rows
+            Number of rows submitted together.
+        width
+            Padded prompt width in positions per row.
+        cap
+            Maximum number of output steps.
+        use_cache
+            Whether each step after prefill submits one new position per row.
+
+        Raises
+        ------
+        _ForwardPositionCapExceeded
+            If the whole request cannot fit. Admission checks the allowance
+            under the model lock. The ledger charges only submitted positions.
+        """
         budget: _ForwardPositionBudget | None = getattr(self, "_active_forward_budget", None)
         if budget is not None:
-            budget.admit(rows * (width * cap + cap * (cap - 1) // 2))
+            row_positions = width + cap - 1 if use_cache else width * cap + cap * (cap - 1) // 2
+            budget.admit(rows * row_positions)
 
-    def _forward_uncached(
+    def _forward_model(
         self,
         model: Any,
         sequence: _TorchTensor,
@@ -1446,8 +1524,34 @@ class LocalHFBackend:
         *,
         kind: str,
         position_ids: _TorchTensor | None = None,
+        past_key_values: Any = None,
+        use_cache: bool = False,
     ) -> Any:
-        """Call the model under the owning request's backend lock."""
+        """Submit one model forward while holding the request's backend lock.
+
+        Parameters
+        ----------
+        model
+            Loaded local causal-language model.
+        sequence
+            Token IDs for the input positions in this forward.
+        mask
+            Attention mask spanning any cached history and the new positions.
+        kind
+            Accounting category for submitted and returned work.
+        position_ids
+            Optional position indices for the submitted tokens.
+        past_key_values
+            Prior cache from the same request, or None for the first forward.
+        use_cache
+            Ask the model to produce reusable key and value tensors.
+
+        Returns
+        -------
+        Any
+            Model output carrying logits and the cache when requested.
+            Backend exceptions propagate to the caller's error boundary.
+        """
         extra = {} if position_ids is None else {"position_ids": position_ids}
         count = None
         width = 0
@@ -1466,8 +1570,8 @@ class LocalHFBackend:
         result = model(
             input_ids=sequence,
             attention_mask=mask,
-            past_key_values=None,
-            use_cache=False,
+            past_key_values=past_key_values,
+            use_cache=use_cache,
             output_attentions=False,
             output_hidden_states=False,
             return_dict=True,
@@ -1597,7 +1701,7 @@ class LocalHFBackend:
                 raise ValueError("heal_context_limit_exceeded")
             with torch.inference_mode():
                 sequence = torch.tensor([trimmed], dtype=torch.long, device=self._device)
-                result = self._forward_uncached(
+                result = self._forward_model(
                     model, sequence, torch.ones_like(sequence), kind="healing"
                 )
                 logits = result.logits[0, -1, :]
@@ -1659,7 +1763,7 @@ class LocalHFBackend:
             try:
                 with torch.inference_mode():
                     sequence = torch.tensor([input_ids], dtype=torch.long, device=self._device)
-                    result = self._forward_uncached(
+                    result = self._forward_model(
                         model, sequence, torch.ones_like(sequence), kind="scoring"
                     )
                     logits: _TorchTensor = result.logits[0]
@@ -1682,7 +1786,7 @@ class LocalHFBackend:
     def generate(
         self, input_ids: tuple[int, ...], *, max_new_tokens: int, seed: int, cancel: Event
     ) -> Generation:
-        """Generate a greedy continuation with full-prefix recomputation.
+        """Generate a greedy continuation using the configured cache policy.
 
         Parameters
         ----------
@@ -1717,8 +1821,11 @@ class LocalHFBackend:
         _, model = self._ready()
         acquired = False
         output: list[int] = []
-        sequence = result = logits = None
+        sequence = mask = result = logits = cache = None
         torch = self._torch
+        use_cache: bool = getattr(self, "_request_cache", False)
+        continuation_kind = "decode" if use_cache else "context_rebuild"
+        width = len(input_ids)
         try:
             while not acquired:
                 if cancel.is_set():
@@ -1726,17 +1833,24 @@ class LocalHFBackend:
                 acquired = self._lock.acquire(timeout=0.05)
             if cancel.is_set():
                 return Generation((), "cancelled")
-            self._admit_generation(1, len(input_ids), max_new_tokens)
+            self._admit_generation(1, width, max_new_tokens, use_cache=use_cache)
             with torch.inference_mode():
                 sequence = torch.tensor([input_ids], dtype=torch.long, device=self._device)
                 for step in range(max_new_tokens):
                     if cancel.is_set():
                         return Generation(tuple(output), "cancelled")
-                    result = self._forward_uncached(
+                    mask = (
+                        torch.ones((1, width + step), dtype=sequence.dtype, device=self._device)
+                        if use_cache
+                        else torch.ones_like(sequence)
+                    )
+                    result = self._forward_model(
                         model,
                         sequence,
-                        torch.ones_like(sequence),
-                        kind="prefill" if step == 0 else "context_rebuild",
+                        mask,
+                        kind="prefill" if step == 0 else continuation_kind,
+                        past_key_values=cache,
+                        use_cache=use_cache,
                     )
                     logits = result.logits[0, -1, :]
                     if (
@@ -1748,23 +1862,22 @@ class LocalHFBackend:
                     token = int(torch.argmax(logits).item())
                     if cancel.is_set():
                         return Generation(tuple(output), "cancelled")
+                    if use_cache:
+                        cache = result.past_key_values
+                        if cache is None:
+                            return Generation(tuple(output), "error", "local_inference_failed")
                     output.append(token)
                     result = logits = None
                     if step + 1 < max_new_tokens:
-                        sequence = torch.cat(
-                            (
-                                sequence,
-                                torch.tensor([[token]], dtype=torch.long, device=self._device),
-                            ),
-                            dim=1,
-                        )
+                        column = torch.tensor([[token]], dtype=torch.long, device=self._device)
+                        sequence = column if use_cache else torch.cat((sequence, column), dim=1)
             return Generation(tuple(output), "cancelled" if cancel.is_set() else "limit")
         except _ForwardPositionCapExceeded:
             return Generation(tuple(output), "error", FORWARD_POSITION_CAP_ERROR)
         except Exception:  # noqa: BLE001 -- inference errors become fixed codes
             return Generation(tuple(output), "error", "local_inference_failed")
         finally:
-            sequence = result = logits = None
+            sequence = mask = result = logits = cache = None
             output.clear()
             if acquired:
                 self._lock.release()
@@ -1829,11 +1942,16 @@ class LocalHFBackend:
         if type(heads) is not int or heads < 1:
             raise RuntimeError("local_batch_failed")
         longest = max(len(prompt) for prompt in prompts)
-        peak = _batch_peak_bytes(len(prompts), longest + max_new_tokens, self._vocab_size, heads)
+        rows = len(prompts)
+        length = longest + max_new_tokens
+        use_cache: bool = getattr(self, "_request_cache", False)
+        continuation_kind = "batch_decode" if use_cache else "batch_context_rebuild"
+        peak = _batch_peak_bytes(rows, length, self._vocab_size, heads)
+        if use_cache:
+            peak += _batch_cache_bytes(config, rows, length, heads)
         if peak > _BATCH_FORWARD_BYTE_BUDGET:
             raise ValueError("batch_size_exceeded")
         torch = self._torch
-        rows = len(prompts)
         outputs: list[list[int]] = [[] for _ in prompts]
         acquired = False
         while not acquired:
@@ -1843,10 +1961,10 @@ class LocalHFBackend:
         try:
             if cancel.is_set():
                 raise RuntimeError("local_batch_cancelled")
-            self._admit_generation(rows, longest, max_new_tokens)
+            self._admit_generation(rows, longest, max_new_tokens, use_cache=use_cache)
             cancelled = False
             failed = False
-            sequence = mask = result = logits = None
+            sequence = mask = result = logits = cache = None
             try:
                 with torch.inference_mode():
                     sequence = torch.tensor(
@@ -1866,12 +1984,16 @@ class LocalHFBackend:
                         # the mask, and each row's next position is its
                         # own count of real tokens, as in its solo run.
                         positions = (mask.cumsum(-1) - 1).clamp(min=0)
-                        result = self._forward_uncached(
+                        if use_cache:
+                            positions = positions[:, -sequence.shape[-1] :]
+                        result = self._forward_model(
                             model,
                             sequence,
                             mask,
-                            kind="batch_prefill" if step == 0 else "batch_context_rebuild",
+                            kind="batch_prefill" if step == 0 else continuation_kind,
                             position_ids=positions,
+                            past_key_values=cache,
+                            use_cache=use_cache,
                         )
                         logits = result.logits[:, -1, :]
                         if (
@@ -1883,6 +2005,11 @@ class LocalHFBackend:
                             failed = True
                             break
                         tokens = [int(torch.argmax(row).item()) for row in logits]
+                        if use_cache:
+                            cache = result.past_key_values
+                            if cache is None:
+                                failed = True
+                                break
                         # Drop the step's tensors before anything else
                         # can retain them: a kept slice would pin every
                         # step's full logits tensor for the whole call.
@@ -1898,7 +2025,7 @@ class LocalHFBackend:
                                 dtype=torch.long,
                                 device=self._device,
                             )
-                            sequence = torch.cat((sequence, column), dim=1)
+                            sequence = column if use_cache else torch.cat((sequence, column), dim=1)
                             mask = torch.cat(
                                 (
                                     mask,
@@ -1911,7 +2038,7 @@ class LocalHFBackend:
             except Exception:  # noqa: BLE001 -- inference errors become the fixed code below
                 failed = True
             finally:
-                sequence = mask = result = logits = None
+                sequence = mask = result = logits = cache = None
             if cancelled:
                 raise RuntimeError("local_batch_cancelled")
             if failed:

@@ -7,9 +7,9 @@ ablation showing random-token padding does not reproduce the effect.
 Whether repetition changes verdicts when the *chat template* is the
 variable — the same checkpoint, foreign hand-rendered formats, an
 abstention rule — is a different question, and the one this probe
-answers. The paper's "no latency increase" claim is not imported:
-this lab's decoder recomputes the full prefix with no KV cache, so a
-doubled prompt costs real compute (see docs/REPETITION_DESIGN.md).
+answers. Repeated prompts increase the lab's prefill work. The
+generation policy determines subsequent forward widths (see
+docs/REPETITION_DESIGN.md).
 
 The module is pure. It freezes the protocol (joiner, filler unit,
 pre-repetition detector), builds arm fixtures by surgery on the last

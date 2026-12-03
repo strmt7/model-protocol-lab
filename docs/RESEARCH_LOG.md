@@ -12534,3 +12534,23 @@ measurement is submitted tensor positions, including batch padding.
 [DSPy GEPA](https://dspy.ai/current/getting-started/gepa-optimization/) ·
 [LM Evaluation Harness](https://github.com/EleutherAI/lm-evaluation-harness/blob/7158f4f4ab00dcf0155abaea91633c757316b0db/docs/chat-template-readme.md) ·
 [Transformers 5.22.1 cache strategies](https://huggingface.co/docs/transformers/v5.22.1/en/kv_cache)
+
+## 2026-12-03 Request-local CPU caching
+
+Transformers 4.57.1 documents the cache lifetime and the attention-mask
+width across past and new tokens. The 5.22.1 reference documents how
+cache strategies trade memory and execution work. The two supported
+model architectures can reuse one request's existing key and value
+tensors through the ordinary causal-LM forward. Reset the cache at each
+request boundary and feed only the next token after the prompt prefill.
+[Transformers 4.57.1 cache explanation](https://huggingface.co/docs/transformers/v4.57.1/en/cache_explanation) ·
+[Transformers 5.22.1 cache strategies](https://huggingface.co/docs/transformers/v5.22.1/en/kv_cache)
+
+PyTorch scopes reproducibility to the tested version, platform, and
+configuration. The lab records the cache policy in its backend identity,
+counts submitted tensor positions with independent hooks, and compares
+all retained raw output IDs against the full-prefix control. The two CPU
+pins matched 24 solo streams and three padded batch rows. The same
+policy must hold across phase caps, resumed observations, and replay.
+[PyTorch reproducibility](https://docs.pytorch.org/docs/stable/notes/randomness.html) ·
+[Measured CPU comparisons](STATUS_AND_IMPLEMENTATION_PLAN.md#request-local-cache-feasibility)

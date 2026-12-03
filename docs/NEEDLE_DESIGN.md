@@ -423,9 +423,9 @@ Fifteen generations per candidate per case; 7,200 at the
 caps (24 candidates × 20 cases × 15), which is also the
 ground-record arithmetic: `MAX_GROUND_RECORDS = 480`,
 `GENERATION_BUDGET = 7,200`. Prompts reach ~4,100 bulk tokens
-at the top dose under full-prefix recompute with no KV cache;
-forwards per generation scale as M·L + M(M−1)/2 in generated
-length M and prompt length L. The CLI help states the counts,
+at the top dose. With default full-prefix decoding, submitted positions
+scale as M·L + M(M−1)/2 in generated length M and prompt length L.
+With request-local CPU caching they scale as L + M − 1. The CLI help states the counts,
 the forwards formula, and the `--max-context` requirement for
 the 4096 dose before the run. The run's cancel event is
 threaded dispatch → wrapper → stage → evaluate, checked

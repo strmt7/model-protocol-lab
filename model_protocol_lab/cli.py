@@ -16,7 +16,7 @@ from . import __version__, platform_caps
 from .catalog import CATALOG, candidates
 from .datasets import load_dataset
 from .experiments_core import run_experiment
-from .report_schema import FORWARD_WORK_SCHEMA, FORWARD_WORK_SCOPE
+from .report_schema import CACHED_FORWARD_WORK_SCHEMA, FORWARD_WORK_SCHEMA, FORWARD_WORK_SCOPE
 from .reporting_core import save_report
 
 _CONTROL_CHARS = re.compile(
@@ -281,6 +281,12 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--max-context", type=int, default=2048)
     run.add_argument("--seed", type=int, default=0)
     run.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    run.add_argument(
+        "--request-cache",
+        action="store_true",
+        help="Use a fresh KV cache for each CPU generation request and record "
+        "forward work by phase",
+    )
     run.add_argument(
         "--measure-forward-work",
         action="store_true",
@@ -558,8 +564,7 @@ def build_parser() -> argparse.ArgumentParser:
         "my checkpoint -- and does the answer depend on which chat "
         "template carries the duplicate?' Costs 2 extra generations "
         "per candidate per fixture (4,800 at the legal maximum); "
-        "doubled prompts cost real compute in this lab (full-prefix "
-        "recompute, no KV cache). Informational only; never touches "
+        "doubled prompts increase prefill work. Informational only; never touches "
         "selection. The stage never fails the run.",
     )
     run.add_argument(
@@ -582,9 +587,9 @@ def build_parser() -> argparse.ArgumentParser:
         "at 256 tokens (no capture rate at 1024). Costs 10 extra "
         "generations per candidate per fixture (24,000 at the "
         "legal maximum), each at up to ~1024 extra prompt tokens "
-        "under full-prefix recompute (forwards per generation "
-        "scale as M*L + M(M-1)/2 in the generated length M and "
-        "prompt length L; no KV cache). Informational only; never "
+        "(with default decoding, submitted positions per generation "
+        "are M*L + M(M-1)/2 in the generated length M and prompt length L). "
+        "Informational only; never "
         "touches selection. The stage never fails the run.",
     )
     run.add_argument(
@@ -4603,6 +4608,8 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--max-drop-tokens must be between 1 and 8")
         if args.measure_forward_work and args.device != "cpu":
             parser.error("--measure-forward-work requires --device cpu")
+        if args.request_cache and args.device != "cpu":
+            parser.error("--request-cache requires --device cpu")
         forward_caps = {
             phase: limit
             for phase, limit in (
@@ -4614,7 +4621,8 @@ def main(argv: list[str] | None = None) -> int:
         }
         if forward_caps and (args.device != "cpu" or any(n < 0 for n in forward_caps.values())):
             parser.error("Forward position caps require --device cpu and nonnegative limits")
-        measure_forward_work = args.measure_forward_work or bool(forward_caps)
+        measure_forward_work = args.measure_forward_work or args.request_cache or bool(forward_caps)
+        cache_options: dict[str, Any] = {"request_cache": True} if args.request_cache else {}
         from .runprogress import PROGRESS_FILENAME, PROGRESS_SCHEMA, ProgressSink
 
         if args.resume:
@@ -4679,7 +4687,9 @@ def main(argv: list[str] | None = None) -> int:
                 )
             from .backends import LocalHFBackend
 
-            backend = LocalHFBackend(args.model, device=args.device, max_context=args.max_context)
+            backend = LocalHFBackend(
+                args.model, device=args.device, max_context=args.max_context, **cache_options
+            )
             eos_id = _backend_eos_id(backend)
             # Progress journal (W4-3, RR-14b): every run journals each
             # completed cell to progress.jsonl in its output directory,
@@ -5073,6 +5083,7 @@ def main(argv: list[str] | None = None) -> int:
                                 _transfer_paths_by_id[ckpt_id],
                                 device=args.device,
                                 max_context=args.max_context,
+                                **cache_options,
                             )
                             _fp = getattr(backend, "fingerprint", None)
                             _transfer_fingerprints[ckpt_id] = _fp if type(_fp) is str else None
@@ -5929,6 +5940,7 @@ def main(argv: list[str] | None = None) -> int:
                                 device=args.device,
                                 max_context=args.max_context,
                                 dtype="bfloat16",
+                                **cache_options,
                             )
                         except Exception:  # noqa: BLE001 -- probe degrades, run stands
                             _bf16_backend = None
@@ -6117,7 +6129,9 @@ def main(argv: list[str] | None = None) -> int:
                 if search_work is None:
                     search_work = core_work
                 result["budget"]["forward_work"] = {
-                    "schema": FORWARD_WORK_SCHEMA,
+                    "schema": CACHED_FORWARD_WORK_SCHEMA
+                    if args.request_cache
+                    else FORWARD_WORK_SCHEMA,
                     "scope": FORWARD_WORK_SCOPE,
                     "search": search_work,
                     "held_out": _forward_work_diff(core_work, search_work),

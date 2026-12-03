@@ -6,6 +6,7 @@ Facades keep the public surface: import from model_protocol_lab.reporting, not f
 from html import escape
 from typing import Any
 
+from .report_schema import uses_request_cache
 from .reporting_core import (
     _escape_text,
     _float_convertible,
@@ -956,7 +957,11 @@ def _repetition_section(result: dict[str, Any]) -> str:
         "attention are not separated by this design. The raw gain "
         "(x2 minus x1) additionally includes the effect of the "
         "joiner itself. Doubled prompts cost real compute here "
-        "(full-prefix recompute, no KV cache).</p>"
+        + (
+            "(additional prefill work with a request-local KV cache).</p>"
+            if uses_request_cache(result.get("budget"))
+            else "(full-prefix recompute, no KV cache).</p>"
+        )
         + withheld_block
         + ("<ul>" + "".join(arm_lines) + "</ul>" if arm_lines else "")
         + "<table><thead><tr><th>Candidate</th><th>Repetition effect "

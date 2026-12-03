@@ -153,7 +153,12 @@ The adapter rejects remote-code mappings, quantization configurations, adapter-o
 
 The tokenizer is loaded directly from tokenizer.json. Encoding disables automatic special-token insertion. Verify its behavior against the checkpoint's intended tokenizer before trusting results. Literal special-token markers may not behave as expected for every checkpoint.
 
-The device is `cpu` or `cuda` (CUDA device 0). Weights and computation are requested in float32 for the primary measurement (the `run --precision` probe loads a second, bfloat16 copy purely as a comparison arm), with eager attention and no cache. Context limits are checked against model configuration; practical RAM/VRAM limits remain your responsibility. Stock GPT-2 checkpoints declare `n_positions=1024`, below the CLI default `--max-context 2048`: pass `--max-context 1024` (or less) for them, or backend initialization fails fast with the distinct code `local_context_limit_exceeds_declared_window` instead of the generic init failure.
+The device is `cpu` or `cuda` (CUDA device 0). The primary measurement
+uses float32 and eager attention. Decoding defaults to full-prefix
+recomputation. `run --precision` loads a bfloat16 copy for comparison.
+The adapter checks context limits against the model configuration.
+Stock GPT-2 declares `n_positions=1024`. Pass `--max-context 1024` or
+less to avoid `local_context_limit_exceeds_declared_window`.
 
 ## 4. Establish the response boundary
 
@@ -265,6 +270,16 @@ own categories. A cancelled request can process positions without
 retaining an output token. Use these counters alongside the existing
 recorded-token allowance when investigating CPU cost.
 
+Use `--request-cache` to try request-local KV caching on CPU. It enables
+forward-work measurement and records schema `model-protocol-lab.forward-work.v2`.
+The first forward receives the whole prompt. Each following forward
+receives one new token per row and the cache owned by that request.
+The receipt uses `decode` and `batch_decode` for these steps. The default
+mode retains full-prefix decoding and the version 1 receipt. Use the
+same policy on resume. `verify --determinism` reads the cache policy from
+the receipt and checks the replay backend fingerprint.
+[CPU cache parity controls](STATUS_AND_IMPLEMENTATION_PLAN.md#request-local-cache-feasibility)
+
 Set `--max-search-forward-positions N`, `--max-held-out-forward-positions N`,
 or `--max-diagnostic-forward-positions N` to limit the primary CPU backend's
 work in that phase. Supply any combination of the caps. Each accepts
@@ -276,6 +291,9 @@ The adapter admits generation only when the whole request fits. For
 an uncached request with `K` output steps, the reservation is
 `K * L + K * (K - 1) / 2` positions for prompt width `L`. For a batch,
 multiply by the number of rows and use the longest prompt as `L`.
+With `--request-cache`, the reservation is `L + K - 1` per row.
+The first forward charges `L` positions per row including batch padding.
+Each subsequent decode charges one position per row.
 Scoring and token-healing forwards check the actual tensor width.
 The cap charges submitted positions, including a forward that raises
 or returns during cancellation. The unused part of an interrupted
@@ -1072,7 +1090,7 @@ recorded `batch_unsupported`. Cycle 192 built the real path on the
 local backend (`LocalHFBackend.generate_batch`: left-padded prompts,
 position ids recomputed from the attention mask at every step, one
 forward per generation step over the whole padded batch, the same
-fp32 full-prefix recompute discipline as solo decoding -- see
+float32 cache policy as solo decoding. See
 `docs/BATCH_PATH_DESIGN.md`). The audit still deliberately does *not*
 synthesize a batch out of sequential calls, and backends without a
 batch path (including the prompt-rewriting wrapper backends) still
@@ -1915,9 +1933,8 @@ arm's winner/flip readout is *withheld* whenever the completed
 fixture sets differ across candidates -- a flip the
 denominators cannot explain is not published. The x1 arm never
 reports a flip (it is the recorded run). Cost: two generations
-per (candidate, fixture), 4,800 at the run caps, at full-prefix
-recompute prices -- this lab has no KV cache, so doubled
-prompts cost real compute, and the section says so.
+per (candidate, fixture), 4,800 at the run caps. Repeated content
+increases prompt width and the corresponding CPU prefill work.
 `diff-reports` recomputes every aggregate from the payload's
 per-fixture ground records (the full recompute standard) and
 compares effect/arm drift, flagging protocol, fixture-set, or
@@ -1963,9 +1980,9 @@ literals or a candidate's boundary texts is screened per cell,
 never generated. The conservative selection rule is re-applied
 per condition, withheld for that condition whenever completed
 fixture sets differ across candidates. Cost: ten conditions
-over the native records, 24,000 generations at the run caps, at
-full-prefix recompute prices — the CLI help states the count
-and the forwards formula before the run. `diff-reports`
+over the native records, 24,000 generations at the run caps.
+Each longer prompt adds work under the selected generation policy.
+`diff-reports`
 recomputes every derived value from the payload's per-fixture
 ground records (the full recompute standard) and compares
 curve, first-flip, capture, and per-condition selection drift,

@@ -911,6 +911,20 @@ reproducible from the repository root in a fresh virtual environment.
 ## Cloud checks (2026-12-03)
 
 - `python -m pytest --collect-only -q -p no:cacheprovider` collected
+  **10,693 tests** with the hashed `dev-hf` lock after adding the
+  request-local cache accounting and determinism replay controls.
+
+The request-local CPU cache control used eager float32 SmolLM-360M-Instruct
+on Transformers 4.57.1 and 5.22.1. The cached run reproduced the 24
+retained raw output streams and the three unequal padded batch rows on
+each version. The normal CLI replay reproduced six recorded search cells.
+A matching resume reused those cells with zero submitted search positions.
+A different cache policy refused the same journal before generation.
+Report diff, exact-position admission, cancellation, and fresh-cache
+controls are described in the status plan.
+[Cache measurement](docs/STATUS_AND_IMPLEMENTATION_PLAN.md#request-local-cache-feasibility)
+
+- `python -m pytest --collect-only -q -p no:cacheprovider` collected
   **10,691 tests** with the hashed `dev-hf` lock after adding the
   catalog startup import-boundary control.
 - `python -m pytest --collect-only -q -p no:cacheprovider` collected

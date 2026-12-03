@@ -168,13 +168,14 @@ count only.
 
 Treated arms cost 2 generations per (candidate, fixture) with
 x1 reused: at the run caps (24 candidates × 100 fixtures) that
-is 4,800 generations, on top of the native search. This lab's
-decoder recomputes the full prefix with no KV cache, so a
-generation on an L-token prompt costs M·L + M(M−1)/2 token
-forwards for M generated tokens; the stage therefore costs
+is 4,800 generations, on top of the native search. In default
+full-prefix mode a generation on an L-token prompt submits
+M·L + M(M−1)/2 positions for M generated tokens. The stage costs
 roughly 2.4–4× one native search pass over the same fixtures,
 depending on the content share of the prompts. The paper's
-"no latency increase" claim does not transfer and is not made.
+"no latency increase" claim measures the API models in that study.
+With the lab's request-local CPU cache, generation submits L + M − 1
+positions and the repeated prompt increases the prefill width.
 
 ## Cancellation and gating
 
