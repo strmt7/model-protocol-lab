@@ -50,7 +50,20 @@ def _literal_output(text: str) -> str:
 
 
 def render_template(fmt: Format) -> str:
-    """Compile framing literals to the Transformers chat-template subset."""
+    """Compile a lab format to the Transformers chat-template subset.
+
+    Parameters
+    ----------
+    fmt
+        Format whose framing literals, turn terminators, and open assistant
+        suffix define the prompt.
+
+    Returns
+    -------
+    str
+        Jinja template source for alternating user and assistant text turns.
+        The template requires a final user turn and an open generation prompt.
+    """
     user_end = fmt.turn_end if fmt.user_turn_end is None else fmt.user_turn_end
     assistant_end = fmt.turn_end if fmt.assistant_turn_end is None else fmt.assistant_turn_end
     suffix = fmt.assistant_prefix if fmt.open_suffix is None else fmt.open_suffix
@@ -247,7 +260,21 @@ def _write_contract(path: Path, data: dict[str, Any]) -> None:
 
 
 def run_template(args: argparse.Namespace) -> int:
-    """Verify the target contract and write an export after its checks pass."""
+    """Dispatch a local template export or verification and print its verdict.
+
+    Parameters
+    ----------
+    args
+        Parsed command arguments naming a local checkpoint, an optional
+        fixture dataset, and either a new export path or an existing contract.
+
+    Returns
+    -------
+    int
+        Zero after the runtime, tokenizer, and exact prompt-pair checks pass.
+        An export writes its contract on success. A rejected input or runtime
+        failure prints a diagnostic and returns one.
+    """
     try:
         checkpoint = _directory(args.model)
         cases = _GOLDEN

@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (fixture and template contracts, 2026-12-03)
+
+- CSV authoring and JSON fixture loading share the bounded UTF-8 reader.
+- The fixture, contamination, and template documentation specifies inputs,
+  returned values, validation errors, and the limits of each check.
+
 ### Fixed (CPU report verification, 2026-12-03)
 
 - Results loading, sealing, and verification now reconcile each recorded

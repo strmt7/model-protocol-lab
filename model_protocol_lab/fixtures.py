@@ -42,13 +42,19 @@ import io
 import json
 import os
 import re
-import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
 from .core import Fixture, Format, Message, Split
-from .datasets import MAX_BYTES, MAX_CASES_PER_SPLIT, MAX_MESSAGES, MAX_TEXT, parse_dataset
+from .datasets import (
+    MAX_BYTES,
+    MAX_CASES_PER_SPLIT,
+    MAX_MESSAGES,
+    MAX_TEXT,
+    _read_fixture_text,
+    parse_dataset,
+)
 
 _FIXED_COLUMNS = ("id", "group", "partition", "expected")
 _PARTITIONS = ("search", "held_out")
@@ -80,62 +86,26 @@ def _safe(value: str) -> str:
     return cleaned
 
 
-def _stat_not_regular(path: Path) -> bool:
-    """Whether ``os.stat`` resolves the path to a non-regular node.
-
-    Used only to classify an already-failed open (see
-    :func:`read_authoring_file`): False when the path is a
-    regular file or cannot be stat'ed at all.
-    """
-    try:
-        return not stat.S_ISREG(os.stat(path).st_mode)
-    except OSError:
-        return False
-
-
 def read_authoring_file(path: str | Path) -> str:
-    """Read a bounded UTF-8 text file, refusing non-regular files.
+    """Read bounded UTF-8 authoring input from a regular local file.
 
-    Mirrors the defensive open in :func:`datasets.load_dataset` (O_NONBLOCK
-    plus an fstat on the opened fd) so a named FIFO with no writer cannot
-    hang the builder and character devices or directories are refused.
+    Parameters
+    ----------
+    path
+        Local file path. The byte limit is ``MAX_BYTES``.
+
+    Returns
+    -------
+    str
+        Decoded file content with its original line endings.
+
+    Raises
+    ------
+    ValueError
+        If the path is invalid or unreadable, the file is non-regular or
+        oversized, or its bytes are invalid UTF-8.
     """
-    if not isinstance(path, (str, Path)):
-        raise ValueError("Invalid authoring path")
-    target = Path(path)
-    try:
-        fd = os.open(target, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
-    except OSError:
-        # Windows refuses to open a directory or device at all,
-        # where POSIX opens it and the fstat below refuses it:
-        # classify by stat so a non-regular path earns the
-        # not-regular refusal on every platform. Only the error
-        # code is classified — every path here still raises
-        # (RR-18 follow-up; mirrors datasets.load_dataset).
-        if _stat_not_regular(target):
-            raise ValueError("Authoring path is not a regular file") from None
-        raise ValueError("Unreadable authoring file") from None
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise ValueError("Authoring path is not a regular file")
-        with os.fdopen(fd, "rb") as handle:
-            fd = -1  # ownership moved to the file object
-            try:
-                content = handle.read(MAX_BYTES + 1)
-            except OSError:
-                # The open/fstat guards cannot catch every unreadable file:
-                # e.g. /proc files pass S_ISREG yet fail on read (EIO).
-                # Normalize so callers see the fixed error, not a traceback.
-                raise ValueError("Unreadable authoring file") from None
-    finally:
-        if fd != -1:
-            os.close(fd)
-    if len(content) > MAX_BYTES:
-        raise ValueError("Authoring file exceeds size limit")
-    try:
-        return content.decode("utf-8")
-    except UnicodeDecodeError:
-        raise ValueError("Authoring file is not valid UTF-8") from None
+    return _read_fixture_text(path, kind="authoring")
 
 
 def _expected_message_headers(count: int) -> tuple[str, ...]:
@@ -151,16 +121,25 @@ def _expected_message_headers(count: int) -> tuple[str, ...]:
 
 
 def parse_fixture_csv(text: str) -> tuple[Split, list[str]]:
-    """Parse authoring CSV into a validated :class:`Split`.
+    """Parse authoring CSV and validate fixture separation.
 
-    Returns the split plus the IDs of fixtures with an empty ``expected``
-    answer (which pass vacuously, exactly as in the JSON schema -- the
-    caller warns, mirroring ``inspect``). Raises ValueError naming the
-    offending row for per-row authoring errors; header, size, column-count,
-    partition-size, and split-discipline errors name the problem without a
-    row number. The returned split has already passed
-    the same separation checks ``inspect`` applies (ID uniqueness, group
-    non-overlap, identical-message leakage, NFC-normalized).
+    Parameters
+    ----------
+    text
+        CSV source within ``MAX_BYTES`` when encoded as UTF-8. Both
+        partitions must have fixtures and valid alternating message columns.
+
+    Returns
+    -------
+    tuple[Split, list[str]]
+        Validated search and held-out split and the IDs of fixtures whose
+        empty expected answer causes a vacuous pass.
+
+    Raises
+    ------
+    ValueError
+        If the source violates encoding, size, column, row, partition, or
+        separation rules. Row errors identify their source line when available.
     """
     if type(text) is not str:
         raise ValueError("CSV source must be text")
@@ -290,9 +269,22 @@ def parse_fixture_csv(text: str) -> tuple[Split, list[str]]:
 def split_to_json_text(split: Split) -> str:
     """Serialize a split to the strict fixture JSON, verified by construction.
 
-    The text is round-tripped through :func:`datasets.parse_dataset` before
-    it is returned, so only a file the runtime loader accepts can come out
-    of the builder.
+    Parameters
+    ----------
+    split
+        Validated search and held-out fixtures.
+
+    Returns
+    -------
+    str
+        Indented fixture JSON with a trailing line feed, checked by the
+        normal dataset parser before it is returned.
+
+    Raises
+    ------
+    ValueError
+        If the input is of the wrong type or violates the parser's schema,
+        encoding, or size rules.
     """
     if type(split) is not Split:
         raise ValueError("split_to_json_text needs a Split")
@@ -332,9 +324,27 @@ def split_to_json_text(split: Split) -> str:
 def write_fixture_file(text: str, path: str | Path) -> Path:
     """Write built fixture JSON to a new file with owner-only permissions.
 
-    Refuses to overwrite an existing path (exclusive creation); the parent
-    directory must already exist. Reports are written 0o600 for the same
-    reason fixture prompts can be sensitive.
+    Parameters
+    ----------
+    text
+        UTF-8 encodable fixture text, written with its original line endings.
+    path
+        New local filename whose parent directory already exists.
+
+    Returns
+    -------
+    Path
+        Path to the exclusively created file, requested with mode ``0o600``.
+
+    Raises
+    ------
+    ValueError
+        If the inputs are invalid or the file cannot be created exclusively.
+    OSError
+        If writing fails after creation. The writer attempts to remove the
+        partial file before propagating the error.
+    UnicodeEncodeError
+        If the text contains a lone surrogate.
     """
     if type(text) is not str:
         raise ValueError("Fixture text must be a string")
@@ -515,24 +525,31 @@ def audit_special_token_literals(
     fixture_or_texts: Fixture | Split | tuple[Fixture | str, ...] | str,
     formats: tuple[Format, ...],
 ) -> tuple[AuditFinding, ...]:
-    """Scan fixture message text for special-token literals.
+    """Scan fixture message text for exact, case-sensitive framing literals.
 
-    Advisory GHSA-g5f9-3xfg-p9mf: a special-token literal (e.g.
-    ``<|im_start|>``, ``＜｜User｜＞``, ``[INST]``) embedded in untrusted
-    fixture text can forge a role boundary when the fixture is composed
-    into a prompt, poisoning the experiment. This audit flags exact,
-    case-sensitive substring collisions between message contents and the
-    special-token inventory derived from each given format's framing
-    fields (bos, user_prefix, assistant_prefix, turn_end, plus non-None
-    per-role turn terminators and open suffix -- see
-    :func:`_extract_special_tokens`).
+    Parameters
+    ----------
+    fixture_or_texts
+        Fixture, split, raw string, or tuple mixing fixtures and strings.
+        For a split, both partitions are scanned.
+    formats
+        Nonempty tuple of formats whose framing literals form the inventories.
 
-    ``fixture_or_texts`` is a Fixture, a Split (both partitions scanned),
-    a raw string, or a tuple mixing Fixtures and raw strings. ``formats``
-    is a nonempty tuple of Format. Returns findings in deterministic
-    order: fixtures and messages in input order, then formats in the given
-    order, then each format's inventory order, then ascending offsets
-    (overlapping occurrences of one literal each get a finding).
+    Returns
+    -------
+    tuple[AuditFinding, ...]
+        Occurrences ordered by input, message, format, literal, then ascending
+        character offset. Overlapping occurrences each receive a finding.
+
+    Raises
+    ------
+    ValueError
+        If either input violates the documented shapes.
+
+    Notes
+    -----
+    Embedded framing literals can change how a prompt marks role boundaries.
+    See advisory GHSA-g5f9-3xfg-p9mf.
     """
     if type(formats) is not tuple or not formats or any(type(fmt) is not Format for fmt in formats):
         raise ValueError("audit needs a nonempty tuple of Format")
@@ -563,13 +580,24 @@ _AUDIT_SCHEMA = "model-protocol-lab.audit/v1"
 
 
 def audit_findings_json(findings: tuple[AuditFinding, ...], *, source: str) -> str:
-    """Serialize audit findings to the sidecar document for a built fixture.
+    """Serialize the separate audit document for a built fixture file.
 
-    The strict fixture JSON schema (:func:`datasets.parse_dataset`) rejects
-    any top-level key beyond ``search``/``held_out``, so findings cannot be
-    embedded in the fixture file without breaking the loader; ``fixtures
-    build`` writes this document to ``<output>.audit.json`` instead.
-    ``source`` names the fixture file the findings belong to.
+    Parameters
+    ----------
+    findings
+        Ordered audit findings to preserve in the document.
+    source
+        Filename of the fixture document the findings describe.
+
+    Returns
+    -------
+    str
+        Versioned JSON with a trailing line feed for the ``.audit.json`` sidecar.
+
+    Raises
+    ------
+    ValueError
+        If ``findings`` is not a tuple of findings or ``source`` is not a string.
     """
     if type(findings) is not tuple or any(type(item) is not AuditFinding for item in findings):
         raise ValueError("audit_findings_json needs a tuple of AuditFinding")

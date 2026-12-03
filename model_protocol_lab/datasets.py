@@ -5,7 +5,7 @@ import os
 import re
 import stat
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any, Literal, NoReturn
 
 from .core import Fixture, Message, Split
 
@@ -129,16 +129,66 @@ def parse_dataset(text: str) -> Split:
 
 
 def _stat_not_regular(path: Path) -> bool:
-    """Whether ``os.stat`` resolves the path to a non-regular node.
-
-    Used only to classify an already-failed open (see
-    :func:`load_dataset`): False when the path is a regular
-    file or cannot be stat'ed at all.
-    """
+    """Classify a failed open when ``path`` still resolves to a non-regular file."""
     try:
         return not stat.S_ISREG(os.stat(path).st_mode)
     except OSError:
         return False
+
+
+def _read_fixture_text(path: str | Path, *, kind: Literal["fixture", "authoring"]) -> str:
+    """Read bounded UTF-8 fixture text from a regular file.
+
+    Parameters
+    ----------
+    path
+        Local path to read using the shared fixture byte limit.
+    kind
+        Diagnostic vocabulary for a JSON fixture or CSV authoring file.
+
+    Returns
+    -------
+    str
+        Decoded text with original line endings.
+
+    Raises
+    ------
+    ValueError
+        If the input is unreadable, non-regular, oversized, or invalid UTF-8.
+    """
+    label = kind.capitalize()
+    if not isinstance(path, (str, Path)):
+        raise ValueError(f"Invalid {kind} path")
+    target = Path(path)
+    # A FIFO can block on open. Validate the opened descriptor after the
+    # nonblocking open so a separate path check cannot admit a replaced file.
+    try:
+        fd = os.open(target, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        # Windows can refuse an open before we get a descriptor to classify.
+        if _stat_not_regular(target):
+            raise ValueError(f"{label} path is not a regular file") from None
+        raise ValueError(f"Unreadable {kind} file") from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError(f"{label} path is not a regular file")
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1  # ownership moved to the file object
+            try:
+                content = handle.read(MAX_BYTES + 1)
+            except OSError:
+                # Some procfs entries pass S_ISREG and still fail on read.
+                raise ValueError(f"Unreadable {kind} file") from None
+    finally:
+        if fd != -1:
+            os.close(fd)
+    if len(content) > MAX_BYTES:
+        source = "Dataset" if kind == "fixture" else "Authoring file"
+        raise ValueError(f"{source} exceeds size limit")
+    try:
+        return content.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError(f"{label} file is not valid UTF-8") from None
 
 
 def load_dataset(path: str | Path) -> Split:
@@ -159,45 +209,4 @@ def load_dataset(path: str | Path) -> Split:
     ValueError
         The path, contents, encoding, or fixture structure is inadmissible.
     """
-    if not isinstance(path, (str, Path)):
-        raise ValueError("Invalid fixture path")
-    target = Path(path)
-    # O_NONBLOCK so that opening a named FIFO with no writer cannot block
-    # forever; the fstat below then refuses anything that is not a regular
-    # file (character/block devices, FIFOs, sockets, directories). Checking
-    # the opened fd (not the path) also closes the stat->open TOCTOU window.
-    try:
-        fd = os.open(target, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
-    except OSError:
-        # Windows refuses to open a directory or device at all,
-        # where POSIX opens it and the fstat below refuses it:
-        # classify by stat so a non-regular path earns the
-        # not-regular refusal on every platform. Only the error
-        # code is classified — every path here still raises
-        # (RR-18 follow-up).
-        if _stat_not_regular(target):
-            raise ValueError("Fixture path is not a regular file") from None
-        raise ValueError("Unreadable fixture file") from None
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            # Refuse TTYs, block devices, FIFOs, sockets, directories:
-            # opening them can block forever or produce unbounded input.
-            raise ValueError("Fixture path is not a regular file")
-        with os.fdopen(fd, "rb") as handle:
-            fd = -1  # ownership moved to the file object
-            try:
-                content = handle.read(MAX_BYTES + 1)
-            except OSError:
-                # The open/fstat guards cannot catch every unreadable file:
-                # e.g. /proc files pass S_ISREG yet fail on read (EIO).
-                # Normalize so callers see the fixed error, not a traceback.
-                raise ValueError("Unreadable fixture file") from None
-    finally:
-        if fd != -1:
-            os.close(fd)
-    if len(content) > MAX_BYTES:
-        raise ValueError("Dataset exceeds size limit")
-    try:
-        return parse_dataset(content.decode("utf-8"))
-    except UnicodeDecodeError:
-        raise ValueError("Fixture file is not valid UTF-8") from None
+    return parse_dataset(_read_fixture_text(path, kind="fixture"))

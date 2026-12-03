@@ -49,24 +49,26 @@ _TIERS = ("clean", "paraphrase_suspect", "near_duplicate", "duplicate")
 
 
 def _normalize_text(text: str) -> str:
-    """Normalize fixture text for comparison.
-
-    NFKC folds fullwidth/confusable variants, format characters (Cf --
-    zero-width space, soft hyphen is not Cf but is whitespace-collapsed,
-    word joiner, ...) are stripped so they cannot evade detection, text is
-    lowercased, and all whitespace runs collapse to a single space.
-    """
+    """Apply NFKC to ``text``, strip format controls, lowercase, and collapse whitespace."""
     folded = unicodedata.normalize("NFKC", text)
     stripped = "".join(char for char in folded if unicodedata.category(char) != "Cf")
     return " ".join(stripped.lower().split())
 
 
 def fixture_signature(fixture: Any) -> str:
-    """Normalized comparison text for one fixture.
+    """Normalize user messages and the expected answer for one fixture.
 
-    Concatenation of the user message contents plus the expected answer.
-    Assistant turns are excluded: they carry no input signal for the
-    search/held-out separation question.
+    Parameters
+    ----------
+    fixture
+        Object exposing a message sequence and optionally an expected answer.
+        User message content and the answer are included when they are strings.
+
+    Returns
+    -------
+    str
+        NFKC-normalized lowercase text with format controls removed and
+        whitespace collapsed.
     """
     parts = [
         message.content for message in fixture.messages if getattr(message, "role", None) == "user"
@@ -84,10 +86,22 @@ def _trigrams(text: str) -> set[tuple[str, ...]]:
 
 
 def similarity_scores(left: str, right: str) -> tuple[float, float]:
-    """(SequenceMatcher ratio, token-3-gram Jaccard) for normalized texts.
+    """Compute character and word-trigram similarity for normalized texts.
 
-    Deterministic: ``autojunk=False`` keeps the ratio exact on small
-    inputs, and both metrics are pure functions of the inputs.
+    Parameters
+    ----------
+    left
+        First normalized comparison string.
+    right
+        Second normalized comparison string, in the chosen comparison order.
+
+    Returns
+    -------
+    tuple[float, float]
+        SequenceMatcher ratio with its popular-element heuristic disabled,
+        followed by token-trigram Jaccard similarity. Both range from zero to
+        one. A string of one or two tokens contributes a single shorter gram.
+        Two texts with empty trigram sets have Jaccard similarity one.
     """
     ratio = SequenceMatcher(None, left, right, autojunk=False).ratio()
     grams_left, grams_right = _trigrams(left), _trigrams(right)
@@ -128,7 +142,21 @@ def _bounded_ratio(left: str, right: str, deadline: float) -> float | None:
 
 
 def classify_pair(ratio: float, jaccard: float) -> str:
-    """Tier for one fixture pair; thresholds are advisory, see module docs."""
+    """Assign one advisory similarity tier to a fixture pair.
+
+    Parameters
+    ----------
+    ratio
+        Character similarity from zero to one.
+    jaccard
+        Word-trigram Jaccard similarity from zero to one.
+
+    Returns
+    -------
+    str
+        The most severe applicable tier among ``duplicate``, ``near_duplicate``,
+        ``paraphrase_suspect``, and ``clean``.
+    """
     if ratio >= DUPLICATE_RATIO:
         return "duplicate"
     if ratio >= NEAR_DUPLICATE_RATIO:
@@ -141,33 +169,28 @@ def classify_pair(ratio: float, jaccard: float) -> str:
 def contamination_report(
     search: Any, held_out: Any, *, _deadline_s: float = 10.0
 ) -> dict[str, Any]:
-    """Search/held-out contamination report; pure, never raises.
+    """Compare held-out fixtures with their closest search fixtures.
 
-    For every held-out fixture, the maximum similarity to any search
-    fixture is computed; pairs at or above ``paraphrase_suspect`` are
-    reported. Output::
+    Parameters
+    ----------
+    search
+        Iterable of search fixtures. Each fixture supplies an ID and messages.
+    held_out
+        Iterable of held-out fixtures in evaluation order.
+    _deadline_s
+        Wall-clock allowance in seconds for the similarity sweep. The default
+        is ten seconds. Deadline checks occur between matching steps and pairs.
 
-        {"worst_tier": "near_duplicate",
-         "pairs": [{"held_out": "h-03", "search": "s-11",
-                    "ratio": 0.87, "jaccard": 0.81,
-                    "tier": "paraphrase_suspect"}, ...]}
-
-    Pairs sort by tier severity (worst first), then ratio descending, then
-    ids -- deterministic across processes and hash seeds. Empty or
-    malformed inputs yield a clean empty report (fail-closed, advisory).
-
-    The sweep runs under a wall-clock budget (default 10 s, the
-    ``core.template_diff`` precedent): the ratio is superlinear in
-    fixture-text length and multiplies over all search x held-out
-    pairs, and the dataset loader's caps admit inputs whose unbounded
-    sweep takes minutes, which would hang the CLI commands embedding
-    this report. The clock is checked between ``find_longest_match``
-    calls and between pairs. When the budget is exhausted, the report
-    covers only the held-out fixtures evaluated completely before the
-    deadline -- the fixture in progress contributes nothing -- and
-    carries ``"budget_exhausted": True``; the key is absent otherwise.
-    An exhausted sweep's ``worst_tier`` describes the evaluated prefix
-    only: it is never a completed clean sweep.
+    Returns
+    -------
+    dict[str, Any]
+        Advisory report with ``worst_tier`` and ``pairs``. Each completed
+        held-out fixture contributes its best match at or above the suspected
+        paraphrase tier. Ties on tier and ratio retain the first search fixture.
+        Pairs sort by severity, descending character similarity, and IDs.
+        ``budget_exhausted`` appears when the report covers a completed prefix
+        of the held-out fixtures. Missing fixture attributes or invalid iterable
+        types yield an empty report with a ``clean`` tier.
     """
     try:
         search_sigs = [(str(fixture.id), fixture_signature(fixture)) for fixture in search or ()]

@@ -105,11 +105,19 @@ def _findings_for(source: str) -> tuple[TemplateFinding, ...]:
 
 
 def scan_template_ast(source: str) -> tuple[TemplateFinding, ...]:
-    """Scan a Jinja chat-template source for RCE primitives.
+    """Scan a chat template against the supported Jinja grammar.
 
-    Returns the findings (empty tuple = allowed). Never raises: a
-    non-string source or a parse failure yields a single ``parse_error``
-    finding (fail closed — an unscannable template is not rendered).
+    Parameters
+    ----------
+    source
+        Jinja template text to parse without rendering it.
+
+    Returns
+    -------
+    tuple[TemplateFinding, ...]
+        Findings for rejected constructs. Empty results pass this static
+        check. Invalid input or scanning failures emit ``parse_error``. An
+        unavailable Jinja runtime emits ``scan_unavailable``.
     """
     if type(source) is not str:
         return (TemplateFinding(rule="parse_error", detail="template source is not str"),)

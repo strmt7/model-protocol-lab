@@ -268,8 +268,11 @@ The December 3 callable inventory parsed 96 package modules and 2,765
 function and method definitions at `045e09d`. It found 1,037 public-named
 callables, including 14 methods with no docstring in the serving layer.
 The inventory flagged 639 public-named callables whose prose omitted at
-least one argument name. Reviewers verify each contract against the
-implementation and its tests.
+least one argument name. After the contract passes for execution, serving,
+reports, fixture authoring, contamination checks, and template probes, all
+1,038 public-named callables have a docstring and 589 are flagged for
+argument review. The inventory flags missing names. It cannot judge the
+accuracy of the prose. Reviewers check each contract against source and tests.
 
 | Review pass | Source and documentation | Acceptance check |
 | --- | --- | --- |
@@ -288,6 +291,19 @@ their callers. Run the existing portability, documentation, and exact CI
 gates for the resulting tree.
 [Contributor conventions](https://github.com/strmt7/model-protocol-lab/blob/main/CONTRIBUTING.md#documentation-obligations) ·
 [Public architecture](explanation/architecture.md) · [Command reference](reference/index.md)
+
+### Fixture and template authoring
+
+The CSV authoring reader and JSON runtime reader share the file admission
+path. It opens a local file, checks the opened descriptor for regular-file
+status, reads up to one byte beyond the limit, and decodes UTF-8 once.
+The callers apply their own parser and report format-specific diagnostics.
+Tests cover exact byte limits, quoted line breaks, invalid UTF-8,
+non-regular paths, and recovery after write failures. Rehearse the example
+fixture build and inspect the resulting split from the installed wheel.
+[Dataset contract](USAGE.md#1-inspect-the-fixture-schema) ·
+[CSV authoring](USAGE.md#9-authoring-fixtures-fixtures-build) ·
+[Template export](USAGE.md#16-export-and-verify-a-transformers-template)
 
 ### CLI startup dependencies
 
@@ -315,6 +331,13 @@ Report admission now shares the forward-work checks across report writes,
 results parsing, and independent verification. A valid capped report and
 the legacy sample both passed the reader control. The same control rejected
 an inconsistent cap count and an invalid forward-work counter type.
+The `647d13b` local gate ran 10,685 tests with five skips at 95.47%
+coverage. Its source distribution passed all 207 selected modules and
+rebuilt an identical wheel. The installed wheel passed all 14 checks on
+the real CPU bundle and refused the one-position cap mismatch.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/647d13b0dd59f88380eb1c22174966823c8277ec) ·
+[Linux](https://github.com/strmt7/model-protocol-lab/actions/runs/47177018027) ·
+[Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47177018032) ·
 [Report verification contract](USAGE.md#5-run-a-bounded-experiment)
 
 ### Transport and artifact controls
@@ -533,6 +556,7 @@ attention. Forward hooks counted submitted positions in both policies.
 | --- | ---: | ---: | ---: |
 | Pinned SmolLM-360M-Instruct, few-shot run's retained requests | 24/24 | 32,520 | 2,842 |
 | Pinned GPT-2, four context and output edges | 4/4 | 7,209 | 357 |
+| Pinned SmolLM-360M-Instruct, unequal three-row batch | 3/3 | 2,997 | 507 |
 
 The GPT-2 cases include a one-token output, EOS in the prompt, and a
 request reaching the configured context limit. The parity evidence covers
@@ -540,8 +564,10 @@ the tested request IDs and library versions. Replaying all 24 SmolLM
 requests on Transformers 4.57.1 also matched the full-prefix control and
 the retained Transformers 5.22.1 output IDs. Submitted positions were
 32,520 for full prefixes and 2,842 with a per-request cache in both
-versions. The next implementation step is an explicit CPU cache mode
-with its own generation-policy fingerprint.
+versions. Both versions also matched each row's raw output IDs in the
+batch with prompt lengths 48, 154, and 164 and six output steps per row.
+The next implementation step is an explicit CPU cache mode with its own
+generation-policy fingerprint, followed by the installed wheel control.
 [Transformers cache strategies](https://huggingface.co/docs/transformers/v5.22.1/en/kv_cache) ·
 [Pinned checkpoints](REAL_CHECKPOINT_VALIDATION.md)
 
@@ -575,12 +601,14 @@ with its own generation-policy fingerprint.
    bytes and keep the successful forced read available for verification.
    [Run budgets](USAGE.md) · [Resource design](https://github.com/strmt7/model-protocol-lab/blob/main/DEVELOPMENT_PLAN.md#8-actual-compute-budget-accounting)
 7. Scope the experimental CPU cache to one request. Bind the mode to the
-   backend and journal identity. Reserve `L + K - 1` positions for a prompt
-   of length `L` and `K` positive output steps. Record one full prefill and
-   the one-position decode forwards independently. Exercise exact-fit and
-   cap-minus-one requests, cancellation after a submitted forward, and
-   reset between requests. Repeat the pinned raw-ID controls from a clean
-   wheel before adding a supported mode to the documentation.
+   backend and journal identity. Reserve `R * (L + K - 1)` positions for
+   `R` rows of padded width `L` and `K` positive output steps. Charge the
+   initial `R * L` positions to prefill and `R` positions to each decode
+   forward. Version the receipt and use it to reconstruct the replay
+   policy. Exercise exact-fit and cap-minus-one requests, a padded batch,
+   cancellation after submission, a fresh cache after cancellation,
+   matching resume, and rejected policy mismatch. Repeat the pinned
+   raw-ID controls from an installed wheel before promoting the mode.
 
 ## Implementation steps for checkpoint and GPU coverage
 

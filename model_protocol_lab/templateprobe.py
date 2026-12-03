@@ -207,17 +207,17 @@ _INCONCLUSIVE: tuple[str, ...] = (
 
 
 def left_sentinel(logical_id: int) -> str:
-    """The left bracket sentinel for one logical message."""
+    """Return the opening marker for the message indexed by ``logical_id``."""
     return _LEFT_TEMPLATE.format(id=logical_id)
 
 
 def right_sentinel(logical_id: int) -> str:
-    """The right bracket sentinel for one logical message."""
+    """Return the closing marker for the message indexed by ``logical_id``."""
     return _RIGHT_TEMPLATE.format(id=logical_id)
 
 
 def all_sentinels() -> tuple[str, ...]:
-    """Every sentinel string the protocol can emit (ids 0..3)."""
+    """Return opening and closing markers for protocol message IDs 0 through 3."""
     out: list[str] = []
     for logical_id in range(4):
         out.append(left_sentinel(logical_id))
@@ -226,12 +226,26 @@ def all_sentinels() -> tuple[str, ...]:
 
 
 def probe_message(role: str, body: str, logical_id: int) -> dict[str, str]:
-    """Build one validated probe message dict.
+    """Build one probe message with a bracketed body.
 
-    ``apply_chat_template`` validates none of this (list-parts render
-    as their ``repr``, a missing content key renders empty, ints are
-    coerced), so the probe validates its own inputs: exact role from
-    the frozen arm set, ``str`` body, bounded logical id.
+    Parameters
+    ----------
+    role
+        Role declared in the probe protocol.
+    body
+        Nonempty message text.
+    logical_id
+        Message identifier from 0 to 98 inclusive.
+
+    Returns
+    -------
+    dict[str, str]
+        Role and content mapping ready for the chat template.
+
+    Raises
+    ------
+    ValueError
+        If the role, body, or identifier is outside its accepted domain.
     """
     if role not in _ROLES:
         raise ValueError(f"probe role must be one of {_ROLES}, got {role!r}")
@@ -244,7 +258,18 @@ def probe_message(role: str, body: str, logical_id: int) -> dict[str, str]:
 
 
 def build_pair(spec: dict[str, Any]) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
-    """Return the (base, swapped) conversations for one probe pair."""
+    """Build two conversations that differ at one specified message slot.
+
+    Parameters
+    ----------
+    spec
+        Protocol entry with message templates, swap index, and the two words.
+
+    Returns
+    -------
+    tuple[list[dict[str, str]], list[dict[str, str]]]
+        Baseline and swapped conversations in protocol message order.
+    """
     swap_index = int(spec["swap_index"])
     base: list[dict[str, str]] = []
     swapped: list[dict[str, str]] = []
@@ -259,12 +284,19 @@ def build_pair(spec: dict[str, Any]) -> tuple[list[dict[str, str]], list[dict[st
 def build_role_arm(
     spec: dict[str, Any],
 ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
-    """Return the (baseline, arm) conversations for one role arm.
+    """Build a baseline conversation and a version with edited roles.
 
-    Logical ids are stable across the two conversations — the arm's
-    user message keeps the baseline's sentinels — so span facts
-    compare the same logical message. A prepended message takes the
-    first unused id.
+    Parameters
+    ----------
+    spec
+        Protocol entry with baseline messages and optional role change and
+        prepended message.
+
+    Returns
+    -------
+    tuple[list[dict[str, str]], list[dict[str, str]]]
+        Baseline and edited conversations. Existing messages keep their
+        logical IDs. The prepended message takes the first unused ID.
     """
     baseline = [
         probe_message(role, body, index) for index, (role, body) in enumerate(spec["baseline"])
@@ -281,12 +313,20 @@ def build_role_arm(
 
 
 def find_span(render: str, logical_id: int) -> tuple[int, int] | None:
-    """The span interval for one message, or None when unresolvable.
+    """Locate a message's bracketed content in rendered text.
 
-    Resolvable means: the left sentinel occurs exactly once, the
-    right sentinel occurs exactly once, and the right starts after
-    the left ends. The interval is (end of left, start of right) in
-    ``render``'s coordinates.
+    Parameters
+    ----------
+    render
+        Full prompt text produced by the template.
+    logical_id
+        Logical index of the message to locate.
+
+    Returns
+    -------
+    tuple[int, int] | None
+        Half-open character interval between the opening and closing markers.
+        Missing, repeated, reversed, or overlapping markers yield None.
     """
     left = left_sentinel(logical_id)
     right = right_sentinel(logical_id)
@@ -324,12 +364,26 @@ def _common_suffix_len(a: str, b: str, limit: int) -> int:
 
 
 def change_envelope(a: str, b: str) -> tuple[tuple[int, int], tuple[int, int]]:
-    """Envelope intervals of the difference, in each string's coordinates.
+    """Locate the unmatched interval in each rendered string.
 
-    Bisect-on-slice-equality: O(n log n) slice comparisons at C speed.
-    A per-char Python loop over two renders at the 1M-char cap costs
-    ~100x more and a naive suffix strip is superlinear; the algorithm
-    is pinned, not just the result (cycle-182 cross-check NB5b).
+    Parameters
+    ----------
+    a
+        First rendered string.
+    b
+        Second rendered string.
+
+    Returns
+    -------
+    tuple[tuple[int, int], tuple[int, int]]
+        Half-open character intervals for ``a`` and ``b``, respectively. Strip
+        the longest common prefix first, then the longest remaining common
+        suffix. An insertion can yield an empty interval in one string.
+
+    Notes
+    -----
+    Binary searches compare native string slices without a Python loop over
+    the full prompt.
     """
     prefix = _common_prefix_len(a, b)
     suffix = _common_suffix_len(a, b, min(len(a), len(b)) - prefix)
@@ -350,13 +404,7 @@ _STRIPPED = frozenset(
 
 
 def sanitize_excerpt(text: str) -> str:
-    """Cap and control-strip an excerpt of attacker-controlled text.
-
-    Inserted text comes from the template under test and can carry
-    ESC / bidi controls (the cycle-114 discipline); the full region
-    is represented by its length and SHA-256 wherever an excerpt is
-    shown.
-    """
+    """Strip terminal and bidi controls from ``text`` and cap it at ``EXCERPT_MAX``."""
     cleaned = "".join(ch for ch in text if ch not in _STRIPPED)
     return cleaned[:EXCERPT_MAX]
 
@@ -380,12 +428,27 @@ def classify_pair(
     swapped_a: str,
     swapped_b: str,
 ) -> dict[str, Any]:
-    """Classify one probe pair from its four renders.
+    """Classify one change probe from two renders of each conversation.
 
-    Each member is rendered twice: a self-difference in either member
-    makes the pair ``nondeterministic_render`` (a date template is
-    the legitimate case; conditional nondeterminism on the swapped
-    side is exactly why the swapped member is doubled too).
+    Parameters
+    ----------
+    spec
+        Protocol pair defining the swapped word and its message index.
+    base_a
+        First baseline render.
+    base_b
+        Repeated render of the baseline.
+    swapped_a
+        First render with the substituted word.
+    swapped_b
+        Repeated render with the substituted word.
+
+    Returns
+    -------
+    dict[str, Any]
+        Pair ID, changed message index, outcome, and a finding when the change
+        crosses the message span or alters unexpected content. Unequal repeat
+        renders yield the ``nondeterministic_render`` outcome.
     """
     pair_id = str(spec["id"])
     swap_index = int(spec["swap_index"])
@@ -442,12 +505,22 @@ def classify_pair(
 
 
 def role_arm_facts(spec: dict[str, Any], baseline_render: str, arm_render: str) -> dict[str, Any]:
-    """Render-diff facts for one role arm: order / merged / vanished.
+    """Compare message spans before and after a role edit.
 
-    Facts only: whether each baseline message's span survives in the
-    arm render, whether spans still appear in conversation order, and
-    whether one span's interval swallows another message's left
-    sentinel. No claim about what any region "means".
+    Parameters
+    ----------
+    spec
+        Protocol arm with its ID and original message list.
+    baseline_render
+        Render of the original conversation.
+    arm_render
+        Render after applying the role edit.
+
+    Returns
+    -------
+    dict[str, Any]
+        Arm ID and the observed changes to span presence, overlap, and
+        rendered order, or ``unchanged`` if none of those facts apply.
     """
     facts: list[str] = []
     base_spans: dict[int, tuple[int, int]] = {}
@@ -480,12 +553,18 @@ def role_arm_facts(spec: dict[str, Any], baseline_render: str, arm_render: str) 
 
 
 def summarize(outcomes: list[dict[str, Any]]) -> dict[str, Any]:
-    """Aggregate pair outcomes into counts and a capped findings list.
+    """Aggregate pair outcomes and cap the number of findings shown.
 
-    Findings are grouped by region hash (the same inserted text on
-    many pairs is one finding with many pair ids), sorted
-    deterministically, and capped; the overflow count keeps the cap
-    honest.
+    Parameters
+    ----------
+    outcomes
+        Pair results emitted by ``classify_pair``.
+
+    Returns
+    -------
+    dict[str, Any]
+        Counts by outcome, sorted findings grouped by region SHA-256, count of
+        omitted groups, and total inconclusive pairs.
     """
     counts = dict.fromkeys(PAIR_OUTCOMES, 0)
     groups: dict[str, dict[str, Any]] = {}
@@ -524,7 +603,7 @@ def summarize(outcomes: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def protocol_fingerprint() -> str:
-    """SHA-256 over the canonical protocol table (drift is a version bump)."""
+    """Return the SHA-256 hex digest of the canonical versioned protocol table."""
     table = {
         "version": PROTOCOL_VERSION,
         "pairs": [
@@ -563,7 +642,7 @@ def protocol_fingerprint() -> str:
 
 
 def protocol_block() -> dict[str, Any]:
-    """The payload's protocol record (versions/date added by the driver)."""
+    """Return the protocol version, fingerprint, case counts, and execution limits."""
     return {
         "version": PROTOCOL_VERSION,
         "fingerprint": protocol_fingerprint(),

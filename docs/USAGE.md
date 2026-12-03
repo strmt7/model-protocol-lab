@@ -4,15 +4,33 @@ For troubleshooting and interpretation questions, see [docs/FAQ.md](FAQ.md).
 
 ## 1. Inspect the fixture schema
 
-Each dataset has exactly two arrays: `search` and `held_out`. Every fixture has `id`, `group`, `messages` and `expected`. Messages have exactly `role` and `content`; roles alternate user/assistant, beginning and ending with user. System messages, tools and assistant prefills are not supported.
+Use a regular UTF-8 file with exactly two JSON arrays, `search` and
+`held_out`. Each fixture has `id`, `group`, `messages`, and `expected`.
+Each message has `role` and `content`. Alternate user and assistant
+messages, beginning and ending with a user message.
 
-IDs are globally unique. Groups must not overlap across partitions. Identical message sequences cannot appear in both partitions. These checks do not detect paraphrases or other semantic leakage. Deliberately separate task families and freeze the held-out set before search. ID-uniqueness, group-overlap and identical-message comparisons use NFC-normalized text, so NFD/NFC variants of the same visual string cannot evade them; the stored fixture data itself is left byte-exact.
+Give each fixture a unique ID, and keep each group and each identical
+conversation in one partition. The validation checks compare NFC-normalized
+text and preserve the original stored strings. Separate task families and
+freeze the held-out set before search.
 
-Limits include a 2 MB UTF-8 file, 100 fixtures per partition, 21 messages per fixture and 16,384 characters per text field. The dataset path must be a regular file — character/block devices, named FIFOs, sockets and directories are refused (a FIFO with no writer would block forever). Inspect the loader for the authoritative contract. To author fixtures without hand-writing this JSON, see `fixtures build` in §9.
+The loader accepts up to 2,000,000 UTF-8 bytes, 100 fixtures per partition,
+21 messages per fixture, and 16,384 characters per text field.
+`inspect` and `run` warn about empty `expected` values because a boundary
+with an empty preceding answer can satisfy such a fixture.
+[Author fixtures from CSV](#9-authoring-fixtures-fixtures-build)
 
-Empty `expected` answers are allowed but pass vacuously: any output that emits only the boundary token satisfies them. `inspect` and `run` warn on stderr naming such fixtures so the measurement gap is visible.
-
-`inspect` also runs a search/held-out contamination check: every held-out fixture is compared against every search fixture over NFKC-normalized, format-char-stripped, lowercased, whitespace-collapsed user text plus the expected answer, using character-level `SequenceMatcher` ratio and token-3-gram Jaccard. Pairs at `duplicate` (ratio ≥ 0.98), `near_duplicate` (≥ 0.90) or `paraphrase_suspect` (≥ 0.80 or Jaccard ≥ 0.85) print a stderr warning and appear in the JSON `contamination` block. The check is advisory -- thresholds are heuristic and heavy paraphrases still evade -- and never fails the command. `doctor --dataset` reports the same block, and `run` records it in `results.json` with a "Fixture hygiene" line in the report's run-configuration section.
+`inspect` and `doctor --dataset` include an advisory `contamination`
+section. `run` records it in `results.json` and shows its tier under
+“Fixture hygiene.” For each held-out fixture, the checker considers the
+best search match using the user text and expected answer with NFKC,
+format-control removal, lowercasing, and whitespace normalization. It
+reports `duplicate` at character similarity ≥ 0.98, `near_duplicate` at
+≥ 0.90, and `paraphrase_suspect` at ≥ 0.80 or word-trigram Jaccard ≥ 0.85.
+The deadline can leave some fixtures unexamined. The resulting
+`budget_exhausted` marker limits the reported tier to the completed
+prefix. Use human review for semantic overlap.
+[Unicode normalization forms](https://www.unicode.org/reports/tr15/#Norm_Forms)
 
 ```sh
 python -m model_protocol_lab inspect examples/fixtures.json
@@ -3927,11 +3945,8 @@ artifact, an interrupted run).
 
 ## 9. Authoring fixtures (`fixtures build`)
 
-Hand-writing the strict fixture JSON is verbose, and the search/held-out
-discipline (ID uniqueness, group non-overlap across partitions, no identical
-message sequences across partitions) is easy to violate. `fixtures build`
-compiles a compact authoring CSV -- one row per fixture -- into the strict
-JSON, enforcing the discipline at build time with row-numbered errors:
+Use `fixtures build` to turn a UTF-8 CSV with one row per fixture into
+dataset JSON. Start with a new output path in an existing directory.
 
 ```sh
 python -m model_protocol_lab fixtures build cases.csv --output fixtures.json
@@ -3946,26 +3961,25 @@ search-copy-blue,copy-colors,search,BLUE,Reply with exactly BLUE and nothing els
 held-number,held-integer,held_out,7,Return only the numeral 7.,,
 ```
 
-`partition` is exactly `search` or `held_out` -- the split assignment is
-explicit per row, so leakage is caught while authoring instead of at
-`inspect` time. The built split is contamination-checked exactly like
-`inspect`: near-duplicate search/held-out pairs print a stderr warning and
-appear in the JSON `contamination` block (advisory; see §1). The conversation ends at the first empty message cell; an
-empty cell followed by content is an error (empty-string message content is
-not expressible here -- use JSON for that). Quoted cells may contain
-newlines. Cells are used verbatim: no whitespace stripping, no formula
-evaluation. Limits mirror the runtime schema (2 MB source, 100 fixtures per
-partition, 21 messages, 16,384 characters per cell).
+Assign each row to `search` or `held_out`. Give fixtures unique IDs and keep
+groups and identical conversations in one partition. Put nonempty messages
+in consecutive columns starting at `user_1`, ending on a user turn, and
+leave any remaining message columns blank. Use JSON for fixtures with an
+empty message. Quoted cells can contain line breaks. The builder preserves
+cell text and treats formulas as text.
+[Python CSV reader](https://docs.python.org/3/library/csv.html#csv.reader)
 
-The builder refuses to write a violating file: group overlap, duplicate IDs
-and identical message sequences across partitions raise before any output
-exists, and the emitted JSON is round-tripped through the strict loader
-before it is returned -- a built file satisfies the runtime schema by
-construction. The output path is never overwritten and is written with
-owner-only permissions (fixture prompts can be sensitive). Empty `expected`
-answers warn on stderr exactly like `inspect`, since they pass vacuously.
-See `examples/fixtures.csv`, which builds to the equivalent of
-`examples/fixtures.json`.
+The limits are 2,000,000 UTF-8 bytes for the source, 100 fixtures per
+partition, 21 messages per fixture, and 16,384 characters per text field.
+Use `examples/fixtures.csv` for a starting point. It builds a split
+equivalent to `examples/fixtures.json`.
+
+The builder checks the generated JSON with the normal loader before writing
+it. Invalid row data yields a diagnostic with a source line where
+available. Output files use mode `0o600` where supported, and the command
+refuses an existing output path. Empty `expected` values produce a warning.
+The [advisory contamination check](#1-inspect-the-fixture-schema) reports
+similar pairs on stderr and in the JSON summary.
 
 ### Fuzzing the loaders (`fixtures fuzz`)
 
@@ -4689,13 +4703,12 @@ many UTF-8 prompts and input-ID sequences matched. Both commands use
 Transformers' `apply_chat_template` with an open assistant prompt and
 reference encoding with `add_special_tokens=False`.
 
-The supported input has alternating user and assistant text turns and
-ends at a user turn. The target stops on a single EOS ID that agrees
-with the local checkpoint configuration. The contract preserves literal
-role markers, BOS placement, per-role ending overrides and the final
-open suffix. Reload requires the recorded tokenizer and target runtime
-versions. The artifact carries the framing fields and identities.
-Local fixture text stays in the fixture file.
+Use alternating user and assistant text turns ending in a user turn. The
+exported boundary ID must match the checkpoint's single declared EOS ID.
+The contract preserves literal role markers, BOS placement, per-role ending
+overrides, and the final open suffix. Verification checks the saved tokenizer
+digest and exact Transformers, tokenizers, and Jinja runtime versions.
+Local fixture text stays in the fixture file. Export uses a new output path.
 
 Install the contract's `chat_template` string in the target tokenizer or
 pass it as the `chat_template` argument to `apply_chat_template`.
