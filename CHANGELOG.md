@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (CPU report verification, 2026-12-03)
+
+- Results loading, sealing, and verification now reconcile each recorded
+  forward-position cap with the phase's submitted-work counters.
+
 ### Changed (CLI startup, 2026-12-03)
 
 - The CLI imports core experiment and report functions directly. Lightweight

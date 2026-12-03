@@ -1,7 +1,7 @@
 """Shared structural checks for stored experiment reports."""
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Literal
 
 FORWARD_WORK_SCHEMA = "model-protocol-lab.forward-work.v1"
 FORWARD_WORK_SCOPE = "primary_cpu_backend"
@@ -90,6 +90,21 @@ def valid_forward_position_caps(caps: Any, work: Any) -> bool:
         if receipt["submitted_positions"] != submitted or submitted > receipt["limit"]:
             return False
     return True
+
+
+def invalid_forward_budget_field(
+    budget: Any,
+) -> Literal["forward_work", "forward_position_caps"] | None:
+    """Return the first invalid CPU receipt field in ``budget``, if present."""
+    if type(budget) is not dict:
+        return None
+    if "forward_work" in budget and not valid_forward_work(budget["forward_work"]):
+        return "forward_work"
+    if "forward_position_caps" in budget and not valid_forward_position_caps(
+        budget["forward_position_caps"], budget.get("forward_work")
+    ):
+        return "forward_position_caps"
+    return None
 
 
 def supports_report_schema(report: Mapping[str, Any]) -> bool:

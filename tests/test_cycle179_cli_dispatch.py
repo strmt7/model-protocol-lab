@@ -849,7 +849,11 @@ class TestOptionalProbeCancellation(unittest.TestCase):
 class TestForwardWorkReport(unittest.TestCase):
     """Keep the phase accounting local to the current invocation."""
 
-    def test_report_separates_new_work_from_reused_observations(self):
+    def test_report_separates_new_work_from_reused_observations(self) -> None:
+        """Replay recorded observations and verify the resulting CPU receipts."""
+        from model_protocol_lab.diffreports import parse_results_bytes
+        from model_protocol_lab.verify import verify_results
+
         class MeasuredBackend(_RecordingProbeBackend):
             def __init__(self, *_args, **_kwargs):
                 super().__init__(cancel_during=False)
@@ -950,6 +954,7 @@ class TestForwardWorkReport(unittest.TestCase):
             )
             self.assertEqual((kind, code), ("return", 0), err)
             resumed = json.loads(saved.read_bytes())
+            self.assertEqual(parse_results_bytes(saved.read_bytes()), resumed)
             self.assertEqual(resumed["resumed"]["cells_reused"], 2)
             measured = resumed["budget"]["forward_work"]
             self.assertEqual(measured["search"], {})
@@ -963,6 +968,12 @@ class TestForwardWorkReport(unittest.TestCase):
             caps["held_out"]["submitted_positions"] -= 1
             with self.assertRaisesRegex(ValueError, "invalid forward_position_caps receipt"):
                 cli_module.save_report(resumed, Path(tmp) / "unwritten")
+            with self.assertRaisesRegex(ValueError, "results_invalid_forward_position_caps"):
+                parse_results_bytes(json.dumps(resumed).encode("utf-8"))
+            checks = verify_results(resumed)["checks"]
+            schema = next(check for check in checks if check["id"] == "schema")
+            self.assertEqual(schema["status"], "failed")
+            self.assertIn("invalid forward_position_caps", schema["detail"])
             caps["held_out"]["submitted_positions"] += 1
             kind, code, _, err = _run_cli([*argv, "--device", "cuda"])
             self.assertEqual((kind, code), ("exit", 2))
@@ -974,12 +985,12 @@ class TestForwardWorkReport(unittest.TestCase):
                 {"returned_calls": 2},
                 {"submitted_calls": True},
             ):
-                with (
-                    self.subTest(change=change),
-                    self.assertRaisesRegex(ValueError, "invalid forward_work section"),
-                ):
+                with self.subTest(change=change):
                     measured["held_out"]["prefill"] = {**row, **change}
-                    cli_module.save_report(resumed, Path(tmp) / "unwritten")
+                    with self.assertRaisesRegex(ValueError, "invalid forward_work section"):
+                        cli_module.save_report(resumed, Path(tmp) / "unwritten")
+                    with self.assertRaisesRegex(ValueError, "results_invalid_forward_work"):
+                        parse_results_bytes(json.dumps(resumed).encode("utf-8"))
             self.assertFalse((Path(tmp) / "unwritten").exists())
 
 

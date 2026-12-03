@@ -272,6 +272,10 @@ refusals appear in the receipt alongside the completed core decision.
 On resume, each phase starts with this invocation's allowance. Cells
 recovered from the journal cost zero new forward positions.
 
+Report admission checks the shape of these receipts and the arithmetic
+between each phase cap and its submitted counters. The same rules apply
+when opening results, sealing a report, and verifying a bundle.
+
 Each run writes a header, hash-chained cell records, and a completion footer to
 `progress.jsonl` in its output directory. It syncs each cell record to disk
 before moving to the next cell and writes the footer after saving the report pair.

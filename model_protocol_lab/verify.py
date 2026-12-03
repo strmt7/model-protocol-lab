@@ -36,7 +36,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .report_schema import supports_report_schema, valid_attempted_count
+from .report_schema import (
+    invalid_forward_budget_field,
+    supports_report_schema,
+    valid_attempted_count,
+)
 
 # Mirrors diffreports._CONTROL_CHARS (kept local so this module does not
 # import the CLI or the diff engine): strips ASCII controls, DEL, C1
@@ -174,6 +178,9 @@ def _check_schema(data: Any, checks: list[dict[str, str]]) -> dict[str, Any] | N
         problems.append("boundary_token_ids is not a nonempty ID list")
     if type(data.get("failure_taxonomy")) is not dict:
         problems.append("failure_taxonomy missing")
+    invalid_field = invalid_forward_budget_field(data.get("budget"))
+    if invalid_field is not None:
+        problems.append(f"invalid {invalid_field}")
     if problems:
         _record(checks, "schema", _FAILED, "; ".join(problems))
         return None
@@ -575,17 +582,20 @@ def _check_split_separation(data: dict[str, Any], checks: list[dict[str, str]]) 
 
 
 def verify_results(data: Any) -> dict[str, Any]:
-    """Independently re-derive an experiment's recorded outcome.
+    """Verify an experiment from its parsed results and retained evidence.
 
-    Takes the parsed ``results.json`` object and returns a report dict::
+    Parameters
+    ----------
+    data
+        Parsed ``results.json`` value. Malformed results receive a failed
+        schema check, including inconsistent CPU forward receipts.
 
-        {"verdict": "ok" | "failed",
-         "checks": [{"id": ..., "status": "passed"|"failed"|"unavailable",
-                     "detail": ...}, ...]}
-
-    The verdict is ``"ok"`` when no check failed; ``"unavailable"``
-    checks (cancelled runs, stripped observations, pre-diagnostic
-    artifacts) do not fail the verification. Pure: no I/O, no model.
+    Returns
+    -------
+    dict[str, Any]
+        Verdict and individual checks with ``id``, ``status``, and ``detail``.
+        A verdict of ``ok`` allows passed and unavailable checks. Any failed
+        check produces the ``failed`` verdict.
     """
     checks: list[dict[str, str]] = []
     shaped = _check_schema(data, checks)

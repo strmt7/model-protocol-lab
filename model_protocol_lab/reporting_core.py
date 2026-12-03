@@ -12,7 +12,7 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
-from .report_schema import supports_report_schema, valid_forward_position_caps, valid_forward_work
+from .report_schema import invalid_forward_budget_field, supports_report_schema
 
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
 
@@ -3295,20 +3295,10 @@ def _check_report_admission(result: dict[str, Any]) -> None:
     if unknown:
         names = ", ".join(key if type(key) is str else repr(key) for key in unknown)
         raise ValueError(f"unknown report section keys: {names}")
-    budget = result.get("budget")
-    if (
-        type(budget) is dict
-        and "forward_work" in budget
-        and not valid_forward_work(budget["forward_work"])
-    ):
+    invalid_field = invalid_forward_budget_field(result.get("budget"))
+    if invalid_field == "forward_work":
         raise ValueError("invalid forward_work section")
-    if (
-        type(budget) is dict
-        and "forward_position_caps" in budget
-        and not valid_forward_position_caps(
-            budget["forward_position_caps"], budget.get("forward_work")
-        )
-    ):
+    if invalid_field == "forward_position_caps":
         raise ValueError("invalid forward_position_caps receipt")
 
 

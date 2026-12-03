@@ -299,6 +299,24 @@ from 41. All three commands matched stdout, stderr, and exit status in five
 paired starts per command. The catalog regression exercises the ordinary
 module entry point and checks its import boundary and output names.
 
+The December 3 `45d90e4` checkpoint passed 10,685 local tests with five skips
+and 95.47% coverage. Its source distribution passed all 207 selected modules
+and rebuilt an identical wheel. The installed catalog passed the import
+boundary check, and seven installed template pairs matched their input
+IDs and prompt bytes.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/45d90e4abf7d9a6128b044e87d96f0748a0e4584) ·
+[Linux](https://github.com/strmt7/model-protocol-lab/actions/runs/47166191750) · [Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47166191467)
+
+### CPU receipt verification
+
+In the recorded CPU control, the original writer rejected a cap receipt
+with one missing submitted position. The original reader accepted it.
+Report admission now shares the forward-work checks across report writes,
+results parsing, and independent verification. A valid capped report and
+the legacy sample both passed the reader control. The same control rejected
+an inconsistent cap count and an invalid forward-work counter type.
+[Report verification contract](USAGE.md#5-run-a-bounded-experiment)
+
 ### Transport and artifact controls
 
 - A queued MCP ping previously blocked the read loop behind a running

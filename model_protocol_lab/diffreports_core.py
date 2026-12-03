@@ -12,7 +12,11 @@ from pathlib import Path
 from typing import Any
 
 from .registry import INSTRUMENTS
-from .report_schema import supports_report_schema, valid_attempted_count
+from .report_schema import (
+    invalid_forward_budget_field,
+    supports_report_schema,
+    valid_attempted_count,
+)
 
 """Deterministic comparison of two ``mpl run`` result directories.
 
@@ -448,13 +452,23 @@ def _reject_nonfinite_float(text: str) -> float:
 
 
 def parse_results_bytes(content: bytes) -> dict[str, Any]:
-    """Parse ``results.json`` bytes under the bounded reader's rules.
+    """Decode and validate a bounded results document for reading or packing.
 
-    Shared by :func:`load_results` (file path), ``pack`` (sealing), and
-    ``verify --bundle`` (replay), so all three call sites reject exactly
-    the same artifacts with exactly the same fixed error codes: oversize,
-    non-UTF-8, duplicate fields, non-finite numbers, excessive nesting,
-    non-object roots, and wrong minimal shape.
+    Parameters
+    ----------
+    content
+        UTF-8 encoded ``results.json`` bytes at or below ``MAX_RESULTS_BYTES``.
+
+    Returns
+    -------
+    dict[str, Any]
+        Parsed result with an admitted schema and consistent CPU receipts.
+
+    Raises
+    ------
+    ValueError
+        The document's byte length, encoding, JSON, or report fields fail
+        admission. The error carries a fixed results-reader code.
     """
     if len(content) > MAX_RESULTS_BYTES:
         raise ValueError("results_too_large")
@@ -561,19 +575,24 @@ def _stat_not_regular(path: Path) -> bool:
 
 
 def load_results(path: str | Path) -> dict[str, Any]:
-    """Read a ``results.json`` (or a report directory holding one).
+    """Read a bounded results document and verify its report pair when present.
 
-    The read is bounded and side-channel free: the path must resolve to a
-    regular file (a directory resolves to the ``results.json`` inside it;
-    FIFOs, devices and sockets are refused), at
-    most ``MAX_RESULTS_BYTES`` are read, and every failure mode maps to a
-    fixed error code raised as ``ValueError`` -- never a traceback and never
-    file content echoed into the message. A ``report_pair`` stamp
-    (ORCH-D02) is verified against the sibling ``report.html``
-    before the document is returned when the document is
-    presented as a pair (a report directory, or a file named
-    ``results.json``); a legacy document without the stamp loads
-    as it always has.
+    Parameters
+    ----------
+    path
+        A regular results file or a directory containing ``results.json``.
+
+    Returns
+    -------
+    dict[str, Any]
+        Parsed results data. A pair stamp on ``results.json`` binds the
+        document to its sibling ``report.html``. Unstamped results remain readable.
+
+    Raises
+    ------
+    ValueError
+        The path, file, report content, or report pair fails admission.
+        The error carries a fixed results-reader code.
     """
     target = Path(path)
     if not target.exists():
@@ -638,6 +657,9 @@ def _require_shape(value: dict[str, Any]) -> None:
     held = value.get("held_out")
     if held is not None and type(held) is not dict:
         raise ValueError("results_wrong_shape")
+    invalid_field = invalid_forward_budget_field(value.get("budget"))
+    if invalid_field is not None:
+        raise ValueError(f"results_invalid_{invalid_field}")
 
 
 def _candidate_name(entry: Any) -> str | None:
