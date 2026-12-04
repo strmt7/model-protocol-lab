@@ -923,6 +923,16 @@ reproducible from the repository root in a fresh virtual environment.
   surveyed harnesses; it is this lab's own discipline, not an industry
   standard.
 
+## Structured stage grading checks (2026-12-04)
+
+- The nine-fixture, two-candidate control admits nine schemas and reuses
+  them for all 18 response classifications. Its candidate counts and
+  rates matched the previous implementation, which repeated validation
+  for those responses.
+- The direct classifier agreed on 14 control inputs, including invalid
+  definitions, duplicate keys, and non-finite numeric values. The
+  invalid-stage mutation test still requires refusal before model calls.
+
 ## Structured fixture and tool-definition checks (2026-12-04)
 
 - Fixture admission and prompt assembly each validate nine schemas,

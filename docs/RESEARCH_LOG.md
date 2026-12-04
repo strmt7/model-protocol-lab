@@ -12676,3 +12676,19 @@ The built-in fixture control found 18 schema validations for nine
 expected answers and another 18 when rendering their prompts. The
 revised path checks each admitted schema once in each operation. It
 preserves the fixture objects, normalized schemas, and classifications.
+
+## 2026-12-04 Structured grading and benchmark scope
+
+BFCL V4 distinguishes native function calling from text-prompt results
+and reports both across models. JSONSchemaBench began with a constrained
+decoding evaluation and also documents native structured-output testing
+through lm-evaluation-harness. The lab's two probes compare formats for
+one fixed checkpoint, fixture set, and text decoder. The usage guide
+states that protocol and the meaning of its local results.
+[BFCL V4](https://gorilla.cs.berkeley.edu/leaderboard.html) ·
+[JSONSchemaBench paper](https://arxiv.org/abs/2501.10868v3) ·
+[JSONSchemaBench project](https://github.com/guidance-ai/jsonschemabench)
+
+The stage admitted the same nine schemas for two candidates and used
+them for all 18 responses. The comparison reproduced the candidate
+rates and 14 direct-classifier cases with the repeated validation removed.

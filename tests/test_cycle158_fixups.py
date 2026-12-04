@@ -640,8 +640,8 @@ class FixupMutationGateTests(unittest.TestCase):
         self._run_gate(
             "experiments_probes",  # W7-2b: the gated stage lives in this family module
             "f2_skipped_schema_validation",
-            "            validate_schema_def(schema)\n",
-            "            None  # MUTANT\n",
+            "normalized=validate_schema_def(schema)",
+            "normalized=schema  # MUTANT",
             self._f2_scenario,
         )
 

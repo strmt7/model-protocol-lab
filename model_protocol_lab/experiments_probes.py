@@ -4,6 +4,8 @@ Facades keep the public surface: import from model_protocol_lab.experiments, not
 """
 
 import json
+from collections.abc import Callable
+from functools import partial
 from hashlib import sha256
 from threading import Event
 from typing import Any
@@ -54,7 +56,12 @@ from .prefill import (
     opens_think_channel,
     validate_prefill_specs,
 )
-from .structured import candidate_adherence, classify_response, validate_schema_def
+from .structured import (
+    _check_normalized_schema,
+    _classify_response,
+    candidate_adherence,
+    validate_schema_def,
+)
 from .toolcall import candidate_adherence as toolcall_candidate_adherence
 from .toolcall import classify_tool_call
 
@@ -726,7 +733,8 @@ def structured_stage(
     structured_fixtures
         Nonempty tuple of synthetic structured-output fixtures.
     schemas
-        Valid schema definitions keyed by fixture ID. Each fixture needs one.
+        Valid schema definitions keyed by fixture ID. Each is normalized
+        before evaluation and reused to grade every candidate.
     boundary
         Default nonempty response boundary as token IDs.
     boundary_map
@@ -762,15 +770,18 @@ def structured_stage(
         type(key) is str and type(value) is dict for key, value in schemas.items()
     ):
         raise ValueError("schemas must be a dict of fixture id to schema dict")
+    schema_checks: dict[str, Callable[[object], str]] = {}
     for fixture_id, schema in schemas.items():
         try:
-            validate_schema_def(schema)
+            schema_checks[fixture_id] = partial(
+                _check_normalized_schema, normalized=validate_schema_def(schema)
+            )
         except ValueError as exc:
             raise ValueError(
                 f"schemas[{fixture_id!r}] is not a valid schema definition: {exc}"
             ) from exc
     for case in structured_fixtures:
-        if case.id not in schemas:
+        if case.id not in schema_checks:
             raise ValueError(f"no schema registered for fixture {case.id!r}")
     if not _valid_token_ids(boundary, nonempty=True):
         raise ValueError("Boundary must be a nonempty tuple of token IDs")
@@ -800,7 +811,9 @@ def structured_stage(
         outcomes: list[str] = []
         for obs in report.observations:
             if obs.status == "completed":
-                outcomes.append(classify_response(obs.answer, schemas[obs.fixture])["outcome"])
+                outcomes.append(
+                    _classify_response(obs.answer, schema_checks[obs.fixture])["outcome"]
+                )
         per_candidate[fmt.name] = candidate_adherence(outcomes)
     return {
         "n_fixtures": len(structured_fixtures),

@@ -13,13 +13,14 @@ The 0.2.0 release decision remains with the repository owner. An exact
 candidate needs the complete release-policy result, an executable
 artifact rehearsal, and current analyzer evidence. RR-05 is parked.
 
-The complete 0.2.0 release policy rejected `1a61e1e` on one required
+The complete 0.2.0 release policy rejected `e3f5234` on one required
 workflow, the Findings guard. Its original CodeQL archive verified
 against the exact workflow attempt, enforcement timestamps, and
 artifact digest. It recorded zero open CodeQL alerts. DeepSource was
-unconfigured. The tokenizer, measurement, and MCP transport checkpoints
-recorded the same two analyzer outcomes.
-[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47320692793) ·
+unconfigured. The serving journal, tokenizer, measurement, and MCP
+transport checkpoints recorded the same two analyzer outcomes.
+[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47337744685) ·
+[Serving journal guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47320692793) ·
 [Tokenizer guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47300882938) ·
 [Measurement guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47293231151) ·
 [MCP transport guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47253891880)
@@ -59,6 +60,24 @@ modes. The artifact hashes bind the physical distributions.
 [Artifact rehearsal](STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)
 
 ## Latest verified checkpoint
+
+The `e3f5234` fixture-contract checkpoint ran 10,710 unittest cases
+with five skips and covered 67,191 of 70,440 statements and branches.
+Pytest passed 10,706 cases with 10 skips. The hosted Linux matrix
+matched the exact coverage gate. Windows completed all eight chunks
+with 10,090 cases collected. Strict MkDocs resolved 7,506 internal
+links across 70 pages.
+
+The source distribution passed its 207-module installed scope and
+reproduced the wheel byte for byte. The installed wheel matched all
+2,124 fixture and template pairs with the pinned SmolLM tokenizer.
+The paired CPU CLI replay matched all 22 requests, 1,308 generated IDs,
+results JSON, HTML, and the progress journal.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/e3f523405729495391ff00c7a277c9419b0694a9) ·
+[Linux CI](https://github.com/strmt7/model-protocol-lab/actions/runs/47337744716) ·
+[Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47337744629)
+
+### Serving journal checkpoint
 
 The `1a61e1e` serving journal checkpoint ran 10,710 unittest cases with
 five skips on the local candidate and on all three hosted Linux Python
@@ -469,6 +488,12 @@ confidentiality, and answer-collision results and their unavailable states.
 Structured fixture admission and prompt assembly each validate nine
 schemas once, down from twice. All 18 built-in structured and tool-call
 fixtures retained their prompts and expected answers.
+
+The structured stage also retains its admitted schemas for grading.
+The two-candidate control reduced schema validation work from 27 calls
+to nine while preserving candidate rates and all 14 direct classifier
+outcomes in the replay. The public classifier still validates schemas
+supplied by callers.
 
 ```sh
 python tools/callable_contract_audit.py --source .

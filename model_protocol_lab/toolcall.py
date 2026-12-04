@@ -1,27 +1,9 @@
-"""Prompt-only tool-call syntax adherence per template (research wave-4 idea 4).
+"""Measure prompt-only tool-call adherence across conversation formats.
 
-The question: prompt-only tool-call adherence -- correct function
-selection, correct argument extraction, and correct abstention when no
-function is relevant (relevance detection) -- is uniform across the 29
-template families for a fixed tool list and query set? The Berkeley
-Function-Calling Leaderboard (BFCL, Databricks, "Beyond the
-Leaderboard: Unpacking Function Calling Evaluation") scores function
-calling in native-FC vs prompt mode, but prompt mode uses one universal
-system prompt per provider -- the chat template is never the
-independent variable. JSONSchemaBench varies frameworks. Nobody varies
-the *chat template* while holding model, tools, queries, and decoder
-fixed. The lab already has the exact machinery (template families,
-exact token sequences, fixture split, conservative selection) plus the
-deterministic local validation discipline from cycle 157's
-structured-output probe to run the missing experiment.
-
-Boundary with cycle 157 (structured output): 157 measures JSON *schema*
-validity of a free response. This measures *function selection* (which
-tool), *argument extraction* (parameter values from the query), and
-*relevance detection* (abstain when no tool fits -- a direct analogue of
-the lab's conservative selection rule). Different task, different
-failure modes, different falsifiable claim; the deterministic validator
-is new, the fail-closed classification discipline is reused.
+Each candidate uses the same checkpoint, tool catalog, queries, and
+greedy decoder. The probe measures function selection, argument
+extraction, and abstention when no tool fits. BFCL V4 reports both
+native function-call and text-prompt results across models.
 
 Design: a fixed tool list (4 functions with typed params) and a fixed
 query set (7 tool-relevant queries, 2 no-relevant-function queries).
@@ -34,9 +16,8 @@ text by :func:`classify_tool_call`, with a deterministic hand-rolled
 call parser -- the lab has zero runtime dependencies, so there is no
 BFCL harness to lean on and none is needed for the pinned syntax.
 
-No native function-calling APIs in v1: that keeps the backend contract
-identical to every other experiment (greedy text generation) and keeps
-the claim honest -- what the template alone elicits from prompt text.
+The probe makes ordinary text-generation requests and grades the decoded
+responses locally.
 
 Pre-registered claims (falsifiable):
 

@@ -23,11 +23,12 @@ import tempfile
 import unittest
 from pathlib import Path
 from threading import Event
+from unittest.mock import patch
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from model_protocol_lab import diffreports
+from model_protocol_lab import diffreports, experiments_probes, structured
 from model_protocol_lab.core import Format, Generation
 from model_protocol_lab.diffreports import diff_structured
 from model_protocol_lab.experiments import structured_adherence, structured_stage
@@ -764,20 +765,30 @@ class StructuredStageTests(unittest.TestCase):
     """Structured stage tests."""
 
     def test_adherent_backend_all_adherent(self):
-        """Test adherent backend all adherent."""
-        stage = structured_stage(
-            _AdherentBackend(),
-            (_format(),),
-            _FIXTURES,
-            schemas=_SCHEMAS,
-            boundary=BOUNDARY,
-            max_new_tokens=128,
-            seed=0,
-        )
+        """Reuse each admitted schema while grading two candidates."""
+        with (
+            patch.object(
+                experiments_probes, "validate_schema_def", wraps=validate_schema_def
+            ) as admission,
+            patch.object(structured, "validate_schema_def", wraps=validate_schema_def) as grading,
+        ):
+            stage = structured_stage(
+                _AdherentBackend(),
+                (_format(), _format("paired")),
+                _FIXTURES,
+                schemas=_SCHEMAS,
+                boundary=BOUNDARY,
+                max_new_tokens=128,
+                seed=0,
+            )
+        self.assertEqual(admission.call_count, len(_SCHEMAS))
+        grading.assert_not_called()
         self.assertEqual(stage["n_fixtures"], 9)
-        cell = stage["per_candidate"]["chatml"]
-        self.assertEqual(cell["adherent_rate"], 1.0)
-        self.assertEqual(cell["n_evaluable"], 9)
+        for candidate in ("chatml", "paired"):
+            with self.subTest(candidate=candidate):
+                cell = stage["per_candidate"][candidate]
+                self.assertEqual(cell["adherent_rate"], 1.0)
+                self.assertEqual(cell["n_evaluable"], 9)
 
     def test_broken_backend_zero_adherent(self):
         """Test broken backend zero adherent."""

@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (structured grading, 2026-12-04)
+
+- Reuse admitted schemas when grading responses across candidate formats.
+- Clarify the prompt-only tool-call protocol and the scope of comparison
+  with BFCL and JSONSchemaBench.
+
 ### Fixed (fixture contracts, 2026-12-04)
 
 - Return the documented validation error for malformed required tool

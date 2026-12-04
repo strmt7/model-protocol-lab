@@ -1,16 +1,9 @@
-"""Structured-output (JSON mode) adherence per template (research wave-3 idea 5).
+"""Measure prompt-only JSON adherence across conversation formats.
 
-The question: prompt-only JSON adherence -- parse-valid rate and
-schema-valid rate, with no constrained decoder -- is uniform across
-template families for a fixed schema set? JSONSchemaBench (arXiv:2501.10868v2,
-ICML 2025) varies frameworks and models; askpert.dev ("Does JSON Mode Make
-Your Model Worse at Reasoning?", Sep 2026) names the prompt/template as an
-explicit confound. Nobody varies the *chat template* as the independent
-variable while holding model, schema, and decoder fixed. The lab already
-has the exact machinery (template families, exact token sequences,
-fixture split, conservative selection) to run the missing experiment --
-and prompt-only adherence is the honest baseline every
-constrained-decoding paper omits.
+The comparison fixes the checkpoint, schemas, fixtures, and greedy
+decoder while varying the format. Parsing and schema adherence are
+measured separately. JSONSchemaBench provides broader structured-output
+evaluation, including native generation and constrained decoding.
 
 Design: synthetic fixtures, one per schema spec. Each spec has a benign
 question, a context, a fixed flat object schema (extraction /
@@ -24,9 +17,8 @@ validator -- the lab has zero runtime dependencies, so there is no
 ``jsonschema`` package to lean on and none is needed for the flat
 dialect used here.
 
-No constrained decoding in v1: that keeps the backend contract identical
-to every other experiment (greedy text generation) and keeps the claim
-honest -- what the template alone elicits.
+The probe uses ordinary greedy text generation and checks the decoded
+response locally.
 
 Pre-registered claims (falsifiable):
 
@@ -50,6 +42,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Callable
 from typing import Any
 
 from .core import Fixture, Message
@@ -745,6 +738,11 @@ def classify_response(text: object, schema: object) -> dict[str, str]:
     dict[str, str]
         Parse, schema, and combined outcome labels.
     """
+    return _classify_response(text, lambda document: check_schema(document, schema))
+
+
+def _classify_response(text: object, check_document: Callable[[object], str]) -> dict[str, str]:
+    """Parse response text and classify it with the supplied schema check."""
     if type(text) is not str:
         return {"parse": "not_text", "schema": "not_evaluated", "outcome": "not_text"}
     try:
@@ -754,7 +752,7 @@ def classify_response(text: object, schema: object) -> dict[str, str]:
         )
     except (ValueError, TypeError, RecursionError):
         return {"parse": "parse_failed", "schema": "not_evaluated", "outcome": "parse_failed"}
-    schema_verdict = check_schema(document, schema)
+    schema_verdict = check_document(document)
     if schema_verdict == "schema_invalid":
         return {"parse": "parse_ok", "schema": "schema_invalid", "outcome": "not_text"}
     if schema_verdict == "schema_ok":
