@@ -5,6 +5,12 @@ links the newest verified commits, hosted jobs, local artifact rehearsals,
 and remaining release gates. The dated entries below retain their original
 source and test scope.
 
+Two stop controls interrupted the advisory boundary comparison at its
+first and second decodes. Both retained the completed answer and exact
+token boundary. The first stop also skipped the remaining decode.
+Seven concurrent backend-error controls kept their failure details.
+[Boundary diagnostic](docs/USAGE.md#4-establish-the-response-boundary)
+
 Two batch-invariance regression cases exercise nine stop positions and
 outcomes, including tokenization, capability lookup, a final failed solo
 request, and successful or failed batch calls. All nine paired stop
@@ -13,7 +19,7 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**10,718 tests** with the hashed `dev-hf` lock.
+**10,719 tests** with the hashed `dev-hf` lock.
 
 A controlled December 3 probe reproduced false search flips when only the
 primary run's held-out label changed, including all three option-position

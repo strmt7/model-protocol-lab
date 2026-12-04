@@ -626,6 +626,38 @@ class CancellationTests(unittest.TestCase):
                 if phase != "decode":
                     self.assertEqual(backend.decoded, [])
 
+    def test_cancel_during_boundary_diagnostic_retains_scored_answer(self):
+        """Retain scoring evidence and skip diagnostic decodes after a stop."""
+        answer, boundary, retained = ids("ok"), ids("|"), ids("ok|")
+
+        def replay(stop_at):
+            event = Event()
+            backend = FakeBackend()
+            original_decode = backend.decode
+
+            def decode(token_ids):
+                result = original_decode(token_ids)
+                if token_ids == stop_at:
+                    event.set()
+                return result
+
+            with patch.object(backend, "decode", side_effect=decode):
+                report = run_case(backend, cases=(case("first"), case("later")), cancel=event)
+            return report, backend.decoded
+
+        for stop_at, expected in (
+            (boundary, [answer, boundary]),
+            (retained, [answer, boundary, retained]),
+        ):
+            with self.subTest(stop_at=stop_at):
+                report, decoded = replay(stop_at)
+                self.assertEqual(decoded, expected)
+                self.assertEqual((report.status, report.attempted_count), ("cancelled", 1))
+                (obs,) = report.observations
+                self.assertEqual((obs.status, obs.answer, obs.output_ids), ("completed", "ok", RAW))
+                self.assertTrue(obs.exact_match and obs.boundary_found)
+                self.assertIsNone(obs.boundary_text_match)
+
     def test_backend_cancellation_stops_even_without_event(self):
         for raw, found in (((), False), (ids("ok|"), True)):
             with self.subTest(raw=raw):

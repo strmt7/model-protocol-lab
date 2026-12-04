@@ -902,30 +902,44 @@ def _boundary_text_match(
     output_ids: tuple[int, ...],
     cut: int | None,
     boundary: tuple[int, ...],
+    *,
+    cancel: Event,
 ) -> bool | None:
-    """Diagnostic: does the decoded retained output end with the boundary text?
+    """Compare the decoded boundary with the end of the retained output.
 
-    The token-ID boundary match is exact by design, but it can miss when the
-    model emits the boundary text with a different tokenization than the
-    configured IDs (one string <-> many tokenizations; see HF transformers'
-    ``StopStringCriteria``). This records whether the decoded output ends with
-    the decoded boundary text anyway, so a ``boundary_found=False`` with
-    ``boundary_text_match=True`` flags that false-negative mode instead of
-    silently failing the fixture. It never affects the pass criterion, and any
-    backend failure here degrades to ``None`` rather than failing the run.
+    Parameters
+    ----------
+    backend
+        Decoder for the boundary and retained output token IDs.
+    output_ids
+        Raw continuation token IDs before cutting the answer at a match.
+    cut
+        Start index of the first token boundary match, or None.
+    boundary
+        Configured stop token sequence.
+    cancel
+        Run event checked before submitting or accepting diagnostic decodes.
+
+    Returns
+    -------
+    bool | None
+        Text suffix match, or None when cancellation or a decode problem
+        leaves the comparison unmeasured. The token-ID match determines scoring.
     """
+    if cancel.is_set():
+        return None
     try:
         boundary_text = backend.decode(boundary)
     except Exception:  # noqa: BLE001 -- diagnostic must not fail the run
         return None
-    if type(boundary_text) is not str or not boundary_text:
+    if cancel.is_set() or type(boundary_text) is not str or not boundary_text:
         return None
     retained = output_ids if cut is None else output_ids[: cut + len(boundary)]
     try:
         retained_text = backend.decode(retained)
     except Exception:  # noqa: BLE001 -- diagnostic must not fail the run
         return None
-    if type(retained_text) is not str:
+    if cancel.is_set() or type(retained_text) is not str:
         return None
     return retained_text.endswith(boundary_text)
 
@@ -981,6 +995,8 @@ def evaluate(
         Unsigned 64-bit run seed used to derive a stable seed for each fixture.
     cancel
         Optional event shared with the adapter and the enclosing run.
+        A stop during boundary text comparison leaves that diagnostic
+        unmeasured and retains the scored answer.
     on_observation
         Optional callback for each fresh observation, in production order.
     prior_observations
@@ -1253,7 +1269,7 @@ def evaluate(
                 raw_reason,
                 input_text=prompt_text,
             )
-        text_match = _boundary_text_match(backend, output_ids, cut, boundary)
+        text_match = _boundary_text_match(backend, output_ids, cut, boundary, cancel=event)
         record(
             "completed",
             case,

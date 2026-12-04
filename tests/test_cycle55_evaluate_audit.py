@@ -261,20 +261,21 @@ def _o_boundary_text_match(
     output_ids: tuple[int, ...],
     cut: int | None,
     boundary: tuple[int, ...],
+    event: Event,
 ) -> bool | None:
     """O boundary text match."""
     try:
         boundary_text = backend.decode(boundary)
     except Exception:  # noqa: BLE001 -- diagnostic must never fail the run
         return None
-    if type(boundary_text) is not str or not boundary_text:
+    if type(boundary_text) is not str or not boundary_text or event.is_set():
         return None
     retained = output_ids if cut is None else output_ids[: cut + len(boundary)]
     try:
         retained_text = backend.decode(retained)
     except Exception:  # noqa: BLE001 -- diagnostic must never fail the run
         return None
-    if type(retained_text) is not str:
+    if type(retained_text) is not str or event.is_set():
         return None
     return retained_text.endswith(boundary_text)
 
@@ -488,7 +489,7 @@ def oracle_evaluate(
                 input_text=prompt_text,
             )
             return done("cancelled")
-        text_match = _o_boundary_text_match(backend, output_ids, cut, boundary)
+        text_match = _o_boundary_text_match(backend, output_ids, cut, boundary, event)
         emit(
             "completed",
             case,
@@ -989,6 +990,7 @@ class EvaluateAuditTests(unittest.TestCase):
         assert len(real.observations) == 1
         assert real.observations[0].status == "completed"
         assert real.observations[0].exact_match is True
+        assert real.observations[0].boundary_text_match is None
 
     @staticmethod
     def test_request_seed_derivation():

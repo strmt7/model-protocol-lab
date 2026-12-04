@@ -12736,3 +12736,18 @@ lookup, and generation boundaries. Interrupted output has the fixed
 `cancelled` detail. Ordinary size refusal and batch failure retain
 their own codes. Nine paired stop controls and nine ordinary controls
 compare the change against the previous checkout.
+
+## 2026-12-04 Advisory boundary cancellation
+
+Transformers describes how a stop string can match across token
+boundaries, including an overlap within the final token. The lab's
+advisory comparison checks a decoded suffix after calculating the
+exact token match. A partially completed suffix comparison now leaves
+the field unmeasured and retains the scored answer.
+[Transformers stop-string criteria](https://huggingface.co/docs/transformers/v5.22.1/en/internal/generation_utils#transformers.StopStringCriteria) ·
+[Python thread events](https://docs.python.org/3.14/library/threading.html#event-objects)
+
+The paired controls interrupted each of the two advisory decodes.
+One stop prevented the outstanding decode. The ordinary trace and
+seven simultaneous stop and backend-error controls kept the same
+behavior.

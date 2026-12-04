@@ -126,12 +126,13 @@ less to avoid `local_context_limit_exceeds_declared_window`.
 The boundary match is an exact token-ID subsequence match by design. It can miss
 when the model emits the boundary *text* with a different tokenization than the
 configured IDs (one string can be many token sequences, e.g. `["\n", "\n"]` vs
-`["\n\n"]`; see HF transformers' `StopStringCriteria`). Each completed
-observation therefore also records `boundary_text_match`: whether the decoded
-output ends with the decoded boundary text. A `boundary_found=false` with
-`boundary_text_match=true` flags that false-negative mode for investigation; it
-never changes the pass criterion. Prefer boundary sequences whose tokenization
-is stable in the checkpoint's tokenizer (verify with `doctor --boundary-ids`).
+`["\n\n"]`; see HF transformers' `StopStringCriteria`). The
+`boundary_text_match` diagnostic checks whether the decoded output ends
+with the decoded boundary text. A true diagnostic with
+`boundary_found=false` flags a possible tokenization mismatch. The pass
+criterion uses the token-ID match. An interrupted or unusable text
+comparison records `null` and retains the already scored answer. Verify
+the boundary's tokenization with `doctor --boundary-ids`.
 
 ### Per-candidate boundaries (`run --boundary-map`)
 

@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (boundary diagnostics, 2026-12-04)
+
+- Stop the advisory boundary text comparison on cancellation. Retain the
+  scored answer and its token-boundary result.
+- Update the development handover to use the current verification and
+  publication workflow and link the dated audit evidence.
+
 ### Fixed (batch-invariance cancellation, 2026-12-04)
 
 - Check cancellation before tokenization and generation, and drop

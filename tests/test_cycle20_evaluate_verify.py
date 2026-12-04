@@ -495,7 +495,7 @@ def oracle_evaluate(plan, candidate, cases, *, boundary, max_new_tokens, seed, e
         except Exception:  # noqa: BLE001 -- diagnostic degrades to None
             boundary_text = None
         btm = None
-        if type(boundary_text) is str and boundary_text:
+        if type(boundary_text) is str and boundary_text and not vset:
             retained = output_ids if cut is None else output_ids[: cut + len(boundary)]
             if retained in plan.decode_sets_event:
                 vset = True
@@ -503,7 +503,7 @@ def oracle_evaluate(plan, candidate, cases, *, boundary, max_new_tokens, seed, e
                 retained_text = pure_decode(retained)
             except Exception:  # noqa: BLE001 -- diagnostic degrades to None
                 retained_text = None
-            if type(retained_text) is str:
+            if type(retained_text) is str and not vset:
                 btm = retained_text.endswith(boundary_text)
         records.append(
             make(
@@ -1136,6 +1136,7 @@ class EvaluateAgainstOracle(unittest.TestCase):
         self.assertEqual(len(report.observations), 1)
         self.assertEqual(report.observations[0].status, "completed")
         self.assertEqual(report.observations[0].fixture, "k1")
+        self.assertIsNone(report.observations[0].boundary_text_match)
         self.assertFalse(report.aggregate_eligible)
 
     def test_render_failed(self):
