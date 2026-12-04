@@ -13,13 +13,14 @@ The 0.2.0 release decision remains with the repository owner. An exact
 candidate needs the complete release-policy result, an executable
 artifact rehearsal, and current analyzer evidence. RR-05 is parked.
 
-The complete 0.2.0 release policy rejected `d3f72f5` on one required
+The complete 0.2.0 release policy rejected `1a61e1e` on one required
 workflow, the Findings guard. Its original CodeQL archive verified
 against the exact workflow attempt, enforcement timestamps, and
 artifact digest. It recorded zero open CodeQL alerts. DeepSource was
-unconfigured. The `0727774` and `5cd2fc5` attempts recorded the same
-two analyzer outcomes.
-[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47300882938) ·
+unconfigured. The tokenizer, measurement, and MCP transport checkpoints
+recorded the same two analyzer outcomes.
+[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47320692793) ·
+[Tokenizer guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47300882938) ·
 [Measurement guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47293231151) ·
 [MCP transport guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47253891880)
 
@@ -58,6 +59,26 @@ modes. The artifact hashes bind the physical distributions.
 [Artifact rehearsal](STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)
 
 ## Latest verified checkpoint
+
+The `1a61e1e` serving journal checkpoint ran 10,710 unittest cases with
+five skips on the local candidate and on all three hosted Linux Python
+versions. Local coverage reached 67,190 of 70,439 statements and branches,
+or 95.39%. Pytest passed 10,706 cases with 10 skips. Windows passed all
+eight chunks with 10,090 cases collected. Strict MkDocs resolved 7,502
+internal links across 70 pages.
+
+The installed wheel recovered the planned row from a real llama.cpp
+CPU command terminated after syncing its header. The previous wheel
+rejected that artifact. Normal completion produced identical bytes across
+both wheels. The isolated 207-module source distribution scope passed and
+the wheel rebuilt byte for byte. The results loader also completed
+20,000 bounded fuzz inputs with each of an empty and a tracked sample corpus.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/1a61e1ed4eff890eadcfe380df14008ae4ab880c) ·
+[Linux CI](https://github.com/strmt7/model-protocol-lab/actions/runs/47320692772) ·
+[Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47320692823) ·
+[Cross-platform smoke](https://github.com/strmt7/model-protocol-lab/actions/runs/47320692765)
+
+### Tokenizer and callable-reference checkpoint
 
 The `d3f72f5` tokenizer and callable-reference checkpoint ran 10,709
 local unittest cases with five skips. It covered 67,190 of 70,440
@@ -437,9 +458,17 @@ protocols. The usage guide documents these callable contracts.
 Run the source inventory from a checkout to locate review targets.
 The default form checks parameter names. The second form checks for an
 explicit result section when the signature declares a return value.
-The result inventory marks 350 of 1,024 annotated public callables for
+The result inventory marks 331 of 1,024 annotated public callables for
 stylistic review. Check the actual return behavior, preconditions, side
 effects, and argument meaning against source and tests.
+
+The structured-output and prompt-only tool-call pass describes the
+fixture inputs, normalized schemas, response categories, and rate
+denominators. The run-level pass describes the serving, prefix-cache,
+confidentiality, and answer-collision results and their unavailable states.
+Structured fixture admission and prompt assembly each validate nine
+schemas once, down from twice. All 18 built-in structured and tool-call
+fixtures retained their prompts and expected answers.
 
 ```sh
 python tools/callable_contract_audit.py --source .

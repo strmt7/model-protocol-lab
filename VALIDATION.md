@@ -923,6 +923,16 @@ reproducible from the repository root in a fresh virtual environment.
   surveyed harnesses; it is this lab's own discipline, not an industry
   standard.
 
+## Structured fixture and tool-definition checks (2026-12-04)
+
+- Fixture admission and prompt assembly each validate nine schemas,
+  down from 18 per operation. The paired control matched all structured
+  schemas, expected-answer verdicts, and both sets of nine fixture objects.
+- Required tool parameters with an undeclared name or a non-string value
+  raise `ValueError`. The latter previously raised `TypeError` for an
+  unhashable value. Existing supported definitions and calls retain
+  their serialized forms.
+
 ## Serving journal checks (2026-12-04)
 
 - `python -m pytest --collect-only -q -p no:cacheprovider` collected

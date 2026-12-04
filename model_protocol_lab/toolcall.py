@@ -192,10 +192,24 @@ def _tool_map() -> dict[str, dict[str, Any]]:
 
 
 def validate_tool_def(tool: object) -> dict[str, Any]:
-    """Validate one tool definition; returns the normalized definition.
+    """Validate one prompt-only tool definition.
 
-    Raises ``ValueError`` on bad input (fail-fast: a malformed tool can
-    never silently grade calls against the wrong contract).
+    Parameters
+    ----------
+    tool
+        Dictionary with a tool name, description, parameter definitions,
+        and tuple of required parameter names.
+
+    Returns
+    -------
+    dict[str, Any]
+        Normalized definition with an independent parameter mapping.
+
+    Raises
+    ------
+    ValueError
+        A required field is missing, input types are invalid, or the
+        required tuple names an undeclared parameter.
     """
     if type(tool) is not dict:
         raise ValueError("tool definition must be a dict")
@@ -223,7 +237,11 @@ def validate_tool_def(tool: object) -> dict[str, Any]:
             if value is not None and (type(value) is bool or not isinstance(value, (int, float))):
                 raise ValueError(f"tool {name!r} param {param_name!r} has a non-numeric {bound}")
     required = tool.get("required")
-    if type(required) is not tuple or not required or not all(p in params for p in required):
+    if (
+        type(required) is not tuple
+        or not required
+        or not all(type(param) is str and param in params for param in required)
+    ):
         raise ValueError(f"tool {name!r} needs a nonempty required tuple over params")
     if type(tool.get("description")) is not str:
         raise ValueError(f"tool {name!r} needs a string description")
@@ -347,10 +365,16 @@ def _describe_tool(tool: dict[str, Any]) -> str:
 def render_prompt(query: dict[str, Any]) -> str:
     """Render the fixture prompt for one validated query.
 
-    The prompt carries the pinned tool list, the question, and the
-    one-line output contract, and ends with a fixture-identity marker
-    ``(ref: toolcall/<id>)`` so scripted backends can key their policy
-    per fixture deterministically. The marker is inert for real models.
+    Parameters
+    ----------
+    query
+        Validated query containing an ID and question.
+
+    Returns
+    -------
+    str
+        Prompt with the pinned tool list, question, one-line output
+        contract, and fixture reference for scripted backends.
     """
     tools_block = "\n".join(_describe_tool(validate_tool_def(tool)) for tool in TOOLS)
     return (
@@ -364,11 +388,18 @@ def render_prompt(query: dict[str, Any]) -> str:
 
 
 def canonical_call(call: dict[str, Any] | None) -> str:
-    """Canonical rendering of an expected call (the fixture ``expected``).
+    """Render the exact-match answer for a tool-call fixture.
 
-    Keys are sorted and separators fixed, so ``exact_match`` grades the
-    primary verdict strictly; adherence is measured independently by
-    :func:`classify_tool_call`.
+    Parameters
+    ----------
+    call
+        Validated call with a name and arguments, or ``None`` for abstention.
+
+    Returns
+    -------
+    str
+        ``NO_CALL`` or one ``CALL`` line with sorted argument keys and fixed
+        separators. :func:`classify_tool_call` measures adherence separately.
     """
     if call is None:
         return NO_CALL
@@ -379,13 +410,18 @@ def canonical_call(call: dict[str, Any] | None) -> str:
 def build_toolcall_fixtures(
     queries: tuple[dict[str, Any], ...],
 ) -> tuple[Fixture, ...]:
-    """Build lab ``Fixture`` objects from validated queries.
+    """Build fixtures whose exact-match ground truth is a canonical call.
 
-    Each fixture's ``expected`` is :func:`canonical_call` of the
-    expected call, so the pipeline's ``exact_match`` grades strictly (a
-    model must emit the canonical form byte-for-byte to pass); the
-    adherence analysis measures selection/args/relevance independently
-    of that strict verdict.
+    Parameters
+    ----------
+    queries
+        Validated queries produced by :func:`validate_toolcall_queries`.
+
+    Returns
+    -------
+    tuple[Fixture, ...]
+        Fixtures in input order with prompts and canonical call or
+        abstention answers.
     """
     return tuple(
         Fixture(
@@ -573,11 +609,17 @@ def _args_match(arguments: dict[str, Any], expected: dict[str, Any]) -> bool:
 def candidate_adherence(classifications: list[dict[str, Any]]) -> dict[str, Any]:
     """Aggregate per-response classifications into candidate rates.
 
-    ``not_text`` responses are excluded from the rates (fail-closed:
-    never counted as failures, never silently dropped -- they shrink
-    the denominator). Returns counts plus ``selection_rate``,
-    ``args_rate``, ``relevance_rate`` and ``adherent_rate`` (``None``
-    when nothing is evaluable).
+    Parameters
+    ----------
+    classifications
+        Per-response dictionaries produced by :func:`classify_tool_call`.
+
+    Returns
+    -------
+    dict[str, Any]
+        Total, evaluable, and per-outcome counts plus selection, argument,
+        relevance, and adherence rates. ``not_text`` contributes only to
+        counts. Rates are ``None`` when the evaluable count is zero.
     """
     n = len(classifications)
     evaluable = [c for c in classifications if not c.get("not_text")]
@@ -603,5 +645,17 @@ def candidate_adherence(classifications: list[dict[str, Any]]) -> dict[str, Any]
 def query_calls(
     queries: tuple[dict[str, Any], ...],
 ) -> dict[str, dict[str, Any] | None]:
-    """Map fixture id -> expected call (or ``None`` for abstain) for validated queries."""
+    """Index expected calls by their public fixture IDs.
+
+    Parameters
+    ----------
+    queries
+        Validated queries with IDs and expected calls.
+
+    Returns
+    -------
+    dict[str, dict[str, Any] | None]
+        Expected call dictionaries or ``None`` for abstentions, keyed by
+        IDs of the form ``toolcall/<id>``.
+    """
     return {f"toolcall/{query['id']}": query["call"] for query in queries}

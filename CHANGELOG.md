@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (fixture contracts, 2026-12-04)
+
+- Return the documented validation error for malformed required tool
+  parameters. Reuse an admitted schema when checking its expected answer
+  and validate each schema once during structured prompt assembly.
+- Document fixture and analysis inputs, outcomes, and availability rules.
+
 ### Fixed (serving journals, 2026-12-04)
 
 - Recover the plan from a serving journal interrupted before its first

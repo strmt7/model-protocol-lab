@@ -12659,3 +12659,20 @@ selected span with the original tokenizer and per-cell encode budget.
 [Stable sorting](https://docs.python.org/3.13/howto/sorting.html#sort-stability-and-complex-sorts) ·
 [Floating-point rounding](https://docs.python.org/3.13/tutorial/floatingpoint.html) ·
 [Replay and allocation measurements](STATUS_AND_IMPLEMENTATION_PLAN.md#documentation-and-callable-contracts)
+
+## 2026-12-04 Structured fixture validation
+
+JSON Schema draft 2020-12 defines equality over JSON values and states
+the required-property rule separately from the schema's other checks.
+CPython documents how object-pair hooks receive decoded keys and how
+the decoder handles non-finite numeric literals. The lab uses a flat
+schema dialect for the probe, including type-sensitive enum membership
+and explicit classifications for parse and schema failures.
+[JSON Schema equality](https://json-schema.org/draft/2020-12/json-schema-core#section-4.2.2) ·
+[Required properties](https://json-schema.org/draft/2020-12/json-schema-validation#section-6.5.3) ·
+[Python JSON](https://docs.python.org/3.14/library/json.html)
+
+The built-in fixture control found 18 schema validations for nine
+expected answers and another 18 when rendering their prompts. The
+revised path checks each admitted schema once in each operation. It
+preserves the fixture objects, normalized schemas, and classifications.

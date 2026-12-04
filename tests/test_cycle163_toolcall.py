@@ -140,11 +140,10 @@ class ToolcallCoreTests(unittest.TestCase):
             validate_tool_def(bad)
 
     def test_tool_def_rejects_required_outside_params(self):
-        """Test tool def rejects required outside params."""
-        bad = dict(TOOLS[0])
-        bad["required"] = ("city", "nope")
-        with self.assertRaises(ValueError):
-            validate_tool_def(bad)
+        """Reject undeclared or non-string required parameter names."""
+        for required in (("city", "nope"), ("city", [])):
+            with self.subTest(required=required), self.assertRaises(ValueError):
+                validate_tool_def({**TOOLS[0], "required": required})
 
     def test_tool_def_rejects_non_dict(self):
         """Test tool def rejects non dict."""

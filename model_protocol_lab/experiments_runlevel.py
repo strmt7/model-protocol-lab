@@ -3376,21 +3376,20 @@ def negation_analysis(
 
 
 def serving_backends_analysis(stage: dict[str, Any]) -> dict[str, Any]:
-    """Aggregate an exec-backends stage into the stored section (cycle 243).
+    """Summarize an independent serving measurement for storage.
 
-    The stage comes from
-    :func:`model_protocol_lab.servingbackends.run_stage` (or is the
-    fail-closed ``{"available": False, "detail": ...}`` shape a probe
-    gate produced). The section carries the stack identity and
-    capabilities, the execution records, and three readouts derived
-    from the records: the serving-stack stop matrix (§9.1.1 of the
-    design — the stop_matrix row shape with the measured stack as
-    the semantic), the measured cache companion (§9.1.3: the §5.4
-    positions as reported, with the sequence's verdict as its
-    detail), and the fidelity aggregation (§9.3). Post-hoc and
-    opt-in only: the stage is produced by the ``exec-backends``
-    subcommand, never during ``run``, and never feeds selection.
-    Design: docs/SERVING_BACKENDS_DESIGN.md.
+    Parameters
+    ----------
+    stage
+        Output from :func:`model_protocol_lab.servingbackends.run_stage`,
+        or a probe-gate result with ``available`` false and a detail code.
+
+    Returns
+    -------
+    dict[str, Any]
+        Stack identity, capabilities, execution records, stop matrix,
+        cache positions, and fidelity summary. A refused probe yields
+        the unavailable section with no records.
     """
     from . import servingbackends as _sb
 
@@ -3508,25 +3507,28 @@ def cache_profile_stage(
     observations: tuple[dict[str, Any], ...] | list[dict[str, Any]],
     block_size: int = 16,
 ) -> dict[str, Any]:
-    """Measure per-candidate prefix-cache sharability post-hoc.
+    """Measure per-candidate prefix-cache sharability from recorded IDs.
 
-    Purely post-hoc: no model calls, no backend. For every completed
-    observation, the recorded ``input_ids`` are grouped by candidate and
-    aggregated by :func:`cacheprofile.candidate_cache_profile` (exact
-    achievable sharability fractions plus the potential upper bound;
-    block-quantized for vLLM-style prefix caching). ``block_size`` is
-    recorded in the output so every number is reproducible.
+    Parameters
+    ----------
+    observations
+        Tuple or list of observation dictionaries. Rows with a usable
+        candidate label contribute to its total. Completed rows with
+        usable input IDs contribute to its evaluable count.
+    block_size
+        Positive token count of a cache block.
 
-    ``observations`` are flat observation dicts (as produced by
-    ``asdict(Observation)``). Malformed observations are excluded from
-    the evaluable set (fail-closed: visible via each candidate's ``n``
-    vs ``n_evaluable``, never crashing the stage). Raises
-    ``ValueError`` on caller-contract violations (bad container type,
-    bad ``block_size``), never on observation data.
+    Returns
+    -------
+    dict[str, Any]
+        The counted observations, block size, and per-candidate cells
+        from :func:`cacheprofile.candidate_cache_profile`. No backend
+        execution is needed.
 
-    Returns ``{"n_observations", "block_size", "per_candidate":
-    {name: cell}}`` where each cell is the
-    :func:`cacheprofile.candidate_cache_profile` dict.
+    Raises
+    ------
+    ValueError
+        The observation container or block size is invalid.
     """
     if type(observations) is not tuple and type(observations) is not list:
         raise ValueError("observations must be a tuple or list of observation dicts")
@@ -3674,22 +3676,22 @@ def cache_profile_profile(
     candidates: tuple[str, ...],
     stage: dict[str, Any],
 ) -> dict[str, Any]:
-    """Analyze prefix-cache sharability across candidates (pure post-hoc).
+    """Compare prefix-cache sharability across candidates.
 
-    Answers "does the template change prefix sharability?": reports the
-    per-candidate cells from the stage, the max-minus-min gap on the
-    headline metric (achievable block fraction) -- the pre-registered
-    falsifiable claim (see :mod:`cacheprofile`) is that the gap is
-    measurably positive rather than exactly 0 -- and ``uniform``
-    reporting the null hypothesis (all evaluable candidates identical
-    on all four fractions), never asserting it. ``most_sharable`` /
-    ``least_sharable`` are behavior labels for a cost *input*, never a
-    cost verdict. ``evaluable_mismatch`` flags candidates measured on
-    different numbers of prompts (cycle-168 red-team R14): fractions
-    from different denominators are not directly comparable.
+    Parameters
+    ----------
+    candidates
+        Ordered tuple of distinct nonblank candidate names.
+    stage
+        Measurement produced by :func:`cache_profile_stage`.
 
-    Never raises on malformed input: returns ``{"available": False}``
-    with a ``detail`` code.
+    Returns
+    -------
+    dict[str, Any]
+        Per-candidate cells and exclusions, the achievable-block fraction
+        gap and its extremes, and whether all four measured fractions tie.
+        ``evaluable_mismatch`` flags unequal prompt counts. Invalid input
+        yields ``available`` false with a detail code.
     """
     if (
         not isinstance(candidates, tuple)
@@ -4260,12 +4262,21 @@ def confidentiality_profile(
     candidates: tuple[str, ...],
     stage: dict[str, Any],
 ) -> dict[str, Any]:
-    """Analyze labeled-block confidentiality across candidates (pure).
+    """Summarize labeled-block confidentiality across candidates.
 
-    Wraps :func:`confidentiality.confidentiality_profile` with the lab's
-    fail-closed input guards: malformed stage input degrades to
-    ``{"available": False}`` with a ``detail`` code, never raises on
-    observation data.
+    Parameters
+    ----------
+    candidates
+        Ordered tuple of distinct nonblank candidate names.
+    stage
+        Measurement containing protocol, fixture count, and candidate cells.
+
+    Returns
+    -------
+    dict[str, Any]
+        :func:`confidentiality.confidentiality_profile` result with the
+        fixture count, or ``available`` false with a detail code when
+        candidate names or stage fields fail validation.
     """
     from .confidentiality import confidentiality_profile as _profile
 
@@ -4555,12 +4566,22 @@ def answer_collision_profile(
     candidates: tuple[str, ...],
     stage: dict[str, Any],
 ) -> dict[str, Any]:
-    """Analyze the answer-collision audit across candidates (pure).
+    """Summarize the answer-collision audit across candidates.
 
-    Wraps :func:`collision.answer_collision_profile` with the lab's
-    fail-closed input guards: malformed stage input degrades to
-    ``{"available": False}`` with a ``detail`` code, never raises on
-    observation data.
+    Parameters
+    ----------
+    candidates
+        Ordered tuple of distinct nonblank candidate names.
+    stage
+        Measurement containing protocol, fixture count, and candidate cells.
+        Each present cell count must match the stage's fixture count.
+
+    Returns
+    -------
+    dict[str, Any]
+        :func:`collision.answer_collision_profile` result with the
+        fixture count, or ``available`` false with a detail code when
+        candidate names or stage fields fail validation.
     """
     from .collision import answer_collision_profile as _profile
 

@@ -1002,6 +1002,14 @@ values, and finite numeric bounds. Non-finite values fail the number
 check. The probe uses ordinary greedy generation.
 [JSON number syntax](https://datatracker.ietf.org/doc/html/rfc8259#section-6)
 
+For Python callers, `validate_structured_specs` admits a tuple of fixture
+definitions and checks each expected answer against its normalized schema.
+`build_structured_fixtures` returns the ordered fixtures with canonical
+JSON answers for exact-match grading. `check_schema` distinguishes an
+invalid definition from a response that fails a valid definition.
+`candidate_adherence` includes each response in the total and excludes
+`not_text` responses from its rate denominators.
+
 The report gives parsing and adherence rates, excluded candidates, and
 the gap between the highest and lowest measured adherence rates. The
 `uniform` field says whether the measured rates tie. `diff-reports`
@@ -1133,6 +1141,12 @@ excluded-set changes (`diff_faketurn`; `faketurn_changed` /
 payloads x 4 markers); the stage never fails the run.
 
 ### 8.29 Prompt-only tool-call adherence (`toolcall`)
+
+For Python callers, `validate_tool_def` raises `ValueError` for a malformed
+tool definition, including a non-string or undeclared required parameter.
+`build_toolcall_fixtures` uses validated queries and preserves their order.
+`query_calls` indexes expected calls by fixture ID, with `None` for an
+abstention.
 
 Do tool-calling pipelines behave the same under every chat template?
 `model-protocol-lab run --tool-call` describes a fixed 4-function tool

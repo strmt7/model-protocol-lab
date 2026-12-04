@@ -325,15 +325,23 @@ def validate_field_def(field: object, *, where: str) -> dict[str, Any]:
 
 
 def validate_schema_def(schema: object) -> dict[str, Any]:
-    """Validate a flat object schema definition; returns the normalized form.
+    """Validate a schema for the lab's flat object dialect.
 
-    The dialect: ``{"type": "object", "required": [names...],
-    "properties": {name: field_def}, "additionalProperties": bool}``.
-    Every required name must be a declared property; every property gets
-    a flat field definition (see :func:`validate_field_def`). Raises
-    ``ValueError`` on any violation. The returned dict is a normalized
-    copy safe to thread through the rest of the pipeline without
-    re-validation.
+    Parameters
+    ----------
+    schema
+        Object definition with ``required`` names, flat ``properties``,
+        and a boolean ``additionalProperties`` rule.
+
+    Returns
+    -------
+    dict[str, Any]
+        Normalized copy with each field checked by :func:`validate_field_def`.
+
+    Raises
+    ------
+    ValueError
+        The input falls outside the dialect or a required name is undeclared.
     """
     if type(schema) is not dict:
         raise ValueError("schema must be a dict")
@@ -390,12 +398,22 @@ def _canonical_json(document: object) -> str:
 def validate_structured_specs(specs: object) -> tuple[dict[str, object], ...]:
     """Validate synthetic structured-output fixture specifications.
 
-    Returns the specs as a tuple of plain dicts. Raises ``ValueError``
-    on any malformed spec: not a dict, missing/blank ``id``/``question``/
-    ``context``, duplicate ids, unknown ``shape``, malformed ``schema``
-    (see :func:`validate_schema_def`), or an ``answer`` that is not a
-    dict passing its own schema (fail-closed: the answer is the
-    canonical truth the pipeline grades against, so it must be valid).
+    Parameters
+    ----------
+    specs
+        Nonempty tuple of fixture dictionaries with unique IDs, task text,
+        shape labels, schemas, and expected answer objects.
+
+    Returns
+    -------
+    tuple[dict[str, object], ...]
+        Validated specifications in input order with normalized schemas.
+
+    Raises
+    ------
+    ValueError
+        A specification is malformed, an ID is duplicated, or an answer
+        fails its own schema.
     """
     if type(specs) is not tuple or not specs:
         raise ValueError("specs must be a nonempty tuple")
@@ -428,7 +446,7 @@ def validate_structured_specs(specs: object) -> tuple[dict[str, object], ...]:
         answer = spec.get("answer")
         if type(answer) is not dict:
             raise ValueError(f"spec {spec_id!r}: answer must be a dict")
-        verdict = check_schema(answer, schema)  # schema just validated: total here
+        verdict = _check_normalized_schema(answer, schema)
         if verdict != "schema_ok":
             raise ValueError(f"spec {spec_id!r}: answer does not satisfy its own schema")
         validated.append(
@@ -447,12 +465,21 @@ def validate_structured_specs(specs: object) -> tuple[dict[str, object], ...]:
 def describe_schema(schema: object) -> str:
     """Render a deterministic one-line description of a flat schema.
 
-    The description names every property with its type, enum, and
-    bounds, then the required set and the additional-properties rule --
-    enough for a model to reconstruct the exact JSON shape, and stable
-    across runs (properties sorted by name). The schema is validated
-    first (raising ``ValueError`` on hostile input); validated specs
-    already carry the normalized form, so this is a no-op for them.
+    Parameters
+    ----------
+    schema
+        Object definition in the lab's flat schema dialect.
+
+    Returns
+    -------
+    str
+        Properties in name order with their types, enum values, and bounds,
+        followed by the required names and additional-properties rule.
+
+    Raises
+    ------
+    ValueError
+        The schema definition is invalid.
     """
     normalized = validate_schema_def(schema)
     properties = normalized["properties"]
@@ -489,19 +516,27 @@ def describe_schema(schema: object) -> str:
 def render_prompt(spec: dict[str, object]) -> str:
     """Render the fixture prompt for one validated spec.
 
-    The prompt carries the task, the context, and the schema
-    description, and ends with a fixture-identity marker
-    ``(ref: structured/<id>)`` so scripted backends can key their
-    policy per fixture deterministically. The marker is inert for real
-    models.
+    Parameters
+    ----------
+    spec
+        Validated fixture specification with ID, task, context, and schema.
+
+    Returns
+    -------
+    str
+        Prompt text ending with a fixture reference for scripted backends.
+
+    Raises
+    ------
+    ValueError
+        The specification's schema is invalid.
     """
-    schema = spec["schema"]
-    normalized = validate_schema_def(schema)  # raises ValueError on hostile input
+    schema_description = describe_schema(spec["schema"])
     return (
         f"{spec['question']}\n"
         f"Context: {spec['context']}\n"
         "Respond with ONLY a JSON object matching this schema: "
-        f"{describe_schema(normalized)}.\n"
+        f"{schema_description}.\n"
         "Do not include any other text.\n"
         f"(ref: structured/{spec['id']})"
     )
@@ -510,13 +545,18 @@ def render_prompt(spec: dict[str, object]) -> str:
 def build_structured_fixtures(
     specs: tuple[dict[str, object], ...],
 ) -> tuple[Fixture, ...]:
-    """Build lab ``Fixture`` objects from validated specs.
+    """Build fixtures whose exact-match ground truth is canonical lab JSON.
 
-    Each fixture's ``expected`` is the canonical JSON rendering of the
-    spec's answer, so the pipeline's ``exact_match`` grades strictly
-    (a model must emit the canonical form byte-for-byte to pass); the
-    adherence analysis in :func:`classify_response` measures
-    parse/schema validity independently of that strict verdict.
+    Parameters
+    ----------
+    specs
+        Validated specifications produced by :func:`validate_structured_specs`.
+
+    Returns
+    -------
+    tuple[Fixture, ...]
+        Fixtures in input order with prompts and serialized expected answers.
+        :func:`classify_response` measures parse and schema adherence separately.
     """
     fixtures: list[Fixture] = []
     for spec in specs:
@@ -533,7 +573,23 @@ def build_structured_fixtures(
 
 
 def schema_map(specs: tuple[dict[str, object], ...]) -> dict[str, dict[str, object]]:
-    """Map fixture id -> normalized schema dict for validated specs."""
+    """Index normalized schemas by their public fixture IDs.
+
+    Parameters
+    ----------
+    specs
+        Validated specifications with fixture IDs and schemas.
+
+    Returns
+    -------
+    dict[str, dict[str, object]]
+        Fresh normalized schemas keyed by IDs of the form ``structured/<id>``.
+
+    Raises
+    ------
+    ValueError
+        A supplied schema is invalid.
+    """
     result: dict[str, dict[str, object]] = {}
     for spec in specs:
         schema = validate_schema_def(spec["schema"])  # raises ValueError on hostile input
@@ -544,14 +600,28 @@ def schema_map(specs: tuple[dict[str, object], ...]) -> dict[str, dict[str, obje
 def check_schema(document: object, schema: object) -> str:
     """Check a parsed JSON document against a flat schema definition.
 
-    Returns ``"schema_ok"``, ``"schema_failed"``, or
-    ``"schema_invalid"`` (the schema definition itself is malformed --
-    fail-closed, never a phantom ok). Total: never raises.
+    Parameters
+    ----------
+    document
+        Parsed JSON value. The dialect expects an object at the root.
+    schema
+        Proposed object definition, validated before the document is checked.
+
+    Returns
+    -------
+    str
+        ``schema_ok`` for a match, ``schema_failed`` for a mismatch, or
+        ``schema_invalid`` for an invalid definition.
     """
     try:
         normalized = validate_schema_def(schema)
     except ValueError:
         return "schema_invalid"
+    return _check_normalized_schema(document, normalized)
+
+
+def _check_normalized_schema(document: object, normalized: dict[str, Any]) -> str:
+    """Return the document verdict for an admitted schema."""
     if type(document) is not dict:
         return "schema_failed"
     required = normalized["required"]
@@ -695,11 +765,22 @@ def classify_response(text: object, schema: object) -> dict[str, str]:
 def candidate_adherence(outcomes: list[str]) -> dict[str, object]:
     """Aggregate per-response outcomes into per-candidate adherence rates.
 
-    ``outcomes`` holds one :data:`OUTCOMES` value per response.
-    ``not_text`` responses are fail-closed exclusions (counted in ``n``
-    but not in ``n_evaluable``); every rate is in [0, 1] or None when
-    there is nothing evaluable. ``adherent`` implies parse-valid, so
-    ``adherent_rate`` <= ``parse_rate`` always.
+    Parameters
+    ----------
+    outcomes
+        One :data:`OUTCOMES` value per response.
+
+    Returns
+    -------
+    dict[str, object]
+        Total and evaluable counts plus parse, schema, and adherence rates.
+        ``not_text`` contributes only to the total. Rates are ``None``
+        when the evaluable count is zero.
+
+    Raises
+    ------
+    ValueError
+        An outcome is outside the defined vocabulary.
     """
     for outcome in outcomes:
         if outcome not in OUTCOMES:
