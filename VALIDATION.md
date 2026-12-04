@@ -923,6 +923,17 @@ reproducible from the repository root in a fresh virtual environment.
   surveyed harnesses; it is this lab's own discipline, not an industry
   standard.
 
+## Serving journal checks (2026-12-04)
+
+- `python -m pytest --collect-only -q -p no:cacheprovider` collected
+  **10,716 tests** with the hashed `dev-hf` lock.
+- A stop after the synced header leaves the plan readable. The reader
+  reports each planned fixture as `cell_not_executed` with an empty
+  record list and an incomplete journal.
+- Footer metadata cannot displace the completion flag. The existing
+  finalized-document and incremental-record controls exercise both
+  representations.
+
 ## Tokenizer and callable reference checks (2026-12-04)
 
 - `python -m pytest --collect-only -q -p no:cacheprovider` collected

@@ -3,8 +3,9 @@
 ## Read first
 
 This handover is for `strmt7/model-protocol-lab`, not a sibling repository.
-For current finding dispositions and the CPU checkpoint evidence, start
-with the [stable-release ledger](STABLE_RELEASE_LEDGER.md).
+Start with the [current status and implementation plan](STATUS_AND_IMPLEMENTATION_PLAN.md)
+for the latest verified checkpoint and remaining release work. The
+[stable-release ledger](STABLE_RELEASE_LEDGER.md) tracks finding dispositions.
 Read [the audit entry point](audit/2026-11-10/README.md),
 [REPORT.md](audit/2026-11-10/REPORT.md),
 [SUBSYSTEMS.md](audit/2026-11-10/SUBSYSTEMS.md), and
@@ -15,7 +16,7 @@ Read [the audit entry point](audit/2026-11-10/README.md),
 The commit adding this package is documentation/evidence only. It neither
 creates a release nor certifies that future changes will be bug-free.
 
-## Verified state and evidence limits
+## November 10 audit evidence and limits
 
 - All 579 original tracked paths were inventoried; all 341 Python files were
   AST-parsed. Review depth and exact source ranges are recorded per file in

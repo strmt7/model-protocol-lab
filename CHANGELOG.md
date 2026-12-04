@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (serving journals, 2026-12-04)
+
+- Recover the plan from a serving journal interrupted before its first
+  record. Preserve the sink's completion marker in completed journals.
+
 ### Changed (callable reference, 2026-12-04)
 
 - Describe inputs and results for the diagnostic and adapter callables

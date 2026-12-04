@@ -126,7 +126,19 @@ def valid_forward_position_caps(caps: Any, work: Any) -> bool:
 def invalid_forward_budget_field(
     budget: Any,
 ) -> Literal["forward_work", "forward_position_caps"] | None:
-    """Return the first invalid CPU receipt field in ``budget``, if present."""
+    """Locate the first invalid optional CPU budget receipt.
+
+    Parameters
+    ----------
+    budget
+        Stored budget, which may omit either or both CPU receipt fields.
+
+    Returns
+    -------
+    Literal["forward_work", "forward_position_caps"] | None
+        The invalid field, checking work before caps. None covers valid
+        receipts, absent fields, and a value outside the budget object shape.
+    """
     if type(budget) is not dict:
         return None
     if "forward_work" in budget and not valid_forward_work(budget["forward_work"]):

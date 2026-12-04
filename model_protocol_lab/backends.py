@@ -1578,7 +1578,14 @@ class LocalHFBackend:
                 self._forward_work = {}
 
     def forward_work_snapshot(self) -> dict[str, dict[str, int]]:
-        """Return copied submitted and returned counts keyed by forward operation."""
+        """Read a consistent copy of the CPU forward-work counters.
+
+        Returns
+        -------
+        dict[str, dict[str, int]]
+            Submitted and returned call and position counts by operation. An
+            inactive accumulator or one with no recorded work yields an empty mapping.
+        """
         with self._lock:
             return {kind: asdict(count) for kind, count in (self._forward_work or {}).items()}
 
@@ -1631,7 +1638,14 @@ class LocalHFBackend:
             self._active_forward_budget = self._forward_budgets.get(phase)
 
     def forward_position_caps_snapshot(self) -> dict[str, dict[str, int]]:
-        """Return copied limits, submitted positions, and refusals for all capped phases."""
+        """Read a consistent copy of the configured CPU phase allowances.
+
+        Returns
+        -------
+        dict[str, dict[str, int]]
+            The limit, submitted positions, and refused requests for each capped
+            phase. Uncapped phases have no entry.
+        """
         with self._lock:
             return {phase: asdict(budget) for phase, budget in self._forward_budgets.items()}
 

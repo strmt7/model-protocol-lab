@@ -3666,12 +3666,13 @@ Records carry the full prompt IDs and SHA-256 digests of every
 text — stop texts appear only as digests, answer text never
 appears. Unsupported request fields (`--min-tokens` above 0, stop
 token IDs, stop inclusion, a cache salt) record `capability_absent`
-cells instead of executing something degraded. While the run
-executes, the artifact is JSON Lines — one line per finished
-record, so an interrupted run leaves a valid prefix whose missing
-cells read back as `cell_not_executed`; on completion it is
-replaced by the finalized report document, whose `serving_backends`
-section `diff-reports` can compare and recompute.
+cells instead of executing something degraded. During the run, the artifact
+is a JSON Lines journal with a plan header and one line per finished record.
+After an interruption, missing cells read back as `cell_not_executed`,
+including when only the header was written. On completion, a section within
+the artifact limits becomes a single report document. Its
+`serving_backends` section can be compared and recomputed by `diff-reports`.
+A run that reaches the artifact limit keeps the journal and its footer.
 
 Exit codes: 0 when a report was produced (including a probe-gate
 failure recorded in the artifact); 2 for invalid input (a refused

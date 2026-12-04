@@ -13,18 +13,15 @@ The 0.2.0 release decision remains with the repository owner. An exact
 candidate needs the complete release-policy result, an executable
 artifact rehearsal, and current analyzer evidence. RR-05 is parked.
 
-The `0727774` and `5cd2fc5` checkpoints each have a verified
-CodeQL archive with zero open alerts. Both combined findings guards
-failed because DeepSource was unconfigured.
+The complete 0.2.0 release policy rejected `d3f72f5` on one required
+workflow, the Findings guard. Its original CodeQL archive verified
+against the exact workflow attempt, enforcement timestamps, and
+artifact digest. It recorded zero open CodeQL alerts. DeepSource was
+unconfigured. The `0727774` and `5cd2fc5` attempts recorded the same
+two analyzer outcomes.
+[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47300882938) ·
 [Measurement guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47293231151) ·
 [MCP transport guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47253891880)
-
-A rehearsal of the complete release policy on `5cd2fc5` recorded
-one rejection, the findings guard. The dependency and static audit,
-Gitleaks, and Scorecard passed for that commit.
-[CI](https://github.com/strmt7/model-protocol-lab/actions/runs/47253891825) ·
-[Gitleaks](https://github.com/strmt7/model-protocol-lab/actions/runs/47253891836) ·
-[Scorecard](https://github.com/strmt7/model-protocol-lab/actions/runs/47253891815)
 
 On the `763bb96` checkpoint, GitHub's CodeQL job succeeded and the
 verified findings-guard archive recorded zero open CodeQL alerts. The
@@ -61,6 +58,26 @@ modes. The artifact hashes bind the physical distributions.
 [Artifact rehearsal](STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)
 
 ## Latest verified checkpoint
+
+The `d3f72f5` tokenizer and callable-reference checkpoint ran 10,709
+local unittest cases with five skips. It covered 67,190 of 70,440
+statements and branches, or 95.39%. All three hosted Linux Python
+versions ran 10,709 cases, and Windows passed all eight chunks with
+10,089 cases collected. Strict MkDocs resolved 7,498 local links
+across 70 pages.
+
+The source distribution ran its 207-module scope from the isolated
+installed package and rebuilt the same wheel byte for byte. The
+installed wheel reproduced 16 template conformance rows, 256 marker
+controls, and 15,264 filler-order comparisons. Six CPU probe replays
+reproduced 97 records with matching calls and token traces. The
+likelihood report pair passed all 14 bundle checks.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/d3f72f5987ca142e6c74857222555752f61e164c) ·
+[Linux CI](https://github.com/strmt7/model-protocol-lab/actions/runs/47300882808) ·
+[Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47300882790) ·
+[Cross-platform smoke](https://github.com/strmt7/model-protocol-lab/actions/runs/47300882719)
+
+### Measurement and reference checkpoint
 
 The `0727774` measurement and reference checkpoint passed 10,707
 local unittest executions with five skips and 95.39% coverage.
@@ -420,7 +437,7 @@ protocols. The usage guide documents these callable contracts.
 Run the source inventory from a checkout to locate review targets.
 The default form checks parameter names. The second form checks for an
 explicit result section when the signature declares a return value.
-The result inventory marks 363 of 1,024 annotated public callables for
+The result inventory marks 350 of 1,024 annotated public callables for
 stylistic review. Check the actual return behavior, preconditions, side
 effects, and argument meaning against source and tests.
 

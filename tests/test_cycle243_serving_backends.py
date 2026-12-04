@@ -1776,6 +1776,26 @@ class SinkLoaderStageTests(ServingBackendsTestBase):
     """A8(iv) sink budget + loader failure shapes; run_stage
     budget accounting."""
 
+    def test_load_journal_before_first_record(self) -> None:
+        """A stop after the header leaves every planned cell unexecuted."""
+        path = Path(self._tmpdir.name) / "before-first-record.jsonl"
+        plan = [
+            {"candidate": "t", "fixture": "t1", "cache_position": "standalone"},
+            {"candidate": "cache-probe", "fixture": "cache-cold", "cache_position": "cold"},
+        ]
+        header = {"kind": "exec-backends-records", "plan": plan}
+        RecordSink(path, header=header).close()
+        self.assertEqual(
+            load_records_artifact(path),
+            {
+                "finalized": False,
+                "complete": False,
+                "header": header,
+                "records": [],
+                "missing": [{**cell, "cell_detail": "cell_not_executed"} for cell in plan],
+            },
+        )
+
     def test_sink_budget_marker_and_loader(self) -> None:
         """Over-budget appends write one marker and return False;
         the loader then reads the planned cells back as
@@ -2208,7 +2228,7 @@ class CoverageBranchTests(ServingBackendsTestBase):
         record = {"candidate": "t", "fixture": "t1", "cache_position": "standalone"}
         sink = RecordSink(path, header={"kind": "exec-backends-records", "plan": plan})
         self.assertTrue(sink.append(record))
-        sink.finalize({"n_records": 1})
+        sink.finalize({"n_records": 1, "complete": False})
         sink.finalize({"n_records": 1})
         sink.close()
         sink.close()

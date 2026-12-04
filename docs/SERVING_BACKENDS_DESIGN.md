@@ -357,6 +357,8 @@ record as its execution completes; a footer when the run finishes.
 A run that dies leaves a valid prefix, and the reader reconstructs
 each planned-but-absent cell as a `cell_not_executed` row (or a
 budget row when the byte budget, not the process, ended the run).
+A stop between the header and the first record leaves a readable plan
+with every cell unexecuted. The sink owns the completion flag in its footer.
 When the finalized section fits the reader's byte limit, the command
 atomically replaces the journal with that JSON document. If the sink
 declines a record or the finalized document exceeds the limit, the

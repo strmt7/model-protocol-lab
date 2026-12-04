@@ -669,7 +669,15 @@ class StackIdentity:
     config_fingerprint: str
 
     def as_dict(self) -> dict[str, Any]:
-        """Return the serialized identity, including its configuration and digest."""
+        """Project the observed stack identity into its receipt fields.
+
+        Returns
+        -------
+        dict[str, Any]
+            A new outer mapping with EOS IDs converted to a list. The
+            configuration is the original fingerprint input and is shared
+            with the identity.
+        """
         return {
             "stack": self.stack,
             "stack_version": self.stack_version,
@@ -714,7 +722,16 @@ class StackObservation:
     returned_text_digest_no_special: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        """Return the observation fields with token IDs represented as a JSON list."""
+        """Project the measured observation into its receipt fields.
+
+        Returns
+        -------
+        dict[str, Any]
+            A new outer mapping with a list of returned IDs when a stream
+            exists and None when it is unavailable. The stop winner remains
+            the observation's mapping. Unreported cache and text evidence
+            remains None.
+        """
         return {
             "returned_ids": list(self.returned_ids) if self.returned_ids is not None else None,
             "finish_class": self.finish_class,
@@ -1262,7 +1279,18 @@ class LlamacppHttpBackend:
 
     @property
     def capabilities(self) -> StackCapabilities:
-        """The probed capabilities (valid after :meth:`probe`)."""
+        """Read the capability flags from the admitted server.
+
+        Returns
+        -------
+        StackCapabilities
+            Flags measured by the last successful probe.
+
+        Raises
+        ------
+        ValueError
+            A successful probe has yet to publish the capability flags.
+        """
         caps: StackCapabilities | None = getattr(self, "_capabilities", None)
         if caps is None:
             raise ValueError("stack_identity_unavailable")
@@ -2058,7 +2086,18 @@ class VllmOfflineBackend:
 
     @property
     def capabilities(self) -> StackCapabilities:
-        """The probed capabilities (valid after :meth:`probe`)."""
+        """Read the capability flags from the admitted engine.
+
+        Returns
+        -------
+        StackCapabilities
+            Flags measured by the last successful probe.
+
+        Raises
+        ------
+        ValueError
+            A successful probe has yet to publish the capability flags.
+        """
         if self._capabilities is None:
             raise ValueError("stack_identity_unavailable")
         return self._capabilities
@@ -3222,6 +3261,22 @@ class RecordSink:
     """Append-only JSONL writer for execution records."""
 
     def __init__(self, path: Path, *, header: Mapping[str, Any]) -> None:
+        """Create a serving journal and persist its plan header.
+
+        Parameters
+        ----------
+        path
+            New artifact path. The parent directory must already exist.
+        header
+            JSON-serializable run metadata, including the planned cells.
+
+        Raises
+        ------
+        FileExistsError
+            The destination already exists.
+        OSError
+            Creating or persisting the journal failed.
+        """
         self._path = Path(path)
         self._handle = self._path.open("xb")
         self._bytes = 0
@@ -3278,7 +3333,14 @@ class RecordSink:
 
     @property
     def records_written(self) -> int:
-        """The number of records persisted in the incremental artifact."""
+        """Count the measured records persisted in the journal.
+
+        Returns
+        -------
+        int
+            The number of synced record rows. The header, budget marker,
+            and footer do not count.
+        """
         return self._records_written
 
     @property
@@ -3287,9 +3349,20 @@ class RecordSink:
         return self._budget_tripped
 
     def finalize(self, summary: Mapping[str, Any]) -> None:
-        """Write ``summary`` in the completion footer and close an open sink."""
+        """Persist the completion footer and close an open sink.
+
+        Parameters
+        ----------
+        summary
+            Footer metadata. The sink sets the reserved ``complete`` field.
+
+        Raises
+        ------
+        OSError
+            Persisting the footer or closing the journal failed.
+        """
         if not self._closed:
-            footer = {"footer": {"complete": True, **dict(summary)}}
+            footer = {"footer": {**dict(summary), "complete": True}}
             self._write_line((canonical_json(footer) + "\n").encode("utf-8"))
             self._handle.close()
             self._closed = True
@@ -3322,7 +3395,14 @@ def load_records_artifact(path: Path) -> dict[str, Any]:
     -------
     dict[str, Any]
         Finalization and completeness flags, header, available records, and
-        planned cells omitted from an interrupted run.
+        planned cells omitted from the run. A journal containing only its
+        header returns every planned cell as unexecuted.
+
+    Raises
+    ------
+    ValueError
+        The file is unreadable, exceeds the byte limit, or has invalid
+        encoding, JSON, or envelope fields.
     """
     # Bounded, strict reading (RTI-04): the read is capped at the
     # sink's own budget plus its envelope allowance, the bytes must
@@ -3357,7 +3437,8 @@ def load_records_artifact(path: Path) -> dict[str, Any]:
                 "records": stored_records if type(stored_records) is list else [],
                 "missing": [],
             }
-        raise ValueError("serving_backends_artifact_invalid")
+        # A run can stop after its header and before the first record.
+        # The journal reader below handles that single-line prefix.
     header: dict[str, Any] | None = None
     records: list[dict[str, Any]] = []
     complete = False

@@ -123,7 +123,19 @@ class Format:
 
 
 def local_repairs(base: Format) -> tuple[Format, ...]:
-    """Return ``base`` followed by distinct BOS and assistant-prefix variants."""
+    """Propose local format changes in a stable order.
+
+    Parameters
+    ----------
+    base
+        Format whose BOS behavior and assistant prefix will vary.
+
+    Returns
+    -------
+    tuple[Format, ...]
+        The base format followed by distinct variants in proposal order.
+        Identical render fields keep the earliest proposal and its name.
+    """
     variants = [
         base,
         replace(base, name=base.name + "/toggle-bos", repeat_bos=not base.repeat_bos),
@@ -264,11 +276,33 @@ class Backend(Protocol):
     fingerprint: str
 
     def encode(self, text: str) -> tuple[int, ...]:
-        """Return raw IDs for the rendered ``text`` with explicit framing."""
+        """Tokenize a rendered prompt.
+
+        Parameters
+        ----------
+        text
+            Complete rendered text with the format's explicit framing.
+
+        Returns
+        -------
+        tuple[int, ...]
+            Raw token IDs in prompt order. Framing comes from the input text.
+        """
         ...
 
     def decode(self, token_ids: tuple[int, ...]) -> str:
-        """Return text for ``token_ids``, preserving special tokens."""
+        """Decode raw token IDs.
+
+        Parameters
+        ----------
+        token_ids
+            IDs in the order they were generated or encoded.
+
+        Returns
+        -------
+        str
+            Decoded text with special tokens preserved.
+        """
         ...
 
     def generate(
@@ -463,16 +497,27 @@ def request_seed_for(seed: int, case_id: str) -> int:
 
 
 def first_boundary(tokens: tuple[int, ...], stop: tuple[int, ...]) -> int | None:
-    """Index of the first occurrence of ``stop`` as a contiguous subsequence.
+    """Find a contiguous stop sequence.
 
-    Returns the first index ``i`` with ``tokens[i:i+len(stop)] == stop``,
-    or None when ``stop`` never occurs (including when ``stop`` is longer
-    than ``tokens``). Overlapping matches return the first index. A falsy
-    ``stop`` (``()``, ``""``, ``0``, ``None``, ...) raises ValueError.
+    Parameters
+    ----------
+    tokens
+        Token sequence to search. Slices use the input container's equality.
+    stop
+        Nonempty boundary to match.
 
-    No type validation is performed: lists and strings are accepted (mixed
-    container types simply never compare equal under ``==``), and unsized
-    ``tokens`` raise TypeError from ``len``.
+    Returns
+    -------
+    int | None
+        The smallest start index whose slice equals ``stop``, or None
+        when the boundary is absent. Overlapping matches keep the first.
+
+    Raises
+    ------
+    ValueError
+        ``stop`` is empty or otherwise falsy.
+    TypeError
+        A sequence has no length or ``tokens`` cannot be sliced.
     """
     if not stop:
         raise ValueError("A nonempty boundary is required")
@@ -819,13 +864,27 @@ def template_tokenizer_compatibility(
 
 
 def truncate_text_tail(text: str, drop_bytes: int) -> str | None:
-    """Drop ``drop_bytes`` trailing bytes from text for mid-token truncation.
+    """Truncate a rendered prompt at a UTF-8 byte offset.
 
-    Returns the truncated text, or None when the cut would split a UTF-8
-    codepoint: the sensitivity sweep stays at whole-character granularity
-    there rather than fabricating replacement characters. Truncating the
-    rendered prompt this way and re-encoding evaluates boundary sensitivity
-    to prompt-final tokenization.
+    Parameters
+    ----------
+    text
+        Prompt to shorten, encoded as UTF-8.
+    drop_bytes
+        Exact integer number of trailing bytes to remove, between one and
+        the byte length minus one.
+
+    Returns
+    -------
+    str | None
+        The shortened prompt, or None when the cut splits a Unicode code point.
+
+    Raises
+    ------
+    ValueError
+        The arguments have the wrong types or the byte count is out of range.
+    UnicodeEncodeError
+        The prompt contains a code point that UTF-8 cannot encode.
     """
     if type(text) is not str or type(drop_bytes) is not int:
         raise ValueError("truncate_text_tail needs a string and an integer")
