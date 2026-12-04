@@ -923,6 +923,14 @@ reproducible from the repository root in a fresh virtual environment.
   surveyed harnesses; it is this lab's own discipline, not an industry
   standard.
 
+## Prefix-cache validation checks (2026-12-04)
+
+- Stage and stored-report validators agreed with their prior results
+  on 11,990 control pairs over generated profiles and altered fields.
+- The stage rejects counts and block sizes outside the float range used
+  to recompute candidate fractions. The report reader already rejected
+  these values.
+
 ## Prefix-cache profile checks (2026-12-04)
 
 - The paired control matched 4,340 profile cells, including varied block

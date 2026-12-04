@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (prefix-cache validation, 2026-12-04)
+
+- Share cache-profile cell validation between stage assembly and report
+  comparison. Stage counts outside the supported numeric range produce
+  `stage_invalid`.
+
 ### Changed (prefix-cache profile, 2026-12-04)
 
 - Count cacheable tokens during the existing trie traversal.

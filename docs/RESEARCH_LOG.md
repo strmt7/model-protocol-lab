@@ -12708,3 +12708,16 @@ potential token total. Computing that sum during the block traversal
 matched the results of a second walk over all prompts in 4,340 profile
 cells. The stage also checks its aggregate observation count before
 projecting candidate rows.
+
+## 2026-12-04 Shared cache-profile arithmetic validation
+
+Python integers have unlimited precision. Conversion to `float` can
+raise `OverflowError` when the integer is outside the float range.
+The cache-profile stage and stored-report reader now use one candidate
+validator that checks the counts and block products before recomputing
+the ratios. [Python numeric types](https://docs.python.org/3.14/library/stdtypes.html#numeric-types-int-float-complex) ·
+[Python float conversion](https://docs.python.org/3.14/library/functions.html#float)
+
+The replay matched 11,990 stage and stored-report control pairs over
+valid profile fields and changed values. The shared validator aligns
+stage admission with the existing stored-report numeric range.

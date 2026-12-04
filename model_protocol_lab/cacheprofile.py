@@ -70,7 +70,9 @@ never touches winner selection.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
+
+from .report_schema import _float_convertible
 
 #: Lab default for the full-block estimate, recorded with the result.
 DEFAULT_BLOCK_SIZE = 16
@@ -154,6 +156,87 @@ def _trie_aggregates(root: _TrieNode, block_size: int) -> tuple[int, int, int, i
                 block_cacheable_blocks += count
         stack.extend((child, depth + 1) for child in node.children.values())
     return cacheable_tokens, shared_prefixes, block_cacheable_blocks, distinct_block_prefixes
+
+
+def _cache_profile_cell_valid(entry: Any, block_size: int | None = None) -> bool:
+    """Check the counts and fractions of one cache-profile candidate.
+
+    With a validated block size, also check the two block ratios. The
+    count conversion checks keep the recomputed ratios in range for
+    both the live stage and the stored report reader.
+    """
+    if type(entry) is not dict:
+        return False
+    for key in (
+        "n",
+        "n_evaluable",
+        "total_tokens",
+        "cacheable_tokens",
+        "shared_prefixes",
+        "achievable_tokens",
+        "block_cacheable_blocks",
+        "distinct_block_prefixes",
+        "achievable_blocks",
+        "n_duplicate_prompts",
+    ):
+        value = entry.get(key)
+        if type(value) is not int or value < 0 or not _float_convertible(value):
+            return False
+    evaluable = entry["n_evaluable"]
+    total = entry["total_tokens"]
+    if (
+        evaluable > entry["n"]
+        or entry["n_duplicate_prompts"] > evaluable
+        or entry["cacheable_tokens"] > total
+        or entry["achievable_tokens"] != entry["cacheable_tokens"] - entry["shared_prefixes"]
+        or entry["achievable_blocks"]
+        != entry["block_cacheable_blocks"] - entry["distinct_block_prefixes"]
+    ):
+        return False
+
+    mean = entry.get("mean_prompt_tokens")
+    potential_token = entry.get("potential_token_fraction")
+    achievable_token = entry.get("achievable_token_fraction")
+    potential_block = entry.get("potential_block_fraction")
+    achievable_block = entry.get("achievable_block_fraction")
+    fractions = (potential_token, achievable_token, potential_block, achievable_block)
+    if evaluable == 0:
+        return mean is None and all(value is None for value in fractions)
+    if (
+        total == 0
+        or type(mean) not in (int, float)
+        or not isinstance(mean, (int, float))
+        or mean <= 0
+    ):
+        return False
+    if not all(
+        type(value) in (int, float) and isinstance(value, (int, float)) and 0 <= value <= 1
+        for value in fractions
+    ):
+        return False
+    potential_token, achievable_token, potential_block, achievable_block = cast(
+        tuple[float, float, float, float], fractions
+    )
+    if (
+        mean != total / evaluable
+        or potential_token != entry["cacheable_tokens"] / total
+        or achievable_token != entry["achievable_tokens"] / total
+    ):
+        return False
+    if block_size is not None:
+        potential_positions = block_size * entry["block_cacheable_blocks"]
+        achievable_positions = block_size * entry["achievable_blocks"]
+        if (
+            not _float_convertible(potential_positions)
+            or not _float_convertible(achievable_positions)
+            or potential_block != potential_positions / total
+            or achievable_block != achievable_positions / total
+        ):
+            return False
+    return (
+        achievable_block <= achievable_token <= potential_token
+        and achievable_block <= potential_block <= potential_token
+    )
 
 
 def candidate_cache_profile(

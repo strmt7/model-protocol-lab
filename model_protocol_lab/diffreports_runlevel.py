@@ -11,6 +11,7 @@ import hashlib
 import json
 from typing import Any
 
+from .cacheprofile import _cache_profile_cell_valid
 from .diffreports_core import (
     _diff_labeled_block,
     _diff_spans,
@@ -19,7 +20,6 @@ from .diffreports_core import (
     _measurable_collision_cells,
     _normalize_attribution,
     _operator_view,
-    _positive_number,
     _recomputed_equal,
     _section_availability,
     _share_in_unit,
@@ -3433,20 +3433,7 @@ def diff_negation(old: Any, new: Any) -> dict[str, Any]:
 
 
 def _valid_cache_profile(payload: Any) -> bool:
-    """Structural check for a ``cache_profile`` payload.
-
-    Enforces the wave-2 C3 lesson at the value level: fractions must
-    be numbers/None in [0, 1] (None exactly when nothing was
-    evaluable), the integer identities the producer guarantees must
-    hold (achievable = potential count - first occurrences), ordering
-    invariants (block <= token, achievable <= potential) must hold,
-    and map keys must be strings, so the renderers never hit a
-    TypeError on a hostile payload. The recompute below multiplies
-    and divides the counts into float expressions, so every count
-    must also be float-convertible (wave-8 F5): an int beyond float
-    range is outside the producer domain and fails validation here
-    instead of overflowing mid-recompute.
-    """
+    """Validate the cache-profile rows and recompute their summary."""
     if type(payload) is not dict or payload.get("available") is not True:
         return False
     block_size = payload.get("block_size")
@@ -3462,108 +3449,11 @@ def _valid_cache_profile(payload: Any) -> bool:
     per_candidate = payload.get("per_candidate")
     if type(per_candidate) is not dict or not all(type(k) is str for k in per_candidate):
         return False
-    for entry in per_candidate.values():
-        if entry is None:
-            continue
-        if type(entry) is not dict:
-            return False
-        for key in ("n", "n_evaluable"):
-            value = entry.get(key)
-            if type(value) is not int or value < 0 or not _float_convertible(value):
-                return False
-        if entry["n_evaluable"] > entry["n"]:
-            return False
-        for key in (
-            "total_tokens",
-            "cacheable_tokens",
-            "shared_prefixes",
-            "achievable_tokens",
-            "block_cacheable_blocks",
-            "distinct_block_prefixes",
-            "achievable_blocks",
-            "n_duplicate_prompts",
-        ):
-            value = entry.get(key)
-            if type(value) is not int or value < 0 or not _float_convertible(value):
-                return False
-        if entry["achievable_tokens"] != entry["cacheable_tokens"] - entry["shared_prefixes"]:
-            return False
-        if (
-            entry["achievable_blocks"]
-            != entry["block_cacheable_blocks"] - entry["distinct_block_prefixes"]
-        ):
-            return False
-        if entry["cacheable_tokens"] > entry["total_tokens"]:
-            return False
-        if entry["n_duplicate_prompts"] > entry["n_evaluable"]:
-            return False
-        for key in (
-            "potential_token_fraction",
-            "achievable_token_fraction",
-            "potential_block_fraction",
-            "achievable_block_fraction",
-        ):
-            value = entry.get(key)
-            if entry["n_evaluable"] == 0:
-                if value is not None:
-                    return False
-            elif not _share_in_unit(value):
-                return False
-        mean = entry.get("mean_prompt_tokens")
-        if entry["n_evaluable"] == 0:
-            if mean is not None:
-                return False
-        elif not _positive_number(mean):
-            return False
-        if entry["n_evaluable"] > 0:
-            # Recompute (cycle 177, wave-7 F6b): the mean and all
-            # four fractions are the stored counts' ratios under
-            # the payload's own block_size -- bit-exact, because the
-            # producer computes the same expressions.
-            total = entry["total_tokens"]
-            if total <= 0:
-                return False
-            # The block fractions below convert the PRODUCT
-            # block_size * blocks; two individually convertible
-            # factors can compose past float range, so the products
-            # are gated as composed values (wave-8 F5).
-            if not _float_convertible(block_size * entry["block_cacheable_blocks"]):
-                return False
-            if not _float_convertible(block_size * entry["achievable_blocks"]):
-                return False
-            if mean != total / entry["n_evaluable"]:
-                return False
-            if entry["potential_token_fraction"] != entry["cacheable_tokens"] / total:
-                return False
-            if entry["achievable_token_fraction"] != entry["achievable_tokens"] / total:
-                return False
-            if (
-                entry["potential_block_fraction"]
-                != block_size * entry["block_cacheable_blocks"] / total
-            ):
-                return False
-            if (
-                entry["achievable_block_fraction"]
-                != block_size * entry["achievable_blocks"] / total
-            ):
-                return False
-        achievable_token = entry.get("achievable_token_fraction")
-        potential_token = entry.get("potential_token_fraction")
-        achievable_block = entry.get("achievable_block_fraction")
-        potential_block = entry.get("potential_block_fraction")
-        # isinstance narrows for mypy where type() in (...) does not;
-        # bools were already rejected by the per-key loops above.
-        if (
-            isinstance(achievable_token, (int, float))
-            and isinstance(potential_token, (int, float))
-            and isinstance(achievable_block, (int, float))
-            and isinstance(potential_block, (int, float))
-            and not (
-                achievable_block <= achievable_token <= potential_token
-                and achievable_block <= potential_block <= potential_token
-            )
-        ):
-            return False
+    if any(
+        entry is not None and not _cache_profile_cell_valid(entry, block_size)
+        for entry in per_candidate.values()
+    ):
+        return False
     for key in ("most_sharable", "least_sharable", "excluded_candidates"):
         value = payload.get(key)
         if type(value) is not list or not all(type(c) is str for c in value):

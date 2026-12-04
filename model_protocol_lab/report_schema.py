@@ -17,6 +17,26 @@ _FORWARD_COUNTS = frozenset(
 )
 
 
+def _float_convertible(value: int) -> bool:
+    """Check whether an integer can enter floating-point report arithmetic.
+
+    Parameters
+    ----------
+    value
+        Integer admitted by the caller's type check.
+
+    Returns
+    -------
+    bool
+        True when converting the integer to a float stays within range.
+    """
+    try:
+        float(value)
+    except OverflowError:
+        return False
+    return True
+
+
 def valid_forward_work(work: Any) -> bool:
     """Validate a primary CPU forward-work receipt.
 

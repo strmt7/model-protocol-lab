@@ -13,13 +13,15 @@ The 0.2.0 release decision remains with the repository owner. An exact
 candidate needs the complete release-policy result, an executable
 artifact rehearsal, and current analyzer evidence. RR-05 is parked.
 
-The complete 0.2.0 release policy rejected `293e0fa` on one required
+The complete 0.2.0 release policy rejected `94de611` on one required
 workflow, the Findings guard. Its original CodeQL archive verified
 against the exact workflow attempt, enforcement timestamps, and
 artifact digest. It recorded zero open CodeQL alerts. DeepSource was
-unconfigured. The fixture, serving journal, tokenizer, measurement,
-and MCP transport checkpoints recorded the same two analyzer outcomes.
-[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47350306530) ·
+unconfigured. The structured grading, fixture, serving journal,
+tokenizer, measurement, and MCP transport checkpoints recorded the same
+two analyzer outcomes.
+[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47364547552) ·
+[Structured grading guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47350306530) ·
 [Fixture guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47337744685) ·
 [Serving journal guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47320692793) ·
 [Tokenizer guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47300882938) ·
@@ -61,6 +63,23 @@ modes. The artifact hashes bind the physical distributions.
 [Artifact rehearsal](STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)
 
 ## Latest verified checkpoint
+
+The `94de611` prefix-cache checkpoint ran 10,710 unittest cases with
+five skips and covered 67,191 of 70,440 statements and branches.
+Pytest passed 10,706 cases with 10 skips. The hosted Linux matrix
+passed the exact coverage gate. Windows completed all eight chunks with
+10,090 cases collected. Strict MkDocs resolved 7,514 internal links.
+
+The source distribution passed its 207-module installed scope and
+reproduced the wheel byte for byte. The installed wheel matched all
+4,340 cache controls across Python 3.11–3.13. The paired SmolLM CPU
+replay matched all eight requests, profiles across three formats,
+results JSON, HTML, and the progress journal.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/94de611a0b541edc797c61e0ccfa1bb706fe6116) ·
+[Linux CI](https://github.com/strmt7/model-protocol-lab/actions/runs/47364547599) ·
+[Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47364547685)
+
+### Structured grading checkpoint
 
 The `293e0fa` structured grading checkpoint ran 10,710 unittest cases
 with five skips and covered 67,197 of 70,446 statements and branches.

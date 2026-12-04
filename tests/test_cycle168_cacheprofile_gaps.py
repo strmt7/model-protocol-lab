@@ -26,6 +26,7 @@ class CellValidatorCoverageTests(unittest.TestCase):
         valid = experiments._cache_profile_cell_valid
         self.assertTrue(valid(_valid_cell()))
         hostile_values = {
+            "n": 10**400,
             # Block identity: valid cell has 0 == 0 - 0; 0 - 1 != 0.
             "distinct_block_prefixes": 1,
             # Cacheable tokens cannot exceed the token total.

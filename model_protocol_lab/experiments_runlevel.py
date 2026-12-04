@@ -11,6 +11,7 @@ from threading import Event
 from typing import Any
 
 from .backends import TokenHealingBackend
+from .cacheprofile import _cache_profile_cell_valid as _cache_profile_cell_valid
 from .cacheprofile import candidate_cache_profile
 from .core import Backend, Fixture, Format, Message, _valid_token_ids, evaluate, first_boundary
 from .deliforge import (
@@ -43,7 +44,6 @@ from .experiments_core import (
     _in_closed_range,
     _nonnegative_number,
     _original_fixture_id,
-    _positive_number,
     _resolve_boundaries,
     _ScriptedEmissionBackend,
     _search_decision,
@@ -68,6 +68,7 @@ from .fewshot import (
 )
 from .perturbation import PERTURBATION_OPERATORS, perturb_fixtures, variant_plan
 from .portfolio import greedy_cover, oracle_rates, per_fixture_oracle_winners
+from .report_schema import _float_convertible
 from .scorerlens import LADDER_ID as SCORERLENS_LADDER_ID
 from .scorerlens import LADDER_SPEC as SCORERLENS_LADDER_SPEC
 from .scorerlens import analyze_candidate as scorerlens_analyze_candidate
@@ -3564,112 +3565,6 @@ def cache_profile_stage(
     }
 
 
-def _cache_profile_cell_valid(entry: Any, block_size: int | None = None) -> bool:
-    """Structural check for one candidate cell of a cache-profile stage.
-
-    Derived values are recomputed from the stored counts (cycle 177,
-    wave-7 F6b; the answer-collision validator's standard): the mean
-    and the token fractions are the counts' ratios, bit-exact
-    because the producer computes the same divisions. The block
-    fractions need the stage's ``block_size``, which is not a cell
-    field: callers that have it (the profile assembler) pass it and
-    get the block recompute too; direct callers without it skip
-    only that pair.
-    """
-    if type(entry) is not dict:
-        return False
-    for key in ("n", "n_evaluable"):
-        value = entry.get(key)
-        if type(value) is not int or value < 0:
-            return False
-    if entry["n_evaluable"] > entry["n"]:
-        return False
-    for key in (
-        "total_tokens",
-        "cacheable_tokens",
-        "shared_prefixes",
-        "achievable_tokens",
-        "block_cacheable_blocks",
-        "distinct_block_prefixes",
-        "achievable_blocks",
-        "n_duplicate_prompts",
-    ):
-        value = entry.get(key)
-        if type(value) is not int or value < 0:
-            return False
-    # Integer identities the producer guarantees (wave-2 C3 lesson:
-    # enforce at the value level, not just the type level).
-    if entry["achievable_tokens"] != entry["cacheable_tokens"] - entry["shared_prefixes"]:
-        return False
-    if (
-        entry["achievable_blocks"]
-        != entry["block_cacheable_blocks"] - entry["distinct_block_prefixes"]
-    ):
-        return False
-    if entry["cacheable_tokens"] > entry["total_tokens"]:
-        return False
-    if entry["n_duplicate_prompts"] > entry["n_evaluable"]:
-        return False
-    for key in (
-        "potential_token_fraction",
-        "achievable_token_fraction",
-        "potential_block_fraction",
-        "achievable_block_fraction",
-    ):
-        value = entry.get(key)
-        if entry["n_evaluable"] == 0:
-            if value is not None:
-                return False
-        elif not _share_in_unit(value):
-            return False
-    mean = entry.get("mean_prompt_tokens")
-    if entry["n_evaluable"] == 0:
-        if mean is not None:
-            return False
-    elif not _positive_number(mean):
-        return False
-    if entry["n_evaluable"] > 0:
-        # Recompute (F6b): evaluable prompts are non-empty by the
-        # pinned predicate, so total_tokens is positive here and
-        # every division below is the producer's own.
-        total = entry["total_tokens"]
-        if total <= 0:
-            return False
-        if mean != total / entry["n_evaluable"]:
-            return False
-        if entry["potential_token_fraction"] != entry["cacheable_tokens"] / total:
-            return False
-        if entry["achievable_token_fraction"] != entry["achievable_tokens"] / total:
-            return False
-        if block_size is not None:
-            if (
-                entry["potential_block_fraction"]
-                != block_size * entry["block_cacheable_blocks"] / total
-            ):
-                return False
-            if (
-                entry["achievable_block_fraction"]
-                != block_size * entry["achievable_blocks"] / total
-            ):
-                return False
-    # Ordering invariants (cycle-168 red-team R8/S5): block <= token at
-    # both levels, achievable <= potential at both levels.
-    achievable_token = entry.get("achievable_token_fraction")
-    potential_token = entry.get("potential_token_fraction")
-    achievable_block = entry.get("achievable_block_fraction")
-    potential_block = entry.get("potential_block_fraction")
-    return not (
-        isinstance(achievable_token, (int, float))
-        and isinstance(potential_token, (int, float))
-        and isinstance(achievable_block, (int, float))
-        and isinstance(potential_block, (int, float))
-        and not (
-            achievable_block <= achievable_token <= potential_token
-            and achievable_block <= potential_block <= potential_token
-        )
-    )
-
-
 def cache_profile_profile(
     candidates: tuple[str, ...],
     stage: dict[str, Any],
@@ -3703,10 +3598,14 @@ def cache_profile_profile(
     if type(stage) is not dict:
         return {"available": False, "detail": "stage_invalid"}
     block_size = stage.get("block_size")
-    if type(block_size) is not int or block_size < 1:
+    if type(block_size) is not int or block_size < 1 or not _float_convertible(block_size):
         return {"available": False, "detail": "stage_invalid"}
     n_observations = stage.get("n_observations")
-    if type(n_observations) is not int or n_observations < 0:
+    if (
+        type(n_observations) is not int
+        or n_observations < 0
+        or not _float_convertible(n_observations)
+    ):
         return {"available": False, "detail": "stage_invalid"}
     per_candidate = stage.get("per_candidate")
     if type(per_candidate) is not dict or not all(type(k) is str for k in per_candidate):

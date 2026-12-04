@@ -1285,6 +1285,10 @@ rows yields `stage_invalid`. `diff-reports` compares sharing fractions,
 candidate sets, and exclusions. Candidate selection uses its own
 evaluation criteria.
 
+The stage and `diff-reports` both recompute candidate fractions from
+their stored counts. Counts must fit the floating-point range used for
+those ratios. A stage outside that range yields `stage_invalid`.
+
 ### 8.34 Labeled-block confidentiality (`confidentiality`)
 
 If you prepend standing instructions to every prompt as a labeled block,

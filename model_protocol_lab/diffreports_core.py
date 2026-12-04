@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from .registry import INSTRUMENTS
+from .report_schema import _float_convertible as _float_convertible
 from .report_schema import (
     invalid_forward_budget_field,
     supports_report_schema,
@@ -334,25 +335,6 @@ def _degrade_evidence_excluded(
         return degraded
     degraded["available"] = "new" if old_excluded else "old"
     return degraded
-
-
-def _float_convertible(value: int) -> bool:
-    """Whether an int converts to float without overflowing.
-
-    A stored results payload can carry an int of up to 4,300 digits
-    (the bounded loader's cap); the producers' counts never approach
-    float range, so an int beyond it is outside the producer domain
-    in the same way a non-float32-representable total is. Validators
-    that feed a stored int into float conversion gate on this first:
-    the payload is invalid, never an ``OverflowError`` traceback
-    (wave-8 F5). The boundary is float's own -- tested by conversion,
-    not by a literal bound.
-    """
-    try:
-        float(value)
-    except OverflowError:
-        return False
-    return True
 
 
 def _valid_primary_pair(payload: dict[str, Any]) -> bool:
