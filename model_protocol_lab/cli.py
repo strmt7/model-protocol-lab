@@ -3546,16 +3546,31 @@ def _run_choiceaudit_probe(
     result: dict[str, Any],
     cases: Any,
     *,
-    cancel: Any,
+    cancel: Event | None,
 ) -> None:
-    """Run the choice-scoring audit; never raises.
+    """Measure teacher-forced choice scores over recorded search prompts.
 
-    The audit's native arm is the recorded native search, so a
-    failed, cancelled, or truncated search gates it to zero
-    forwards (leading's wrapper gate). Teacher forcing runs
-    over the recorded prompts; the run's cancel event is
-    threaded into the stage.
+    Parameters
+    ----------
+    backend
+        Tokenizer and logits provider for the recorded prompts.
+    formats
+        Candidate formats in search order.
+    result
+        Run report updated in place under ``choice_audit``.
+    cases
+        Search fixtures supplying the expected answers and other choices.
+    cancel
+        Optional run event used to stop dispatch and withhold partial scores.
+
+    Returns
+    -------
+    None
+        The report receives the comparison or an unavailable detail.
     """
+    section = "choice_audit"
+    if _probe_cancelled(result, section, cancel):
+        return
     try:
         from .experiments import choiceaudit_analysis, choiceaudit_stage
 
@@ -3566,23 +3581,27 @@ def _run_choiceaudit_probe(
             or type(search) is not list
             or len(search) != len(formats)
         ):
-            result["choice_audit"] = {
+            result[section] = {
                 "available": False,
                 "detail": "native_search_incomplete",
             }
             return
         stage = choiceaudit_stage(backend, formats, cases, search, cancel=cancel)
-        result["choice_audit"] = choiceaudit_analysis(
+        if _probe_cancelled(result, section, cancel):
+            return
+        comparison = choiceaudit_analysis(
             stage,
             result.get("decision"),
             result.get("selected_candidate"),
             names,
         )
     except Exception:  # noqa: BLE001 -- choice audit must not fail the run
-        result["choice_audit"] = {
+        comparison = {
             "available": False,
             "detail": "choiceaudit_unavailable",
         }
+    if not _probe_cancelled(result, section, cancel):
+        result[section] = comparison
 
 
 def _run_precision_probe(
@@ -3596,20 +3615,41 @@ def _run_precision_probe(
     boundary_map: Any,
     max_new_tokens: int,
     seed: int,
-    cancel: Any,
+    cancel: Event | None,
 ) -> None:
-    """Run the load-precision probe; never raises.
+    """Compare recorded native results with a bfloat16 search arm.
 
-    The probe's fp32 arm is the recorded native search, so a
-    failed, cancelled, or truncated search gates it to zero
-    forwards (the choice-audit wrapper gate, verbatim). The
-    bf16 arm is a second LocalHFBackend over the same checkpoint
-    directory, constructed by the dispatch site in the stage
-    phase (None here when that construction failed) with the
-    full forwarding set (device, max_context, boundary and
-    boundary_map, budget, seed), so the two arms differ in load
-    dtype only. Informational only; never touches selection.
+    Parameters
+    ----------
+    backend
+        Native backend used for reference scores.
+    formats
+        Candidate formats in search order.
+    result
+        Run report updated in place under ``precision``.
+    cases
+        Search fixtures shared by both arms.
+    bf16_backend
+        Alternate backend for this checkpoint, or None when unavailable.
+    boundary
+        Default response boundary token IDs.
+    boundary_map
+        Optional candidate-specific response boundary token IDs.
+    max_new_tokens
+        Maximum generated tokens per alternate-arm request.
+    seed
+        Run seed for fixture-specific generation.
+    cancel
+        Optional run event shared by preparation, both arms and scoring.
+
+    Returns
+    -------
+    None
+        The report receives the comparison or an unavailable detail.
     """
+    section = "precision"
+    if _probe_cancelled(result, section, cancel):
+        return
     try:
         from .experiments import precision_stage
 
@@ -3619,18 +3659,18 @@ def _run_precision_probe(
             or type(search) is not list
             or len(search) != len(formats)
         ):
-            result["precision"] = {
+            result[section] = {
                 "available": False,
                 "detail": "native_search_incomplete",
             }
             return
         if bf16_backend is None:
-            result["precision"] = {
+            result[section] = {
                 "available": False,
                 "detail": "precision_unavailable",
             }
             return
-        result["precision"] = precision_stage(
+        comparison = precision_stage(
             backend,
             bf16_backend,
             formats,
@@ -3643,10 +3683,12 @@ def _run_precision_probe(
             cancel=cancel,
         )
     except Exception:  # noqa: BLE001 -- precision probe must not fail the run
-        result["precision"] = {
+        comparison = {
             "available": False,
             "detail": "precision_unavailable",
         }
+    if not _probe_cancelled(result, section, cancel):
+        result[section] = comparison
 
 
 def _run_confidence_probe(

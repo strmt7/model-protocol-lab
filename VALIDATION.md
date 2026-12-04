@@ -5,6 +5,12 @@ links the newest verified commits, hosted jobs, local artifact rehearsals,
 and remaining release gates. The dated entries below retain their original
 source and test scope.
 
+Eleven paired controls interrupted the shared scorer, choice audit,
+or precision comparison at tokenization, alignment, generation,
+and scoring boundaries. Each stopped path reports `cancelled` and
+starts zero backend callbacks after the event. All three ordinary
+controls preserve full results and request traces.
+
 The assistant-prefill controls stopped the direct stage and CLI probe
 at entry, prefix encoding, prefix decoding, and generation. No
 backend call started after the event. An interrupted panel retains
@@ -26,7 +32,7 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**10,722 tests** with the hashed `dev-hf` lock.
+**10,724 tests** with the hashed `dev-hf` lock.
 
 A controlled December 3 probe reproduced false search flips when only the
 primary run's held-out label changed, including all three option-position

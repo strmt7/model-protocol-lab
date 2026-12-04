@@ -12765,3 +12765,18 @@ Eight stop controls covered preparation and generation through the
 direct stage and CLI. No later backend callback started. A stopped
 panel kept completed cells and withheld its verdict. Two ordinary
 traces retained their previous tokenization and analysis results.
+
+## 2026-12-04 Teacher-forced cancellation
+
+Transformers shifts causal language model labels to the next-token
+position. The lab scores the aligned continuation span over recorded
+prompt IDs and retains the exact token denominator. The run event is
+checked between tokenizer calls and at scoring forwards so a stop
+does not publish a partial choice panel or precision comparison.
+[Transformers causal language modeling](https://huggingface.co/docs/transformers/v5.22.1/en/tasks/language_modeling) ·
+[Python thread events](https://docs.python.org/3.14/library/threading.html#event-objects)
+
+The old choice audit issued 32 backend calls after a pre-set stop.
+The precision control recorded as many as 55 later callbacks.
+Eleven paired stops ended with zero later callbacks after the change.
+Three ordinary controls matched the prior results and request traces.

@@ -13,14 +13,15 @@ The 0.2.0 release decision remains with the repository owner. An exact
 candidate needs the complete release-policy result, an executable
 artifact rehearsal, and current analyzer evidence. RR-05 is parked.
 
-The complete 0.2.0 release policy rejected `78db39f` on one required
+The complete 0.2.0 release policy rejected `533834a` on one required
 workflow, the Findings guard. Its original CodeQL archive verified
 against the exact workflow attempt, enforcement timestamps, and
 artifact digest. It recorded zero open CodeQL alerts. DeepSource was
 unconfigured. The prefix-cache, structured grading, fixture, serving journal,
 tokenizer, measurement, and MCP transport checkpoints recorded the same
 two analyzer outcomes.
-[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47423162867) ·
+[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47436042612) ·
+[Advisory boundary guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47423162867) ·
 [Batch cancellation guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47409745098) ·
 [Cache-validation guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47379566066) ·
 [Prefix-cache guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47364547552) ·
@@ -66,6 +67,23 @@ modes. The artifact hashes bind the physical distributions.
 [Artifact rehearsal](STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)
 
 ## Latest verified checkpoint
+
+The `533834a` assistant-prefill checkpoint ran 10,716 unittest cases
+with five skips and covered 67,105 of 70,360 statements and branches.
+Pytest passed 10,712 cases with 10 skips. The Linux coverage matrix
+passed, and Windows completed all eight chunks with 10,096 cases
+collected. Strict MkDocs resolved 7,524 internal links.
+
+The source distribution passed its 207-module installed scope and
+reproduced the wheel byte for byte. The ordinary SmolLM replay
+matched eight primary and 18 prefill requests, reports and journal
+bytes. Signal controls during prefix encoding and generation kept
+the primary evidence. The encode stop skipped the round-trip decode.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/533834ae31e34615627cffcc41b0ca515a7d9fa7) ·
+[Linux CI](https://github.com/strmt7/model-protocol-lab/actions/runs/47436042607) ·
+[Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47436042520)
+
+### Advisory boundary checkpoint
 
 The `78db39f` advisory boundary checkpoint ran 10,713 unittest cases
 with five skips and covered 67,070 of 70,322 statements and branches.
@@ -494,6 +512,7 @@ in the hand-off from the core evaluator to optional measurements.
 | Stop during batch invariance | The probe continued tokenizing fixtures, and the stage could publish a result after a stop during solo or batched generation. | The probe skips later encodes and requests. A stop during the capability lookup, final solo request or batch call records `cancelled` and discards the interrupted outcome. |
 | Stop during the core boundary text comparison | The evaluator decoded the retained output after a stop during boundary decoding and recorded a diagnostic result. | Either interrupted decode leaves the diagnostic unmeasured. The core answer, token boundary, and score remain recorded. |
 | Stop during assistant prefill | The direct stage could tokenize after the event, and the CLI reported a generic unavailable detail. | The stage skips later preparation and requests. Completed candidate cells remain recorded, and the interrupted panel yields a cancelled comparison. |
+| Stop during teacher-forced diagnostics | Choice preparation and precision scoring submitted callbacks after the event. A stop during the final alternate candidate could still yield a precision comparison. | Shared scoring, choice and precision checks stop later callbacks. The comparison is withheld and the primary decision remains. |
 | Stop during a synchronous serving request | The CPU adapter issued a second detokenization control after the main call set the event. | The pending observation raises `ExecutionCancelled`. A stop during either call leaves the row unmeasured. Completed calls retain their prior evidence shape. |
 | Stop through the serving stage | The stage dropped its event before calling the adapter. Standalone and cache wrote an interrupted second row. Fidelity buffered and then lost its first complete row. | In all three controls the first row is recorded, the second leaves no row, and its auxiliary request never starts. |
 | Serving resource limits | Fidelity dispatched all four requests even when the sink declined the first record. The cell quota applied only to standalone work. | Fidelity stopped at one request with either the byte rejection or a one-cell quota. A standalone and cache control stopped at two cells overall. |

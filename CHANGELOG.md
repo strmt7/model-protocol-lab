@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (teacher-forced cancellation, 2026-12-04)
+
+- Stop choice and precision scoring at tokenizer and model callback
+  boundaries. Withhold interrupted comparisons and preserve the
+  primary result.
+
 ### Fixed (assistant-prefill cancellation, 2026-12-04)
 
 - Stop prefill preparation and candidate requests when the run stops.

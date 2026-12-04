@@ -36,6 +36,7 @@ from __future__ import annotations
 import math
 import struct
 from dataclasses import dataclass
+from threading import Event
 from typing import Any, Literal
 
 from .core import Backend
@@ -84,6 +85,7 @@ _REASON_PROVIDER = frozenset(
 )
 _REASON_ENGINE = frozenset(
     {
+        "cancelled",
         "empty_prompt",
         "logits_not_supported",
         "forward_failed",
@@ -234,7 +236,11 @@ def _safe_encode(backend: Backend, text: str) -> tuple[int, ...] | None:
 
 
 def check_alignment(
-    backend: Backend, prompt_ids: tuple[int, ...], target_ids: tuple[int, ...]
+    backend: Backend,
+    prompt_ids: tuple[int, ...],
+    target_ids: tuple[int, ...],
+    *,
+    cancel: Event | None = None,
 ) -> AlignmentCheck:
     """Verify the prompt/target split at the token-ID level (§9.3).
 
@@ -253,30 +259,44 @@ def check_alignment(
         Exact input IDs supplied to the model.
     target_ids
         Standalone IDs of the expected answer.
+    cancel
+        Optional stop event checked at each tokenizer boundary.
 
     Returns
     -------
     AlignmentCheck
         Alignment status and a stable reason if either round trip or the joint encoding
-        fails.
+        fails or is interrupted.
     """
+    if cancel is not None and cancel.is_set():
+        return AlignmentCheck(False, "cancelled", "", "")
     prompt_text = _safe_decode(backend, prompt_ids)
+    if cancel is not None and cancel.is_set():
+        return AlignmentCheck(False, "cancelled", "", "")
     if prompt_text is None:
         return AlignmentCheck(False, "decode_failed", "", "")
     target_text = _safe_decode(backend, target_ids)
+    if cancel is not None and cancel.is_set():
+        return AlignmentCheck(False, "cancelled", prompt_text, "")
     if target_text is None:
         return AlignmentCheck(False, "decode_failed", prompt_text, "")
     re_prompt = _safe_encode(backend, prompt_text)
+    if cancel is not None and cancel.is_set():
+        return AlignmentCheck(False, "cancelled", prompt_text, target_text)
     if re_prompt is None:
         return AlignmentCheck(False, "encode_failed", prompt_text, target_text)
     if re_prompt != prompt_ids:
         return AlignmentCheck(False, "prompt_roundtrip_mismatch", prompt_text, target_text)
     re_target = _safe_encode(backend, target_text)
+    if cancel is not None and cancel.is_set():
+        return AlignmentCheck(False, "cancelled", prompt_text, target_text)
     if re_target is None:
         return AlignmentCheck(False, "encode_failed", prompt_text, target_text)
     if re_target != target_ids:
         return AlignmentCheck(False, "target_roundtrip_mismatch", prompt_text, target_text)
     combined = _safe_encode(backend, prompt_text + target_text)
+    if cancel is not None and cancel.is_set():
+        return AlignmentCheck(False, "cancelled", prompt_text, target_text)
     if combined is None:
         return AlignmentCheck(False, "encode_failed", prompt_text, target_text)
     if combined != prompt_ids + target_ids:
@@ -310,7 +330,11 @@ def _provider_code(exc: BaseException) -> str:
 
 
 def score_target_logprobs(
-    backend: Backend, prompt_ids: tuple[int, ...], target_ids: tuple[int, ...]
+    backend: Backend,
+    prompt_ids: tuple[int, ...],
+    target_ids: tuple[int, ...],
+    *,
+    cancel: Event | None = None,
 ) -> TargetScore:
     """Score a target span by teacher forcing against ``backend`` (§9.3-§9.5).
 
@@ -326,14 +350,32 @@ def score_target_logprobs(
     position. Alignment failures, forward failures, and invalid logits
     yield ``unavailable`` with a fixed reason -- never an exception and
     never a silent guess. Malformed caller input (non-tuple or non-int IDs)
-    raises TypeError/ValueError instead, since that is a programming error
-    rather than a property of the fixture.
+    raises TypeError or ValueError.
+
+    Parameters
+    ----------
+    backend
+        Tokenizer and full-sequence logits provider.
+    prompt_ids
+        Exact IDs preceding the scored span.
+    target_ids
+        Exact IDs to score in continuation order.
+    cancel
+        Optional stop event shared by alignment and scoring.
+
+    Returns
+    -------
+    TargetScore
+        Token log-probabilities and aggregate lengths, or a fixed reason
+        when scoring is unavailable. An interruption records ``cancelled``.
     """
     if type(prompt_ids) is not tuple or type(target_ids) is not tuple:
         raise TypeError("token_id_sequences_must_be_tuples")
     for ids in (prompt_ids, target_ids):
         if any(type(t) is not int or t < 0 for t in ids):
             raise ValueError("invalid_token_ids")
+    if cancel is not None and cancel.is_set():
+        return _unavailable("cancelled", 0, len(prompt_ids))
     if not target_ids:
         return TargetScore(
             status=STATUS_OK_EMPTY,
@@ -354,12 +396,16 @@ def score_target_logprobs(
         and any(t >= vocab_size for t in prompt_ids + target_ids)
     ):
         return _unavailable("token_id_out_of_range", 0, len(prompt_ids))
-    alignment = check_alignment(backend, prompt_ids, target_ids)
+    alignment = check_alignment(backend, prompt_ids, target_ids, cancel=cancel)
+    if cancel is not None and cancel.is_set():
+        return _unavailable("cancelled", 0, len(prompt_ids))
     target_byte_length = len(alignment.target_text.encode("utf-8"))
     if not alignment.ok:
         reason = alignment.reason if alignment.reason in _REASON_ALIGNMENT else "forward_failed"
         return _unavailable(reason, target_byte_length, len(prompt_ids))
     provider = getattr(backend, "forward_logits", None)
+    if cancel is not None and cancel.is_set():
+        return _unavailable("cancelled", target_byte_length, len(prompt_ids))
     if not callable(provider):
         return _unavailable("logits_not_supported", target_byte_length, len(prompt_ids))
     try:
@@ -369,13 +415,18 @@ def score_target_logprobs(
     except BaseException as exc:  # noqa: BLE001 -- provider failures become fixed codes
         # As in core.py: a misbehaving logits provider raising BaseException
         # becomes one unavailable score, not a lost run. Interrupts propagate.
-        return _unavailable(_provider_code(exc), target_byte_length, len(prompt_ids))
+        reason = "cancelled" if cancel is not None and cancel.is_set() else _provider_code(exc)
+        return _unavailable(reason, target_byte_length, len(prompt_ids))
+    if cancel is not None and cancel.is_set():
+        return _unavailable("cancelled", target_byte_length, len(prompt_ids))
     try:
         per_token, total, mean = score_span_from_logits(
             logits, prompt_len=len(prompt_ids), target_ids=target_ids
         )
     except Exception as exc:  # noqa: BLE001 -- math rejections become fixed codes
         return _unavailable(_provider_code(exc), target_byte_length, len(prompt_ids))
+    if cancel is not None and cancel.is_set():
+        return _unavailable("cancelled", target_byte_length, len(prompt_ids))
     return TargetScore(
         status=STATUS_OK,
         reason=None,

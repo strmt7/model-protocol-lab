@@ -2220,9 +2220,10 @@ forward passes per candidate per fixture (9,600 at the
 legal maximum: 24 candidates x 100 fixtures x 4). The
 full contract, including the donor rule, the evaluability
 rule, and the red-team adjudication that reshaped both,
-is in `docs/CHOICE_AUDIT_DESIGN.md`. Informational only:
-the audit never affects selection, and the stage never
-fails the run.
+is in `docs/CHOICE_AUDIT_DESIGN.md`. Selection uses the
+primary search evidence. A stop during choice preparation,
+alignment, or scoring records `detail: cancelled` and
+withholds the comparison.
 
 ### 8.48 Load precision (`precision`)
 
@@ -2248,6 +2249,10 @@ is re-applied to both arms over their shared paired
 population and the outcomes compared, withheld when any
 candidate's completed sets mismatch, when the primary run
 produced no winner, or when nothing paired.
+
+The precision probe shares the run's stop event across generation
+and both scoring arms. An interrupted comparison records
+`detail: cancelled` and preserves the primary search evidence.
 
 Read the numbers at their stated scope. This is dtype
 precision, not quantization: the bf16 arm is a load-time

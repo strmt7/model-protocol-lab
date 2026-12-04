@@ -2407,20 +2407,21 @@ def choiceaudit_stage(
     protocol["fingerprint"] = _ca.protocol_fingerprint(
         fixture_ids, block, _backend_fingerprint(backend)
     )
+
+    def unavailable(detail: str) -> dict[str, Any]:
+        """Return a stage refusal with its protocol identity."""
+        return {"available": False, "detail": detail, "protocol": protocol, "candidates": {}}
+
+    def stopped() -> bool:
+        """Check the owning run's cooperative stop event."""
+        return cancel is not None and cancel.is_set()
+
     if len(formats) * len(cases) > _ca.MAX_RECORDS:
-        return {
-            "available": False,
-            "detail": _ca.DETAIL_BUDGET_EXCEEDED,
-            "protocol": protocol,
-            "candidates": {},
-        }
+        return unavailable(_ca.DETAIL_BUDGET_EXCEEDED)
+    if stopped():
+        return unavailable("cancelled")
     if not callable(getattr(backend, "forward_logits", None)):
-        return {
-            "available": False,
-            "detail": "logits_not_supported",
-            "protocol": protocol,
-            "candidates": {},
-        }
+        return unavailable("logits_not_supported")
     entries: dict[str, Any] = {}
     if type(search_entries) is list:
         for entry in search_entries:
@@ -2443,6 +2444,8 @@ def choiceaudit_stage(
         texts += [expected_by_id[choice["source_fixture"]] for choice in entry["choices"][1:]]
         ids_for_fixture: list[tuple[int, ...] | None] = []
         for text in texts:
+            if stopped():
+                return unavailable("cancelled")
             try:
                 ids = backend.encode(text)
             except Exception:  # noqa: BLE001 -- encode problems become fixed codes
@@ -2452,10 +2455,6 @@ def choiceaudit_stage(
             ids_for_fixture.append(ids)
         encoded[entry["fixture"]] = ids_for_fixture
     block_by_id = {entry["fixture"]: entry for entry in block}
-
-    def _cancelled() -> bool:
-        """Return the cancelled."""
-        return cancel is not None and cancel.is_set()
 
     candidates: dict[str, Any] = {}
     records_bytes = 0
@@ -2513,18 +2512,15 @@ def choiceaudit_stage(
             if not prompt_ids or any(type(t) is not int or t < 0 for t in prompt_ids):
                 record["prompt_reason"] = _ca.REASON_OBSERVATION_MISSING
                 continue
-            if _cancelled():
-                return {
-                    "available": False,
-                    "detail": "cancelled",
-                    "protocol": protocol,
-                    "candidates": {},
-                }
+            if stopped():
+                return unavailable("cancelled")
             # The prompt span is alignment-checked once per
             # (candidate, fixture): a prompt-side failure voids
             # all four cells with that reason and is counted once,
             # reserving per-cell reasons for target-side causes.
-            prompt_check = check_alignment(backend, prompt_ids, ())
+            prompt_check = check_alignment(backend, prompt_ids, (), cancel=cancel)
+            if stopped():
+                return unavailable("cancelled")
             if not prompt_check.ok:
                 record["prompt_reason"] = (
                     prompt_check.reason if type(prompt_check.reason) is str else "forward_failed"
@@ -2532,6 +2528,8 @@ def choiceaudit_stage(
                 continue
             cells: list[dict[str, Any]] = []
             for target_ids in encoded[case.id]:
+                if stopped():
+                    return unavailable("cancelled")
                 if target_ids is None:
                     cells.append(
                         {
@@ -2544,20 +2542,19 @@ def choiceaudit_stage(
                         }
                     )
                     continue
-                score = score_target_logprobs(backend, prompt_ids, target_ids)
+                score = score_target_logprobs(backend, prompt_ids, target_ids, cancel=cancel)
+                if stopped():
+                    return unavailable("cancelled")
                 cells.append(_choiceaudit_cell(score))
             record["cells"] = cells
         records_bytes += len(
             json.dumps(records, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
         )
         if records_bytes > _ca.MAX_RECORDS_BYTES:
-            return {
-                "available": False,
-                "detail": _ca.DETAIL_BUDGET_EXCEEDED,
-                "protocol": protocol,
-                "candidates": {},
-            }
+            return unavailable(_ca.DETAIL_BUDGET_EXCEEDED)
         candidates[name] = {"status": "available", "detail": "", "records": records}
+    if stopped():
+        return unavailable("cancelled")
     return {
         "available": True,
         "detail": "",
@@ -2693,19 +2690,38 @@ def _precision_cell(
     return cell
 
 
-def _precision_logprob(backend: Any, prompt_ids: tuple[int, ...], expected: str) -> float | None:
-    """Teacher-forced total logprob of the expected answer, or None.
+def _precision_logprob(
+    backend: Any, prompt_ids: tuple[int, ...], expected: str, *, cancel: Event | None
+) -> float | None:
+    """Score the exact expected-answer span for one precision arm.
 
-    One forward per (candidate, fixture) via the scoring engine;
-    any non-ok score (alignment, provider, context) degrades this
-    cell's logprob to None -- never a stage failure, never a guess.
+    Parameters
+    ----------
+    backend
+        Tokenizer and logits provider for this arm.
+    prompt_ids
+        Recorded prompt preceding the target span.
+    expected
+        Expected answer text to encode.
+    cancel
+        Optional stop event shared by both precision arms.
+
+    Returns
+    -------
+    float | None
+        Total log-probability, or None when the score is unavailable.
     """
-
+    if cancel is not None and cancel.is_set():
+        return None
     if not callable(getattr(backend, "forward_logits", None)):
         return None
     try:
+        if cancel is not None and cancel.is_set():
+            return None
         target_ids = backend.encode(expected)
-        score = score_target_logprobs(backend, tuple(prompt_ids), tuple(target_ids))
+        if cancel is not None and cancel.is_set():
+            return None
+        score = score_target_logprobs(backend, tuple(prompt_ids), tuple(target_ids), cancel=cancel)
     except Exception:  # noqa: BLE001 -- scoring problems degrade the cell only
         return None
     if getattr(score, "status", None) != "ok":
@@ -2803,6 +2819,12 @@ def precision_stage(
             "unavailable_candidates": list(names),
         }
 
+    def stopped() -> bool:
+        """Check the owning run's cooperative stop event."""
+        return cancel is not None and cancel.is_set()
+
+    if stopped():
+        return _unavailable("cancelled")
     if getattr(native_backend, "dtype", None) != _pr.NATIVE_DTYPE:
         return _unavailable("native_dtype_not_float32")
     if getattr(bf16_backend, "dtype", None) != _pr.ARM_DTYPE:
@@ -2826,7 +2848,7 @@ def precision_stage(
     unavailable_candidates: list[str] = []
     for fmt in formats:
         name = fmt.name
-        if cancel is not None and cancel.is_set():
+        if stopped():
             return _unavailable("cancelled")
         native_obs = _precision_completed_obs(native_entries.get(name))
         try:
@@ -2841,6 +2863,8 @@ def precision_stage(
             )
         except Exception:  # noqa: BLE001 -- one candidate degrades, not the stage
             report = None
+        if stopped():
+            return _unavailable("cancelled")
         bf16_obs: dict[str, Any] = {}
         if report is not None:
             for obs in report.observations:
@@ -2875,8 +2899,16 @@ def precision_stage(
             if native_o is not None:
                 prompt_ids = tuple(native_o["input_ids"])
             if native_o is not None and bf16_o is not None:
-                fp32_lp = _precision_logprob(native_backend, prompt_ids, expected_by_id[fid])
-                bf16_lp = _precision_logprob(bf16_backend, prompt_ids, expected_by_id[fid])
+                fp32_lp = _precision_logprob(
+                    native_backend, prompt_ids, expected_by_id[fid], cancel=cancel
+                )
+                if stopped():
+                    return _unavailable("cancelled")
+                bf16_lp = _precision_logprob(
+                    bf16_backend, prompt_ids, expected_by_id[fid], cancel=cancel
+                )
+                if stopped():
+                    return _unavailable("cancelled")
             else:
                 fp32_lp = bf16_lp = None
             if native_o is not None:
@@ -2914,6 +2946,8 @@ def precision_stage(
                     "first_divergence": first_divergence,
                 }
             )
+    if stopped():
+        return _unavailable("cancelled")
     derived = _pr.compute_derived(
         records,
         names,
@@ -2921,6 +2955,8 @@ def precision_stage(
         str(result.get("decision")),
         result.get("selected_candidate"),
     )
+    if stopped():
+        return _unavailable("cancelled")
     payload: dict[str, Any] = {
         "available": True,
         "detail": None,

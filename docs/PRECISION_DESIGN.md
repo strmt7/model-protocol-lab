@@ -280,19 +280,17 @@ activations). Measured in this lab's sandbox, bf16 generation
 on CPU ran up to ~6× slower than fp32 on the toy checkpoints —
 on CPU the stage can dominate run time; on CUDA bf16 is the
 serving-fast path (untestable here, per VALIDATION). The help
-text says this, replacing any "reuse halves the cost" framing:
-reuse is a saving relative to running both arms fresh, not
-relative to the status quo. The stage threads the run's cancel
-event into its `evaluate` calls inside an
-`except Exception → precision_unavailable` wrapper; the
-remaining SIGINT exposure of the whole stage phase (signal
-handlers are restored before it) is inherited from transfer
-and is named here rather than inherited silently.
+text describes the alternate search and checkpoint load. The run
+checks for cancellation before loading that checkpoint. The alternate
+generation and both scoring arms share the same event. A stop during
+an in-flight call withholds that result and skips the following calls.
+The report records `detail: cancelled` and retains the primary decision.
 
 ## Guards and failure vocabulary
 
-The stage uses `generate`/`evaluate` only — the paths whose
-non-finite guards are verified: `generate` checks
+The alternate arm uses `generate` through `evaluate`, and both arms
+use the shared teacher-forced scorer for aligned target spans.
+For generation, `generate` checks
 `torch.isfinite(logits)` before argmax and returns
 `invalid_next_token_logits`, which `evaluate` collapses to the
 fixed `backend_reported_error`; the candidate degrades to

@@ -54,6 +54,7 @@ import random
 import struct
 import sys
 import unittest
+from threading import Event
 
 import numpy as np
 import pytest
@@ -76,6 +77,7 @@ from model_protocol_lab.scoring import (
     _unavailable,
     check_alignment,
     score_span_from_logits,
+    score_target_logprobs,
 )
 
 pytestmark = pytest.mark.hf
@@ -1000,6 +1002,45 @@ class TestCheckAlignmentCallOrder(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 
+class TestScoringCancellation(unittest.TestCase):
+    def test_stop_at_each_tokenizer_and_forward_boundary(self) -> None:
+        """Withhold a score and start no new callback after cancellation."""
+        expected = ["decode", "decode", "encode", "encode", "encode", "forward"]
+
+        def score_at(stop_after):
+            event = Event()
+            calls = []
+
+            def record(operation):
+                calls.append(operation)
+                if len(calls) == stop_after:
+                    event.set()
+
+            class Backend:
+                def decode(self, token_ids):
+                    record("decode")
+                    return bytes(token_ids).decode("ascii")
+
+                def encode(self, text):
+                    record("encode")
+                    return tuple(text.encode("ascii"))
+
+                def forward_logits(self, input_ids):
+                    record("forward")
+                    return torch.zeros((len(input_ids), 128))
+
+            if stop_after == 0:
+                event.set()
+            return score_target_logprobs(Backend(), (65,), (66,), cancel=event), calls
+
+        for stop_after in range(len(expected) + 1):
+            with self.subTest(stop_after=stop_after):
+                score, calls = score_at(stop_after)
+                self.assertEqual(calls, expected[:stop_after])
+                self.assertEqual((score.status, score.reason), ("unavailable", "cancelled"))
+                self.assertIsNone(score.total_logprob)
+
+
 class TestProviderCode(unittest.TestCase):
     """Test provider code."""
 
@@ -1137,7 +1178,7 @@ class TestReasonVocabularies(unittest.TestCase):
         """Test engine vocabulary exact."""
         self.assertEqual(
             _REASON_ENGINE,
-            frozenset({"empty_prompt", "logits_not_supported", "forward_failed"}),
+            frozenset({"cancelled", "empty_prompt", "logits_not_supported", "forward_failed"}),
         )
 
     def test_vocabularies_disjoint(self) -> None:

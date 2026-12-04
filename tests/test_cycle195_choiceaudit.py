@@ -938,9 +938,31 @@ class TestStage(unittest.TestCase):
         """Test cancel returns cancelled without partials."""
         event = threading.Event()
         event.set()
-        _, payload = _run_stage(cancel=event)
+        calls = []
+
+        class Backend(_CharBackend):
+            @staticmethod
+            def encode(text):
+                calls.append(text)
+                return _CharBackend.encode(text)
+
+        _, payload = _run_stage(Backend(), cancel=event)
         self.assertFalse(payload["available"])
         self.assertEqual(payload["detail"], "cancelled")
+        self.assertEqual(calls, [])
+
+        class StopDuringScore(Backend):
+            def forward_logits(self, input_ids):
+                calls.append("forward")
+                event.set()
+                return super().forward_logits(input_ids)
+
+        event.clear()
+        stage, payload = _run_stage(StopDuringScore(), cancel=event)
+        self.assertEqual(payload["detail"], "cancelled")
+        self.assertEqual(stage["candidates"], {})
+        self.assertEqual(calls.count("forward"), 1)
+        self.assertEqual(calls[-1], "forward")
 
     def test_candidate_without_observations_is_unavailable(self):
         """Test candidate without observations is unavailable."""

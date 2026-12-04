@@ -333,6 +333,37 @@ class TestPrecisionStage(unittest.TestCase):
         self.assertFalse(payload["available"])
         self.assertEqual(payload["detail"], "cancelled")
 
+    def test_cancel_during_reference_score_skips_other_arm(self):
+        """The alternate scorer receives no callback after the reference stop."""
+        event = Event()
+        forwards = []
+
+        class StopDuringScore(_ScriptedBackend):
+            @staticmethod
+            def forward_logits(input_ids):
+                forwards.append("reference")
+                event.set()
+                return _ScriptedBackend.forward_logits(input_ids)
+
+        class Alternate(_ScriptedBackend):
+            @staticmethod
+            def forward_logits(input_ids):
+                forwards.append("alternate")
+                return _ScriptedBackend.forward_logits(input_ids)
+
+        payload = experiments.precision_stage(
+            StopDuringScore(_full_table()),
+            Alternate(_full_table(), dtype="bfloat16", fingerprint="sha256:alternate"),
+            _FORMATS[:1],
+            _cases(),
+            self._result(),
+            boundary=(7,),
+            cancel=event,
+        )
+        self.assertEqual(forwards, ["reference"])
+        self.assertEqual(payload["detail"], "cancelled")
+        self.assertEqual(payload["records"], [])
+
     def test_records_carry_no_answer_text(self):
         """Test records carry no answer text."""
         _r, payload = _run_stage()

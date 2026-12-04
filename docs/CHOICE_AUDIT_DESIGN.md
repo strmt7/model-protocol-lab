@@ -320,10 +320,10 @@ drift still listed.
   2400` (fits the legal maximum exactly — no legal scale is
   made unavailable) and a 12 MiB records byte cap; breach fails
   closed with `choiceaudit_cell_budget_exceeded`.
-- Cancellation is checked at each fixture boundary (per-cell
-  checks are permitted, not required); a cancelled audit is
-  `{"available": False, "detail": "cancelled"}` with no partial
-  aggregates.
+- The audit checks the run event during choice encoding, between
+  alignment callbacks, and at each scoring forward. An interrupted
+  audit reports `available: false` and `detail: cancelled` and
+  withholds its aggregates.
 - Backends without `forward_logits` (everything except
   `LocalHFBackend` today) yield the whole audit unavailable
   with the engine's `logits_not_supported` detail — honest
