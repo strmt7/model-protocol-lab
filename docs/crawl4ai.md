@@ -40,16 +40,12 @@ python3 tools/crawl4ai_tool.py crawl https://docs.crawl4ai.com/ -o markdown -c c
 An explicit interpreter path works in place of `python3`. Every crawler command
 provisions a missing environment automatically; no separate installation step is
 needed for ordinary use. The installer creates a dedicated environment in the
-user's OS cache and installs Chromium through the
+user's OS cache and installs Chromium and its headless shell through the
 [official Playwright setup path](https://docs.crawl4ai.com/core/installation/).
-The Playwright wheel itself is hash-pinned by the lock, and its bundled
-`browsers.json` pins the exact Chromium revision to install; after the
-browser install, the tool verifies that the installed revision directory
-matches that pin and records the revision in the install receipt. What
-cannot be hash-verified is the browser archive itself: upstream publishes
-no content hash for it, so that one download rests on HTTPS from
-Playwright's CDN and the pinned revision — stated plainly rather than
-papered over.
+The lock hash-pins the Playwright wheel, whose `browsers.json` names both
+browser revisions. Provisioning checks both revision directories before
+writing the installation receipt. The browser archives use Playwright's
+HTTPS download and the pinned revisions for download identity.
 No optional Torch, cosine-model or transformer extra is requested. A cache
 override is available through `MPL_CRAWL4AI_HOME` or `--home <absolute-path>`;
 it must stay outside the source checkout. Browser downloads, package files and
@@ -57,10 +53,18 @@ local Crawl4AI caches are installation data and are not committed or packaged.
 The environment identity includes Python's version and the complete lock hash.
 Text identities normalize CRLF to LF, matching Git's canonical text storage;
 checkout line endings alone cannot trigger a new environment or qualification.
-Package or code changes still produce different identities. Existing
-installations undergo a small exact-version check and are reused without package
-or browser downloads. Setup progress stays hidden; failures retain bounded
-diagnostics. Neither installation nor crawling requires a change to the lab.
+Package or code changes still produce different identities. On reuse, the
+installer checks the package version and both pinned browser directories.
+If a check fails, it runs the same pinned setup. Setup progress stays
+hidden. Failures retain bounded diagnostics.
+
+The upstream CLI reads `~/.crawl4ai/global.yml` and may create its parent
+directory independently of `MPL_CRAWL4AI_HOME`. Its `crawl` command needs
+an existing configuration file or a writable home directory. The public
+`AsyncWebCrawler` API used by qualification can use the configured data
+cache without the CLI configuration file.
+[Upstream CLI source](https://github.com/unclecode/crawl4ai/blob/v0.9.5/crawl4ai/cli.py) ·
+[Playwright browser locations](https://playwright.dev/python/docs/browsers#managing-browser-binaries)
 
 Use `install` to provision ahead of time or `doctor` for installation diagnostics.
 Use `crawl --help` for the upstream CLI options. Browser, extraction and crawler

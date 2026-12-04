@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (installation and pre-flight evidence, 2026-12-04)
+
+- Check the installed source distribution's import origin in its isolated
+  virtual environment and retain bounded pytest failure output in local
+  scratch when requested.
+- Require the pinned Crawl4AI version and both installed browser revisions
+  before reusing the research environment.
+- Describe tokenizer-only verdicts at their measured scope and add a
+  checkout command for finding callable documentation gaps.
+
 ### Fixed (diagnostic attribution, 2026-12-03)
 
 - Perturbation, token healing, instruction hierarchy, assistant prefill,

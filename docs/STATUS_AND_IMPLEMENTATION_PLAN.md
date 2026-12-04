@@ -12,10 +12,11 @@ decision. [Product design](explanation/architecture.md) · [Usage](USAGE.md)
 The 0.2.0 release decision remains with the repository owner. An exact
 candidate needs the complete release-policy result, an executable
 artifact rehearsal, and current analyzer evidence. RR-05 is parked.
-GitHub Findings guard currently rejects the candidate on its DeepSource
-leg. GitHub's CodeQL job and an authenticated archived observation
-establish the scoped historical CodeQL result. The last local call to
-the CodeQL analyses endpoint returned HTTP 403.
+On the `763bb96` checkpoint, GitHub's CodeQL job succeeded and the
+verified findings-guard archive recorded zero open CodeQL alerts. The
+findings guard failed because DeepSource was unconfigured.
+[CodeQL workflow](https://github.com/strmt7/model-protocol-lab/actions/runs/47218594507) ·
+[Findings guard attempt](https://github.com/strmt7/model-protocol-lab/actions/runs/47218594550/attempts/2)
 [Stable-release ledger](STABLE_RELEASE_LEDGER.md)
 
 One worker will continue development directly on `main`. The active
@@ -40,6 +41,25 @@ modes. The artifact hashes bind the physical distributions.
 
 ## Latest verified checkpoint
 
+The `8303cce` diagnostic attribution checkpoint passed 10,694 local
+unittest executions with five skips and 95.47% combined statement and
+branch coverage. Its strict site resolved 7,445 local links across 70
+pages. All 415 Python files compiled on the three supported Python
+versions, and all 112 public CLI options matched the usage guide and
+changelog.
+
+The source distribution passed the 207-module declared scope and rebuilt
+the identical wheel. The installed package reproduced both pinned CPU
+cache controls, the queued-shutdown control, and the two diagnostic
+report pairs with 14 passed bundle checks each. Ubuntu, macOS, and Windows
+wheel smoke passed on GitHub.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/8303cceb8b4adaf20b2e6e4b23c99c89199f9506) ·
+[Linux CI](https://github.com/strmt7/model-protocol-lab/actions/runs/47236350347) ·
+[Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47236350601) ·
+[Cross-OS smoke](https://github.com/strmt7/model-protocol-lab/actions/runs/47236350701)
+
+### Backend lifecycle checkpoint
+
 The `763bb96` backend lifecycle checkpoint passed 10,689 local
 unittest executions with 5 skips and 95.47% coverage. The
 strict site resolved 7,428 local links across 70 pages. The
@@ -48,7 +68,9 @@ in its declared scope and rebuilt the same wheel. From the installed wheel,
 both supported Transformers
 versions reproduced the CPU cache evidence. The installed adapter refused
 all six queued operations after shutdown and completed already admitted
-work. The MCP self-test passed from the wheel.
+work. The MCP self-test passed from the wheel. All ten hosted product jobs
+passed. Linux ran 10,689 tests for each Python version and Windows covered
+10,069 collected tests across eight chunks.
 [Commit](https://github.com/strmt7/model-protocol-lab/commit/763bb9603bc27421cf5275f78a00d7b7c9fb17c6) ·
 [Linux](https://github.com/strmt7/model-protocol-lab/actions/runs/47218594436) ·
 [Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47218594406) ·
@@ -321,6 +343,15 @@ reports, fixture authoring, contamination checks, template probes, MCP
 handlers, and experiment diagnostics, all 1,039 public-named callables
 have a docstring. The inventory flags 555 for argument review based on
 missing names. Review each contract against its source and tests.
+
+Run the source inventory from a checkout to locate documentation gaps.
+It emits package locations and parameter names for review. The report is
+based on Python syntax and simple name matching. Review return behavior,
+preconditions, side effects, and argument meaning against source and tests.
+
+```sh
+python tools/callable_contract_audit.py --source .
+```
 
 | Review pass | Source and documentation | Acceptance check |
 | --- | --- | --- |
@@ -880,6 +911,19 @@ been verified on `main`.
 sha=$(git rev-parse HEAD)
 python tools/local_ci.py --sha "$sha" --json-out "$MPL_EVIDENCE/readiness.json"
 ```
+
+The sdist lane installs from the archive and checks its origin in the new
+virtual environment before executing the declared test scope from extracted
+sources. These checks cover package installation and archive contents.
+For a space-constrained rehearsal, `PIP_INDEX_URL` can name a local Simple
+Repository API mirror of the required wheels. Keep hash enforcement and the
+same lock files. The mirror can serve cached wheels from disk without an extra
+copy of the compressed package set. Add `--work` when invoking the sdist scope
+helper directly to retain bounded stdout and stderr tails from a failed test
+process. The tails stay in local scratch because they may include fixture
+content. The JSON scope receipt records the failure category.
+[Python isolated mode](https://docs.python.org/3.12/using/cmdline.html#cmdoption-I) ·
+[Simple Repository API](https://packaging.python.org/en/latest/specifications/simple-repository-api/)
 
 An original CodeQL ZIP from the exact guard attempt can be supplied with
 `--codeql-archive`. Preserve the original ZIP and its Actions metadata.

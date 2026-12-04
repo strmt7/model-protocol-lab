@@ -196,23 +196,75 @@ class CrawlerContracts(unittest.TestCase):
                     tool.verify_versions(python, env)
 
     def test_install_reuses_qualified_receipt(self):
-        """Purpose: Avoid redundant provisioning
-        Inputs: Valid receipt
-        Outputs: Interpreter reused, no venv build.
-        """
+        """Reuse an existing cache after checking its installed tool and browser pins."""
         with tempfile.TemporaryDirectory() as temp:
             home = Path(temp)
             directory, python, identity = tool.environment_paths(home)
-            directory.mkdir(parents=True)
-            python.parent.mkdir(parents=True, exist_ok=True)
+            python.parent.mkdir(parents=True)
             python.write_text("", encoding="utf-8")
             (directory / "install-receipt.json").write_text(
-                json.dumps({"schema": 1, "version": tool.VERSION, "lock_sha256": identity}),
+                json.dumps(
+                    {
+                        "schema": 1,
+                        "version": tool.VERSION,
+                        "lock_sha256": identity,
+                        "chromium_revision": "1200",
+                    }
+                ),
                 encoding="utf-8",
             )
-            with patch.object(tool.venv, "EnvBuilder") as builder:
+            (home / "browsers/chromium-1200").mkdir(parents=True)
+            (home / "browsers/chromium_headless_shell-1201").mkdir()
+            with (
+                patch.object(tool, "verify_versions") as version,
+                patch.object(tool, "_pinned_chromium_revisions", return_value=("1200", "1201")),
+                patch.object(tool, "_run") as install,
+            ):
                 self.assertEqual(tool.install(home), python)
-                builder.assert_not_called()
+                version.assert_called_once_with(python, tool.tool_environment(home))
+                install.assert_not_called()
+
+    def test_install_repairs_incomplete_browser_cache(self):
+        """Reinstall the pinned browser when the headless shell is missing."""
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            directory, python, identity = tool.environment_paths(home)
+            python.parent.mkdir(parents=True)
+            python.write_text("", encoding="utf-8")
+            receipt = directory / "install-receipt.json"
+            receipt.write_text(
+                json.dumps(
+                    {
+                        "schema": 1,
+                        "version": tool.VERSION,
+                        "lock_sha256": identity,
+                        "chromium_revision": "1200",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            browsers = home / "browsers"
+            (browsers / "chromium-1200").mkdir(parents=True)
+
+            def provision(args, env, timeout):
+                """Supply the missing browser component during Playwright setup."""
+                if args[2:] == ["playwright", "install", "chromium"]:
+                    (browsers / "chromium_headless_shell-1201").mkdir()
+
+            with (
+                patch.object(tool, "verify_versions"),
+                patch.object(tool, "_pinned_chromium_revisions", return_value=("1200", "1201")),
+                patch.object(tool, "_run", side_effect=provision) as install,
+            ):
+                self.assertEqual(tool.install(home), python)
+                commands = [call.args[0][2:] for call in install.call_args_list]
+                self.assertTrue(any("--require-hashes" in args for args in commands))
+                self.assertIn(["playwright", "install", "chromium"], commands)
+            written = json.loads(receipt.read_text(encoding="utf-8"))
+            self.assertEqual(written["chromium_revision"], "1200")
+            self.assertEqual(written["chromium_headless_shell_revision"], "1201")
+            self.assertEqual(written["lock_sha256"], identity)
+            self.assertEqual(list(directory.glob(".install-*")), [])
 
     def test_sites_manifest_has_thirty_two_entries(self):
         """Purpose: Pin the qualification surface

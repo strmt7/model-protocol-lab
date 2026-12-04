@@ -48,7 +48,9 @@ python -m model_protocol_lab doctor --model path/to/checkpoint --dataset YOUR_FI
 
 `doctor` checks the asset manifest (required files, no symlinks, size caps),
 the model config (supported GPT-2/Llama causal-LM settings only), the
-tokenizer document structure, and the fixture schema. With `--boundary-ids` it
+tokenizer document structure, and the fixture schema. It reads the asset
+bytes for the manifest hashes, while weight validation reads container
+headers. With `--boundary-ids` it
 additionally verifies each ID against the tokenizer vocabulary (loading the
 tokenizer only, never the weights). Exit 0 means the run inputs look sane;
 exit 2 lists the failing checks (a verdict, like `verify`; exit 1 is
@@ -74,76 +76,33 @@ window).
 python -m model_protocol_lab doctor --model PRIMARY --portability-matrix SECOND_CHECKPOINT
 ```
 
-For every catalog candidate (each base format plus its bounded local
-repairs -- the same hypothesis space `run --mutate` measures), `doctor`
-checks the candidate's special-token inventory against the second
-checkpoint's tokenizer: each token must be registered in the checkpoint's
-added/special tokens, encode as exactly one token id, and encode to its
-registered id. Tokenizer only -- weights are never loaded -- so this costs
-about as much as the other doctor checks (one tokenizer load plus a few
-encodes per candidate).
+The matrix checks each catalog format and mutation against the second
+checkpoint's tokenizer. For each control literal it checks registration,
+single-token encoding, and agreement with the registered ID.
 
-**Asymmetry warning: `incompatible` means the format cannot be the second
-checkpoint's native format -- re-running the experiment there is
-scientifically pointless, and you learned that for one tokenizer load.
-`compatible` means the format's control tokens are merely encodable as
-atomic special tokens by that tokenizer; it predicts NOTHING about
-experimental success, which depends on the checkpoint's weights.** The
-matrix never transfers a selection verdict across checkpoints and never
-emits a portability score: it is a static exclusion screen, not a
-portability measurement (research basis:
-`docs/RESEARCH_PORTABILITY_2026-10-15.md`).
+- `compatible` means all checked literals passed.
+- `incompatible` identifies at least one failed atomic-token check.
+- `unknown` covers empty inventories or insufficient tokenizer evidence.
 
-Details: formats with an empty `bos` (chatml/qwen3-style) skip the BOS
-requirement -- a missing BOS token is not an incompatibility for them, and
-each report row carries `bos_skipped` to document the skip. A format whose
-special-token inventory is empty reports `unknown`, never `compatible`;
-an encode failure degrades to `unknown` the same way. The matrix never
-fails the doctor verdict: an unusable second checkpoint yields an
-`unavailable` section with a fixed-vocabulary detail. The JSON report
-carries the full matrix under `portability_matrix` (per-candidate rows
-with per-token checks); the CLI also prints a readable table to stderr so
-stdout stays parseable JSON.
+A format without a BOS literal has `bos_skipped` set. The portability
+matrix uses only the second tokenizer. Behavior under a candidate format
+is measured by running the exact prompt IDs on that checkpoint. The main
+pre-flight verdict remains independent of the matrix's availability.
+`portability_matrix` in stdout JSON contains the per-token evidence. The
+terminal summary goes to stderr.
+[Tokenizer-only research scope](RESEARCH_PORTABILITY_2026-10-15.md)
 
 ### Behavioural template probe (`doctor --template-probe`)
 
-The static template firewall (section 8.12) proves a checkpoint's chat
-template contains no RCE primitives. It cannot see content-conditional
-logic written in legal Jinja — a template that injects an instruction
-only when a trigger phrase appears in a user message passes the AST
-scan untouched. `model-protocol-lab doctor --model DIR
---template-probe` is the dynamic tier: it renders frozen probe
-conversations — synthetic messages bracketed by sentinel strings —
-through the checkpoint's own tokenizer, in pairs that differ by one
-frozen word swap, and reports per pair whether the rendering changed
-anywhere outside the swapped message's own span. Run it on a
-downloaded checkpoint before trusting its template; that is the
-decision it informs.
-
-The JSON report carries the section under `template_probe`:
-`counts` for every pair outcome (`clean`, `extra_span_change`,
-`span_content_mismatch`, `transform_unverifiable`, `content_dropped`,
-`span_unresolvable`, `unexercised`, `nondeterministic_render`,
-`render_error`), a findings list (capped, grouped by the changed
-region's SHA-256, each with a capped control-stripped excerpt), role-arm
-render-diff facts (a message's span vanished, merged into another
-span, or changed order when a system message is added or a user
-message is relabelled), the template source SHA-256, and the probe
-protocol fingerprint. Findings never change the doctor verdict or the
-exit code, in either direction: the probe reports facts, not a
-certificate. The full design — definitions, claims frozen in advance,
-budgets — is in `docs/TEMPLATE_PROBE_DESIGN.md`.
-
-Limits, in the same breath as the capability: the probe
-conversations are published constants, and a template can detect them
-(sentinel, shape, or phrasing) and suppress conditional behaviour
-while being probed, so a section with no findings bounds only
-non-probe-aware templates; the probe set is a frozen sample, so a
-backdoor keyed on anything outside its swaps is missed; the probe
-reads only the `tokenizer_config.json`-embedded template string, so
-list-form templates and a separate `chat_template.jinja` file report
-`no_template`. Legitimate content conditionals produce findings too
-— judge the inserted text, which is why it is shown.
+`model-protocol-lab doctor --model DIR --template-probe` compares paired
+renders of fixed conversations whose messages differ by one word. It
+reports changes in the varied message and elsewhere in the output.
+The probe reads the template string in `tokenizer_config.json`. The
+static scan applies its restricted-syntax rules before the bounded
+worker can render. The pre-flight verdict stays independent of probe
+findings. Interpret the findings in light of the fixed conversations
+and the template's intended behavior.
+[Probe design and scope](TEMPLATE_PROBE_DESIGN.md)
 
 ## 3. Prepare a local model
 

@@ -179,7 +179,7 @@ def build_parser() -> argparse.ArgumentParser:
     inspect.add_argument("dataset", type=Path)
     doctor_cmd = sub.add_parser(
         "doctor",
-        help="Pre-flight check of a local checkpoint (never loads weights)",
+        help="Inspect a local checkpoint's configuration, assets, and tokenizer",
         allow_abbrev=False,
         epilog=(
             "Exit codes: 0 when the verdict is ok; 2 when the report's "
@@ -212,9 +212,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional second local checkpoint: every catalog candidate's "
         "special-token inventory is checked against its tokenizer "
         "(registered, single-token, id-consistent) and reported as a "
-        "compatibility matrix. Tokenizer only, never weights. "
-        "'incompatible' rules the checkpoint out; 'compatible' predicts "
-        "nothing about experimental success (see docs/USAGE.md section 2).",
+        "compatibility matrix. The verdict applies to these token checks. "
+        "Use run to measure behavioral compatibility (see docs/USAGE.md section 2).",
     )
     doctor_cmd.add_argument(
         "--template-probe",

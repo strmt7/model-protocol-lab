@@ -26,9 +26,17 @@ SITES = ROOT / "tools/crawl4ai_sites.json"
 
 
 def crawler() -> Any:
-    """Purpose: Construct the pinned upstream crawler
-    Inputs: Installed package
-    Outputs: Crawler owner.
+    """Create the crawler owner using the reviewed Crawl4AI package.
+
+    Returns
+    -------
+    AsyncWebCrawler
+        Unentered owner using the upstream browser defaults.
+
+    Raises
+    ------
+    ValueError
+        The installed Crawl4AI version differs from the reviewed pin.
     """
     if importlib.metadata.version("crawl4ai") != VERSION:
         raise ValueError("Crawler version does not match the reviewed integration")
@@ -38,18 +46,31 @@ def crawler() -> Any:
 
 
 def inspect_result(result: Any, marker: str = "") -> dict[str, Any]:
-    """Purpose: Reject empty/error/challenge extraction
-    Inputs: Native result and marker
-    Outputs: Metadata.
+    """Check the native crawl result for usable evidence.
+
+    Parameters
+    ----------
+    result
+        Native Crawl4AI result with HTTP status and extracted Markdown.
+    marker
+        Optional case-insensitive substring expected in the extracted content.
+
+    Returns
+    -------
+    dict[str, Any]
+        Status, content length and digest, marker result, and a limited error
+        message when the result has an error, challenge, or unusable extraction.
     """
     markdown = str(result.markdown.raw_markdown) if result.markdown else ""
+    content = markdown.encode("utf-8")
     lowered = markdown.casefold()
+    marker_found = not marker or marker.casefold() in lowered
     status = int(result.status_code or 0)
     valid = (
         bool(result.success)
         and 200 <= status < 300
-        and 200 <= len(markdown.encode("utf-8")) <= MAX_MARKDOWN_BYTES
-        and (not marker or marker.casefold() in lowered)
+        and 200 <= len(content) <= MAX_MARKDOWN_BYTES
+        and marker_found
         and not any(
             text in lowered[:2000]
             for text in ("verify you are human", "checking your browser", "just a moment...")
@@ -59,17 +80,30 @@ def inspect_result(result: Any, marker: str = "") -> dict[str, Any]:
         "success": valid,
         "native_success": bool(result.success),
         "http_status": status,
-        "markdown_bytes": len(markdown.encode("utf-8")),
-        "markdown_sha256": hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
-        "expected_content": not marker or marker.casefold() in lowered,
+        "markdown_bytes": len(content),
+        "markdown_sha256": hashlib.sha256(content).hexdigest(),
+        "expected_content": marker_found,
         "error": str(result.error_message or "")[:500] if not valid else "",
     }
 
 
 async def fetch(owner: Any, url: str, marker: str = "") -> dict[str, Any]:
-    """Purpose: Crawl one page with finite lifetime
-    Inputs: Owner/URL/marker
-    Outputs: Honest result metadata.
+    """Crawl one URL under the qualification lane's limits.
+
+    Parameters
+    ----------
+    owner
+        Entered crawler owner that performs the fetch using upstream defaults.
+    url
+        Source URL to fetch without reusing a cached page.
+    marker
+        Optional case-insensitive substring expected in the extracted content.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-page evidence with source URL, elapsed seconds, and extraction
+        metadata or a bounded error. Crawl4AI checks the site's robots rules.
     """
     from crawl4ai import CacheMode, CrawlerRunConfig
 
@@ -86,10 +120,7 @@ async def fetch(owner: Any, url: str, marker: str = "") -> dict[str, Any]:
 
 
 def source_identity() -> dict[str, str]:
-    """Purpose: Bind qualification to integration bytes
-    Inputs: Repository sources
-    Outputs: Exact source digests.
-    """
+    """Return normalized SHA-256 digests for the crawler integration and its inputs."""
     paths = (
         "tools/crawl4ai_tool.py",
         "tools/crawl4ai_research.py",
@@ -100,9 +131,10 @@ def source_identity() -> dict[str, str]:
 
 
 async def execute(args: argparse.Namespace) -> int:
-    """Purpose: Run the requested local lane
-    Inputs: Parsed CLI
-    Outputs: Exit status and bounded evidence.
+    """Run the smoke check or multi-source qualification specified by ``args``.
+
+    Return zero when the selected lane passes and one when it fails. Qualification
+    writes one new JSON receipt with the observed outcomes.
     """
     if args.command == "doctor":
         from crawl4ai import CacheMode, CrawlerRunConfig
@@ -164,7 +196,7 @@ async def execute(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
-    """Purpose: Parse explicit crawler lanes. Inputs: CLI. Outputs: Selected lane status."""
+    """Parse the research command and return the selected lane's exit status."""
     parser = argparse.ArgumentParser(description=__doc__, epilog=ATTRIBUTION)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("doctor")

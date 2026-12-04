@@ -5,12 +5,8 @@ Covers ``core.template_tokenizer_compatibility`` (the per-format probe),
 ``doctor.render_portability_table``, hostile second-checkpoint handling,
 determinism, and the ``doctor --portability-matrix`` CLI flag.
 
-Research basis: docs/RESEARCH_PORTABILITY_2026-10-15.md. The load-bearing
-property under test is the asymmetry: "incompatible" is a static exclusion
-answer ("the format cannot be this checkpoint's native format"), while
-"compatible" predicts NOTHING about experimental success -- the output must
-never claim a transfer of the selection verdict and must never emit a
-portability score.
+The contract reports atomic-token checks and leaves behavioral compatibility
+for target-checkpoint inference. See docs/RESEARCH_PORTABILITY_2026-10-15.md.
 """
 
 import importlib.util
@@ -328,8 +324,10 @@ class PortabilityMatrixTests(unittest.TestCase):
         """Test compatible makes no transfer claim."""
         with TemporaryDirectory() as tmp:
             section = self._chatml_section(tmp)
-            self.assertIn("predicts NOTHING", section["asymmetry"])
-            self.assertIn("never emits a portability score", section["asymmetry"])
+            self.assertIn("required literal failed the atomic-token check", section["asymmetry"])
+            self.assertIn(
+                "Behavioral compatibility requires exact-prompt inference", section["asymmetry"]
+            )
             forbidden = ("score", "prediction", "transfer", "will_succeed", "success")
 
             def check_keys(node, path="section"):

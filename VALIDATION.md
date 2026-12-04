@@ -923,6 +923,19 @@ reproducible from the repository root in a fresh virtual environment.
   surveyed harnesses; it is this lab's own discipline, not an industry
   standard.
 
+## Cloud checks (2026-12-04)
+
+- `python -m pytest --collect-only -q -p no:cacheprovider` collected
+  **10,703 tests** with the hashed `dev-hf` lock. The new controls
+  exercise repair of an incomplete browser cache, callable inventory, and
+  bounded local archive-test diagnostics.
+
+The offline pre-flight reproduced 118 tokenizer matrix rows and the
+complete template probe on pinned SmolLM-360M-Instruct. Nine rows passed
+and 109 failed their declared tokenizer checks. The report now states the
+scope of those checks and points to the separate inference run for
+behavioral evidence.
+
 ## Cloud checks (2026-12-03)
 
 - `python -m pytest --collect-only -q -p no:cacheprovider` collected

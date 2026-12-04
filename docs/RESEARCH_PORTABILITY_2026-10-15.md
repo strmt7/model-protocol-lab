@@ -1,5 +1,23 @@
 # Research: template portability analysis without doubling compute (2026-10-15)
 
+## Interpretation update, December 4, 2026
+
+The tokenizer-only matrix checks registration and ID identity for the
+candidate's literal inventory. A failed row rules out that exact atomic
+representation for at least one control literal. A passed row establishes
+the checked literals' representation. Training provenance requires source
+documentation. Performance on a candidate's actual prompts requires
+behavioral measurement on the target checkpoint.
+[Transformers 5.22.1 chat templates](https://huggingface.co/docs/transformers/v5.22.1/en/chat_templating)
+
+The pre-flight asset manifest hashes local file contents, including weight
+files. The safetensors header check validates the container fields. Both
+checks run before model construction. The pinned SmolLM-360M-Instruct
+comparison reproduced 118 tokenizer-matrix rows and the behavioral
+probe's payload after the interpretation text changed.
+[Safetensors file layout](https://github.com/safetensors/safetensors#format)
+
+
 Research subagent report. Question: is there a principled,
 constraint-compatible design for template portability analysis that does
 NOT re-run the experiment on a second checkpoint (which doubles compute)

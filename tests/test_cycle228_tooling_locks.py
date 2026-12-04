@@ -166,19 +166,19 @@ class TestWrapperHashEnforcement(unittest.TestCase):
         self.assertIn("--require-hashes", argv)
         self.assertEqual(argv[-2:], ["-r", str(crawl_tool.LOCK)])
 
-    def test_crawl4ai_install_enforces_hashes_and_records_revision(self) -> None:
-        """Purpose: Bind install to the lock and the Chromium revision
-        Inputs: Stubbed children; a fake installed Chromium directory
-        Outputs: Install argv hashed; receipt records the revision.
-        """
+    def test_crawl4ai_install_enforces_hashes_and_records_revisions(self) -> None:
+        """Use the lock hashes and record both installed browser revisions."""
         calls: list[list[str]] = []
         with tempfile.TemporaryDirectory() as temp:
             home = Path(temp)
             (home / "browsers" / "chromium-1234").mkdir(parents=True)
+            (home / "browsers" / "chromium_headless_shell-1235").mkdir()
             with (
                 patch.object(crawl_tool, "_run", lambda args, env, timeout=0: calls.append(args)),
                 patch.object(crawl_tool, "verify_versions", lambda python, env: None),
-                patch.object(crawl_tool, "_pinned_chromium_revision", lambda python, env: "1234"),
+                patch.object(
+                    crawl_tool, "_pinned_chromium_revisions", return_value=("1234", "1235")
+                ),
             ):
                 python = crawl_tool.install(home)
             receipt = json.loads(
@@ -187,6 +187,7 @@ class TestWrapperHashEnforcement(unittest.TestCase):
         self.assertIn("--require-hashes", calls[0])
         self.assertEqual(calls[0][-2:], ["-r", str(crawl_tool.LOCK)])
         self.assertEqual(receipt["chromium_revision"], "1234")
+        self.assertEqual(receipt["chromium_headless_shell_revision"], "1235")
 
     def test_cocoindex_wrapper_installs_from_lock_with_hashes(self) -> None:
         """Purpose: Bind both cocoindex install paths to the lock
@@ -202,11 +203,8 @@ class TestWrapperHashEnforcement(unittest.TestCase):
 class TestChromiumRevisionParsing(unittest.TestCase):
     """B-01: the revision comes from browsers.json, never a guess."""
 
-    def test_reads_chromium_not_headless_shell(self) -> None:
-        """Purpose: Select the chromium entry among browser entries
-        Inputs: Synthetic browsers.json
-        Outputs: The chromium revision.
-        """
+    def test_reads_requested_chromium_revision(self) -> None:
+        """Distinguish the Chromium and Chromium headless shell manifest entries."""
         payload = json.dumps(
             {
                 "browsers": [
@@ -217,6 +215,7 @@ class TestChromiumRevisionParsing(unittest.TestCase):
             }
         )
         self.assertEqual(crawl_tool._chromium_revision(payload), "1200")
+        self.assertEqual(crawl_tool._chromium_revision(payload, "chromium-headless-shell"), "9999")
 
     def test_missing_or_nonnumeric_revision_fails(self) -> None:
         """Purpose: Fail closed when no revision is pinned

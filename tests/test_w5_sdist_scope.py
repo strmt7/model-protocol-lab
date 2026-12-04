@@ -262,12 +262,33 @@ class RunnerGateTests(unittest.TestCase):
                     self.assertNotEqual(snapshot, artifact)
                     self.assertEqual(snapshot.read_bytes(), artifact.read_bytes())
                 elif label == "package origin probe":
-                    stdout = str(cwd / "model_protocol_lab" / "__init__.py").encode()
+                    self.assertEqual(args[1:3], ["-I", "-c"])
+                    self.assertEqual(cwd.parent, work)
+                    stdout = b"model_protocol_lab/__init__.py"
                 return subprocess.CompletedProcess(args, 0, stdout, b"")
 
             write_archive({**files, "test_missing.py": "def test_missing(): pass\n"})
             with patch.object(scope, "_run", side_effect=simulate_toolchain):
-                self.assertIn("run: green", scope.run_scope(artifact, REPO_ROOT, work, "run"))
+                report = scope.run_scope(artifact, REPO_ROOT, work, "run")
+                self.assertIn("run: green", report)
+                self.assertIn(
+                    "origin: model_protocol_lab/__init__.py in the isolated venv site-packages",
+                    report,
+                )
+
+            def unexpected_origin(args, *, cwd, label, **kwargs):
+                if label == "package origin probe":
+                    return subprocess.CompletedProcess(args, 0, b"unexpected.py", b"")
+                return simulate_toolchain(args, cwd=cwd, label=label, **kwargs)
+
+            with (
+                patch.object(scope, "_run", side_effect=unexpected_origin) as child,
+                self.assertRaisesRegex(scope.ScopeFailure, "installed package origin") as caught,
+            ):
+                scope.run_scope(artifact, REPO_ROOT, work, "collect")
+            self.assertEqual(caught.exception.stage, "package origin probe")
+            self.assertTrue(all("pytest" not in call.args[0] for call in child.call_args_list))
+
             write_archive(files)
             with (
                 patch.object(scope, "_run") as child,
@@ -442,6 +463,27 @@ class WiringTests(unittest.TestCase):
                     {"stage": "install dev-hf lock", "reason": "private output path"}
                 )
             )
+
+    def test_failed_scope_retains_bounded_local_test_output(self) -> None:
+        """Keep pytest failures available inside an explicitly retained workspace."""
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            log = root / "sdist-run-failure.log"
+            marker = b"private local fixture detail"
+            result = subprocess.CompletedProcess(
+                [], 1, b"discard earlier" + b"x" * 65536 + marker, b""
+            )
+            with (
+                patch.object(scope.subprocess, "run", return_value=result),
+                self.assertRaises(scope.ScopeFailure) as caught,
+            ):
+                scope._run(["pytest"], cwd=root, env={}, label="sdist-only run", failure_output=log)
+            self.assertEqual(caught.exception.reason, "subprocess failed")
+            self.assertNotIn(marker.decode(), str(caught.exception))
+            raw = log.read_bytes()
+            self.assertIn(marker, raw)
+            self.assertNotIn(b"discard earlier", raw)
+            self.assertLess(len(raw), 66 * 1024)
 
     def test_scope_receipt_refuses_archive_removed_or_changed_during_run(self) -> None:
         for remove in (False, True):

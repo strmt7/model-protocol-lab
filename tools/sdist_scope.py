@@ -23,12 +23,11 @@ tarball:
   pinned method), builds the project's own test environment in a
   venv — the hashed ``tools/requirements`` locks CI's suite jobs
   use (pip, the pinned build stack, dev-hf) plus the sdist itself
-  installed non-editable, exactly as a recipient installs it — and,
-  with the checkout unreachable (scrubbed environment, the
-  extraction as the working directory), first asserts the imported
-  package resolves inside the extraction, then collects the
-  declared scope with zero errors, and with ``--phase run`` also
-  runs it green.
+  installed non-editable. An isolated interpreter checks that the
+  generated wheel imports from the new environment's site-packages.
+  With a scrubbed environment and the extraction as the working
+  directory, pytest collects the declared scope from the extracted
+  source and runs it when ``--phase run`` is requested.
 
 The declared scope is the dev test layers (base + posix from
 ``tests/test_layers.json``) minus ``tests/CHECKOUT_ONLY``. The hf
@@ -56,7 +55,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from pathlib import Path
 
 _COMMAND_TIMEOUT = 3600
@@ -225,6 +224,16 @@ def layer_scope(layers_text: str) -> tuple[list[str], list[str]]:
     return in_scope, hf
 
 
+def _retain_failure_output(path: Path | None, stdout: bytes, stderr: bytes) -> None:
+    """Keep bounded pytest output in the private scope workspace when requested."""
+    if path is None:
+        return
+    tail = 64 * 1024
+    with suppress(OSError), path.open("xb") as log:
+        log.write(b"--- stdout tail ---\n" + stdout[-tail:])
+        log.write(b"\n--- stderr tail ---\n" + stderr[-tail:])
+
+
 def _run(
     argv: list[str],
     *,
@@ -232,18 +241,47 @@ def _run(
     env: dict[str, str],
     label: str,
     timeout: int = _COMMAND_TIMEOUT,
+    failure_output: Path | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
-    """Run one subprocess; any failure is a ScopeFailure."""
+    """Execute a scoped subprocess with a scrubbed environment.
+
+    Parameters
+    ----------
+    argv
+        Interpreter, command and arguments to run.
+    cwd
+        Directory visible as the subprocess's current working directory.
+    env
+        Environment mapping supplied to the child.
+    label
+        Stage name recorded in any failure receipt.
+    timeout
+        Maximum wait in seconds.
+    failure_output
+        Optional private workspace file for the output tails on failure.
+
+    Returns
+    -------
+    subprocess.CompletedProcess[bytes]
+        Successful process with captured stdout and stderr.
+
+    Raises
+    ------
+    ScopeFailure
+        The command failed, could not start, or reached its timeout.
+    """
     try:
         result = subprocess.run(
             argv, cwd=cwd, env=env, capture_output=True, timeout=timeout, check=False
         )
     except subprocess.TimeoutExpired as error:
+        _retain_failure_output(failure_output, error.stdout or b"", error.stderr or b"")
         raise ScopeFailure(f"{label}: {error}", stage=label, reason="timed out") from error
     except OSError as error:
         reason = "insufficient disk space" if error.errno == errno.ENOSPC else "could not start"
         raise ScopeFailure(f"{label}: {error}", stage=label, reason=reason) from error
     if result.returncode != 0:
+        _retain_failure_output(failure_output, result.stdout, result.stderr)
         tail = result.stderr.decode("utf-8", "replace").strip().splitlines()
         detail = tail[-1] if tail else f"no stderr, exit {result.returncode}"
         reason = (
@@ -272,7 +310,33 @@ def run_scope(
     *,
     expected_archive: dict[str, str] | None = None,
 ) -> list[str]:
-    """Execute the sdist-scope contract; return report lines."""
+    """Install an sdist and execute its declared source-test scope.
+
+    Parameters
+    ----------
+    sdist
+        Source archive from the reproducible build.
+    source_tree
+        Checkout supplying the hash-pinned test and build locks.
+    work
+        Directory for the isolated extraction, virtual environment, and
+        local test diagnostics. Each run creates its own child directory.
+    phase
+        Use ``collect`` to check collection or ``run`` to execute the tests.
+    expected_archive
+        Optional expected archive name and SHA-256 for identity checks.
+
+    Returns
+    -------
+    list[str]
+        Scope counts, isolated install origin, and completed test phases.
+
+    Raises
+    ------
+    ScopeFailure
+        The archive, package install, or declared test scope could not be
+        verified under the selected phase.
+    """
     identity = _archive_identity(sdist) if expected_archive is None else expected_archive
     requirements = source_tree.resolve() / "tools" / "requirements"
     lock_names = ("pip.txt", "pip-setuptools.txt", "build.txt", "dev-hf.txt")
@@ -391,19 +455,29 @@ def run_scope(
         label="install the sdist",
     )
     probe = _run(
-        [str(python), "-c", "import model_protocol_lab; print(model_protocol_lab.__file__)"],
-        cwd=root,
+        [
+            str(python),
+            "-I",
+            "-c",
+            "import sysconfig; from pathlib import Path; "
+            "import model_protocol_lab; "
+            "print(Path(model_protocol_lab.__file__).resolve().relative_to("
+            "Path(sysconfig.get_path('purelib')).resolve()).as_posix())",
+        ],
+        cwd=work,
         env=env,
         label="package origin probe",
     )
-    origin = probe.stdout.decode("utf-8").strip().splitlines()[-1]
-    source_path = Path(origin)
-    if not source_path.is_relative_to(root):
-        raise ScopeFailure(f"package resolved outside the extraction: {origin}")
+    if probe.stdout.strip() != b"model_protocol_lab/__init__.py":
+        raise ScopeFailure(
+            "the installed package origin is unexpected",
+            stage="package origin probe",
+            reason="invalid input",
+        )
     report = [
         f"scope: {len(selected)} of {len(in_scope)} dev-layer modules "
         f"({len(checkout_only)} checkout-only, {len(hf)} hf-layer excluded by layer)",
-        f"origin: {source_path.relative_to(root).as_posix()} inside the extraction",
+        "origin: model_protocol_lab/__init__.py in the isolated venv site-packages",
     ]
     pytest = [str(python), "-m", "pytest", "-q", "-p", "no:cacheprovider", *selected]
     _run(
@@ -411,6 +485,7 @@ def run_scope(
         cwd=root,
         env=env,
         label="sdist-only collection",
+        failure_output=work / "sdist-collection-failure.log",
     )
     report.append("collection: zero errors")
     if phase == "run":
@@ -420,6 +495,7 @@ def run_scope(
             env=env,
             label="sdist-only run",
             timeout=4 * _COMMAND_TIMEOUT,
+            failure_output=work / "sdist-run-failure.log",
         )
         report.append("run: green")
     return report
@@ -438,7 +514,7 @@ def _archive_identity(sdist: Path) -> dict[str, str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Return the main."""
+    """Run the archive check from ``argv`` and return its process status."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdist", type=Path, required=True, help="the sdist to verify")
     parser.add_argument(

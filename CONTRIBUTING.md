@@ -175,6 +175,16 @@ the call performs.
 [PEP 257](https://peps.python.org/pep-0257/) ·
 [NumPy docstring guide](https://numpydoc.readthedocs.io/en/latest/format.html)
 
+Run the source inventory from the checkout to locate documentation gaps.
+
+```sh
+python tools/callable_contract_audit.py --source .
+```
+
+The report lists callable names, source locations, and argument names
+missing from the docstring. Review each reported contract with its callers
+and tests to verify its meaning and actual return behavior.
+
 The docs are part of the change, and several of their invariants are
 enforced by tests, so a code change that skips them fails the gate:
 

@@ -37,7 +37,7 @@ release-ready; the ledger lists the findings that still block that claim.
 | --- | --- | --- |
 | `catalog` | List the 29 bounded text-only protocol hypotheses as JSON | stable candidate |
 | `inspect` | Validate a fixture file without loading a model | stable candidate |
-| `doctor` | Pre-flight check of a local checkpoint; never loads weights | stable candidate |
+| `doctor` | Inspect a local checkpoint's configuration, hashed assets and tokenizer | stable candidate |
 | `run` | Evaluate a local checkpoint and save a report (the measurement core) | stable candidate (core); opt-in probe sections experimental |
 | `fixtures build` / `fixtures fuzz` | Author and fuzz fixture files; never loads a model | stable candidate |
 | `surface-noise probe` / `diff` / `protocol` | Prompt surface-noise stability probe and its file differ | experimental |

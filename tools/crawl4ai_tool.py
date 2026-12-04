@@ -38,9 +38,23 @@ ATTRIBUTION = (
 
 
 def cache_home(override: str | None = None) -> Path:
-    """Purpose: Locate a portable tool cache
-    Inputs: Optional absolute override
-    Outputs: Absolute path.
+    """Resolve the portable crawler cache outside the source checkout.
+
+    Parameters
+    ----------
+    override
+        Absolute cache path, with an optional tilde. An unset value uses
+        ``MPL_CRAWL4AI_HOME`` or the platform's per-user cache directory.
+
+    Returns
+    -------
+    Path
+        Resolved absolute cache path.
+
+    Raises
+    ------
+    ValueError
+        The explicit path is relative or resolves inside the source checkout.
     """
     selected = override or os.environ.get("MPL_CRAWL4AI_HOME")
     if selected:
@@ -62,17 +76,23 @@ def cache_home(override: str | None = None) -> Path:
 
 
 def text_identity(path: Path) -> str:
-    """Purpose: Match Git's portable text identity
-    Inputs: Text file
-    Outputs: LF-normalized SHA-256 digest.
-    """
+    """Hash the bytes at ``path`` with CRLF normalized to LF."""
     return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
 def environment_paths(home: Path) -> tuple[Path, Path, str]:
-    """Purpose: Isolate dependency revisions
-    Inputs: Cache root
-    Outputs: Environment, Python and lock identity.
+    """Identify the interpreter for one locked crawler installation.
+
+    Parameters
+    ----------
+    home
+        External cache root.
+
+    Returns
+    -------
+    tuple[Path, Path, str]
+        Version-specific environment directory, interpreter path, and SHA-256
+        of the lock after newline normalization.
     """
     identity = text_identity(LOCK)
     name = f"{VERSION}-py{sys.version_info.major}{sys.version_info.minor}-{identity[:16]}"
@@ -82,9 +102,10 @@ def environment_paths(home: Path) -> tuple[Path, Path, str]:
 
 
 def tool_environment(home: Path) -> dict[str, str]:
-    """Purpose: Keep browser/cache writes scoped
-    Inputs: Tool cache
-    Outputs: Child-only environment.
+    """Return the child process environment for crawler cache root ``home``.
+
+    The returned copy includes Playwright and crawler cache settings and
+    applies the integration's telemetry defaults.
     """
     env = dict(os.environ)
     env.update(
@@ -101,9 +122,9 @@ def tool_environment(home: Path) -> dict[str, str]:
 
 
 def _run(args: list[str], env: dict[str, str], timeout: float = 900) -> None:
-    """Purpose: Run a bounded child
-    Inputs: Command/environment/deadline
-    Outputs: None or failure.
+    """Run child ``args`` with ``env`` and a ``timeout`` in seconds.
+
+    Capture UTF-8 output, including stderr, for a nonzero-exit exception.
     """
     subprocess.run(
         args,
@@ -119,9 +140,21 @@ def _run(args: list[str], env: dict[str, str], timeout: float = 900) -> None:
 
 
 def verify_versions(python: Path, env: dict[str, str]) -> None:
-    """Purpose: Confirm the pinned crawler
-    Inputs: Environment interpreter
-    Outputs: None or version failure.
+    """Check the crawler package version in the selected interpreter.
+
+    Parameters
+    ----------
+    python
+        Interpreter executable inside the crawler environment.
+    env
+        Child process environment for the version probe.
+
+    Raises
+    ------
+    ValueError
+        The installed Crawl4AI version differs from the reviewed pin.
+    subprocess.SubprocessError
+        The version probe exits unsuccessfully or exceeds its deadline.
     """
     output = subprocess.run(
         [
@@ -142,23 +175,28 @@ def verify_versions(python: Path, env: dict[str, str]) -> None:
         )
 
 
-def _chromium_revision(browsers_json: str) -> str:
-    """Purpose: Extract the pinned Chromium revision
-    Inputs: browsers.json text from the installed Playwright wheel
-    Outputs: Revision string or failure.
+def _chromium_revision(browsers_json: str, name: str = "chromium") -> str:
+    """Read the numeric revision for ``name`` from ``browsers_json``.
+
+    Raise RuntimeError when the requested browser has no usable revision.
     """
-    for browser in json.loads(browsers_json).get("browsers", []):
-        if browser.get("name") == "chromium":
+    document = json.loads(browsers_json)
+    browsers = document.get("browsers") if isinstance(document, dict) else None
+    if not isinstance(browsers, list):
+        raise RuntimeError("browsers.json does not contain a browser list")
+    for browser in browsers:
+        if isinstance(browser, dict) and browser.get("name") == name:
             revision = str(browser.get("revision", ""))
-            if revision.isdigit():
+            if revision.isascii() and revision.isdigit():
                 return revision
-    raise RuntimeError("browsers.json does not pin a Chromium revision")
+    raise RuntimeError(f"browsers.json does not pin a {name} revision")
 
 
-def _pinned_chromium_revision(python: Path, env: dict[str, str]) -> str:
-    """Purpose: Read the Chromium revision the installed Playwright pins
-    Inputs: Environment interpreter/environment
-    Outputs: Revision string or failure.
+def _pinned_chromium_revisions(python: Path, env: dict[str, str]) -> tuple[str, str]:
+    """Read full Chromium and headless shell revisions from ``python``'s Playwright.
+
+    The bounded child probe uses ``env`` and reads the manifest shipped in
+    the hash-pinned wheel. Return the browser revision followed by the shell.
     """
     probe = (
         "import pathlib, playwright;"
@@ -178,28 +216,121 @@ def _pinned_chromium_revision(python: Path, env: dict[str, str]) -> str:
     )
     if completed.returncode != 0 or not completed.stdout:
         raise RuntimeError("could not read browsers.json from the installed Playwright")
-    return _chromium_revision(completed.stdout)
+    return (
+        _chromium_revision(completed.stdout),
+        _chromium_revision(completed.stdout, "chromium-headless-shell"),
+    )
+
+
+def _browser_revisions_present(env: dict[str, str], chromium: str, shell: str) -> bool:
+    """Check the ``chromium`` and ``shell`` revisions in the browser cache from ``env``."""
+    browsers = Path(env["PLAYWRIGHT_BROWSERS_PATH"])
+    return (browsers / f"chromium-{chromium}").is_dir() and (
+        browsers / f"chromium_headless_shell-{shell}"
+    ).is_dir()
+
+
+def _can_reuse_install(receipt: Path, python: Path, identity: str, env: dict[str, str]) -> bool:
+    """Determine whether the crawler cache can be reused.
+
+    Parameters
+    ----------
+    receipt
+        Existing cache's installation receipt file.
+    python
+        Interpreter expected to host the cached installation.
+    identity
+        Normalized digest of the current dependency lock.
+    env
+        Child process environment with the intended Chromium cache path.
+
+    Returns
+    -------
+    bool
+        Whether the cached interpreter, dependency identity, and both
+        pinned browser revision directories pass the reuse checks.
+    """
+    if not receipt.is_file() or not python.is_file():
+        return False
+    try:
+        recorded = json.loads(receipt.read_text(encoding="utf-8"))
+        if not isinstance(recorded, dict) or (
+            recorded.get("schema") != 1
+            or recorded.get("version") != VERSION
+            or recorded.get("lock_sha256") != identity
+        ):
+            return False
+        verify_versions(python, env)
+        chromium, shell = _pinned_chromium_revisions(python, env)
+    except (FileNotFoundError, ValueError, RuntimeError, subprocess.SubprocessError):
+        return False
+    return (
+        recorded.get("chromium_revision") == chromium
+        and recorded.get("chromium_headless_shell_revision", shell) == shell
+        and _browser_revisions_present(env, chromium, shell)
+    )
+
+
+def _write_install_receipt(receipt: Path, identity: str, chromium: str, shell: str) -> None:
+    """Publish the verified crawler identity in one file replacement.
+
+    Bind ``receipt`` to lock digest ``identity`` and the pinned ``chromium``
+    and ``shell`` revisions. Clean up any temporary file on failure.
+    """
+    record = {
+        "schema": 1,
+        "version": VERSION,
+        "lock_sha256": identity,
+        "platform": platform.system(),
+        "chromium_revision": chromium,
+        "chromium_headless_shell_revision": shell,
+    }
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=receipt.parent, prefix=".install-", delete=False
+        ) as output:
+            temporary = Path(output.name)
+            json.dump(record, output)
+            output.write("\n")
+        temporary.replace(receipt)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def install(home: Path) -> Path:
-    """Purpose: Provision the pinned package/browser once
-    Inputs: Portable cache
-    Outputs: Isolated interpreter.
+    """Provision or reuse the locked crawler and its Chromium components.
+
+    Parameters
+    ----------
+    home
+        External cache root that owns the Python environment, downloads, and
+        local receipt. Provisioning may contact the package and browser hosts.
+
+    Returns
+    -------
+    Path
+        Isolated interpreter whose installed crawler version and pinned
+        browser directories have passed the checks.
+
+    Raises
+    ------
+    ValueError
+        The installed crawler version differs from the pin after provisioning.
+    RuntimeError
+        Playwright's browser revisions are missing or the download is incomplete.
+    subprocess.SubprocessError
+        A provisioning child exits unsuccessfully or exceeds its deadline.
     """
     directory, python, identity = environment_paths(home)
     receipt = directory / "install-receipt.json"
-    if receipt.is_file():
-        recorded = json.loads(receipt.read_text(encoding="utf-8"))
-        if (
-            recorded.get("version") == VERSION
-            and recorded.get("lock_sha256") == identity
-            and python.exists()
-        ):
-            return python
+    env = tool_environment(home)
+    if _can_reuse_install(receipt, python, identity, env):
+        return python
     home.mkdir(parents=True, exist_ok=True)
     if not python.exists():
         venv.EnvBuilder(with_pip=True).create(directory)
-    env = tool_environment(home)
     _run(
         [
             str(python),
@@ -219,29 +350,20 @@ def install(home: Path) -> Path:
     _run([str(python), "-m", "pip", "check"], env, timeout=120)
     verify_versions(python, env)
     _run([str(python), "-m", "playwright", "install", "chromium"], env, timeout=1800)
-    revision = _pinned_chromium_revision(python, env)
-    if not (Path(env["PLAYWRIGHT_BROWSERS_PATH"]) / f"chromium-{revision}").is_dir():
-        raise RuntimeError(f"Playwright did not install the pinned Chromium revision {revision}")
-    receipt.write_text(
-        json.dumps(
-            {
-                "schema": 1,
-                "version": VERSION,
-                "lock_sha256": identity,
-                "platform": platform.system(),
-                "chromium_revision": revision,
-            }
+    chromium, shell = _pinned_chromium_revisions(python, env)
+    if not _browser_revisions_present(env, chromium, shell):
+        raise RuntimeError(
+            f"Playwright browser cache is missing pinned Chromium {chromium} or shell {shell}"
         )
-        + "\n",
-        encoding="utf-8",
-    )
+    _write_install_receipt(receipt, identity, chromium, shell)
     return python
 
 
 def doctor(home: Path) -> None:
-    """Purpose: Diagnose the installation
-    Inputs: Portable cache
-    Outputs: Diagnostic report or failure.
+    """Print crawler cache and installation diagnostics for ``home`` as JSON.
+
+    If the interpreter exists, include pip's dependency check and the exact
+    crawler-version check. The command uses the existing installation only.
     """
     directory, python, identity = environment_paths(home)
     report = {
@@ -267,9 +389,22 @@ def doctor(home: Path) -> None:
 
 
 def check_lock(home: Path, requirements: Path = LOCK) -> None:
-    """Purpose: Reject incompatible dependencies
-    Inputs: Cache/lock
-    Outputs: Resolver result; no runtime install.
+    """Resolve the package lock in an isolated disposable environment.
+
+    Parameters
+    ----------
+    home
+        External root for the temporary environment.
+    requirements
+        Hash-pinned requirements file to resolve. The crawler lock is the default.
+
+    Raises
+    ------
+    subprocess.SubprocessError
+        The resolver exits unsuccessfully or exceeds its deadline.
+
+    On success, print JSON containing the normalized lock digest. The resolver
+    runs in dry-run mode.
     """
     home.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="lock-validation-", dir=home) as owned:
@@ -297,9 +432,23 @@ def check_lock(home: Path, requirements: Path = LOCK) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Purpose: Expose installer and crawler entry points
-    Inputs: CLI options
-    Outputs: Child exit status.
+    """Run the selected crawler maintenance or research command.
+
+    Parameters
+    ----------
+    argv
+        Arguments without the program name. None uses the process arguments.
+
+    Returns
+    -------
+    int
+        Zero for completed maintenance, or the exit status of the delegated
+        Crawl4AI or qualification command.
+
+    Raises
+    ------
+    SystemExit
+        The parser handles help or rejects invalid arguments.
     """
     parser = argparse.ArgumentParser(description=__doc__, epilog=ATTRIBUTION)
     parser.add_argument(

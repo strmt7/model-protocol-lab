@@ -308,21 +308,12 @@ def _portability_check(
     )
 
 
-#: The asymmetry warning carried verbatim in every portability_matrix
-#: report section and printed with the CLI table. "incompatible" is a
-#: static exclusion answer; "compatible" is the absence of an exclusion,
-#: never a prediction. Stated loudly because the misreading ("this format
-#: will work over there") is the exact failure mode the research
-#: (docs/RESEARCH_PORTABILITY_2026-10-15.md) rejected.
+#: Scope of a tokenizer-only check, also printed in the terminal table.
 _PORTABILITY_ASYMMETRY = (
-    "ASYMMETRY WARNING: 'incompatible' means the format cannot be this "
-    "checkpoint's native format -- re-running the experiment here is "
-    "scientifically pointless, and that answer cost one tokenizer load. "
-    "'compatible' means the format's control tokens are merely encodable "
-    "as atomic special tokens by this tokenizer; it predicts NOTHING "
-    "about experimental success, which depends on the checkpoint's "
-    "weights. This matrix never transfers a selection verdict across "
-    "checkpoints and never emits a portability score."
+    "ASYMMETRY WARNING: 'incompatible' means a required literal failed the "
+    "atomic-token check. 'compatible' means every checked literal matched "
+    "its registered token ID. 'unknown' indicates incomplete evidence. "
+    "Behavioral compatibility requires exact-prompt inference on the target checkpoint."
 )
 
 
@@ -370,31 +361,27 @@ def _secondary_registered(tokenizer: Any, doc: dict[str, Any]) -> dict[str, int]
 
 
 def portability_matrix(second_checkpoint: str | Path) -> dict[str, Any]:
-    """Static template<->tokenizer compatibility matrix for a second checkpoint.
+    """Check the catalog's control-token inventory against one tokenizer.
 
-    For every catalog candidate -- every base format plus its bounded local
-    repairs (the same hypothesis space ``run --mutate`` measures), in
-    deterministic family/name order -- checks the candidate's
-    special-token inventory (``fixtures._extract_special_tokens``) against
-    the second checkpoint's tokenizer via
-    ``core.template_tokenizer_compatibility``: each inventory token must be
-    registered in the checkpoint's added/special tokens, encode as exactly
-    one token id, and encode to its registered id.
+    Parameters
+    ----------
+    second_checkpoint
+        Directory path containing the second checkpoint's local tokenizer file.
 
-    Tokenizer only: never loads weights. Same cost class as the other
-    doctor checks (one tokenizer load plus O(candidates x tokens) encodes),
-    with the same 128 MB ``tokenizer.json`` cap and fixed-vocabulary error
-    codes. Formats with an empty ``bos`` skip the BOS requirement -- a
-    missing BOS token is not an incompatibility for them (their inventory
-    simply contains no BOS literal); this is reported per row as
-    ``bos_skipped``. A format whose inventory is empty reports "unknown",
-    never "compatible".
+    Returns
+    -------
+    dict[str, Any]
+        One row per base format and mutation, ordered by family and candidate.
+        Each literal is checked for registration, single-token encoding, and
+        agreement with its registered ID. Empty inventories are unknown and
+        rows without a BOS literal carry ``bos_skipped``. A checkpoint whose
+        tokenizer cannot be inspected returns an unavailable section with a
+        detail code. The check loads only the tokenizer.
 
-    Never raises for checkpoint problems: an unusable second checkpoint
-    yields status "unavailable" with a fixed-vocabulary detail (fail-closed;
-    the matrix never fails the doctor verdict). See the "asymmetry" field
-    -- stated loudly in the report, the CLI table, and docs/USAGE.md -- for
-    what the verdicts do and do not mean.
+    Raises
+    ------
+    ValueError
+        ``second_checkpoint`` is neither a string nor a Path.
     """
     if not isinstance(second_checkpoint, (str, Path)):
         raise ValueError("second_checkpoint must be a path")
@@ -481,15 +468,10 @@ def _sanitize_stderr(value: str) -> str:
 
 
 def render_portability_table(section: dict[str, Any]) -> str:
-    """Human-readable rendering of a ``portability_matrix`` report section.
+    """Render the portability ``section`` as terminal-safe text.
 
-    The JSON report stays the machine contract (printed on stdout by the
-    CLI); this table is the operator-facing summary and goes to stderr so
-    stdout remains parseable. The asymmetry warning is always included --
-    it is the load-bearing part of the output. Every interpolated value
-    is control-stripped at this render boundary: the fields are
-    fixed-vocabulary or operator-supplied today, but stderr is a terminal
-    and a future caller must not be able to inject escape sequences here.
+    Include the per-candidate verdicts and the interpretation of the atomic-token
+    checks. The CLI writes the returned text to stderr.
     """
     second = _sanitize_stderr(str(section.get("second_checkpoint", "?")))
     lines = [f"portability matrix vs {second}"]
@@ -526,11 +508,26 @@ def examine_model(
     boundary_map: dict[str, tuple[int, ...]] | None = None,
     reference_model_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Validate a local checkpoint directory; never loads weights.
+    """Validate the assets and optional boundaries of a local checkpoint.
 
-    Weight files get byte-level header validation (the 8-byte length plus
-    the JSON header only -- tensor data is never read), so a truncated
-    download or a renamed foreign file fails here instead of mid-run.
+    Parameters
+    ----------
+    model_path
+        Directory containing a supported local checkpoint.
+    boundary_ids
+        Optional default boundary token IDs to check against the tokenizer.
+    boundary_map
+        Optional mapping from candidate names to candidate-specific boundary IDs.
+    reference_model_path
+        Optional tokenizer directory for re-encoding the default boundary text.
+
+    Returns
+    -------
+    dict[str, Any]
+        Pre-flight verdict, ordered checks, hashed asset manifest, and tokenizer
+        and context metadata where available. Manifesting reads asset bytes.
+        Safetensors header checks validate the container metadata. No model
+        object or device-loaded weights are required.
     """
     checks: dict[str, dict[str, str]] = {}
     try:
@@ -730,16 +727,10 @@ def examine_model(
 
 
 def examine_dataset(path: str | Path) -> dict[str, Any]:
-    """Validate a fixture file; reports counts plus hygiene audits.
+    """Validate the fixture file at ``path`` and return its report.
 
-    The special-token audit scans fixture message text for special-token
-    literals that collide with the catalog formats' special tokens (advisory
-    GHSA-g5f9-3xfg-p9mf: such a literal can forge a role boundary when the
-    fixture is composed into a prompt). The contamination report measures
-    search/held-out near-duplicate overlap (see contamination.py). Both are
-    reported with status ``"warning"`` / flagged pairs and never fail the
-    verdict -- fixture hygiene is advisory, exactly as in ``fixtures
-    build``.
+    The report includes fixture counts, an advisory control-token audit, and
+    search/held-out overlap diagnostics when the fixture file loads successfully.
     """
     try:
         # a bounded local JSON reader; not huggingface_hub.datasets.
@@ -786,17 +777,21 @@ def examine_dataset(path: str | Path) -> dict[str, Any]:
 
 
 def template_firewall(model_path: str | Path, *, cancel: Event | None = None) -> dict[str, Any]:
-    """Static firewall scan of the checkpoint's ``chat_template``.
+    """Scan the declared chat template before any local rendering.
 
-    Reads ``tokenizer_config.json``, extracts the ``chat_template`` source,
-    and runs :func:`template_audit.scan_template_ast` — *before* any render.
-    Returns ``{"status": "allowed"|"denied"|"no_template"|"unavailable",
-    "findings": [...]}`` with fixed-vocabulary findings. Never raises and
-    never renders: a denied template must not reach the Jinja compiler.
+    Parameters
+    ----------
+    model_path
+        Checkpoint directory containing ``tokenizer_config.json``.
+    cancel
+        Optional event. A set event skips the scan and records cancellation.
 
-    ``cancel`` is the run's shared cancellation event (ORCH-02): when
-    already set, the scan performs no file reads at all and records
-    the cancelled shape.
+    Returns
+    -------
+    dict[str, Any]
+        Status, detail code, and findings from the restricted-syntax rules.
+        ``allowed`` means the configured rules reported no findings.
+        Missing, unreadable or oversized string templates report their own status.
     """
     if cancel is not None and cancel.is_set():
         return {"status": "unavailable", "detail": "cancelled", "findings": []}
@@ -844,26 +839,33 @@ def template_conformance(
     *,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Diff hand-rendered hypotheses against the checkpoint's own chat template.
+    """Compare lab-rendered prompts with the checkpoint template's input IDs.
 
-    Loads only the tokenizer (never model weights): reads the Jinja chat
-    template from ``tokenizer_config.json``, renders it over each case's
-    messages with ``add_generation_prompt=True`` (the template analogue of
-    the lab's open-assistant-tail render), encodes both sides with
-    ``add_special_tokens=False``, and reports the token-ID diff per
-    (format, fixture) via ``core.template_diff``. ``tokenize=False`` plus an
-    explicit ``encode`` is used instead of ``apply_chat_template``'s
-    ``tokenize=True`` so the return type does not depend on the transformers
-    version. Never raises: a missing template reports
-    ``"no_template_declared"``; any other problem reports ``"unavailable"``
-    with a fixed-vocabulary detail, so a run is never failed by this check.
+    Parameters
+    ----------
+    model_path
+        Checkpoint directory containing the tokenizer and an embedded chat
+        template string.
+    formats
+        Nonempty tuple of candidate formats.
+    cases
+        Nonempty tuple of fixtures to render for every candidate.
+    cancel
+        Optional event checked before each render pair. Cancellation discards
+        partial results and returns an unavailable section.
 
-    ``cancel`` is the run's shared cancellation event (ORCH-02): when
-    already set, the section performs no file reads and constructs no
-    render session; when set mid-sweep, the sweep stops at the next
-    pair and the partial diffs are discarded -- the section records
-    the cancelled shape either way, never a partial sweep dressed as
-    complete.
+    Returns
+    -------
+    dict[str, Any]
+        Per-candidate and per-fixture token-ID diffs from rendering with the
+        generation prompt and encoding without implicit specials. Missing,
+        denied, or unavailable templates carry their own statuses. The child
+        worker renders with the tokenizer and uses no model inference.
+
+    Raises
+    ------
+    ValueError
+        ``formats`` or ``cases`` is empty or contains values of the wrong type.
     """
     if (
         type(formats) is not tuple
@@ -985,26 +987,23 @@ class _TemplateProbeBudgetExceeded(Exception):
 def template_probe_section(
     model_path: str | Path, *, cancel: Event | None = None
 ) -> dict[str, Any]:
-    """Behavioural probe of the checkpoint's chat template (cycle 182).
+    """Measure changes across frozen chat-template render pairs.
 
-    The static firewall proves the template has no RCE primitives; it
-    cannot see content-conditional logic in legal Jinja. This probe
-    renders the frozen sentinel-bracketed conversations from
-    :mod:`model_protocol_lab.templateprobe` through the checkpoint's
-    own tokenizer and reports per-pair facts about where the renders
-    change. Triage, never verdict: findings do not touch the doctor
-    report's verdict, and no outcome is a template-level "safe" or
-    "backdoored" claim.
+    Parameters
+    ----------
+    model_path
+        Checkpoint directory containing the tokenizer and the template string
+        in ``tokenizer_config.json``.
+    cancel
+        Optional event. A cancelled section reports no partial findings.
 
-    Firewall first: a denied template is never rendered, and the
-    extraction scope is the ``tokenizer_config.json`` string only —
-    list-form templates and a separate ``chat_template.jinja`` file
-    report ``no_template`` here, never a quiet pass. Never raises.
-
-    ``cancel`` is the run's shared cancellation event (ORCH-02): when
-    set, the section stops before any further load or render and
-    records detail ``"cancelled"`` with the work done so far left at
-    zero -- a cancelled probe reports no partial findings.
+    Returns
+    -------
+    dict[str, Any]
+        Probe and template identity, outcome counts, and bounded findings from
+        template renders. Findings distinguish changes in the varied message
+        from changes elsewhere. A template denied by the static rules is not
+        passed to the worker. Findings remain advisory in the pre-flight report.
     """
     import hashlib
     import time
@@ -1495,7 +1494,34 @@ def doctor(
     portability_matrix_path: str | Path | None = None,
     template_probe: bool = False,
 ) -> dict[str, Any]:
-    """Combined pre-flight report for a model directory and fixture file."""
+    """Build the pre-flight report for local inference.
+
+    Parameters
+    ----------
+    model_path
+        Local checkpoint directory to inspect.
+    dataset_path
+        Optional fixture file to validate.
+    boundary_ids
+        Optional default boundary IDs to check against the tokenizer.
+    boundary_map
+        Optional candidate-specific boundary IDs.
+    reference_model_path
+        Optional second tokenizer for re-encoding the default boundary text.
+    portability_matrix_path
+        Optional checkpoint whose tokenizer is checked against the catalog's
+        control-token inventory.
+    template_probe
+        Run the advisory render probe on the embedded chat template when True.
+
+    Returns
+    -------
+    dict[str, Any]
+        Verdict and evidence for the requested pre-flight checks. The fixture
+        file can fail the pre-flight verdict. The portability and render probes
+        report their own statuses. A suggested command is included when its
+        required inputs can be determined.
+    """
     report = examine_model(
         model_path,
         boundary_ids=boundary_ids,

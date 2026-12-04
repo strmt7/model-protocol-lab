@@ -21,10 +21,11 @@ tested conditions. [Usage and interpretation](../USAGE.md)
 4. **Freeze the winner.** One candidate must pass both checks on every search
    fixture to advance. The run abstains on ties or an empty winning set.
    Held-out confirmation evaluates that one frozen format.
-5. **Export evidence.** Write `results.json` and a self-contained `report.html`.
-   Default exports redact raw answer text. The evidence option retains the
-   observations needed for deeper offline replay. The recovery journal holds
-   observations as they finish.
+5. **Export evidence.** Write `results.json` and self-contained `report.html`.
+   The default JSON projects raw observations and probe-specific evidence
+   into a public view. Use `--include-evidence` to retain the observations
+   needed for deeper offline replay. The progress journal stays local to the
+   run directory and records completed work as it arrives.
 
 ## Components
 
@@ -61,14 +62,40 @@ caps govern search, held-out confirmation, and diagnostics independently.
 Recovery consumes zero new forward positions for reused cells. Auxiliary
 backend instances follow their own execution boundaries.
 
+The opt-in CPU cache reuses key and value tensors within an eligible
+request. Its receipt separates prefill from subsequent forwards and counts
+the actual submitted positions. The cache ends with that request. Replay
+checks both the generation policy and stored observations before reuse.
+
 An optional probe shares the cancellation event where its execution path
 supports cooperative stops. An interrupted probe may leave an unavailable
-diagnostic while the completed search and confirmation remain usable.
-The offline CPU serving adapter publishes its engine and identity together.
-If a synchronous call finishes after cancellation, that observation remains
+observation while completed search and held-out work remains usable. Probes
+that rerun search compare against the search decision. They retain the
+recorded run label so held-out confirmation remains visible.
+
+The serving adapter publishes its engine and identity together. If a
+synchronous operation finishes after cancellation, that observation stays
 unmeasured and the adapter starts no follow-up request for it.
 [Run budgets and resume](../USAGE.md#5-run-a-bounded-experiment) ·
 [Implementation evidence](../STATUS_AND_IMPLEMENTATION_PLAN.md#architecture-review-and-implementation-steps)
+
+## Evidence and release boundaries
+
+| Record | What to check |
+| --- | --- |
+| Configuration digest and journal | Confirm the replay uses the same backend, fixture split, candidate definitions, seed, limits and measurement policy. |
+| Report pair | Check the recorded HTML SHA-256 and use `verify` to re-derive conclusions for the evidence present in the JSON. Redaction can make some checks unavailable. |
+| Sealed bundle | Check the archive manifest, digests and enclosed report. Choose a report-pair-only bundle when a recipient needs the reports without the journal. |
+| Rehearsal manifest and SBOM | Match the whole artifact set to the source commit and reproducible build. Read the source-distribution and installed-wheel results separately. |
+
+A pinned result establishes evidence for its exact checkpoint revision,
+runtime, device, generation settings and fixtures. The compatibility,
+performance and verification claims in the documentation name those
+inputs. Package tooling, research crawlers, and documentation builders
+run from a checkout with their own lock files. The local wheel can show
+help, inspect fixtures and verify reports without loading a model.
+[Independent verification](../USAGE.md#13-re-deriving-a-result-verify) ·
+[Release evidence](../STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)
 
 ## Trust boundaries
 

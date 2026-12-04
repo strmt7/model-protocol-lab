@@ -96,6 +96,36 @@ RUN_PROBE_FLAGS = [
 class DocsCurrencyTests(unittest.TestCase):
     """Docs currency tests."""
 
+    def test_callable_audit_records_public_contracts_in_signature_order(self):
+        """Inspect lexical documentation targets without importing the audited package."""
+        from tempfile import TemporaryDirectory
+
+        from tools.callable_contract_audit import audit
+
+        fixture = (
+            "raise RuntimeError('audited source executed')\n"
+            "def primary(first, /, *items, final=None, **options):\n"
+            '    """Use first."""\n'
+            "    def internal(hidden): pass\n"
+            "class Public:\n"
+            "    def run(self): pass\n"
+            "class _Private:\n"
+            "    def delegate(self, value): pass\n"
+        )
+        with TemporaryDirectory() as work:
+            package = Path(work) / "model_protocol_lab"
+            package.mkdir()
+            (package / "example.py").write_text(fixture, encoding="utf-8")
+            report = audit(Path(work))
+        self.assertEqual(
+            report["totals"], {"modules": 1, "callables": 4, "public": 2, "missing": 1, "review": 1}
+        )
+        primary, method = report["modules"][0]["targets"]
+        self.assertEqual(primary["name"], "primary")
+        self.assertEqual(primary["unmentioned_parameters"], ["items", "final", "options"])
+        self.assertEqual(method["name"], "Public.run")
+        self.assertTrue(method["missing_docstring"])
+
     def test_readme_names_every_run_probe_flag(self):
         """Readme names every run probe flag."""
         for flag in RUN_PROBE_FLAGS:
