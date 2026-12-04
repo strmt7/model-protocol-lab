@@ -12751,3 +12751,17 @@ The paired controls interrupted each of the two advisory decodes.
 One stop prevented the outstanding decode. The ordinary trace and
 seven simultaneous stop and backend-error controls kept the same
 behavior.
+
+## 2026-12-04 Assistant-prefill cancellation
+
+Transformers can continue a final assistant message by removing its
+end-of-message markers. The lab appends fixed prefill token IDs to
+the chosen candidate prompt and scores the resulting continuation
+against the original fixture. That comparison keeps prefill identity,
+candidate boundaries and fixture seed derivation explicit.
+[Transformers chat templating](https://huggingface.co/docs/transformers/v5.22.1/en/chat_templating#continue_final_message)
+
+Eight stop controls covered preparation and generation through the
+direct stage and CLI. No later backend callback started. A stopped
+panel kept completed cells and withheld its verdict. Two ordinary
+traces retained their previous tokenization and analysis results.

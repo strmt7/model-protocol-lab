@@ -425,7 +425,7 @@ def prefill_stage(
     seed
         Unsigned 64-bit seed for greedy evaluation.
     cancel
-        Optional cooperative cancellation event passed to evaluation.
+        Optional event checked during prefill preparation and candidate evaluation.
 
     Returns
     -------
@@ -434,6 +434,7 @@ def prefill_stage(
         count completed generations, honored and restarted prefills, and the
         all-pass verdict. A prefill containing a candidate's boundary or an
         ineligible evaluation gives that candidate a None outcome.
+        Interrupted stages carry a cancelled detail and retain completed cells.
 
     Raises
     ------
@@ -455,29 +456,46 @@ def prefill_stage(
         raise ValueError("max_new_tokens must be an integer between 1 and 4096")
     if type(seed) is not int or not 0 <= seed < 2**64:
         raise ValueError("seed must be an unsigned 64-bit integer")
+    per_candidate: dict[str, dict[str, Any] | None] = {}
+    stage = {
+        "prefill_id": prefill_id,
+        "prefill_text": prefill_text,
+        "n_fixtures": len(cases),
+        "per_candidate": per_candidate,
+    }
+
+    def interrupted() -> dict[str, Any]:
+        """Mark this panel unavailable and fill its unmeasured candidate slots."""
+        for fmt in formats:
+            per_candidate.setdefault(fmt.name, None)
+        return {**stage, "detail": "cancelled"}
+
+    if cancel is not None and cancel.is_set():
+        return interrupted()
     try:
         prefill_ids = backend.encode(prefill_text)
     except Exception as exc:  # noqa: BLE001 -- stage cannot be constructed
         raise ValueError("prefill text could not be encoded") from exc
     if not _valid_token_ids(prefill_ids, nonempty=True):
         raise ValueError("prefill text did not encode to token ids")
+    if cancel is not None and cancel.is_set():
+        return interrupted()
     try:
         round_tripped = backend.decode(prefill_ids)
-    except Exception as exc:  # noqa: BLE001 -- scored-span identity check
+    except Exception as exc:  # noqa: BLE001 -- verify the configured opening text
         raise ValueError("prefill ids did not decode") from exc
     if round_tripped != prefill_text:
-        # Token decode is a homomorphism over id-concatenation, so the
-        # scored span decode(prefill_ids + generated) equals
-        # prefill_text + decode(generated) exactly when this holds.
         raise ValueError("prefill ids did not decode back to the prefill text")
+    if cancel is not None and cancel.is_set():
+        return interrupted()
     boundaries = _resolve_boundaries(formats, boundary, boundary_map)
     fixtures = build_prefill_fixtures(cases, prefill=spec)
-    per_candidate: dict[str, dict[str, Any] | None] = {}
     for fmt in formats:
+        if cancel is not None and cancel.is_set():
+            return interrupted()
         candidate_boundary = boundaries[fmt.name]
         if first_boundary(prefill_ids, candidate_boundary) is not None:
-            # The boundary search would cut inside the prefill itself;
-            # the scored-span semantics would be wrong. Fail closed.
+            # The appended prefill would close the assistant turn before generation.
             per_candidate[fmt.name] = None
             continue
         wrapped = PrefillBackend(backend, prefill_ids, prefill_id)
@@ -518,12 +536,7 @@ def prefill_stage(
             "think_channel": opens_think_channel(fmt),
             "pass": all_pass,
         }
-    return {
-        "prefill_id": prefill_id,
-        "prefill_text": prefill_text,
-        "n_fixtures": len(cases),
-        "per_candidate": per_candidate,
-    }
+    return interrupted() if cancel is not None and cancel.is_set() else stage
 
 
 def _prefill_entry_valid(entry: Any, n_fixtures: int) -> bool:
@@ -582,7 +595,7 @@ def prefill_adherence(
         Per-prefill decisions, honored and restarted rates for completed
         generations, and changes relative to primary search. Group rates
         compare formats with and without a reasoning opener. Invalid input
-        returns ``available=False`` with a detail code.
+        or cancellation returns ``available=False`` with a detail code.
     """
     if (
         not isinstance(candidates, tuple)
@@ -620,6 +633,9 @@ def prefill_adherence(
         for _cand, entry in per_candidate.items():
             if not _prefill_entry_valid(entry, count):
                 return {"available": False, "detail": f"stage_{prefill_id}_invalid"}
+        detail = stage.get("detail")
+        if type(detail) is str and detail == "cancelled":
+            return {"available": False, "detail": "cancelled"}
 
     def _rates(entry: dict[str, Any] | None) -> dict[str, Any] | None:
         """Return the rates."""

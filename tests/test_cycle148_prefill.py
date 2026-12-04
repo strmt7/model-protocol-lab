@@ -3,8 +3,8 @@
 Does the winning protocol survive when the caller pre-fills the assistant's
 opening tokens -- and which template families honor vs. ignore prefills?
 Benign format-lock prefills are appended (as token ids) after each family's
-generation prompt; the model generates the continuation and the scored span
-is prefill + generated text. Honoring is detected exactly: a model that did
+generation prompt; the subsequent continuation is scored against the
+original fixture. Honoring is detected exactly: a model that did
 not accept the prefill as its own opening restarts its turn and duplicates
 the prefill text.
 
@@ -27,6 +27,7 @@ import random
 import tempfile
 import unittest
 from pathlib import Path
+from threading import Event
 from unittest import mock
 
 from model_protocol_lab import core
@@ -455,6 +456,92 @@ class PrefillStageTests(unittest.TestCase):
         alpha = stage["per_candidate"]["alpha"]
         self.assertEqual((alpha["honored"], alpha["restarted"]), (2, 0))
         self.assertFalse(alpha["pass"])
+
+    def test_stops_prefill_preparation_before_next_callback(self):
+        """Record an interrupted panel and skip later backend work."""
+        formats = tuple(_format(name) for name in CANDIDATES)
+        cases = (_case("f1", "GREEN"),)
+        spec = PREFILL_SPECS[0]
+
+        def replay(trigger):
+            event = Event()
+            backend = ScriptedPrefillBackend({}, spec["text"])
+            encode, decode = backend.encode, backend.decode
+            calls = []
+
+            def encode_prefix(text):
+                calls.append("encode")
+                if trigger == "encode":
+                    event.set()
+                return encode(text)
+
+            def decode_prefix(ids):
+                calls.append("decode")
+                if trigger == "decode":
+                    event.set()
+                return decode(ids)
+
+            if trigger == "entry":
+                event.set()
+            with (
+                mock.patch.object(backend, "encode", side_effect=encode_prefix),
+                mock.patch.object(backend, "decode", side_effect=decode_prefix),
+                mock.patch.object(backend, "generate") as generate,
+            ):
+                stage = prefill_stage(
+                    backend, formats, cases, prefill=spec, boundary=BOUNDARY, cancel=event
+                )
+                generate.assert_not_called()
+            return stage, calls
+
+        for stop_at, expected in (
+            ("entry", []),
+            ("encode", ["encode"]),
+            ("decode", ["encode", "decode"]),
+        ):
+            with self.subTest(stop_at=stop_at):
+                stage, calls = replay(stop_at)
+                self.assertEqual(calls, expected)
+                self.assertEqual(stage["prefill_id"], spec["id"])
+                self.assertEqual(stage["n_fixtures"], len(cases))
+                self.assertEqual(stage["per_candidate"], dict.fromkeys(CANDIDATES))
+                self.assertEqual(stage["detail"], "cancelled")
+
+    def test_interrupted_panel_retains_completed_candidate_without_verdict(self):
+        """Retain completed cells and decline to select from a stopped panel."""
+        event = Event()
+        formats = tuple(_format(name) for name in CANDIDATES)
+        cases = (_case("f1", "GREEN"),)
+        spec = PREFILL_SPECS[0]
+        backend = ScriptedPrefillBackend({}, spec["text"])
+        generate = backend.generate
+        requests = []
+
+        def generate_until_stop(input_ids, **kwargs):
+            requests.append(input_ids)
+            result = generate(input_ids, **kwargs)
+            if len(requests) == 2:
+                event.set()
+            return result
+
+        with mock.patch.object(backend, "generate", side_effect=generate_until_stop):
+            stage = prefill_stage(
+                backend,
+                formats,
+                cases,
+                prefill=spec,
+                boundary=BOUNDARY,
+                max_new_tokens=16,
+                cancel=event,
+            )
+        self.assertEqual(len(requests), 2)
+        self.assertTrue(stage["per_candidate"]["alpha"]["pass"])
+        self.assertIsNone(stage["per_candidate"]["beta"])
+        self.assertEqual(stage["detail"], "cancelled")
+        self.assertEqual(
+            prefill_adherence("alpha", "selected", CANDIDATES, {spec["id"]: stage}),
+            {"available": False, "detail": "cancelled"},
+        )
 
     def test_boundary_inside_prefill_fails_closed(self):
         """Test boundary inside prefill fails closed."""
@@ -1358,7 +1445,7 @@ class PrefillCliProbeTests(unittest.TestCase):
         return {"decision": "selected", "selected_candidate": "alpha"}
 
     @staticmethod
-    def _call(result, backend, cases):
+    def _call(result, backend, cases, *, cancel=None):
         """Call."""
         from model_protocol_lab.cli import _run_prefill_probe
 
@@ -1371,7 +1458,31 @@ class PrefillCliProbeTests(unittest.TestCase):
             boundary_map=None,
             max_new_tokens=16,
             seed=0,
+            cancel=cancel,
         )
+
+    def test_probe_records_cancellation_before_and_during_stage(self):
+        """Keep the primary search result and stop dispatching prefills."""
+        event = Event()
+        cases = (_case("f1", "GREEN"),)
+        backend = ScriptedPrefillBackend({})
+        unavailable = {"available": False, "detail": "cancelled"}
+
+        def stop_stage(*args, **kwargs):
+            event.set()
+            return {}
+
+        with mock.patch(
+            "model_protocol_lab.experiments.prefill_stage", side_effect=stop_stage
+        ) as stage:
+            interrupted = self._result()
+            self._call(interrupted, backend, cases, cancel=event)
+            self.assertEqual(interrupted, {**self._result(), "prefill": unavailable})
+            self.assertEqual(stage.call_count, 1)
+            stopped = self._result()
+            self._call(stopped, backend, cases, cancel=event)
+            self.assertEqual(stopped, {**self._result(), "prefill": unavailable})
+            self.assertEqual(stage.call_count, 1)
 
     def test_probe_helper_happy_path(self):
         """Test probe helper happy path."""

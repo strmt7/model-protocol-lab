@@ -893,6 +893,10 @@ flip list compares each prefill with primary search, including runs that
 reached held-out confirmation. `diff-reports` compares verdicts, flips,
 and rates across runs. The probe runs one search-split pass per prefill.
 
+A stop skips further prefill tokenization and candidate requests.
+The report records `detail: cancelled` for the interrupted probe
+and preserves the primary run's evidence.
+
 ### 8.19 Protocol portfolio (`portfolio`)
 
 Use the portfolio to see how much search-fixture coverage the selected

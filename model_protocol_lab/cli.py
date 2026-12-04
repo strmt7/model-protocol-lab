@@ -4125,14 +4125,38 @@ def _run_prefill_probe(
     seed: int,
     cancel: Event | None = None,
 ) -> None:
-    """Run the assistant-prefill sensitivity experiment; never raises.
+    """Measure how assistant prefills change search verdicts.
 
-    Re-runs every search candidate with each benign format-lock prefill
-    appended after the generation prompt and stores the ``prefill``
-    analysis payload on ``result``. Any failure degrades to an
-    "unavailable" marker instead of failing the run.
+    Parameters
+    ----------
+    backend
+        Backend used for tokenization and generation.
+    formats
+        Candidate formats in evaluation order.
+    result
+        Run report updated in place under ``prefill``.
+    cases
+        Search fixtures used for each candidate and prefill.
+    boundary
+        Default response boundary token IDs.
+    boundary_map
+        Optional candidate-specific boundary token IDs.
+    max_new_tokens
+        Maximum generation length per fixture.
+    seed
+        Run seed for fixture-specific generation.
+    cancel
+        Optional event used to stop dispatch and withhold an interrupted summary.
+
+    Returns
+    -------
+    None
+        The report receives the comparison or an unavailable detail.
     """
-    result["prefill"] = {"available": False, "detail": "prefill_unavailable"}
+    section = "prefill"
+    if _probe_cancelled(result, section, cancel):
+        return
+    result[section] = {"available": False, "detail": "prefill_unavailable"}
     try:
         from .experiments import prefill_adherence, prefill_stage
         from .prefill import PREFILL_SPECS, validate_prefill_specs
@@ -4140,7 +4164,7 @@ def _run_prefill_probe(
         specs = validate_prefill_specs(PREFILL_SPECS)
         stages: dict[str, Any] = {}
         for spec in specs:
-            if cancel is not None and cancel.is_set():
+            if _probe_cancelled(result, section, cancel):
                 return
             stages[spec["id"]] = prefill_stage(
                 backend,
@@ -4153,16 +4177,19 @@ def _run_prefill_probe(
                 seed=seed,
                 cancel=cancel,
             )
-        if cancel is not None and cancel.is_set():
+        if _probe_cancelled(result, section, cancel):
             return
-        result["prefill"] = prefill_adherence(
+        comparison = prefill_adherence(
             result.get("selected_candidate"),
             result["decision"],
             tuple(fmt.name for fmt in formats),
             stages,
         )
     except Exception:  # noqa: BLE001 -- prefill must not fail the run
+        _probe_cancelled(result, section, cancel)
         return
+    if not _probe_cancelled(result, section, cancel):
+        result[section] = comparison
 
 
 def _run_synthhistory_probe(

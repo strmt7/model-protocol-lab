@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (assistant-prefill cancellation, 2026-12-04)
+
+- Stop prefill preparation and candidate requests when the run stops.
+  Keep completed cells and mark the interrupted comparison unavailable.
+
 ### Fixed (boundary diagnostics, 2026-12-04)
 
 - Stop the advisory boundary text comparison on cancellation. Retain the
