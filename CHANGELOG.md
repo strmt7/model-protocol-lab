@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (batch-invariance cancellation, 2026-12-04)
+
+- Check cancellation before tokenization and generation, and drop
+  optional batch outcomes returned after a stop request.
+
 ### Fixed (prefix-cache validation, 2026-12-04)
 
 - Share cache-profile cell validation between stage assembly and report

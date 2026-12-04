@@ -1810,7 +1810,7 @@ def batch_stage(
         Unsigned 64-bit seed passed to solo and batch generation.
     cancel
         Optional event shared by all requests. A set event prevents further
-        submissions and records cancellation.
+        submissions and discards results from interrupted requests.
 
     Returns
     -------
@@ -1841,20 +1841,26 @@ def batch_stage(
         raise ValueError("max_new_tokens must be an integer between 1 and 4096")
     if type(seed) is not int or not 0 <= seed < 2**64:
         raise ValueError("seed must be an unsigned 64-bit integer")
+
+    event = cancel if cancel is not None else Event()
+    cancelled: dict[str, Any] = {"available": False, "detail": "cancelled"}
+    if event.is_set():
+        return cancelled
     try:
         generate_batch = getattr(backend, "generate_batch", None)
     except Exception:  # noqa: BLE001 -- a broken probe is a failed batch path
-        return {"available": False, "detail": BATCH_FAILED}
+        return cancelled if event.is_set() else {"available": False, "detail": BATCH_FAILED}
+    if event.is_set():
+        return cancelled
     if not callable(generate_batch):
         return {"available": False, "detail": BATCH_UNSUPPORTED}
 
-    event = cancel if cancel is not None else Event()
     ordered_ids = sorted(clean_prompts)
     solo: dict[str, tuple[int, ...]] = {}
     per_prompt: dict[str, dict[str, Any]] = {}
     for pid in ordered_ids:
         if event.is_set():
-            return {"available": False, "detail": "cancelled"}
+            return cancelled
         try:
             generation = backend.generate(
                 clean_prompts[pid],
@@ -1864,6 +1870,8 @@ def batch_stage(
             )
         except Exception:  # noqa: BLE001 -- one prompt degrades, not the stage
             generation = None
+        if event.is_set():
+            return cancelled
         if (
             generation is None
             or generation.reason != "limit"
@@ -1883,7 +1891,7 @@ def batch_stage(
     n_diverged = 0
     if evaluable:
         if event.is_set():
-            return {"available": False, "detail": "cancelled"}
+            return cancelled
         try:
             batched_raw = generate_batch(
                 tuple(clean_prompts[pid] for pid in evaluable),
@@ -1891,14 +1899,14 @@ def batch_stage(
                 seed=seed,
                 cancel=event,
             )
-        except ValueError as exc:
-            # The size refusal is a labelled, expected outcome, not a
-            # failure: keep its detail distinct from batch_failed.
-            if str(exc) == BATCH_SIZE_EXCEEDED:
+        except Exception as exc:  # noqa: BLE001 -- the batch path failed; fail closed
+            if event.is_set():
+                return cancelled
+            if isinstance(exc, ValueError) and str(exc) == BATCH_SIZE_EXCEEDED:
                 return {"available": False, "detail": BATCH_SIZE_EXCEEDED}
             return {"available": False, "detail": BATCH_FAILED}
-        except Exception:  # noqa: BLE001 -- the batch path failed; fail closed
-            return {"available": False, "detail": BATCH_FAILED}
+        if event.is_set():
+            return cancelled
         if (
             type(batched_raw) is not tuple
             or len(batched_raw) != len(evaluable)
@@ -1914,6 +1922,8 @@ def batch_stage(
         for pid, entry in per_prompt_cmp.items():
             per_prompt[pid] = {**entry, "error": None}
         n_diverged = cast(int, comparison["n_diverged"])
+    if event.is_set():
+        return cancelled
     n_evaluable = len(evaluable)
     return {
         "available": True,

@@ -4357,44 +4357,62 @@ def _run_batch_probe(
     *,
     max_new_tokens: int,
     seed: int,
-    cancel: Any = None,
+    cancel: Event | None = None,
 ) -> None:
-    """Run the batch-invariance audit; never raises.
+    """Audit solo and batched greedy decoding on the first search format.
 
-    Encodes every search fixture with the first search candidate's
-    rendering (the exact token sequences the lab actually sends) and
-    runs :func:`experiments.batch_stage`: solo vs batched greedy
-    decoding compared token-for-token. A backend without a batch path
-    records ``batch_unsupported``; any failure degrades to an
-    "unavailable" marker instead of failing the run.
+    Parameters
+    ----------
+    backend
+        Backend used for tokenization and generation.
+    formats
+        Search formats in evaluation order. The first format renders each fixture.
+    result
+        Run report updated in place under ``batch_invariance``.
+    cases
+        Search fixtures used to prepare the prompt token IDs.
+    max_new_tokens
+        Maximum continuation length per request.
+    seed
+        Seed shared by solo and batched requests.
+    cancel
+        Optional event that stops the audit between requests and records cancellation.
+
+    Returns
+    -------
+    None
+        The report receives a verdict or a fixed unavailable detail.
     """
+    section = "batch_invariance"
+    if _probe_cancelled(result, section, cancel):
+        return
     try:
         from .experiments import batch_stage
 
         reference = formats[0]
         prompts: dict[str, tuple[int, ...]] = {}
         for case in cases:
+            if _probe_cancelled(result, section, cancel):
+                return
             encoded = _encode_probe_prompt(backend, reference, case)
             if encoded is not None:
                 prompts[case.id] = encoded
-        if not prompts:
-            result["batch_invariance"] = {
-                "available": False,
-                "detail": "no_prompts",
-            }
+        if _probe_cancelled(result, section, cancel):
             return
-        result["batch_invariance"] = batch_stage(
-            backend,
-            prompts,
-            max_new_tokens=max_new_tokens,
-            seed=seed,
-            cancel=cancel,
-        )
+        if prompts:
+            stage = batch_stage(
+                backend,
+                prompts,
+                max_new_tokens=max_new_tokens,
+                seed=seed,
+                cancel=cancel,
+            )
+        else:
+            stage = {"available": False, "detail": "no_prompts"}
     except Exception:  # noqa: BLE001 -- batch-invariance must not fail the run
-        result["batch_invariance"] = {
-            "available": False,
-            "detail": "batch_unavailable",
-        }
+        stage = {"available": False, "detail": "batch_unavailable"}
+    if not _probe_cancelled(result, section, cancel):
+        result[section] = stage
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -17,13 +17,17 @@ import random
 import re
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from threading import Event
+from unittest.mock import patch
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from model_protocol_lab import core, diffreports, reporting
 from model_protocol_lab.batchinv import (
+    BATCH_SIZE_EXCEEDED,
     audit_verdict,
     compare_outputs,
     compare_solo_vs_batched,
@@ -555,6 +559,61 @@ class BatchStageTests(unittest.TestCase):
         result = batch_stage(backend, _prompts("a"))
         self.assertEqual(result, {"available": False, "detail": "batch_unsupported"})
 
+    def test_cancellation_discards_in_flight_stage_results(self):
+        """Check call boundaries and the final unavailable detail."""
+
+        def audit(trigger):
+            event = Event()
+            calls: list[str] = []
+
+            class Interrupted(_BatchBackend):
+                @property
+                def generate_batch(self):
+                    calls.append("lookup")
+                    if trigger == "lookup_returns":
+                        event.set()
+                        return None
+                    if trigger == "lookup_raises":
+                        event.set()
+                        raise RuntimeError("lookup failed")
+                    return self.batch
+
+                def generate(self, input_ids, **kwargs):
+                    calls.append("solo")
+                    if trigger == "solo_raises":
+                        event.set()
+                        raise RuntimeError("solo failed")
+                    return super().generate(input_ids, **kwargs)
+
+                @staticmethod
+                def batch(prompts, **kwargs):
+                    calls.append("batch")
+                    event.set()
+                    if trigger == "batch_raises":
+                        raise RuntimeError("batch failed")
+                    if trigger == "batch_refuses_size":
+                        raise ValueError(BATCH_SIZE_EXCEEDED)
+                    return tuple((999,) for _ in prompts)
+
+            if trigger == "before_lookup":
+                event.set()
+            result = batch_stage(Interrupted(), _prompts("a"), cancel=event)
+            return result, calls
+
+        for trigger, expected in (
+            ("before_lookup", []),
+            ("lookup_returns", ["lookup"]),
+            ("lookup_raises", ["lookup"]),
+            ("solo_raises", ["lookup", "solo"]),
+            ("batch_returns", ["lookup", "solo", "batch"]),
+            ("batch_raises", ["lookup", "solo", "batch"]),
+            ("batch_refuses_size", ["lookup", "solo", "batch"]),
+        ):
+            with self.subTest(trigger=trigger):
+                result, calls = audit(trigger)
+                self.assertEqual(result, {"available": False, "detail": "cancelled"})
+                self.assertEqual(calls, expected)
+
     def test_validation(self):
         """Test validation."""
         with self.assertRaises(ValueError):
@@ -632,6 +691,44 @@ class CliProbeTests(unittest.TestCase):
         result: dict = {}
         _run_batch_probe(Broken(), formats, result, cases, max_new_tokens=8, seed=1)
         self.assertFalse(result["batch_invariance"]["available"])
+
+    def test_cancelled_probe_stops_tokenizing_and_skips_stage(self):
+        """Check cancellation before and during fixture tokenization."""
+        from model_protocol_lab.cli import _run_batch_probe
+
+        formats, (first,) = self._formats_and_cases()
+        cases = (first, replace(first, id="f2"))
+        cancelled = {"batch_invariance": {"available": False, "detail": "cancelled"}}
+        for cancelled_at_entry, expected_encodes in ((True, 0), (False, 1)):
+            with self.subTest(cancelled_at_entry=cancelled_at_entry):
+                event = Event()
+                if cancelled_at_entry:
+                    event.set()
+
+                def encode_and_cancel(*args, event=event):
+                    event.set()
+                    return (1, 2)
+
+                result: dict = {}
+                with (
+                    patch(
+                        "model_protocol_lab.cli._encode_probe_prompt",
+                        side_effect=encode_and_cancel,
+                    ) as encode,
+                    patch("model_protocol_lab.experiments.batch_stage") as stage,
+                ):
+                    _run_batch_probe(
+                        _BatchBackend(),
+                        formats,
+                        result,
+                        cases,
+                        max_new_tokens=8,
+                        seed=1,
+                        cancel=event,
+                    )
+                self.assertEqual(result, cancelled)
+                self.assertEqual(encode.call_count, expected_encodes)
+                stage.assert_not_called()
 
     def test_flag_registered(self):
         """Test flag registered."""

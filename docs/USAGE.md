@@ -944,6 +944,11 @@ cache policy in both modes. A batch above its estimated memory allowance
 reports `batch_size_exceeded` before submitting a model forward.
 [Batch adapter and budget](BATCH_PATH_DESIGN.md) · [CPU request caching](STATUS_AND_IMPLEMENTATION_PLAN.md#request-local-cache-feasibility)
 
+When a stop reaches this audit, later tokenizations and requests are
+skipped. A request still running may return before the command can
+observe the stop. The section records `available: false` with
+`detail: cancelled` and keeps the completed core evidence.
+
 `results.json` stores `batch_invariant`, `batch_variant`, or `unavailable`
 with the per-prompt comparison. `diff-reports` compares the decision,
 divergence rate, and diverged prompts across runs.

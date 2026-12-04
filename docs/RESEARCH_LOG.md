@@ -12721,3 +12721,18 @@ the ratios. [Python numeric types](https://docs.python.org/3.14/library/stdtypes
 The replay matched 11,990 stage and stored-report control pairs over
 valid profile fields and changed values. The shared validator aligns
 stage admission with the existing stored-report numeric range.
+
+## 2026-12-04 Batch-invariance cancellation
+
+Python's thread event exposes a shared flag. Python signal handlers run
+in the main interpreter thread and may execute after a native operation
+returns. This makes request boundaries the place to observe a stop and
+decide whether the returned state can be reported.
+[Python thread events](https://docs.python.org/3.14/library/threading.html#event-objects) ·
+[Python signal handlers](https://docs.python.org/3.14/library/signal.html#execution-of-python-signal-handlers)
+
+The batch audit checks the run event at tokenization, capability
+lookup, and generation boundaries. Interrupted output has the fixed
+`cancelled` detail. Ordinary size refusal and batch failure retain
+their own codes. Nine paired stop controls and nine ordinary controls
+compare the change against the previous checkout.

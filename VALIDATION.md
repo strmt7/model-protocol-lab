@@ -5,6 +5,16 @@ links the newest verified commits, hosted jobs, local artifact rehearsals,
 and remaining release gates. The dated entries below retain their original
 source and test scope.
 
+Two batch-invariance regression cases exercise nine stop positions and
+outcomes, including tokenization, capability lookup, a final failed solo
+request, and successful or failed batch calls. All nine paired stop
+controls record `cancelled` and skip later work. The nine ordinary
+controls preserve the results and call traces from `c4db250`.
+[Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
+
+`python -m pytest --collect-only -q -p no:cacheprovider` collected
+**10,718 tests** with the hashed `dev-hf` lock.
+
 A controlled December 3 probe reproduced false search flips when only the
 primary run's held-out label changed, including all three option-position
 conditions. The corrected analysis keeps the original run label and
