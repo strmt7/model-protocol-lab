@@ -139,6 +139,18 @@ def compare_id_sequences(base_ids: object, variant_ids: object) -> bool:
     Raises ``ValueError`` when either side is not a tuple of
     nonnegative ints (fail-closed: a malformed comparison is never
     reported as "identical").
+
+    Parameters
+    ----------
+    base_ids
+        Token IDs of the unmodified prompt.
+    variant_ids
+        Token IDs after applying the whitespace mutation.
+
+    Returns
+    -------
+    bool
+        Whether the two valid ID tuples are exactly equal.
     """
     if not _valid_token_ids(base_ids):
         raise ValueError("base_ids must be a tuple of nonnegative ints")
@@ -266,11 +278,33 @@ class WsScanBackend:
         return self._mutation
 
     def encode(self, text: str) -> tuple[int, ...]:
-        """Encode the complete rendered prompt into raw token IDs."""
+        """Apply the wrapper’s prompt transformation and encode the result.
+
+        Parameters
+        ----------
+        text
+            Original rendered prompt.
+
+        Returns
+        -------
+        tuple[int, ...]
+            IDs produced after applying the selected whitespace mutation.
+        """
         return self._inner.encode(apply_mutation(text, self._mutation))
 
     def decode(self, token_ids: tuple[int, ...]) -> str:
-        """Decode token IDs without dropping special tokens."""
+        """Delegate decoding to the wrapped backend.
+
+        Parameters
+        ----------
+        token_ids
+            Token IDs accepted by the wrapped backend.
+
+        Returns
+        -------
+        str
+            The decoded text produced by the wrapped backend.
+        """
         return self._inner.decode(token_ids)
 
     def generate(
@@ -281,7 +315,24 @@ class WsScanBackend:
         seed: int,
         cancel: Event,
     ) -> Generation:
-        """Generate exactly the cap unless cancelled or failed."""
+        """Delegate generation to the wrapped backend.
+
+        Parameters
+        ----------
+        input_ids
+            Prompt token IDs to pass through.
+        max_new_tokens
+            Requested continuation token cap.
+        seed
+            Seed supplied to the wrapped backend.
+        cancel
+            Cancellation event supplied to the wrapped backend.
+
+        Returns
+        -------
+        Generation
+            The wrapped backend result, including its stop or failure reason.
+        """
         return self._inner.generate(
             input_ids, max_new_tokens=max_new_tokens, seed=seed, cancel=cancel
         )

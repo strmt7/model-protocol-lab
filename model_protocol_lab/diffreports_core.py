@@ -527,6 +527,18 @@ def report_pair_incomplete(data: dict[str, Any], html_sha256: str | None) -> boo
     true, when the sibling digest is unavailable (``None`` — the
     HTML is missing, unreadable or not a regular file), or when
     the digests differ.
+
+    Parameters
+    ----------
+    data
+        Decoded result document.
+    html_sha256
+        Digest of the corresponding HTML, or ``None`` if unavailable.
+
+    Returns
+    -------
+    bool
+        Whether a present completion stamp fails to bind the HTML.
     """
     if "report_pair" not in data:
         return False

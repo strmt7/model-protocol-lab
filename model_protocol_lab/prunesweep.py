@@ -440,6 +440,16 @@ def digest_text(text: str) -> str:
 def digest_ids(ids: tuple[int, ...]) -> str:
     """SHA-256 hex digest of a render id sequence, so records
     carry the sequence's identity without its contents.
+
+    Parameters
+    ----------
+    ids
+        Prompt token IDs in execution order.
+
+    Returns
+    -------
+    str
+        The hexadecimal SHA-256 of the canonical list.
     """
     canonical = ",".join(str(i) for i in ids)
     return hashlib.sha256(canonical.encode("ascii")).hexdigest()
@@ -532,6 +542,20 @@ def dropped_positions(case_id: str, arm: str, seed: int) -> frozenset[int]:
     first ``dose`` positions of the drop order;
     ``closed_book`` drops nothing (its message has no
     passage).
+
+    Parameters
+    ----------
+    case_id
+        Identifier of a generated fixture.
+    arm
+        Fixed pruning arm.
+    seed
+        Seed used to order the eligible positions.
+
+    Returns
+    -------
+    frozenset[int]
+        The positions dropped by that arm.
     """
     if arm == DESCRIPTIVE_ARM:
         return frozenset(range(ELIGIBLE_WORDS // 2, ELIGIBLE_WORDS))
@@ -569,6 +593,20 @@ def arm_content(case: dict[str, Any], arm: str, seed: int) -> str:
     """The full user-message content of one arm: instruction,
     passage, and question joined by newlines (the passage is
     absent under ``closed_book``).
+
+    Parameters
+    ----------
+    case
+        Generated fixture with its source passage and question.
+    arm
+        The pruning or control arm to render.
+    seed
+        Seed used for the deterministic drop order.
+
+    Returns
+    -------
+    str
+        The complete user message for the arm.
     """
     question = QUESTION_TEMPLATE.format(topic=case["topic"])
     if arm == SCREEN_ARM:
@@ -624,6 +662,18 @@ def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
     against: arms, doses, floors, budgets, the case-material
     and ground digests, and the seed / backend identity that
     generated the records.
+
+    Parameters
+    ----------
+    seed
+        Seed for the deterministic measurement panel.
+    backend_fingerprint
+        Adapter identity recorded by the protocol.
+
+    Returns
+    -------
+    dict[str, Any]
+        JSON-compatible protocol identifying the panel, operators, and backend.
     """
     return {
         "version": PROTOCOL_VERSION,
@@ -649,7 +699,20 @@ def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
 
 
 def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
-    """SHA-256 over the canonical protocol object."""
+    """SHA-256 over the canonical protocol object.
+
+    Parameters
+    ----------
+    seed
+        Seed for the deterministic measurement panel.
+    backend_fingerprint
+        Adapter identity recorded by the protocol.
+
+    Returns
+    -------
+    str
+        The hexadecimal SHA-256 of the canonical protocol descriptor.
+    """
     canonical = json.dumps(
         protocol_object(seed, backend_fingerprint),
         sort_keys=True,
@@ -677,6 +740,18 @@ def dropped_set_shares(case: dict[str, Any], seed: int) -> dict[str, Any]:
     numeral and negation classes (amendment D; expected 0 by
     the screens, printed and validator-mirrored, never
     assumed).
+
+    Parameters
+    ----------
+    case
+        Generated fixture supplying the eligible words.
+    seed
+        Seed used to reproduce the dropped sets.
+
+    Returns
+    -------
+    dict[str, Any]
+        The per-arm shares of dropped numeral and negation words.
     """
     words = [word for sentence in case["context_sentences"] for word in sentence.split(" ")]
     shares: dict[str, Any] = {}
@@ -800,6 +875,18 @@ def decompose_cell(cell: dict[str, Any], expected_digest: str) -> str:
     ``boundary_only`` (the digest is the expected one; the
     boundary event alone failed), then ``wrong_value`` (the
     digest is a different pool value's), else ``non_value``.
+
+    Parameters
+    ----------
+    cell
+        One completed measurement cell.
+    expected_digest
+        Expected answer digest for that fixture.
+
+    Returns
+    -------
+    str
+        The fixed decomposition label for the observed verdict and digest.
     """
     if cell.get("verdict") is True:
         return "exact_pass"
@@ -817,6 +904,20 @@ def classify_decision(direct_passes: int, drop_cases: int, reverse: int) -> str:
     A >= 5 with the two-sided exact McNemar p(A, B) < 0.05
     -> ``prune_drop_observed``; else ``below_threshold`` (an
     observed null at this panel size, weak evidence).
+
+    Parameters
+    ----------
+    direct_passes
+        Number of evaluable cases that passed the direct arm.
+    drop_cases
+        Number in the predeclared drop-discordance category.
+    reverse
+        Number in the reverse discordance category.
+
+    Returns
+    -------
+    str
+        The guarded decision from the paired counts and population floor.
     """
     if direct_passes < MIN_C:
         return "insufficient"

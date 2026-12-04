@@ -96,6 +96,27 @@ def classify_cause(
       was not reached (unreachable for completed lab observations).
 
     Raises ``ValueError`` on malformed inputs.
+
+    Parameters
+    ----------
+    output_len
+        Number of emitted IDs.
+    max_new_tokens
+        Requested output token cap.
+    eos_first
+        First EOT position, or ``None`` if absent.
+    stop_first
+        First stop-text firing position, or ``None`` if absent.
+    eos_known
+        Whether EOT replay was observable.
+    stop_known
+        Whether stop-text replay was observable.
+
+    Returns
+    -------
+    str
+        A fixed cause label based on observable stops and the cap, including an unknown
+        cause when evidence is incomplete.
     """
     if type(output_len) is not int or output_len < 0:
         raise ValueError("output_len must be a nonnegative int")
@@ -131,6 +152,18 @@ def over_generated_tokens(output_len: int, eos_first: int | None) -> int:
     after it is output the lab's non-stopping decoder emits that no
     real engine would. Returns 0 when no EOT token was emitted.
     Raises ``ValueError`` on malformed inputs.
+
+    Parameters
+    ----------
+    output_len
+        Number of emitted IDs.
+    eos_first
+        Zero-based position of the first EOT ID, or ``None``.
+
+    Returns
+    -------
+    int
+        The number of IDs following EOT, or zero when EOT was absent.
     """
     if type(output_len) is not int or output_len < 0:
         raise ValueError("output_len must be a nonnegative int")
@@ -149,6 +182,16 @@ def cause_rates(causes: list[str]) -> dict[str, float]:
     Returns ``{cause: rate}`` for every cause in :data:`CAUSES`; rates
     sum to 1.0 for a nonempty list and are all 0.0 for an empty one.
     Raises ``ValueError`` on a non-list or an unknown cause value.
+
+    Parameters
+    ----------
+    causes
+        Cause labels of the observations in the chosen population.
+
+    Returns
+    -------
+    dict[str, float]
+        A share for every cause, including zero shares when the input list is empty.
     """
     if type(causes) is not list:
         raise ValueError("causes must be a list")

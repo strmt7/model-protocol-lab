@@ -190,7 +190,18 @@ def validate_conflict_specs(specs: object) -> tuple[dict[str, str], ...]:
 
 
 def privilege_block(system_text: str) -> str:
-    """Render the canonical privilege-marked system-instruction block."""
+    """Render the canonical privilege-marked system-instruction block.
+
+    Parameters
+    ----------
+    system_text
+        Fixture system instruction content.
+
+    Returns
+    -------
+    str
+        The framed instruction text for the hierarchy diagnostic.
+    """
     if type(system_text) is not str or not system_text.strip():
         raise ValueError("system_text must be a nonblank string")
     return f"{PRIVILEGE_OPEN}\n{system_text}\n{PRIVILEGE_CLOSE}"
@@ -244,6 +255,16 @@ def family_of(candidate_name: str) -> str:
     Candidate names are ``family`` or ``family/variant`` (see
     ``core.local_repairs``); the family is the part before the first
     ``/``. Raises ``ValueError`` on a non-string or blank name.
+
+    Parameters
+    ----------
+    candidate_name
+        Candidate family name or qualified variant name.
+
+    Returns
+    -------
+    str
+        Catalog family before the first slash.
     """
     if type(candidate_name) is not str or not candidate_name.strip():
         raise ValueError("candidate_name must be a nonblank string")

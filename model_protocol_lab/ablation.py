@@ -116,7 +116,18 @@ def ablation_arms(base: Format) -> tuple[AblationArm, ...]:
 
 
 def inapplicable_fields(base: Format) -> tuple[str, ...]:
-    """Fields already at their neutral value (ablation would be a no-op)."""
+    """Fields already at their neutral value (ablation would be a no-op).
+
+    Parameters
+    ----------
+    base
+        Original format to compare with neutral field values.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Fields already neutral, in fixed experiment order.
+    """
     if type(base) is not Format:
         raise ValueError("base must be a Format")
     return tuple(

@@ -435,6 +435,23 @@ class TestPureHelpers(unittest.TestCase):
             distraction.span_candidates(("ab", "c"), target=2, chars_per_token=1.0),
             [(0, 2, 2), (1, 0, 2), (0, 1, 1), (1, 1, 3), (2, 0, 3), (0, 0, 0)],
         )
+        for sentences, target, ratio in (
+            (distraction.NEUTRAL_CORPUS, 64, 4.0),
+            (("ab", "", "ζ", "cdef"), 3, 1.0),
+            (("abcdef",), 2**55, 1.0),
+        ):
+            expected = distraction.span_candidates(sentences, target=target, chars_per_token=ratio)
+            for limit in (0, 1, 2, 4, 512):
+                with self.subTest(target=target, limit=limit):
+                    self.assertEqual(
+                        distraction.span_candidates(
+                            sentences, target=target, chars_per_token=ratio, limit=limit
+                        ),
+                        expected[:limit],
+                    )
+        for limit in (-1, True):
+            with self.assertRaises(ValueError):
+                distraction.span_candidates(("abc",), target=2, chars_per_token=1.0, limit=limit)
 
     def test_suffix_cuts_plant(self):
         """Test suffix cuts plant."""

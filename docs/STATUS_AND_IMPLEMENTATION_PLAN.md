@@ -13,11 +13,18 @@ The 0.2.0 release decision remains with the repository owner. An exact
 candidate needs the complete release-policy result, an executable
 artifact rehearsal, and current analyzer evidence. RR-05 is parked.
 
-The `5cd2fc5` checkpoint has a fully verified CodeQL archive with zero
-open alerts. The combined findings guard failed because DeepSource was
-unconfigured.
-[CodeQL workflow](https://github.com/strmt7/model-protocol-lab/actions/runs/47253891852) ·
-[Findings guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47253891880)
+The `0727774` and `5cd2fc5` checkpoints each have a verified
+CodeQL archive with zero open alerts. Both combined findings guards
+failed because DeepSource was unconfigured.
+[Measurement guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47293231151) ·
+[MCP transport guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47253891880)
+
+A rehearsal of the complete release policy on `5cd2fc5` recorded
+one rejection, the findings guard. The dependency and static audit,
+Gitleaks, and Scorecard passed for that commit.
+[CI](https://github.com/strmt7/model-protocol-lab/actions/runs/47253891825) ·
+[Gitleaks](https://github.com/strmt7/model-protocol-lab/actions/runs/47253891836) ·
+[Scorecard](https://github.com/strmt7/model-protocol-lab/actions/runs/47253891815)
 
 On the `763bb96` checkpoint, GitHub's CodeQL job succeeded and the
 verified findings-guard archive recorded zero open CodeQL alerts. The
@@ -54,6 +61,19 @@ modes. The artifact hashes bind the physical distributions.
 [Artifact rehearsal](STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)
 
 ## Latest verified checkpoint
+
+The `0727774` measurement and reference checkpoint passed 10,707
+local unittest executions with five skips and 95.39% coverage.
+The strict site resolved 7,490 local links across 70 pages.
+The installed wheel reproduced the 5,721-section comparison replay and
+the six recorded likelihood observations. Its real report bundle passed
+all 14 checks. Chromium opened the identical report at three viewport
+widths. Its keyboard navigation and native fixture disclosures also
+passed with JavaScript disabled. The source distribution passed its
+declared scope.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/0727774b2c8b949af01288fff1beadc4ef34c025)
+
+### MCP transport checkpoint
 
 The `5cd2fc5` MCP transport checkpoint ran 10,702 local unittest
 cases with five skips and 95.44% coverage. Its installed
@@ -390,17 +410,23 @@ The inventory flagged 639 public-named callables whose prose omitted at
 least one argument name. After the contract passes for execution, serving,
 reports, fixture authoring, contamination checks, template probes, MCP
 handlers, and experiment diagnostics, all 1,039 public-named callables
-have a docstring. The current inventory flags 123 for argument review
-based on missing names, down from 555 at the diagnostic attribution
-checkpoint. Review each contract against its source and tests.
+have a docstring. The argument-name inventory is down from 555 targets at the
+diagnostic attribution checkpoint to 21. All 21 are in the two modules
+whose raw source bytes bind the surface-noise and template-robustness
+protocols. The usage guide documents these callable contracts.
+[Surface-noise callables](USAGE.md#python-callable-contracts) ·
+[Perturbation callables](USAGE.md#815-fixture-perturbation-robustness-perturbation)
 
-Run the source inventory from a checkout to locate documentation gaps.
-It emits package locations and parameter names for review. The report is
-based on Python syntax and simple name matching. Review return behavior,
-preconditions, side effects, and argument meaning against source and tests.
+Run the source inventory from a checkout to locate review targets.
+The default form checks parameter names. The second form checks for an
+explicit result section when the signature declares a return value.
+The result inventory marks 363 of 1,024 annotated public callables for
+stylistic review. Check the actual return behavior, preconditions, side
+effects, and argument meaning against source and tests.
 
 ```sh
 python tools/callable_contract_audit.py --source .
+python tools/callable_contract_audit.py --source . --returns
 ```
 
 | Review pass | Source and documentation | Acceptance check |
@@ -444,6 +470,20 @@ Replay now keeps decoded lengths and one matched text. The synthetic
 4,096-token control reduced traced peak allocations from 33.9 MB to
 0.21 MB. The control still validates prefixes after the first match.
 
+Distraction, needle, and instruction-distance sizing now rank only the
+span candidates their encode budgets can reach. The bounded order
+matched 15,264 prefixes of the full order, including sentence-boundary
+ties and rounded estimates. Six runs over scripted tokenizers and the
+pinned SmolLM tokenizer with scripted replies matched 97 records,
+36,267 encode calls, and 936 generation calls. The input
+and output token IDs, call order, and report hashes matched.
+
+The three-target needle ranking microbenchmark used a
+30,684-character stream. Median CPU time fell
+from 16.63 to 0.81 ms, with traced peak allocations
+falling from 4.51 to 0.17 MB. The ranking step
+leaves the fixture encodes and generation token budgets intact.
+
 #### Callable review order
 
 Use the current inventory to choose a pass, then read the definitions and
@@ -452,8 +492,8 @@ remaining groups in this snapshot. Recompute them after each pass.
 
 | Sequence | Remaining inputs to review | Implementation and acceptance |
 | --- | --- | --- |
-| 1. Surface-noise API | `surfacenoise.py` (19 lexical targets) | The usage guide documents these contracts while preserving the source-byte protocol identity. A planned identity migration needs an explicit historical replay control. |
-| 2. Remaining package callables | Re-inventory after each review group. | Capture concrete parameters, return values, unavailable statuses, and exceptions. Check deterministic payloads and recorded fingerprints where a function participates in a protocol. |
+| 1. Source-bound APIs | `surfacenoise.py` and `perturbation.py` | Maintain the callable descriptions in the usage guide. A planned identity migration needs an explicit historical replay control. |
+| 2. Callable result review | Prioritize multi-argument runtime, research, and reporting contracts in the result inventory. | Check return data, unavailable statuses, and exceptions. Keep concise descriptions for operations whose outcome fits one sentence. |
 | 3. Contributor tooling | Release and observation scripts. | Use live CLI help and MCP schemas, then verify installation and documentation from the exact tree. |
 
 Review code changes and text-only changes independently. For docstring-only
@@ -520,6 +560,17 @@ closed, within the shortened test drain. Repeat these controls from
 an installed wheel and require the exact Linux and Windows runs.
 [July 2026 discovery](https://modelcontextprotocol.io/specification/2026-07-28/server/discover) ·
 [Stdio cancellation](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio#cancellation)
+
+A separate Coverage.py trace followed five installed-wheel MCP child
+processes from the same `5cd2fc5` source. The stdio wire, queue and
+unread-output controls added 17 statements and 13 branches beyond the
+canonical parent trace. Their union reached 436 of 529 statements and
+151 of 218 branches in `mcp_server.py`. The aggregate coverage gate
+still uses the canonical suite receipt. To extend this check in CI,
+capture child reports separately, match their source digest, and merge
+the traces after the subprocesses exit. Preserve the uninstrumented pipe
+test for the measured shutdown time.
+[Coverage.py subprocess measurement](https://coverage.readthedocs.io/en/7.17.0/subprocess.html)
 
 ### Diagnostic attribution and comparison
 

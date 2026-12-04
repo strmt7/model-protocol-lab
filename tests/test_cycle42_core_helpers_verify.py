@@ -1240,10 +1240,10 @@ MUTANTS = [
     ),
     (
         "M8_template_diff_swapped_id_slices",
-        '                    "hand_ids": hand[hand_pos:block_i],\n'
-        '                    "template_ids": template[template_pos:block_j],',
-        '                    "hand_ids": template[template_pos:block_j],\n'
-        '                    "template_ids": hand[hand_pos:block_i],',
+        '                    "hand_ids": list(hand_ids[hand_pos:block_i]),\n'
+        '                    "template_ids": list(template_ids[template_pos:block_j]),',
+        '                    "hand_ids": list(template_ids[template_pos:block_j]),\n'
+        '                    "template_ids": list(hand_ids[hand_pos:block_i]),',
         1,
     ),
     (

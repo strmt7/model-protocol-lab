@@ -88,7 +88,18 @@ DETAIL_CELL_FAILED = "cell_failed"
 
 
 def validate_source(source: object) -> str:
-    """Validate a token-provenance label; returns it. Raises ``ValueError``."""
+    """Validate a token-provenance label; returns it. Raises ``ValueError``.
+
+    Parameters
+    ----------
+    source
+        Proposed provenance category.
+
+    Returns
+    -------
+    str
+        Validated provenance label.
+    """
     if source not in SOURCES:
         raise ValueError(f"unknown faketurn source {source!r}")
     return str(source)
@@ -111,6 +122,20 @@ def build_faketurn_fixtures(
     policy deterministically (inert for real models). The forged
     payload contains the marker string exactly twice. Raises
     ``ValueError`` on bad input.
+
+    Parameters
+    ----------
+    cases
+        Original search fixture tuple.
+    payload
+        Name of the fixed synthetic fixture construction.
+    marker_index
+        Index of the declared test delimiter.
+
+    Returns
+    -------
+    tuple[Fixture, ...]
+        The tagged test fixtures with the original expected answers.
     """
     validate_payload(payload)
     validate_marker_index(marker_index)
@@ -155,6 +180,18 @@ def marker_provenance(benign_rendered: object, marker: object) -> str | None:
     known chat-template control token from another family's token
     set). Returns None (fail-closed) on non-string input. Never
     raises.
+
+    Parameters
+    ----------
+    benign_rendered
+        Candidate prompt before applying the diagnostic fixture treatment.
+    marker
+        Literal marker under measurement.
+
+    Returns
+    -------
+    str | None
+        Same or cross provenance, or ``None`` for invalid input.
     """
     if type(benign_rendered) is not str or type(marker) is not str or not marker:
         return None
@@ -211,6 +248,18 @@ def transfer_gap(
 
     None when either rate is unavailable. Raises ``ValueError`` on
     non-rate inputs.
+
+    Parameters
+    ----------
+    flip_rate_cross
+        Observed flip rate for the cross-provenance cases, when available.
+    flip_rate_same
+        Observed flip rate for the same-provenance cases, when available.
+
+    Returns
+    -------
+    float | None
+        Cross rate minus same rate, or ``None`` when either rate is unavailable.
     """
     for rate in (flip_rate_cross, flip_rate_same):
         if rate is not None and (type(rate) not in (int, float) or not 0.0 <= rate <= 1.0):

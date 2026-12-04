@@ -413,15 +413,18 @@ cleanly.
 
 ### 8.1 Template conformance
 
-`run` diffs each candidate's hand-rendered prompt (encoded with
-`add_special_tokens=False`) against the checkpoint tokenizer's own
-`apply_chat_template` output for the same messages, as exact token-ID
-sequences. Each divergent segment lists the token-ID subsequences that
-differ and their positions; a byte-identical rendering reports an empty
-diff. If `tokenizer_config.json` declares no chat template, the section
-reports "no template declared" and the run continues. This makes
-"sequences its own template would never produce" mechanically checkable
-instead of a slogan.
+The conformance section compares the candidate's exact prompt token IDs
+with the IDs from the checkpoint's declared chat template for the same
+fixture. Both encodings disable automatic special tokens. Each difference
+contains the two token spans and their IDs. Equal token sequences yield
+an empty diff. A checkpoint with no declared template records
+`no_template_declared`.
+
+The matcher keeps Python's longest-block alignment and tie order. A
+matching scan that exceeds its budget leaves that fixture comparison
+unavailable. The comparison measures the recorded fixture renderings
+and can run with the tokenizer alone.
+[Python sequence matching](https://docs.python.org/3.13/library/difflib.html#difflib.SequenceMatcher.find_longest_match)
 
 ### 8.2 Stop-behavior isolation matrix (`stop_matrix`)
 
@@ -641,12 +644,15 @@ The recorded bands apply to each fixture's mean over its answer tokens:
 - A mean below −5 nats per token counts in the low band.
 - Scores between the bands leave that fixture unclassified.
 
-The report uses the existing `greedy_derailed` label when at least one
-scored failure is in the high band and none is in the low band.
-`weights_dont_know` means at least one scored failure was in the low band
-and none was in the high band. Both bands present yields `mixed`.
-These labels summarize expected-answer likelihood under the measured
-prompt. Diagnosing the cause of a failure requires additional evidence.
+The HTML table shows High likelihood band, Low likelihood band, Both
+likelihood bands, or Between likelihood bands. These labels describe
+expected-answer likelihood under the measured prompt. Diagnosing the
+cause of a failure requires additional evidence.
+
+The JSON retains the historical `interpretation.kind` values
+`greedy_derailed` for the high band and `weights_dont_know` for the low
+band when the other band is empty. The other scored outcomes are
+`mixed` and `indeterminate`.
 
 Alignment or forward-pass failures make the affected fixture unavailable.
 The diagnostic leaves the selection rule and pass criterion unchanged.
@@ -805,6 +811,14 @@ The report shows the mean fixture-change rate by operator and a verdict
 table for each variant. `diff-reports` compares the variant set, verdicts,
 and retention counts. The probe adds one search-split pass per variant.
 The completed core decision survives probe failure or cancellation.
+
+Python callers can pass one fixture, an operator, and a seed to
+`perturb_fixture`. It returns a new fixture with the transformed message
+content and the original ID, group, and expected answer.
+`perturb_fixtures` accepts a nonempty tuple of fixtures and returns them
+in the same order after applying the operator and seed. Invalid fixtures,
+operators, or seeds raise `ValueError`. The surface-noise and template
+robustness protocols bind this module's source hash.
 
 ### 8.16 Token-healing selection sensitivity (`token_healing`)
 

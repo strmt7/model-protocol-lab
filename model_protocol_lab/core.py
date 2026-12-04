@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import difflib
 import time
 import unicodedata
+from bisect import bisect_left
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from hashlib import sha256
@@ -445,6 +445,18 @@ def request_seed_for(seed: int, case_id: str) -> int:
     and the audit would then report false divergences for seed-using
     backends. The case ID is used byte-exactly as recorded
     (``surrogatepass``); no normalisation is applied anywhere.
+
+    Parameters
+    ----------
+    seed
+        Run seed.
+    case_id
+        Fixture ID as stored in the run.
+
+    Returns
+    -------
+    int
+        Stable request seed derived from the run seed and fixture ID.
     """
     material = f"{seed}\0{case_id}".encode("utf-8", errors="surrogatepass")
     return int.from_bytes(sha256(material).digest()[:4], "big")
@@ -470,48 +482,103 @@ def first_boundary(tokens: tuple[int, ...], stop: tuple[int, ...]) -> int | None
     return None
 
 
+_TEMPLATE_DIFF_CHECK_INTERVAL = 4096
+
+
+def _check_template_diff_deadline(deadline: float) -> None:
+    """Stop the scan when its shared monotonic deadline expires."""
+    if time.monotonic() > deadline:
+        raise ValueError("template_diff_too_fragmented")
+
+
+def _longest_template_match(
+    hand: tuple[int, ...],
+    index: dict[int, list[int]],
+    window: tuple[int, int, int, int],
+    deadline: float,
+) -> tuple[int, int, int]:
+    """Find the longest contiguous match, with ties ordered by both starts."""
+    hand_start, hand_stop, template_start, template_stop = window
+    best_hand, best_template, best_length = hand_start, template_start, 0
+    previous: dict[int, int] = {}
+    for left in range(hand_start, hand_stop):
+        _check_template_diff_deadline(deadline)
+        positions = index.get(hand[left])
+        if not positions:
+            previous.clear()
+            continue
+        first = bisect_left(positions, template_start) if positions[0] < template_start else 0
+        stop = (
+            bisect_left(positions, template_stop, lo=first)
+            if positions[-1] >= template_stop
+            else len(positions)
+        )
+        # Each match extends only the previous row's immediately preceding
+        # template position. Rows and positions advance in tie-break order.
+        current: dict[int, int] = {}
+        next_check = first + _TEMPLATE_DIFF_CHECK_INTERVAL
+        for offset in range(first, stop):
+            if offset == next_check:
+                _check_template_diff_deadline(deadline)
+                next_check += _TEMPLATE_DIFF_CHECK_INTERVAL
+            right = positions[offset]
+            length = previous.get(right - 1, 0) + 1
+            current[right] = length
+            if length > best_length:
+                best_hand, best_template, best_length = (
+                    left - length + 1,
+                    right - length + 1,
+                    length,
+                )
+        previous = current
+    _check_template_diff_deadline(deadline)
+    return best_hand, best_template, best_length
+
+
 def template_diff(
     hand_ids: tuple[int, ...], template_ids: tuple[int, ...], *, _deadline_s: float = 10.0
 ) -> tuple[dict[str, Any], ...]:
-    """Token-ID-level diff of a hand rendering vs the checkpoint's own template.
+    """Compare hand-rendered tokens with those from the checkpoint template.
 
-    Compares the exact token sequences a hand-rendered format hypothesis
-    produces against what the checkpoint tokenizer's ``apply_chat_template``
-    renders for the same messages, making "sequences its own template would
-    never produce" mechanically checkable. Returns one segment per maximal
-    divergent block (difflib opcodes, ``autojunk=False`` for determinism):
-    each carries the hand/template spans and the divergent ID slices.
-    Applying every segment's template slice over its hand span reconstructs
-    ``template_ids`` exactly; identical inputs yield an empty tuple. Pure
-    function: no tokenizer access, no I/O.
+    Parameters
+    ----------
+    hand_ids
+        Exact token IDs of the format under review.
+    template_ids
+        Reference template IDs for the same messages.
+    _deadline_s
+        Wall-clock budget in seconds for constructing the matching blocks.
+        Matching checks the clock between rows and within dense rows.
 
-    The matching-blocks loop is difflib's algorithm with a wall-clock
-    budget (default 10 s): highly fragmented adversarial inputs make
-    ``SequenceMatcher`` super-quadratic (minutes at a few thousand tokens),
-    so the budget is checked between ``find_longest_match`` calls and the
-    diff degrades to ``ValueError("template_diff_too_fragmented")`` instead
-    of hanging the caller. Ordinary inputs -- localized differences even in
-    tens of thousands of tokens -- finish in well under a second and produce
-    byte-identical output to unbounded difflib.
+    Returns
+    -------
+    tuple[dict[str, Any], ...]
+        Divergent spans and ID slices with difflib's non-junk alignment
+        and tie order. Identical input yields an empty tuple. Applying
+        the template slices to the hand spans reconstructs the reference.
+
+    Raises
+    ------
+    ValueError
+        An input is not a valid token ID tuple, or the match scan expires
+        with the code ``template_diff_too_fragmented``.
     """
     if not _valid_token_ids(hand_ids) or not _valid_token_ids(template_ids):
         raise ValueError("template_diff needs tuples of token IDs")
     if hand_ids == template_ids:
         return ()
-    hand, template = list(hand_ids), list(template_ids)
-    matcher = difflib.SequenceMatcher(None, hand, template, autojunk=False)
-    # difflib exposes no hook inside get_matching_blocks(), so the queue loop
-    # is replicated here with a deadline: each find_longest_match call is
-    # linear in its range, so checking the clock between calls bounds the
-    # total work even for adversarially fragmented inputs.
     deadline = time.monotonic() + _deadline_s
-    queue = [(0, len(hand), 0, len(template))]
+    index: dict[int, list[int]] = {}
+    for position, token_id in enumerate(template_ids):
+        if position % _TEMPLATE_DIFF_CHECK_INTERVAL == 0:
+            _check_template_diff_deadline(deadline)
+        index.setdefault(token_id, []).append(position)
+    queue = [(0, len(hand_ids), 0, len(template_ids))]
     blocks: list[tuple[int, int, int]] = []
     while queue:
-        if time.monotonic() > deadline:
-            raise ValueError("template_diff_too_fragmented")
-        alo, ahi, blo, bhi = queue.pop()
-        i, j, size = matcher.find_longest_match(alo, ahi, blo, bhi)
+        window = queue.pop()
+        alo, ahi, blo, bhi = window
+        i, j, size = _longest_template_match(hand_ids, index, window, deadline)
         if size:
             blocks.append((i, j, size))
             if alo < i and blo < j:
@@ -527,7 +594,7 @@ def template_diff(
             merged[-1] = (prev_i, prev_j, prev_size + size)
         else:
             merged.append((i, j, size))
-    merged.append((len(hand), len(template), 0))
+    merged.append((len(hand_ids), len(template_ids), 0))
     segments: list[dict[str, Any]] = []
     hand_pos = template_pos = 0
     for block_i, block_j, size in merged:
@@ -544,8 +611,8 @@ def template_diff(
                 {
                     "hand_span": [hand_pos, block_i],
                     "template_span": [template_pos, block_j],
-                    "hand_ids": hand[hand_pos:block_i],
-                    "template_ids": template[template_pos:block_j],
+                    "hand_ids": list(hand_ids[hand_pos:block_i]),
+                    "template_ids": list(template_ids[template_pos:block_j]),
                 }
             )
         hand_pos, template_pos = block_i + size, block_j + size
@@ -564,6 +631,21 @@ def check_boundary_portability(
     encoding means the boundary IDs are tokenizer-specific and will not
     transfer to the second tokenizer. ``secondary_encode`` failures are
     reported, never raised.
+
+    Parameters
+    ----------
+    boundary_text
+        Text decoded from the source boundary.
+    primary_ids
+        Nonempty source boundary ID sequence.
+    secondary_encode
+        Callback that encodes the boundary text with the target tokenizer.
+
+    Returns
+    -------
+    dict[str, Any]
+        Both encodings, match status, and a detail code. Invalid arguments raise
+        ``ValueError``.
     """
     if type(boundary_text) is not str or not boundary_text:
         raise ValueError("boundary_text must be a nonempty string")
@@ -618,20 +700,25 @@ def template_tokenizer_compatibility(
       (c) id-consistent: that id equals the registered id (catches vocab
           collisions where the string happens to be one ordinary token).
 
-    Verdict is "compatible" (every inventory token atomic, registered and
-    id-consistent), "incompatible" (a necessary condition failed -- the
-    format cannot be this checkpoint's native format), or "unknown" (the
-    probe degraded: an empty inventory, or an encode failure -- never
-    "compatible"). ``reason`` is the fixed-vocabulary first failure in
-    inventory order. ``secondary_encode`` failures are reported, never
-    raised -- the probe must not fail its caller.
+    The verdict is scoped to these checks on the target tokenizer.
+    Invalid arguments raise ``ValueError``. Encode failures result in
+    an unknown verdict with a fixed detail code.
 
-    Tokenizer only: no weights, no forward passes, deterministic. An
-    "incompatible" verdict is a static exclusion screen (re-running the
-    experiment on that checkpoint is scientifically pointless); a
-    "compatible" verdict predicts NOTHING about experimental success --
-    that depends on the checkpoint's weights. This function never emits a
-    portability score and never transfers a selection verdict.
+    Parameters
+    ----------
+    name
+        Candidate format name to record.
+    inventory
+        Ordered tuple of token-shaped literals from the candidate format.
+    registered_tokens
+        Target tokenizer registrations keyed by literal.
+    secondary_encode
+        Target encoder with automatic special tokens disabled.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-literal observations and a verdict for the three tokenizer checks.
     """
     if type(name) is not str or not name:
         raise ValueError("name must be a nonempty string")

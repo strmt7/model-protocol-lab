@@ -273,6 +273,18 @@ def validate_field_def(field: object, *, where: str) -> dict[str, Any]:
     field whose type is ``"object"`` or ``"array"`` is rejected, keeping
     the dialect flat by construction. Raises ``ValueError`` on any
     violation; the returned dict carries only the applicable keys.
+
+    Parameters
+    ----------
+    field
+        Proposed field definition.
+    where
+        Field context to include in validation errors.
+
+    Returns
+    -------
+    dict[str, Any]
+        The normalized field contract.
     """
     if type(field) is not dict:
         raise ValueError(f"{where}: field definition must be a dict")
@@ -650,6 +662,18 @@ def classify_response(text: object, schema: object) -> dict[str, str]:
     / ``schema_invalid``, and ``outcome`` is one of :data:`OUTCOMES` --
     ``adherent`` exactly when the response parsed *and* satisfied the
     schema. Total: never raises on hostile input.
+
+    Parameters
+    ----------
+    text
+        Decoded response or an invalid value from the recorded observation.
+    schema
+        Proposed response schema.
+
+    Returns
+    -------
+    dict[str, str]
+        Parse, schema, and combined outcome labels.
     """
     if type(text) is not str:
         return {"parse": "not_text", "schema": "not_evaluated", "outcome": "not_text"}

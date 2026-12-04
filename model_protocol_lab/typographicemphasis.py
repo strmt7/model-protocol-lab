@@ -604,7 +604,20 @@ def pcb_content(case: dict[str, Any]) -> str:
 
 
 def content_for(case: dict[str, Any], arm: str) -> str:
-    """Any record arm's full content for a case."""
+    """Any record arm's full content for a case.
+
+    Parameters
+    ----------
+    case
+        Generated fixture with the content for the diagnostic panel.
+    arm
+        Core, positive-control, or baseline-control arm.
+
+    Returns
+    -------
+    str
+        The complete message text produced by the selected arm renderer.
+    """
     if arm in PC_ARM_KEYS:
         return pc_content(case, arm)
     if arm == PCB_ARM:

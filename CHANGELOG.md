@@ -6,6 +6,28 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (callable reference, 2026-12-04)
+
+- Describe inputs and results for the diagnostic and adapter callables
+  flagged by the parameter inventory. Keep the usage guide contracts
+  for source-hashed instruments.
+- Add a source-only view of value-returning callables without a named
+  result section to guide the remaining documentation review.
+- Describe artifact verification, coverage, and release-policy evidence
+  inputs, process statuses, and failure contracts.
+
+### Fixed (template conformance and callable reference, 2026-12-04)
+
+- Check the template token alignment deadline during a dense match,
+  preserving the existing token spans and tie ordering.
+- Honor cancellation between chat-marker isolation tokenizations.
+- Bound filler span ranking to the sizing probes' encode budgets while
+  preserving their accepted spans and exact token observations.
+- Label the likelihood bands in the HTML reading column. JSON keeps the
+  historical interpretation codes for existing readers.
+- Document callable inputs, outcomes, and error behavior for core,
+  scoring, verification, and several diagnostic helpers.
+
 ### Changed (diagnostic measurement and reference, 2026-12-04)
 
 - Apply the same conservative selection rule across search and diagnostics.

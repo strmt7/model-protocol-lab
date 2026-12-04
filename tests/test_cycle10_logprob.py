@@ -487,6 +487,8 @@ class ReportSectionTests(unittest.TestCase):
         self.assertIn("mean", html.lower())
         self.assertIn("high likelihood band", html)
         self.assertIn("The bands describe likelihood under the recorded prompt.", html)
+        self.assertIn("<td>High likelihood band</td>", html)
+        self.assertNotIn(">greedy_derailed<", html)
         # TOC links to the section.
         self.assertIn('href="#logprob-diagnostic"', html)
 

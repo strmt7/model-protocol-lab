@@ -74,7 +74,18 @@ def _fixture_tuple(fixtures: object, what: str) -> tuple[Fixture, ...]:
 
 
 def validate_demo_pool(fixtures: object) -> tuple[Fixture, ...]:
-    """Validate the search-split demo pool; returns it as a tuple."""
+    """Validate the search-split demo pool; returns it as a tuple.
+
+    Parameters
+    ----------
+    fixtures
+        Proposed search-split demonstration pool.
+
+    Returns
+    -------
+    tuple[Fixture, ...]
+        Validated demonstration tuple in input order.
+    """
     return _fixture_tuple(fixtures, "demo pool")
 
 
@@ -129,6 +140,16 @@ def demo_permutations(demos: tuple[Fixture, ...]) -> tuple[tuple[Fixture, ...], 
 
     For the v1 protocol (k=2) this is exactly the two orders. Raises
     ``ValueError`` on a bad demo tuple.
+
+    Parameters
+    ----------
+    demos
+        Frozen-size tuple of demonstration fixtures.
+
+    Returns
+    -------
+    tuple[tuple[Fixture, ...], ...]
+        All supported orders, in deterministic order.
     """
     clean = validate_demo_pool(demos)
     return tuple(itertools.permutations(clean))
@@ -156,6 +177,20 @@ def build_demo_messages(demo: Fixture, index: int, n_demos: int) -> tuple[Messag
     assistant turn confirms the answer so the conversation keeps proper
     turn alternation for every template. Raises ``ValueError`` on bad
     input.
+
+    Parameters
+    ----------
+    demo
+        Demonstration fixture with question and expected answer.
+    index
+        One-based demonstration position.
+    n_demos
+        Total demonstrations in the order.
+
+    Returns
+    -------
+    tuple[Message, Message]
+        The user and assistant messages for the demonstration.
     """
     if type(demo) is not Fixture:
         raise ValueError("demo must be a Fixture")
@@ -195,6 +230,20 @@ def build_demo_fixtures(
     contract), otherwise ``ValueError`` -- a fail-fast caller-contract
     check, not a per-cell degradation, since every cell would fail
     identically.
+
+    Parameters
+    ----------
+    eval_fixtures
+        Fixtures to prefix with the demonstrations.
+    demos
+        Demonstration fixtures in the chosen order.
+    perm_index
+        Index of that order for the result namespace.
+
+    Returns
+    -------
+    tuple[Fixture, ...]
+        Prefixed fixtures in evaluation order, with namespaced IDs.
     """
     clean_eval = validate_eval_fixtures(eval_fixtures)
     clean_demos = validate_demo_pool(demos)
@@ -223,7 +272,18 @@ def build_demo_fixtures(
 
 
 def original_fixture_id(namespaced_id: str) -> str:
-    """Strip the ``fewshot/perm{i}/`` namespace back to the eval fixture id."""
+    """Strip the ``fewshot/perm{i}/`` namespace back to the eval fixture id.
+
+    Parameters
+    ----------
+    namespaced_id
+        Fixture ID carrying the few-shot namespace prefix.
+
+    Returns
+    -------
+    str
+        The original evaluation fixture identifier.
+    """
     if type(namespaced_id) is not str:
         raise ValueError("namespaced id must be a string")
     prefix = "fewshot/perm"
@@ -246,6 +306,18 @@ def change_rate(
     Returns ``{"n_evaluable", "n_changed", "rate"}`` with ``rate`` None
     when nothing is evaluable. Raises ``ValueError`` on non-dict or
     non-bool/None verdict maps.
+
+    Parameters
+    ----------
+    baseline
+        Native fixture verdicts keyed by ID.
+    arm
+        Verdicts under the given demonstration order.
+
+    Returns
+    -------
+    dict[str, int | float | None]
+        Numerator, paired denominator, and change rate when available.
     """
     for name, verdicts in (("baseline", baseline), ("arm", arm)):
         if type(verdicts) is not dict:

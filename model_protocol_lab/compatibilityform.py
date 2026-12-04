@@ -657,7 +657,20 @@ def marker_sentence(case: dict[str, Any], arm: str = "control") -> str:
 
 
 def arm_content(case: dict[str, Any], arm: str) -> str:
-    """The full prompt content of one case under ``arm``."""
+    """The full prompt content of one case under ``arm``.
+
+    Parameters
+    ----------
+    case
+        Generated fact, question, and neutral-statement indices.
+    arm
+        Compatibility-form condition used to render the marker.
+
+    Returns
+    -------
+    str
+        The complete prompt text. An unknown arm raises ``ValueError``.
+    """
     if arm not in ARM_KEYS:
         raise ValueError(f"unknown compatibility-form arm: {arm!r}")
     first, second = (int(i) for i in case["neutral_indices"])

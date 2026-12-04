@@ -49,13 +49,25 @@ HEAL_ORIGINAL_BIAS = 1.0
 
 
 def normalize_tail_text(tail_text: str, space_token_text: str | None) -> str:
-    r"""Map real spaces to their tokenization for the trie prefix search.
+    """Map real spaces to their tokenization for the trie prefix search.
 
     HF replaces ``" "`` with the token text of the space token (e.g.
     ``'\u0120'``) so the prefix search finds tokens *prefixed with a
     whitespace*. No space token (or no spaces in the tail) leaves the text
     untouched. Non-string input is a programming error, not a runtime
     condition: raise.
+
+    Parameters
+    ----------
+    tail_text
+        Decoded text of the tail token.
+    space_token_text
+        Tokenizer representation for a space, when known.
+
+    Returns
+    -------
+    str
+        Text used as the extension search prefix.
     """
     if type(tail_text) is not str:
         raise ValueError("tail_text must be a string")
@@ -71,6 +83,18 @@ def tail_extensions(vocab: dict[str, int], prefix: str) -> tuple[int, ...]:
     a linear scan over the ``token -> id`` vocabulary. The tail token
     itself always matches (its text starts with itself), so the result
     has length >= 1 whenever the tail token is in the vocabulary.
+
+    Parameters
+    ----------
+    vocab
+        Tokenizer vocabulary mapping token texts to IDs.
+    prefix
+        Token-text prefix to match.
+
+    Returns
+    -------
+    tuple[int, ...]
+        Sorted token IDs with matching text.
     """
     if type(vocab) is not dict or type(prefix) is not str:
         raise ValueError("vocab must be a token->id dict and prefix a string")
@@ -89,6 +113,18 @@ def healing_biases(extensions: tuple[int, ...], tail_id: int) -> dict[int, float
     Every extension gets ``HEAL_EXTENSION_BIAS``; the original tail token
     additionally gets ``HEAL_ORIGINAL_BIAS``. Mirrors HF's
     ``seq_bias = {(ext,): 10.0 ...}; seq_bias[(tail_id,)] += 1.0``.
+
+    Parameters
+    ----------
+    extensions
+        Token IDs available as tail extensions.
+    tail_id
+        Original final token ID.
+
+    Returns
+    -------
+    dict[int, float]
+        Bias weights for each extension, including the original-tail adjustment.
     """
     if type(extensions) is not tuple or not extensions:
         raise ValueError("extensions must be a nonempty tuple of token ids")
@@ -117,6 +153,28 @@ def heal_prompt_ids(
     trimmed prompt, bad argmax output): the caller falls back to the
     native prompt and counts the fallback -- healing never silently
     degrades into a phantom prompt.
+
+    Parameters
+    ----------
+    input_ids
+        Nonempty exact prompt token IDs.
+    decode_prompt
+        Callback decoding a sequence of prompt IDs.
+    decode_token
+        Callback decoding an individual token ID.
+    reencode
+        Callback encoding the decoded prompt.
+    vocab
+        Tokenizer vocabulary mapping token texts to IDs.
+    space_token_text
+        Tokenizer representation for a space, when known.
+    biased_argmax
+        Callback selecting a next token at the trimmed prompt with the supplied biases.
+
+    Returns
+    -------
+    tuple[int, ...]
+        The trimmed prompt and replacement final token, or a fixed validation error.
     """
     if (
         type(input_ids) is not tuple

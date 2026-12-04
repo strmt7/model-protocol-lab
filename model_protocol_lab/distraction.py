@@ -29,7 +29,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from bisect import bisect_left
 from collections.abc import Sequence
+from itertools import accumulate, pairwise
 from typing import Any
 
 from .core import Fixture, Format
@@ -433,7 +435,7 @@ def span_text(sentences: Sequence[str], whole: int, suffix_chars: int) -> str:
 
 
 def span_candidates(
-    sentences: Sequence[str], *, target: int, chars_per_token: float
+    sentences: Sequence[str], *, target: int, chars_per_token: float, limit: int | None = None
 ) -> list[tuple[int, int, int]]:
     """Order candidate spans by their estimated token distance from the target.
 
@@ -446,6 +448,9 @@ def span_candidates(
     chars_per_token
         Measured ratio used to estimate span tokens. A nonpositive ratio
         uses the raw character count as the estimate.
+    limit
+        Maximum number of candidates to return. Omit for the full order.
+        A negative or non-integer limit raises ``ValueError``.
 
     Returns
     -------
@@ -454,25 +459,35 @@ def span_candidates(
         characters. Equal distances retain the order of those triples.
         The caller checks rendered token counts to decide which span fits.
     """
-    triples: list[tuple[int, int, int]] = []
-    prefix_chars = 0
-    for whole in range(len(sentences) + 1):
-        if whole:
-            prefix_chars += len(sentences[whole - 1])
-        triples.append((whole, 0, prefix_chars))
-        if whole < len(sentences):
-            sentence = sentences[whole]
-            for suffix in range(1, len(sentence) + 1):
-                triples.append((whole, suffix, prefix_chars + suffix))
+    if limit is not None and (type(limit) is not int or limit < 0):
+        raise ValueError("limit must be a nonnegative integer")
+    if limit == 0:
+        return []
 
-    def _closeness(triple: tuple[int, int, int]) -> float:
-        """Measure the triple's estimated token distance from the target."""
-        estimate = triple[2] / chars_per_token if chars_per_token > 0 else float(triple[2])
-        return abs(estimate - target)
+    def estimate(chars: int) -> float:
+        return chars / chars_per_token if chars_per_token > 0 else float(chars)
 
-    # Generation order already matches the tie-break. Stable sort only needs distance.
-    triples.sort(key=_closeness)
-    return triples
+    target_tokens = float(target)
+    prefix = tuple(accumulate(map(len, sentences), initial=0))
+    first, last = 0, prefix[-1] + 1
+    if limit is not None and last > 2 * limit:
+        pivot = bisect_left(range(last), target_tokens, key=estimate)
+        first = max(0, pivot - limit)
+        last = min(last, pivot + limit)
+        # Each retained length supplies a candidate. Farther lengths can
+        # enter the prefix only if a rounded tie lets an earlier one win.
+        edge_distance = abs(estimate(first) - target_tokens)
+        if first and abs(estimate(first - 1) - target_tokens) == edge_distance:
+            first = 0
+
+    triples = [
+        (whole, chars - start, chars)
+        for whole, (start, end) in enumerate(pairwise((*prefix, prefix[-1])))
+        for chars in range(max(start, first), min(end + 1, last))
+    ]
+    # Each length's sentence-boundary alternatives retain their original order.
+    triples.sort(key=lambda triple: abs(estimate(triple[2]) - target_tokens))
+    return triples if limit is None else triples[:limit]
 
 
 def build_cell_fixture(fixture: Fixture, span: str, placement: str) -> Fixture:

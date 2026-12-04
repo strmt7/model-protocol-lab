@@ -923,6 +923,20 @@ reproducible from the repository root in a fresh virtual environment.
   surveyed harnesses; it is this lab's own discipline, not an industry
   standard.
 
+## Tokenizer and callable reference checks (2026-12-04)
+
+- `python -m pytest --collect-only -q -p no:cacheprovider` collected
+  **10,715 tests** with the hashed `dev-hf` lock.
+- Template alignment matched 18,629 reference comparisons and 16
+  conformance rows on the pinned tokenizer. A separate control matched
+  256 marker-isolation probe rows and checked mid-sweep cancellation.
+- Re-rendering a recorded likelihood report changed three reading cells
+  and the paired HTML digest. The JSON observations and interpretation
+  codes matched the original.
+- The input and result inventories resolve callable names from Python
+  source. Their fixtures cover argument order, string annotations, unions,
+  and both result section styles without importing the audited package.
+
 ## Measurement and reference checks (2026-12-04)
 
 - `python -m pytest --collect-only -q -p no:cacheprovider` collected

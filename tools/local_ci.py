@@ -162,7 +162,25 @@ def _git(source: Path, *args: str) -> str:
 
 
 def source_identity(source: Path, sha: str) -> str:
-    """Require the requested revision and an unmodified checkout."""
+    """Require the requested revision and an unmodified checkout.
+
+    Parameters
+    ----------
+    source
+        Canonical path to the Git checkout root.
+    sha
+        Full commit SHA required at the checkout HEAD.
+
+    Returns
+    -------
+    str
+        The Git tree ID of that clean checkout.
+
+    Raises
+    ------
+    SourceError
+        Git could not verify the checkout, or HEAD or the working tree differs.
+    """
     if _git(source, "rev-parse", "--show-toplevel") != source.as_posix():
         raise SourceError("run from the checkout root")
     if _git(source, "rev-parse", "HEAD") != sha:
@@ -1032,7 +1050,24 @@ def _write_receipt(path: Path, receipt: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the non-publishing readiness rehearsal."""
+    """Run the non-publishing readiness rehearsal.
+
+    Parameters
+    ----------
+    argv
+        Command-line arguments, or None to read the process arguments.
+
+    Returns
+    -------
+    int
+        Process status. Zero marks a ready receipt, one marks a blocked receipt, two
+        marks a setup or evidence error, and 130 marks interruption.
+
+    Raises
+    ------
+    SystemExit
+        Argparse handles help or a usage error.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--sha", required=True, help="full lowercase commit SHA of the clean checkout"

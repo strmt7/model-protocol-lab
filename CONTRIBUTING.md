@@ -175,15 +175,19 @@ the call performs.
 [PEP 257](https://peps.python.org/pep-0257/) ·
 [NumPy docstring guide](https://numpydoc.readthedocs.io/en/latest/format.html)
 
-Run the source inventory from the checkout to locate documentation gaps.
+Use the source inventory to review callable contracts.
 
 ```sh
 python tools/callable_contract_audit.py --source .
+python tools/callable_contract_audit.py --source . --returns
 ```
 
-The report lists callable names, source locations, and argument names
-missing from the docstring. Review each reported contract with its callers
-and tests to verify its meaning and actual return behavior.
+The default report lists parameter names missing from a public callable's
+docstring. The second form locates annotated return values without a
+`Returns` or `Yields` heading. A clear one-sentence contract can appear in
+that report. Verify argument meaning and outcome behavior from callers
+and tests. Keep the usage guide current for source files whose bytes
+participate in a frozen protocol.
 
 The docs are part of the change, and several of their invariants are
 enforced by tests, so a code change that skips them fails the gate:

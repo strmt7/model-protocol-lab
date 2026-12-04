@@ -96,6 +96,18 @@ def prepend_history(messages: tuple[Message, ...], k: int) -> tuple[Message, ...
     ``k`` must be a positive even number not exceeding
     ``len(SYNTHETIC_TURNS)`` (whole exchanges only). Raises
     ``ValueError`` otherwise.
+
+    Parameters
+    ----------
+    messages
+        Original conversational turns in order.
+    k
+        Number of whole synthetic turns to prepend, in complete exchanges.
+
+    Returns
+    -------
+    tuple[Message, ...]
+        The extended conversation with the original turns as its suffix.
     """
     if type(messages) is not tuple or any(type(m) is not Message for m in messages):
         raise ValueError("messages must be a tuple of Message values")
@@ -143,6 +155,16 @@ def delimiter_explicitness(fmt: Format) -> str:
     ``turn_end``; likewise for the assistant). Otherwise ``"loose"``.
     A bare newline is not an unambiguous delimiter, so whitespace-only
     markers count as absent. Raises ``ValueError`` on a non-``Format``.
+
+    Parameters
+    ----------
+    fmt
+        Catalog format whose opening and closing markers are inspected.
+
+    Returns
+    -------
+    str
+        The construction label derived from the declared markers.
     """
     if type(fmt) is not Format:
         raise ValueError("fmt must be a Format")
@@ -179,5 +201,15 @@ def candidate_delimiter_label(candidate_name: str) -> str:
     The family is the part before the first ``/`` (see
     :func:`hierarchy.family_of`). Raises ``ValueError`` on a non-string
     or blank name.
+
+    Parameters
+    ----------
+    candidate_name
+        Catalog family name or qualified variant name.
+
+    Returns
+    -------
+    str
+        The corresponding format-family delimiter label.
     """
     return family_delimiter_explicitness(family_of(candidate_name))

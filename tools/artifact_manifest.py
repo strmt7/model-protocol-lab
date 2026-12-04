@@ -498,7 +498,23 @@ def build_sbom(
     package_version: str,
     fetch: Callable[[str], dict],
 ) -> tuple[dict, list[str]]:
-    """Build the CycloneDX SBOM; returns (sbom, unresolved license names)."""
+    """Build the CycloneDX SBOM; returns (sbom, unresolved license names).
+
+    Parameters
+    ----------
+    source
+        Checkout containing the project metadata and dependency lock.
+    package_version
+        Package version declared by the artifacts.
+    fetch
+        Metadata callback for a package-index URL.
+
+    Returns
+    -------
+    tuple[dict, list[str]]
+        The CycloneDX document and the names of components whose licenses could not be
+        resolved.
+    """
     unresolved: list[str] = []
     components: list[dict] = []
     seen: set[str] = set()
@@ -634,7 +650,37 @@ def emit_manifest(
     scope_result_path: Path,
     fetch: Callable[[str], dict],
 ) -> Path:
-    """Emit dist/artifact-manifest.json + dist/sbom.cdx.json; returns the manifest path."""
+    """Emit dist/artifact-manifest.json + dist/sbom.cdx.json; returns the manifest path.
+
+    Parameters
+    ----------
+    dist
+        Directory containing the built wheel and source distribution.
+    source
+        Checkout that supplied the artifacts and declared dependencies.
+    commit
+        Commit from which the distributions were built.
+    epoch
+        Recorded source-date epoch used for reproducibility.
+    build_record_path
+        Machine-readable build provenance.
+    smoke_result_path
+        Installed wheel smoke receipt.
+    scope_result_path
+        Executed source-distribution test-scope receipt.
+    fetch
+        Metadata callback used to assemble the SBOM.
+
+    Returns
+    -------
+    Path
+        The written manifest path. The SBOM is written beside it.
+
+    Raises
+    ------
+    ManifestFailure
+        A distribution or evidence receipt fails its binding checks.
+    """
     wheel, sdist = _distributions(dist)
     with tempfile.TemporaryDirectory(prefix="mpl_manifest_inputs_") as directory:
         inputs = _copy_distributions(wheel, sdist, Path(directory))
@@ -818,7 +864,22 @@ def verify_manifest(
     manifest_path: Path,
     source: Path | None = None,
 ) -> list[tuple[str, bool, str]]:
-    """Re-check every manifest claim; returns (claim, ok, detail) rows."""
+    """Re-check every manifest claim; returns (claim, ok, detail) rows.
+
+    Parameters
+    ----------
+    dist
+        Directory containing the distributions and SBOM.
+    manifest_path
+        Manifest whose claims should be checked.
+    source
+        Optional checkout for the source identity checks.
+
+    Returns
+    -------
+    list[tuple[str, bool, str]]
+        Ordered triples of claim name, pass flag, and explanatory detail.
+    """
     claims: list[tuple[str, bool, str]] = []
 
     def claim(name: str, ok: bool, detail: str = "") -> None:
@@ -1026,6 +1087,29 @@ def rebuild_check(
     Returns the report lines on byte-identity; raises ManifestFailure
     naming the differing members on a content mismatch, or carrying
     the metadata-only explanation when only archive metadata differs.
+
+    Parameters
+    ----------
+    dist
+        Directory containing the original wheel and source archive.
+    manifest_path
+        Manifest that binds the build epoch and artifact identities.
+    epoch
+        Source-date epoch supplied to the rebuild.
+    work
+        Optional scratch parent for extraction and rebuilding.
+    builder
+        Callback that builds one wheel from extracted sources.
+
+    Returns
+    -------
+    list[str]
+        Report lines describing the byte-identical rebuild.
+
+    Raises
+    ------
+    ManifestFailure
+        The evidence does not bind the rebuild, or the rebuilt wheel differs.
     """
     try:
         data = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -1123,7 +1207,24 @@ def _rebuild_in_work(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Return the main."""
+    """Emit or check artifact provenance.
+
+    Parameters
+    ----------
+    argv
+        Command-line arguments, or None to read the process arguments.
+
+    Returns
+    -------
+    int
+        Process status for emitting, verifying, or rebuilding the manifest-bound
+        artifacts.
+
+    Raises
+    ------
+    SystemExit
+        Argparse handles help or a usage error.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     emit = sub.add_parser("emit", help="emit the manifest + SBOM into --dist")

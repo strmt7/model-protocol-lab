@@ -89,6 +89,16 @@ def validate_prompt_ids(prompts: object) -> dict[str, tuple[int, ...]]:
     input-id tuple that fails :func:`core._valid_token_ids`
     (nonempty required: an empty prompt is not an auditable
     sequence).
+
+    Parameters
+    ----------
+    prompts
+        Proposed map from prompt labels to nonempty token ID tuples.
+
+    Returns
+    -------
+    dict[str, tuple[int, ...]]
+        Validated copy of the prompt map.
     """
     if type(prompts) is not dict or not prompts:
         raise ValueError("prompts must be a nonempty dict")
@@ -113,6 +123,18 @@ def compare_outputs(
     of the other it is the length of the shorter sequence; it is
     ``None`` exactly when the sequences are identical. Raises
     ``ValueError`` on malformed id tuples.
+
+    Parameters
+    ----------
+    solo_ids
+        Continuation generated for the prompt alone.
+    batched_ids
+        Continuation generated for the same prompt in a batch.
+
+    Returns
+    -------
+    dict[str, int | bool | None]
+        Match status, both lengths, and the first differing index when present.
     """
     if not _valid_token_ids(solo_ids) or not _valid_token_ids(batched_ids):
         raise ValueError("id sequences must be tuples of nonnegative ints")
@@ -168,6 +190,18 @@ def audit_verdict(n_evaluable: int, n_diverged: int) -> str:
     ``"batch_invariant"`` when every evaluable prompt matched exactly,
     ``"batch_variant"`` on any divergence, ``"unavailable"`` when
     nothing was evaluable. Raises ``ValueError`` on bad counts.
+
+    Parameters
+    ----------
+    n_evaluable
+        Number of prompts with both continuations.
+    n_diverged
+        Number of evaluable prompts with different ID sequences.
+
+    Returns
+    -------
+    str
+        The audit verdict over evaluable pairs.
     """
     if type(n_evaluable) is not int or n_evaluable < 0:
         raise ValueError("n_evaluable must be a nonnegative int")

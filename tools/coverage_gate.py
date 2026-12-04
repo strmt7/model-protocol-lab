@@ -66,7 +66,24 @@ class CoverageTotals:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Report the measured ratio and return its exact gate result."""
+    """Report the measured ratio and return its exact gate result.
+
+    Parameters
+    ----------
+    argv
+        Command-line arguments, or None to read the process arguments.
+
+    Returns
+    -------
+    int
+        Zero when the exact coverage ratio meets the minimum, one when it falls short,
+        or two when evidence is unreadable or invalid.
+
+    Raises
+    ------
+    SystemExit
+        Argparse handles help or a usage error.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path, help="coverage.py JSON report")
     args = parser.parse_args(argv)

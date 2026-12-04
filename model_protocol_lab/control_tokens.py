@@ -49,7 +49,20 @@ HOSTILE_MARKER_STRINGS: tuple[str, ...] = (
 
 
 def count_control_tokens(ids: Sequence[int], special_ids: Container[int]) -> int:
-    """Count how many of ``ids`` are control (special) token ids."""
+    """Count how many of ``ids`` are control (special) token ids.
+
+    Parameters
+    ----------
+    ids
+        Prompt token IDs.
+    special_ids
+        Registered special-token membership set.
+
+    Returns
+    -------
+    int
+        Number of matching token occurrences in the prompt.
+    """
     return sum(1 for i in ids if i in special_ids)
 
 
@@ -98,7 +111,22 @@ def check_isolation(
     hostile_ids: Sequence[int],
     special_ids: Container[int],
 ) -> IsolationProbe:
-    """Compare control-token counts; the number should not change."""
+    """Compare control-token counts; the number should not change.
+
+    Parameters
+    ----------
+    benign_ids
+        IDs of the original rendered prompt.
+    hostile_ids
+        IDs of the fixture prompt after adding the marker text.
+    special_ids
+        Registered special-token membership set.
+
+    Returns
+    -------
+    IsolationProbe
+        Baseline and probe counts, the delta, and whether the counts match.
+    """
     baseline = count_control_tokens(benign_ids, special_ids)
     probed = count_control_tokens(hostile_ids, special_ids)
     delta = probed - baseline
@@ -118,6 +146,24 @@ def probe_format(
     with the benign baseline count and one entry per marker string. Lets
     ``render``/``encode`` exceptions propagate; the caller (doctor) degrades
     per pair, mirroring ``template_conformance``.
+
+    Parameters
+    ----------
+    render
+        Candidate formatter for the supplied messages.
+    encode
+        Tokenizer callback used on all rendered text.
+    special_ids
+        Registered special-token membership set.
+    messages
+        Original fixture messages in turn order.
+    payloads
+        Literal marker strings for the fixed diagnostic.
+
+    Returns
+    -------
+    dict[str, Any]
+        A baseline count and one serialization-ready observation for each marker.
     """
     benign_text = render(messages)
     if type(benign_text) is not str:
@@ -151,7 +197,18 @@ def probe_format(
 
 
 def family_of(candidate_name: object) -> str:
-    """Base family of a candidate name ("chatml/x" -> "chatml")."""
+    """Base family of a candidate name ("chatml/x" -> "chatml").
+
+    Parameters
+    ----------
+    candidate_name
+        Candidate format name, optionally qualified by a variant.
+
+    Returns
+    -------
+    str
+        The base family label used to group observations.
+    """
     if type(candidate_name) is not str or not candidate_name:
         return "unknown"
     return candidate_name.split("/", 1)[0] or "unknown"
@@ -161,6 +218,18 @@ def summarize_probes(probes: list[dict[str, Any]], special_token_count: int) -> 
     """Aggregate per-(format, fixture, marker) probe dicts into the
     ``marker_isolation`` payload shape: per-family isolation scores and the
     overall isolation rate. Only ``"ok"`` probes feed the scores.
+
+    Parameters
+    ----------
+    probes
+        Recorded candidate, fixture, and marker observations.
+    special_token_count
+        Number of registered tokens in the checked set.
+
+    Returns
+    -------
+    dict[str, Any]
+        Individual observations and aggregate isolation rates over usable rows.
     """
     family_scores: dict[str, dict[str, Any]] = {}
     ok = [p for p in probes if type(p) is dict and p.get("status") == "ok"]

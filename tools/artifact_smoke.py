@@ -105,6 +105,11 @@ def smoke_env() -> dict[str, str]:
     because console-script shebangs and venv plumbing expect it; the
     Windows system variables survive because the interpreter needs
     them to start at all.
+
+    Returns
+    -------
+    dict[str, str]
+        A fresh allowlisted environment for the wheel smoke subprocess.
     """
     env: dict[str, str] = {}
     for key in ("PATH", "HOME", "USERPROFILE", "SystemRoot", "windir", "TEMP", "TMP"):
@@ -121,6 +126,23 @@ def check_origin(files: dict[str, str], purelib: str) -> None:
     This assertion is the whole point of the tool: it is what fails
     in both readiness sabotage arms, where the import resolves to
     the checkout while every command still exits 0.
+
+    Parameters
+    ----------
+    files
+        Imported module paths keyed by their probe labels.
+    purelib
+        Expected site-packages directory of the isolated environment.
+
+    Returns
+    -------
+    None
+        No value. Every import must be inside the expected directory.
+
+    Raises
+    ------
+    SmokeFailure
+        A probed module came from outside the installed package location.
     """
     pure = Path(purelib)
     for key, file in files.items():
@@ -133,7 +155,25 @@ def check_origin(files: dict[str, str], purelib: str) -> None:
 
 
 def check_version(imported: str, expected: str) -> None:
-    """Refuse an installed package whose version is not the wheel's."""
+    """Refuse an installed package whose version is not the wheel's.
+
+    Parameters
+    ----------
+    imported
+        Version reported by the isolated package import.
+    expected
+        Version declared by wheel metadata.
+
+    Returns
+    -------
+    None
+        No value. The version strings must match exactly.
+
+    Raises
+    ------
+    SmokeFailure
+        The installed version differs from the wheel version.
+    """
     if imported != expected:
         raise SmokeFailure(
             f"version assertion failed: installed package reports {imported}, "
@@ -142,7 +182,23 @@ def check_version(imported: str, expected: str) -> None:
 
 
 def wheel_version(wheel: Path) -> str:
-    """The version the wheel itself declares, from its METADATA."""
+    """The version the wheel itself declares, from its METADATA.
+
+    Parameters
+    ----------
+    wheel
+        Path to the wheel archive.
+
+    Returns
+    -------
+    str
+        The version string from its single distribution METADATA entry.
+
+    Raises
+    ------
+    SmokeFailure
+        The wheel or its required version metadata cannot be identified.
+    """
     if not wheel.is_file():
         raise SmokeFailure(f"wheel not found: {wheel}")
     try:
@@ -200,7 +256,23 @@ def _run(
 
 
 def create_venv(venv: Path) -> Path:
-    """Create the smoke venv and return its interpreter path."""
+    """Create the smoke venv and return its interpreter path.
+
+    Parameters
+    ----------
+    venv
+        Path where the temporary smoke environment should be created.
+
+    Returns
+    -------
+    Path
+        Path to the environment’s platform-specific Python executable.
+
+    Raises
+    ------
+    SmokeFailure
+        The environment creation command returned a failure status.
+    """
     result = subprocess.run(
         [sys.executable, "-m", "venv", str(venv)],
         capture_output=True,
@@ -215,7 +287,27 @@ def create_venv(venv: Path) -> Path:
 
 
 def install_wheel(python: Path, wheel: Path, env: dict[str, str]) -> None:
-    """Install the wheel into the smoke venv, offline by construction."""
+    """Install the wheel into the smoke venv, offline by construction.
+
+    Parameters
+    ----------
+    python
+        Python executable inside the smoke environment.
+    wheel
+        Wheel to install.
+    env
+        Allowlisted environment for the pip subprocess.
+
+    Returns
+    -------
+    None
+        No value. A successful call completes the offline installation.
+
+    Raises
+    ------
+    SmokeFailure
+        The installation subprocess failed.
+    """
     _run(
         [
             str(python),
@@ -241,6 +333,26 @@ def probe_installed(python: Path, *, cwd: Path, env: dict[str, str]) -> dict[str
     files and the CLI's subcommand names. Raises SmokeFailure when
     the import itself fails (the nothing-installed arm without a
     PYTHONPATH crutch lands here).
+
+    Parameters
+    ----------
+    python
+        Python executable inside the smoke environment.
+    cwd
+        Working directory outside the source checkout.
+    env
+        Allowlisted environment for the probe subprocess.
+
+    Returns
+    -------
+    dict[str, object]
+        The collected import locations, version, purelib path, and available command
+        names.
+
+    Raises
+    ------
+    SmokeFailure
+        The subprocess or its response could not be verified.
     """
     result = _run([str(python), "-c", _PROBE], cwd=cwd, env=env, label="origin probe")
     try:
@@ -253,7 +365,27 @@ def probe_installed(python: Path, *, cwd: Path, env: dict[str, str]) -> dict[str
 
 
 def run_smoke(wheel: Path, source_tree: Path, work: Path) -> list[str]:
-    """Run the whole smoke; return the report lines on success."""
+    """Run the whole smoke; return the report lines on success.
+
+    Parameters
+    ----------
+    wheel
+        Path to the distribution under test.
+    source_tree
+        Checkout containing the fixture and report examples.
+    work
+        Scratch directory for the isolated venv and smoke inputs.
+
+    Returns
+    -------
+    list[str]
+        Ordered report lines for the successful installation and CLI checks.
+
+    Raises
+    ------
+    SmokeFailure
+        The wheel, origin, version, or a CLI smoke check failed.
+    """
     expected_version = wheel_version(wheel)
     examples = source_tree / "examples"
     for needed in (examples / "fixtures.csv", examples / "sample-report"):
@@ -360,7 +492,24 @@ def _wheel_digest(wheel: Path) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Return the main."""
+    """Run the installed-wheel smoke from the command line.
+
+    Parameters
+    ----------
+    argv
+        Command-line arguments, or None to read the process arguments.
+
+    Returns
+    -------
+    int
+        Process status. Zero marks a successful smoke and one marks an artifact or setup
+        failure.
+
+    Raises
+    ------
+    SystemExit
+        Argparse handles help or a usage error.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wheel", type=Path, required=True, help="the wheel to smoke")
     parser.add_argument(

@@ -133,6 +133,18 @@ def build_prefill_fixtures(
     prefill run -- see the module docstring); only the fixture id gains
     the ``prefill/{id}/`` prefix for provenance and the group becomes
     ``prefill-{id}``. Raises ``ValueError`` on bad input.
+
+    Parameters
+    ----------
+    cases
+        Original search fixtures.
+    prefill
+        Fixed condition and its assistant prefix.
+
+    Returns
+    -------
+    tuple[Fixture, ...]
+        Fixtures tagged for the selected prefill condition.
     """
     (spec,) = validate_prefill_specs((prefill,))
     if type(cases) is not tuple or not cases:
@@ -162,6 +174,18 @@ def honors_prefill(generated: str, prefill_text: str) -> bool:
     prefill (an empty generation trivially contains no duplication; the
     pass criterion still fails it). Raises ``ValueError`` on a non-
     string generation or a blank prefill.
+
+    Parameters
+    ----------
+    generated
+        Generated assistant continuation.
+    prefill_text
+        Assistant prefix placed before generation.
+
+    Returns
+    -------
+    bool
+        Whether the generated continuation avoids repeating the prefill.
     """
     if type(generated) is not str:
         raise ValueError("generated must be a string")
@@ -242,11 +266,33 @@ class PrefillBackend:
         return self._prefill_ids
 
     def encode(self, text: str) -> tuple[int, ...]:
-        """Encode the complete rendered prompt into raw token IDs."""
+        """Apply the wrapper’s prompt transformation and encode the result.
+
+        Parameters
+        ----------
+        text
+            Rendered prompt before the assistant prefix.
+
+        Returns
+        -------
+        tuple[int, ...]
+            The underlying prompt IDs followed by the prefill token IDs.
+        """
         return self._inner.encode(text) + self._prefill_ids
 
     def decode(self, token_ids: tuple[int, ...]) -> str:
-        """Decode token IDs without dropping special tokens."""
+        """Delegate decoding to the wrapped backend.
+
+        Parameters
+        ----------
+        token_ids
+            Token IDs accepted by the wrapped backend.
+
+        Returns
+        -------
+        str
+            The decoded text produced by the wrapped backend.
+        """
         return self._inner.decode(token_ids)
 
     def generate(
@@ -257,7 +303,24 @@ class PrefillBackend:
         seed: int,
         cancel: Event,
     ) -> Generation:
-        """Generate exactly the cap unless cancelled or failed."""
+        """Delegate generation to the wrapped backend.
+
+        Parameters
+        ----------
+        input_ids
+            Prompt token IDs to pass through.
+        max_new_tokens
+            Requested continuation token cap.
+        seed
+            Seed supplied to the wrapped backend.
+        cancel
+            Cancellation event supplied to the wrapped backend.
+
+        Returns
+        -------
+        Generation
+            The wrapped backend result, including its stop or failure reason.
+        """
         return self._inner.generate(
             input_ids, max_new_tokens=max_new_tokens, seed=seed, cancel=cancel
         )

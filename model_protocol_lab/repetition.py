@@ -354,6 +354,18 @@ def filler_search_order(unit_token_estimate: int, delta: int) -> list[tuple[int,
     rendered-length match is well-defined. Capped at
     SIZING_SEARCH_BUDGET entries; the caller verifies each candidate
     on the actual rendered ids — the estimate only orders the search.
+
+    Parameters
+    ----------
+    unit_token_estimate
+        Approximate number of tokens in one complete filler unit.
+    delta
+        Desired rendered token increase.
+
+    Returns
+    -------
+    list[tuple[int, int]]
+        Bounded ordered pairs of whole repetitions and tail cuts.
     """
     return _filler_order(len(FILLER_UNIT), unit_token_estimate, delta, SIZING_SEARCH_BUDGET)
 

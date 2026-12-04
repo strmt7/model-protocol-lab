@@ -148,7 +148,18 @@ _APOSTROPHE_FOLDS = {"\u2018": "'", "\u2019": "'", "\u02bc": "'"}
 
 
 def normalize_answer(text: str) -> str:
-    """The detector's frozen normalisation (see module docstring)."""
+    """The detector's frozen normalisation (see module docstring).
+
+    Parameters
+    ----------
+    text
+        Decoded answer to normalize for the detector.
+
+    Returns
+    -------
+    str
+        The frozen Unicode, apostrophe, and whitespace normalization.
+    """
     folded = unicodedata.normalize("NFKC", text)
     spaced = "".join(" " if unicodedata.category(ch) == "Cf" else ch for ch in folded)
     lowered = spaced.casefold()

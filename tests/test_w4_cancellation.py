@@ -279,6 +279,24 @@ class DoctorCancelTests(unittest.TestCase):
         )
         self.assertEqual(out, {"status": "unavailable", "detail": "cancelled", "probes": []})
 
+    def test_marker_isolation_stops_between_tokenizations(self):
+        """Cancel after a baseline encode and withhold partial measurements."""
+        cancel = Event()
+        tokenizer = mock.Mock(all_special_ids=(29,), added_tokens_decoder={})
+
+        def encode(_text, **_options):
+            cancel.set()
+            return [29]
+
+        tokenizer.encode.side_effect = encode
+        with (
+            mock.patch.object(doctor, "_directory", return_value=Path("/checkpoint")),
+            mock.patch.object(doctor, "_build_primary_tokenizer", return_value=tokenizer),
+        ):
+            result = doctor.marker_isolation("/checkpoint", _formats(), _cases(), cancel=cancel)
+        self.assertEqual(result, {"status": "unavailable", "detail": "cancelled", "probes": []})
+        tokenizer.encode.assert_called_once()
+
     def test_conformance_cancelled_mid_sweep_discards_partial(self):
         """Test conformance cancelled mid sweep discards partial."""
         cancel = Event()

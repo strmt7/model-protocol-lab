@@ -2106,9 +2106,12 @@ def distraction_stage(
         cache_key = (sentences, level)
         order = order_cache.get(cache_key)
         if order is None:
-            order = _dis.span_candidates(sentences, target=level, chars_per_token=chars_per_token)[
-                : _dis.SIZING_ENCODE_BUDGET
-            ]
+            order = _dis.span_candidates(
+                sentences,
+                target=level,
+                chars_per_token=chars_per_token,
+                limit=_dis.SIZING_ENCODE_BUDGET,
+            )
             order_cache[cache_key] = order
         for whole, suffix, _chars in order:
             if suffix and kind == "near-miss" and planted is not None:
@@ -2990,7 +2993,13 @@ def needle_stage(
         cache_key = (start, target)
         order = order_cache.get(cache_key)
         if order is None:
-            order = span_candidates(stream[start:], target=target, chars_per_token=chars_per_token)
+            # The absent arm can skip the empty candidate without an encode.
+            order = span_candidates(
+                stream[start:],
+                target=target,
+                chars_per_token=chars_per_token,
+                limit=_nd.SIZING_ENCODE_BUDGET + 1,
+            )
             order_cache[cache_key] = order
         return order
 
@@ -3856,7 +3865,9 @@ def instruction_distance_stage(
         """Return the order."""
         order = order_cache.get(dose)
         if order is None:
-            order = span_candidates(stream, target=dose, chars_per_token=chars_per_token)
+            order = span_candidates(
+                stream, target=dose, chars_per_token=chars_per_token, limit=_id.SIZING_ENCODE_BUDGET
+            )
             order_cache[dose] = order
         return order
 
@@ -3878,9 +3889,7 @@ def instruction_distance_stage(
         exactly -- None when the encode budget runs out first
         (the cell is then arm_unmatchable, never approximated).
         """
-        for probe_index, (whole, suffix, _chars) in enumerate(_order(dose)):
-            if probe_index >= _id.SIZING_ENCODE_BUDGET:
-                return None
+        for whole, suffix, _chars in _order(dose):
             span = span_text(stream, whole, suffix)
             arm_ids = _render_ids(fmt, _id.arm_content(case, arm, span))
             if len(arm_ids) - len(adj_ids) == dose:

@@ -105,6 +105,16 @@ def oracle_select_winner(winner_names: list[str]) -> tuple[str, str | None]:
     A Hypothesis cross-test
     (``tests/test_cycle131_verify_audit.py``) pins agreement with
     ``experiments._select_winner`` on generated winner lists.
+
+    Parameters
+    ----------
+    winner_names
+        Candidates that passed the independent search checks.
+
+    Returns
+    -------
+    tuple[str, str | None]
+        The decision label and unique selected name if one exists.
     """
     if len(winner_names) == 1:
         return "selected", winner_names[0]
@@ -812,7 +822,18 @@ def _expect_digest_type(value: str) -> str:
 
 
 def build_verify_parser(sub: Any) -> None:
-    """Register the ``verify`` subcommand (called from cli.build_parser)."""
+    """Register the ``verify`` subcommand (called from cli.build_parser).
+
+    Parameters
+    ----------
+    sub
+        CLI subparser registry.
+
+    Returns
+    -------
+    None
+        No value. Registers the verify command and its arguments.
+    """
     verify_cmd = sub.add_parser(
         "verify",
         help="Independently re-derive an experiment's recorded decision and diagnostics. "

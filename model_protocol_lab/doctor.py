@@ -1201,28 +1201,32 @@ def marker_isolation(
     *,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Chat-marker isolation conformance: do hostile marker strings stay inert?
+    """Measure changes in registered control-token counts during marker probes.
 
-    For each format x fixture, renders the benign prompt and re-renders it
-    with each of :data:`control_tokens.HOSTILE_MARKER_STRINGS` injected into
-    the user text, then encodes both with the checkpoint tokenizer (never
-    model weights) using ``add_special_tokens=False`` — the same call the
-    backend's ``encode`` makes. Counts ids in the tokenizer's special set
-    (``all_special_ids`` union special-flagged added tokens) before and
-    after: the number should not change. A nonzero delta means the hostile
-    text's literal markers became real
-    control tokens (the ChatInject/Phantom structural-injection class, via
-    HF's ``split_special_tokens=False`` default).
+    Parameters
+    ----------
+    model_path
+        Directory containing the checkpoint's tokenizer.
+    formats
+        Nonempty tuple of candidate render formats.
+    cases
+        Nonempty tuple of fixtures used for the baseline and probes.
+    cancel
+        Optional event checked before loading the tokenizer and between
+        tokenizations. A cancelled section discards partial probes.
 
-    Never raises: missing/unreadable tokenizers degrade like
-    :func:`template_conformance`; a tokenizer declaring no special ids
-    reports ``"no_special_ids"`` (unmeasurable, not a failure); one bad
-    format/fixture/marker triple degrades to ``"unavailable"`` without
-    failing the rest.
+    Returns
+    -------
+    dict[str, Any]
+        Per-format and per-marker summaries of count changes, or a stable
+        unavailable status when the tokenizer cannot be measured or the
+        sweep is cancelled. Individual tokenizer failures can leave an
+        unavailable probe inside an otherwise available section.
 
-    ``cancel`` is the run's shared cancellation event (ORCH-02): when
-    already set, no tokenizer is constructed and the section records
-    the cancelled shape.
+    Raises
+    ------
+    ValueError
+        The format or fixture tuple is empty or malformed.
     """
     from .control_tokens import (
         HOSTILE_MARKER_STRINGS,
@@ -1241,8 +1245,9 @@ def marker_isolation(
         or any(type(case) is not Fixture for case in cases)
     ):
         raise ValueError("marker_isolation needs nonempty tuples of Format and Fixture")
+    cancelled = {"status": "unavailable", "detail": "cancelled", "probes": []}
     if cancel is not None and cancel.is_set():
-        return {"status": "unavailable", "detail": "cancelled", "probes": []}
+        return cancelled
     try:
         root = _directory(model_path)
         try:
@@ -1296,6 +1301,8 @@ def marker_isolation(
     probes: list[dict[str, Any]] = []
     for fmt in formats:
         for case in cases:
+            if cancel is not None and cancel.is_set():
+                return cancelled
             try:
                 benign_ids = _encode(fmt.render(case.messages))
                 baseline = count_control_tokens(benign_ids, special_ids)
@@ -1311,6 +1318,8 @@ def marker_isolation(
                     )
                 continue
             for marker in HOSTILE_MARKER_STRINGS:
+                if cancel is not None and cancel.is_set():
+                    return cancelled
                 entry: dict[str, Any] = {
                     "format": fmt.name,
                     "fixture": case.id,
@@ -1328,8 +1337,9 @@ def marker_isolation(
                     entry["status"] = "unavailable"
                 probes.append(entry)
 
-    payload = summarize_probes(probes, len(special_ids))
-    return payload
+    if cancel is not None and cancel.is_set():
+        return cancelled
+    return summarize_probes(probes, len(special_ids))
 
 
 def _build_primary_tokenizer(root: Path) -> Any:

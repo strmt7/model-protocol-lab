@@ -535,7 +535,20 @@ def list_block(case: dict[str, Any], arm: str) -> str:
 
 
 def arm_content(case: dict[str, Any], arm: str) -> str:
-    """The full prompt content of one case under ``arm``."""
+    """The full prompt content of one case under ``arm``.
+
+    Parameters
+    ----------
+    case
+        Generated list, question, and neutral-statement indices.
+    arm
+        Enumeration convention used for the list.
+
+    Returns
+    -------
+    str
+        The rendered fixture prompt. An unknown arm raises ``ValueError``.
+    """
     if arm not in MARKER_TABLE:
         raise ValueError(f"unknown enumeration-convention arm: {arm!r}")
     first, second = (int(i) for i in case["neutral_indices"])

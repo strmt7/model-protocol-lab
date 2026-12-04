@@ -243,6 +243,16 @@ def validate_toolcall_queries(queries: object) -> tuple[dict[str, Any], ...]:
     tool, every required param present and type-valid, no unknown
     params, enum membership and numeric bounds honored. Raises
     ``ValueError`` on bad input.
+
+    Parameters
+    ----------
+    queries
+        Proposed fixture query list.
+
+    Returns
+    -------
+    tuple[dict[str, Any], ...]
+        Normalized fixtures with IDs, questions, and expected calls or abstentions.
     """
     if type(queries) is not tuple or not queries:
         raise ValueError("queries must be a nonempty tuple")
@@ -476,6 +486,18 @@ def classify_tool_call(text: object, expected: dict[str, Any] | None) -> dict[st
     (fail-closed, never silently dropped); non-string responses are
     ``not_text`` (excluded from rates). An unknown tool name can never
     count as correct selection.
+
+    Parameters
+    ----------
+    text
+        Decoded model response to classify.
+    expected
+        Expected tool call and arguments, or ``None`` for abstention.
+
+    Returns
+    -------
+    dict[str, Any]
+        Overall outcome and separate selection, argument, and relevance checks.
     """
     if type(text) is not str:
         return {

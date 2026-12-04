@@ -12,6 +12,7 @@ from dataclasses import FrozenInstanceError
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
+from unittest.mock import patch
 
 from model_protocol_lab.backends import (
     StopOutcome,
@@ -144,6 +145,17 @@ class TemplateDiffTests(unittest.TestCase):
         segments = template_diff(tuple(template), hand, _deadline_s=1.0)
         self.assertEqual(len(segments), 2)
         self.assertEqual(segments[0]["hand_span"], [1000, 1001])
+
+    def test_deadline_checked_during_a_single_match_scan(self):
+        """A long initial match cannot finish past the deadline."""
+        hand = (7,) * 64
+        template = (*hand, 9)
+        ticks = iter((0.0, 0.0, 0.0, 2.0))
+        with (
+            patch("model_protocol_lab.core.time.monotonic", side_effect=lambda: next(ticks)),
+            self.assertRaisesRegex(ValueError, "^template_diff_too_fragmented$"),
+        ):
+            template_diff(hand, template, _deadline_s=1.0)
 
 
 LLAMA3_TEMPLATE = (

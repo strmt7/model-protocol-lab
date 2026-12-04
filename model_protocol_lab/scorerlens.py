@@ -285,6 +285,18 @@ def first_flip(answer: str, expected: str) -> tuple[int | None, str | None]:
     first achieved equality (``"nfc"`` or ``"casefold"``) and is
     None at other rungs. ``(None, None)`` when no rung recovers the
     pair. Callers pass only pairs that fail R0.
+
+    Parameters
+    ----------
+    answer
+        Decoded output from a fixture that failed exact scoring.
+    expected
+        Expected answer for that fixture.
+
+    Returns
+    -------
+    tuple[int | None, str | None]
+        The first recovering scoring rung and optional normalization name.
     """
     a_forms = ladder_forms(answer)
     e_forms = ladder_forms(expected)
@@ -376,6 +388,20 @@ def analyze_candidate(
     observation) makes the whole candidate unavailable with a
     named detail -- a partial regrade in silence would manufacture
     denominators. Never raises on data.
+
+    Parameters
+    ----------
+    observations
+        Recorded fixture observations for one candidate.
+    expected_by_fixture
+        Expected answers keyed by fixture ID.
+    eligible
+        Whether the candidate completed the aggregate scoring population.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-rung outcome evidence and availability for the candidate.
     """
     if type(observations) is not list:
         return {"available": False, "detail": "observations_not_a_list"}

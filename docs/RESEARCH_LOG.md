@@ -12625,3 +12625,37 @@ cannot infer a failure's cause from the score alone.
 [EleutherAI model guide](https://github.com/EleutherAI/lm-evaluation-harness/blob/main/docs/model_guide.md) ·
 [HELM language-modeling adapter](https://github.com/stanford-crfm/helm/blob/main/src/helm/benchmark/adaptation/adapters/language_modeling_adapter.py) ·
 [Transformers 5.22.1 causal language modeling](https://huggingface.co/docs/transformers/v5.22.1/en/tasks/language_modeling)
+
+## 2026-12-04 Bounding template token alignment
+
+Python documents quadratic worst-case behavior for `SequenceMatcher`.
+The longest-block tie rule chooses the earliest position in the first
+sequence and then the earliest position in the second sequence. Template
+conformance applies that rule to raw token IDs without excluding common
+tokens. The current scan can check its shared deadline within a dense
+matching row.
+[Python sequence matching](https://docs.python.org/3.13/library/difflib.html)
+
+The bounded scan reproduced 18,629 exact differences against Python's
+reference matcher and preserved all 16 recorded conformance comparisons
+on the pinned tokenizer. The operation remains cooperative, with a
+clock check between rows and inside a dense row.
+
+A second tokenizer control matched all 256 marker-isolation probe rows.
+Setting cancellation after the first real encode withheld the whole
+section and ended the sweep after that encode.
+
+## 2026-12-04 Bounded filler-span ranking
+
+The possible character lengths fill a contiguous ordered interval.
+Bisecting by estimated tokens gives a pivot near the target. For a
+requested prefix of `k` candidates, inspect up to `k` lengths on
+each side. Each length contains at least one candidate, and longer or
+shorter lengths outside the window cannot move ahead in the sort.
+If rounding ties a discarded earlier length with the left edge, include
+the earlier lengths to keep the original stable ordering. Verify the
+selected span with the original tokenizer and per-cell encode budget.
+[Python bisect](https://docs.python.org/3.13/library/bisect.html#bisect.bisect_left) ·
+[Stable sorting](https://docs.python.org/3.13/howto/sorting.html#sort-stability-and-complex-sorts) ·
+[Floating-point rounding](https://docs.python.org/3.13/tutorial/floatingpoint.html) ·
+[Replay and allocation measurements](STATUS_AND_IMPLEMENTATION_PLAN.md#documentation-and-callable-contracts)

@@ -244,6 +244,21 @@ def check_alignment(
     boundary-crossing merges: a token straddling prompt and answer text
     re-tokenizes differently and fails this check). Any failure yields
     ``ok=False`` with a fixed reason code.
+
+    Parameters
+    ----------
+    backend
+        Tokenizer adapter used for round-trip checks.
+    prompt_ids
+        Exact input IDs supplied to the model.
+    target_ids
+        Standalone IDs of the expected answer.
+
+    Returns
+    -------
+    AlignmentCheck
+        Alignment status and a stable reason if either round trip or the joint encoding
+        fails.
     """
     prompt_text = _safe_decode(backend, prompt_ids)
     if prompt_text is None:

@@ -124,7 +124,19 @@ def _job_rejections(
 
 
 def evaluate_evidence(bundle: dict[str, Any]) -> list[str]:
-    """Return the named rejection reasons for a recorded or fetched bundle."""
+    """Return the named rejection reasons for a recorded or fetched bundle.
+
+    Parameters
+    ----------
+    bundle
+        Validated candidate evidence containing the source, run, job, and version facts.
+
+    Returns
+    -------
+    list[str]
+        Ordered rejection reasons. An empty list means the recorded evidence meets the
+        policy.
+    """
     reasons: list[str] = []
     sha = bundle["sha"]
     if bundle.get("main_merge_base_sha") != sha:
@@ -252,7 +264,29 @@ def _latest_candidate_run(
 def read_candidate_run(
     repo: str, sha: str, workflow_file: str, token: str | None
 ) -> dict[str, Any] | None:
-    """Read the latest eligible run without selecting from a partial inventory."""
+    """Read the latest eligible run without selecting from a partial inventory.
+
+    Parameters
+    ----------
+    repo
+        GitHub repository in owner/name form.
+    sha
+        Exact candidate commit.
+    workflow_file
+        Workflow filename identifying the required check.
+    token
+        Optional GitHub API token with read access to the requested evidence.
+
+    Returns
+    -------
+    dict[str, Any] | None
+        The latest eligible main workflow run, or None if no eligible run is present.
+
+    Raises
+    ------
+    PolicyError
+        The service did not return a complete valid run inventory.
+    """
     payload = _api_get(
         f"{API_ROOT}/repos/{repo}/actions/workflows/{workflow_file}/runs"
         f"?branch=main&head_sha={sha}&per_page=100",
@@ -273,7 +307,22 @@ def read_candidate_run(
 
 
 def job_matches_run(job: dict[str, Any], run: dict[str, Any], sha: str) -> bool:
-    """Check the run binding, including attempt metadata when recorded."""
+    """Check the run binding, including attempt metadata when recorded.
+
+    Parameters
+    ----------
+    job
+        Recorded GitHub Actions job.
+    run
+        Workflow run selected as candidate evidence.
+    sha
+        Candidate commit the job must belong to.
+
+    Returns
+    -------
+    bool
+        Whether the job binds to the run and its compatible attempt.
+    """
     if job.get("run_id") != run["id"] or job.get("head_sha") != sha:
         return False
     attempt = run.get("run_attempt")
@@ -288,7 +337,27 @@ def job_matches_run(job: dict[str, Any], run: dict[str, Any], sha: str) -> bool:
 
 
 def read_candidate_jobs(repo: str, run: dict[str, Any], token: str | None) -> list[dict[str, Any]]:
-    """Read the latest jobs and confirm the selected workflow attempt stayed current."""
+    """Read the latest jobs and confirm the selected workflow attempt stayed current.
+
+    Parameters
+    ----------
+    repo
+        GitHub repository in owner/name form.
+    run
+        Workflow run whose evidence is being read.
+    token
+        Optional GitHub API token with read access to the requested evidence.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        The complete latest job inventory for the selected run.
+
+    Raises
+    ------
+    PolicyError
+        The inventory is incomplete or invalid, or the selected attempt changed.
+    """
     run_id = run["id"]
     base = f"{API_ROOT}/repos/{repo}/actions/runs/{run_id}"
     payload = _api_get(
@@ -355,7 +424,30 @@ def _project_version(text: str | None) -> str | None:
 
 
 def build_bundle(repo: str, sha: str, expected_version: str, token: str | None) -> dict[str, Any]:
-    """Fetch the evidence bundle for a candidate from the GitHub API."""
+    """Fetch the evidence bundle for a candidate from the GitHub API.
+
+    Parameters
+    ----------
+    repo
+        GitHub repository in owner/name form.
+    sha
+        Exact candidate commit.
+    expected_version
+        Version the candidate is intended to carry.
+    token
+        Optional GitHub API token with read access to the requested evidence.
+
+    Returns
+    -------
+    dict[str, Any]
+        The evidence bundle containing main reachability, version observations, and
+        required workflow and job records.
+
+    Raises
+    ------
+    PolicyError
+        The evidence service returned an unusable observation.
+    """
     comparison = _api_get(f"{API_ROOT}/repos/{repo}/compare/{sha}...main?per_page=1", token)
     merge_base = comparison.get("merge_base_commit")
     runs: dict[str, Any] = {}
@@ -507,6 +599,24 @@ def _load_evidence_bundle(path: Path) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Check the candidate’s release evidence.
+
+    Parameters
+    ----------
+    argv
+        Command-line arguments, or None to read the process arguments.
+
+    Returns
+    -------
+    int
+        Zero for accepted evidence, one for rejected evidence, or two when the evidence
+        cannot be read or recorded.
+
+    Raises
+    ------
+    SystemExit
+        Argparse handles help or a usage error.
+    """
     parser = argparse.ArgumentParser(
         description="Verify that a candidate commit carries successful, "
         "exact-SHA quality evidence (RR-06 readiness fence; never publishes)."

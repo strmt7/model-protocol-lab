@@ -1150,6 +1150,16 @@ def _logprob_fixture_details(candidate: dict[str, Any]) -> str:
     )
 
 
+_LOGPROB_READING_LABELS = {
+    "no_failures": "No native failures",
+    "unavailable": "Native failures unscored",
+    "greedy_derailed": "High likelihood band",
+    "weights_dont_know": "Low likelihood band",
+    "mixed": "Both likelihood bands",
+    "indeterminate": "Between likelihood bands",
+}
+
+
 def _logprob_section(result: dict[str, Any]) -> str:
     """Teacher-forced log-likelihood diagnostic section (§9.3-§9.5).
 
@@ -1203,6 +1213,8 @@ def _logprob_section(result: dict[str, Any]) -> str:
             interpretation = candidate.get("interpretation")
             if type(interpretation) is not dict:
                 interpretation = {}
+            kind = str(interpretation.get("kind", "?"))
+            label = _LOGPROB_READING_LABELS.get(kind, kind)
             scores = candidate.get("fixture_scores")
             scored_total = len(scores) if type(scores) is list else 0
             passes = aggregate.get("native_passes")
@@ -1225,7 +1237,7 @@ def _logprob_section(result: dict[str, Any]) -> str:
                 + '">'
                 + escape(str(tokens) if type(tokens) is int else "?")
                 + "</td><td>"
-                + escape(str(interpretation.get("kind", "?")))
+                + escape(label)
                 + "</td></tr>"
             )
             reading = interpretation.get("text")

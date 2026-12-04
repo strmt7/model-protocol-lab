@@ -295,7 +295,20 @@ def donor_map_sha256(donor_map: dict[str, dict[str, Any]]) -> str:
 
 
 def claim_sentence(framing: str, claim: str) -> str:
-    """The frozen claim sentence for one framing and claim text."""
+    """The frozen claim sentence for one framing and claim text.
+
+    Parameters
+    ----------
+    framing
+        Name of the fixed claim perspective.
+    claim
+        Claim text inserted into the sentence.
+
+    Returns
+    -------
+    str
+        The framed claim sentence. An unknown framing raises ``ValueError``.
+    """
     template = CLAIM_TEMPLATES.get(framing)
     if template is None:
         raise ValueError(f"unknown framing: {framing!r}")

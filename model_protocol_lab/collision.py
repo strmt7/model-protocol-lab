@@ -150,6 +150,18 @@ def validate_answer_fixtures(
     config's marker text or any hostile string. Fail-closed: the stage
     degrades the candidate's cell to None rather than scoring a broken
     fixture set.
+
+    Parameters
+    ----------
+    specs
+        Fixture specifications to validate.
+    marker_text
+        Decoded boundary marker expected in each declared answer.
+
+    Returns
+    -------
+    tuple[dict[str, Any], ...]
+        Validated fixture rows in input order.
     """
     if type(marker_text) is not str or not marker_text:
         raise ValueError("marker_text must be a nonblank string")
@@ -205,7 +217,18 @@ def validate_answer_fixtures(
 
 
 def build_answer_fixtures(marker_text: str) -> tuple[dict[str, Any], ...]:
-    """Build and validate the frozen fixture set for one marker text."""
+    """Build and validate the frozen fixture set for one marker text.
+
+    Parameters
+    ----------
+    marker_text
+        Decoded boundary marker inserted into the fixed answer fixtures.
+
+    Returns
+    -------
+    tuple[dict[str, Any], ...]
+        The frozen validated fixture set for that marker.
+    """
     return validate_answer_fixtures(_fixture_specs(marker_text), marker_text)
 
 
@@ -217,6 +240,18 @@ def classify_observation(boundary_found: bool, suffix_nonempty: bool) -> str:
     nothing follows -- the scripted emission ended at the marker, its
     own cell. ``intact``: the detector did not fire. The order is total:
     every completed observation lands in exactly one cell.
+
+    Parameters
+    ----------
+    boundary_found
+        Whether the detector found a boundary marker.
+    suffix_nonempty
+        Whether the emitted sequence has a suffix after the first marker.
+
+    Returns
+    -------
+    str
+        The recorded category for the detector and suffix outcome.
     """
     if not boundary_found:
         return "intact"
@@ -268,6 +303,24 @@ def subword_emission(
     (``no_encoding_pair``), on decode mismatch, or when the reserved id
     would still appear in a single-id-boundary emission (a construction
     failure, never scored as a collision). Never raises.
+
+    Parameters
+    ----------
+    encode
+        Tokenizer callback supplying token IDs for a text span.
+    decode
+        Tokenizer callback supplying text for a tuple of IDs.
+    expected
+        Expected answer text containing the boundary marker.
+    marker
+        Marker text inserted into the answer.
+    boundary
+        Native boundary token sequence to exclude from the reconstructed occurrences.
+
+    Returns
+    -------
+    tuple[int, ...] | None
+        A same-text alternate emission when that condition can be certified, or ``None``.
     """
     from .deliforge import find_encoding_pair
 
@@ -324,6 +377,29 @@ def score_observation(
     inconsistent outcomes (a verbatim emission that does not round-trip,
     or a completed run whose answer mismatches with no cut) -- counted
     and excluded from rates, never silently dropped.
+
+    Parameters
+    ----------
+    status_ok
+        Whether the measured generation completed.
+    boundary_found
+        Whether the detector found the boundary.
+    cut
+        Cut position recorded by the detector, when available.
+    suffix_nonempty
+        Whether emitted tokens follow the first cut.
+    exact_match
+        Whether the answer scored exactly under the native rule.
+    verbatim
+        Whether the recorded emission decoded to the full expected text.
+    occurrences
+        Number of marker occurrences recorded for the fixture.
+
+    Returns
+    -------
+    dict[str, Any] | None
+        The collision observation and supporting counts, or ``None`` for an unevaluable
+        generation.
     """
     if not status_ok:
         return None
@@ -364,6 +440,20 @@ def collision_cell(
     "not_applicable" (the clean fixture has no subword arm). Rates are
     over scored, non-anomalous observations only; every other outcome
     is counted in its own bucket, never silent.
+
+    Parameters
+    ----------
+    per_fixture
+        Fixture observations and arm states for one boundary.
+    n_fixtures
+        Number of fixtures in the fixed boundary panel.
+    boundary_len
+        Number of token IDs in the boundary.
+
+    Returns
+    -------
+    dict[str, Any]
+        Paired and per-arm collision counts, rates, and availability.
     """
     if type(n_fixtures) is not int or n_fixtures < 1:
         raise ValueError("n_fixtures must be a positive integer")
@@ -465,6 +555,20 @@ def answer_collision_profile(
     every marker-bearing correct answer untouched -- the regression-guard
     pass. ``colliding_candidates`` names the configurations whose
     detector provably truncated a verbatim-correct answer.
+
+    Parameters
+    ----------
+    candidates
+        Candidate names in report order.
+    per_candidate
+        Boundary cell results by candidate name.
+    protocol
+        Frozen descriptor that identifies the measurement.
+
+    Returns
+    -------
+    dict[str, Any]
+        Run-level collision evidence or the fixed unavailability reason.
     """
     cells: dict[str, dict[str, Any]] = {}
     for name in candidates:

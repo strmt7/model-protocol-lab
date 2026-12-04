@@ -158,6 +158,16 @@ def attach_tokenizer(model_path: str | Path) -> Any:
     (``PreTrainedTokenizerFast`` from ``tokenizer.json`` with the 128 MB
     pre-load size cap). Raises ImportError when transformers is unavailable,
     ValueError for a bad checkpoint directory.
+
+    Parameters
+    ----------
+    model_path
+        On-disk checkpoint directory.
+
+    Returns
+    -------
+    Any
+        Tokenizer loaded from the bounded local tokenizer file.
     """
     from .backends import _directory
     from .doctor import _build_primary_tokenizer
@@ -444,7 +454,18 @@ class DebugShell(cmd.Cmd):
         print(f"buffered {len(messages)} message(s); .render uses them until the next .say")
 
     def read_commands(self, path: str | Path) -> bool:
-        """Execute a scripted command file; bounded. True when .quit is seen."""
+        """Execute a scripted command file; bounded. True when .quit is seen.
+
+        Parameters
+        ----------
+        path
+            Path to a bounded UTF-8 command file.
+
+        Returns
+        -------
+        bool
+            Whether a command asked the shell to quit. Invalid files raise ``ValueError``.
+        """
         target = str(path).strip()
         if not target:
             raise ValueError("usage: .read <path>")
@@ -795,6 +816,18 @@ def run_script(shell: DebugShell, path: str | Path) -> int:
     to stderr as they happen and counted, so a scripted run can no
     longer exit 0 over a transcript full of errors (cycle 226, B-17).
     The interactive REPL keeps its never-die behavior unchanged.
+
+    Parameters
+    ----------
+    shell
+        Configured debug shell.
+    path
+        UTF-8 command script to run.
+
+    Returns
+    -------
+    int
+        CLI-style status, zero on success and one when the file or any command fails.
     """
     errors_before = shell.script_error_count
     try:
@@ -807,7 +840,19 @@ def run_script(shell: DebugShell, path: str | Path) -> int:
 
 
 def run_debug(args: argparse.Namespace) -> int:
-    """Entry point for ``mpl debug``; never loads model weights."""
+    """Entry point for ``mpl debug``; never loads model weights.
+
+    Parameters
+    ----------
+    args
+        Parsed debug arguments containing the dataset, optional model, and optional
+        script.
+
+    Returns
+    -------
+    int
+        Exit status from dataset loading, script execution, or the interactive shell.
+    """
     try:
         split = load_dataset(args.dataset)  # nosec B615 -- own bounded JSON reader
     except ValueError as exc:

@@ -47,7 +47,18 @@ FIFO_SUPPORTED: bool = sys.platform != "win32" and hasattr(os, "mkfifo")
 
 
 def is_closed_output_pipe(error: OSError) -> bool:
-    """Recognize pipe disconnection errors reported by stdout writes."""
+    """Recognize pipe disconnection errors reported by stdout writes.
+
+    Parameters
+    ----------
+    error
+        Operating-system exception raised when writing a stream.
+
+    Returns
+    -------
+    bool
+        Whether the exception represents a disconnected output pipe.
+    """
     if isinstance(error, BrokenPipeError):
         return True
     if getattr(error, "winerror", None) in (109, 232):
@@ -56,7 +67,18 @@ def is_closed_output_pipe(error: OSError) -> bool:
 
 
 def discard_closed_output(stream: IO[str]) -> None:
-    """Redirect an already closed output pipe so interpreter flushing is quiet."""
+    """Redirect an already closed output pipe so interpreter flushing is quiet.
+
+    Parameters
+    ----------
+    stream
+        Disconnected output stream exposing a file descriptor.
+
+    Returns
+    -------
+    None
+        No value. Redirects the descriptor to the platform null device when available.
+    """
     with contextlib.suppress(OSError, ValueError):
         devnull = os.open(os.devnull, os.O_WRONLY)
         try:

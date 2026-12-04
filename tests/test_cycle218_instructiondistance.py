@@ -849,7 +849,7 @@ class GapStageTests(unittest.TestCase):
         """Sizing-encode exhaustion leaves the sized cells unmatchable."""
         with mock.patch(
             "model_protocol_lab.distraction.span_candidates",
-            lambda stream, target, chars_per_token: [(0, "", 0)],
+            return_value=[(0, 0, 0)],
         ):
             payload = _payload(_WordBackend())
         self.assertTrue(payload["available"])

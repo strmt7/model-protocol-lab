@@ -100,7 +100,19 @@ class ScopeFailure(Exception):
 
 
 def failure_details(value: object) -> tuple[str, str] | None:
-    """Accept only the scope runner's fixed diagnostic labels."""
+    """Accept only the scope runner's fixed diagnostic labels.
+
+    Parameters
+    ----------
+    value
+        Proposed failure object from an archive-test receipt.
+
+    Returns
+    -------
+    tuple[str, str] | None
+        The recognized stage and reason, or None when either value is outside the
+        vocabulary.
+    """
     if not isinstance(value, dict):
         return None
     stage, reason = value.get("stage"), value.get("reason")
@@ -164,6 +176,21 @@ def parse_checkout_only(text: str) -> list[tuple[str, str]]:
     Blank lines and ``#`` comments are skipped. A line without a
     reason, a duplicate module, or a name that is not a test module
     file is a ScopeFailure — the manifest is a contract, not notes.
+
+    Parameters
+    ----------
+    text
+        Decoded checkout-only test declaration.
+
+    Returns
+    -------
+    list[tuple[str, str]]
+        Module and reason pairs in declaration order.
+
+    Raises
+    ------
+    ScopeFailure
+        A declaration is malformed, duplicated, or empty.
     """
     entries: list[tuple[str, str]] = []
     seen: set[str] = set()
@@ -198,6 +225,22 @@ def layer_scope(layers_text: str) -> tuple[list[str], list[str]]:
     be a list of module-name strings. A layer given as an object or
     a string would otherwise be silently reinterpreted (keys, or
     single characters) into a garbage module selection.
+
+    Parameters
+    ----------
+    layers_text
+        Decoded JSON test-layer declaration.
+
+    Returns
+    -------
+    tuple[list[str], list[str]]
+        Two lists in declared order. The first is the base and POSIX scope, and the
+        second is the optional Hugging Face layer.
+
+    Raises
+    ------
+    ScopeFailure
+        The expected layer lists cannot be read from the declaration.
     """
     try:
         data = json.loads(layers_text)
@@ -514,7 +557,24 @@ def _archive_identity(sdist: Path) -> dict[str, str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the archive check from ``argv`` and return its process status."""
+    """Run the archive check from ``argv`` and return its process status.
+
+    Parameters
+    ----------
+    argv
+        Command-line arguments, or None to read the process arguments.
+
+    Returns
+    -------
+    int
+        Process status for collecting or running the declared archive scope. A
+        successful execution returns zero.
+
+    Raises
+    ------
+    SystemExit
+        Argparse handles help or a usage error.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdist", type=Path, required=True, help="the sdist to verify")
     parser.add_argument(

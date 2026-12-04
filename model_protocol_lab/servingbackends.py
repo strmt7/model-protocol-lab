@@ -245,6 +245,21 @@ def tier_a_sampler_params(seed: int) -> dict[str, Any]:
     everywhere, per amendment R-1). The returned dict is the exact
     field set the G2 echo gate compares against the stack's
     ``generation_settings`` echo.
+
+    Parameters
+    ----------
+    seed
+        Nonnegative integer request seed.
+
+    Returns
+    -------
+    dict[str, Any]
+        The deterministic llama.cpp sampler fields checked against the request echo.
+
+    Raises
+    ------
+    ValueError
+        The seed is negative or is not an integer.
     """
     if type(seed) is not int or isinstance(seed, bool) or seed < 0:
         raise ValueError("stack_request_invalid")
@@ -310,6 +325,16 @@ def config_fingerprint_for(config: Mapping[str, Any]) -> str:
     The block itself is recorded verbatim in the identity, so the
     diff-reports mirror recomputes this fingerprint from the stored
     block and compares — a fingerprint is never trusted as reported.
+
+    Parameters
+    ----------
+    config
+        Admitted identity configuration to serialize canonically.
+
+    Returns
+    -------
+    str
+        The hexadecimal SHA-256 of the canonical JSON configuration.
     """
     return sha256_hex(canonical_json(dict(config)).encode("utf-8"))
 
@@ -569,6 +594,16 @@ class StackRequest:
         builder passes :func:`_sampler_for` of the identity's stack);
         the default is the llama tuple, so a bare call serializes
         exactly as it always has.
+
+        Parameters
+        ----------
+        sampler
+            Measured stack sampler settings. Omit to use the llama.cpp settings.
+
+        Returns
+        -------
+        dict[str, Any]
+            The serialized request settings, including stop-text digests and cache settings.
         """
         return {
             "max_new_tokens": self.max_new_tokens,
@@ -717,6 +752,11 @@ class ExecutionBackend(Protocol):
     def probe(self) -> StackIdentity:
         """Verify the serving stack and return the identity used to bind its observations.
 
+        Returns
+        -------
+        StackIdentity
+            The admitted stack identity that binds subsequent observations.
+
         Raises
         ------
         ValueError
@@ -752,11 +792,23 @@ class ExecutionBackend(Protocol):
         ...
 
     def reset_cache(self) -> bool:
-        """Return whether the stack completed a cache reset for the next measurement."""
+        """Return whether the stack completed a cache reset for the next measurement.
+
+        Returns
+        -------
+        bool
+            Whether the stack reported a successful reset.
+        """
         ...
 
     def verify_identity(self) -> bool:
-        """Return whether the stack still matches the admitted identity."""
+        """Return whether the stack still matches the admitted identity.
+
+        Returns
+        -------
+        bool
+            Whether the current stack matches the admitted identity.
+        """
         ...
 
 
@@ -1016,11 +1068,23 @@ class LlamacppHttpBackend:
             time.sleep(0.25)
 
     def reset_cache(self) -> bool:
-        """The cache driver's name for the slot erase (Step 5 seam)."""
+        """The cache driver's name for the slot erase (Step 5 seam).
+
+        Returns
+        -------
+        bool
+            Whether the serving slot erase completed.
+        """
         return self.erase_slot()
 
     def erase_slot(self) -> bool:
-        """Erase slot 0 (A2 hygiene); availability is posture data."""
+        """Erase slot 0 (A2 hygiene); availability is posture data.
+
+        Returns
+        -------
+        bool
+            Whether the server accepted the slot erase.
+        """
         try:
             status, _payload = self._call("POST", "/slots/0?action=erase", {})
         except _StackUnreachable:
@@ -1035,6 +1099,11 @@ class LlamacppHttpBackend:
         The probe checks authentication, engine and model identity, request
         echo, and sentinel behavior. It attempts to clear the serving slot
         before the cold-cache sentinel.
+
+        Returns
+        -------
+        StackIdentity
+            The verified server identity and the inputs needed to bind its observations.
 
         Raises
         ------
@@ -1204,6 +1273,11 @@ class LlamacppHttpBackend:
 
         Any change — or an unreachable server — returns False; the
         caller decides which cells the change invalidates.
+
+        Returns
+        -------
+        bool
+            Whether the identity fields still match the admission snapshot.
         """
         if self._props_snapshot is None:
             return False
@@ -1683,7 +1757,19 @@ class VllmOfflineBackend:
     # -- probe (G1–G4 + the abort cell) ------------------------------------
 
     def probe(self) -> StackIdentity:
-        """Construct the engine once and share its completed identity."""
+        """Construct the engine once and share its completed identity.
+
+        Returns
+        -------
+        StackIdentity
+            The identity retained for the constructed engine. Later successful probes use the
+            same identity.
+
+        Raises
+        ------
+        ValueError
+            The engine cannot be constructed or an admission check fails.
+        """
         with self._probe_lock:
             if self._identity is None:
                 return self._probe_once()
@@ -2231,7 +2317,13 @@ class VllmOfflineBackend:
 
     def reset_cache(self) -> bool:
         """Erase the engine's prefix cache (P-2: the engine reports
-        success with True; anything else is a failed reset)."""
+        success with True; anything else is a failed reset).
+
+        Returns
+        -------
+        bool
+            Whether the engine explicitly acknowledged a successful reset.
+        """
         if self._llm is None:
             return False
         try:
@@ -2241,7 +2333,13 @@ class VllmOfflineBackend:
 
     def verify_identity(self) -> bool:
         """Re-read the engine config and compare the identity-bearing
-        fields (there is no /props on this arm)."""
+        fields (there is no /props on this arm).
+
+        Returns
+        -------
+        bool
+            Whether an admitted engine is active and its configuration still matches.
+        """
         if self._llm is None or self._identity is None:
             return False
         try:
@@ -2725,6 +2823,17 @@ def aggregate_fidelity(records: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     unavailable-flavoured honesty); only a fully observed, fully
     agreeing set is ``fidelity_agree``. The predictor-mismatch count
     is its own row, never folded into the divergence count (A7).
+
+    Parameters
+    ----------
+    records
+        Execution records containing their mirror verdicts.
+
+    Returns
+    -------
+    dict[str, Any]
+        The section verdict, record count, verdict counts, and divergence classes. An
+        empty input is unavailable.
     """
     counts = {
         "agree": 0,
@@ -3135,6 +3244,24 @@ class RecordSink:
         The first over-budget record is replaced by a single
         budget-exceeded marker; later records are dropped (the
         driver records them as budget-exceeded cells instead).
+
+        Parameters
+        ----------
+        record
+            Serialization-ready serving evidence for one measured cell.
+
+        Returns
+        -------
+        bool
+            True after the record is written, flushed, and synced. False when the byte budget
+            withholds it.
+
+        Raises
+        ------
+        ValueError
+            The sink is closed.
+        OSError
+            Writing or syncing the evidence failed.
         """
         if self._closed:
             raise ValueError("serving_backends_artifact_closed")

@@ -85,18 +85,51 @@ def text_digest(text: str) -> str:
 
 
 def ids_digest(token_ids: Sequence[int]) -> str:
-    """SHA-256 over a token-id sequence's canonical JSON form."""
+    """SHA-256 over a token-id sequence's canonical JSON form.
+
+    Parameters
+    ----------
+    token_ids
+        Measured prompt or continuation IDs in order.
+
+    Returns
+    -------
+    str
+        The hexadecimal SHA-256 of the canonical ID list.
+    """
     canonical = json.dumps(list(token_ids), separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def fixture_set_sha256(fixture_ids: Sequence[str]) -> str:
-    """SHA-256 over the sorted fixture id set (leading's form)."""
+    """SHA-256 over the sorted fixture id set (leading's form).
+
+    Parameters
+    ----------
+    fixture_ids
+        Identifiers of the measured fixtures.
+
+    Returns
+    -------
+    str
+        The hexadecimal SHA-256 of the sorted, newline-joined IDs.
+    """
     return hashlib.sha256("\n".join(sorted(fixture_ids)).encode("utf-8")).hexdigest()
 
 
 def is_digest(value: Any) -> bool:
-    """True for a lowercase hex SHA-256 digest string."""
+    """True for a lowercase hex SHA-256 digest string.
+
+    Parameters
+    ----------
+    value
+        Proposed digest from a report.
+
+    Returns
+    -------
+    bool
+        Whether the value is 64 lowercase hexadecimal characters.
+    """
     return type(value) is str and len(value) == 64 and all(c in _HEX64 for c in value)
 
 
@@ -113,7 +146,37 @@ def protocol_object(
     native_dtype: str,
     arm_dtype: str,
 ) -> dict[str, Any]:
-    """The frozen protocol as data; the fingerprint covers it."""
+    """The frozen protocol as data; the fingerprint covers it.
+
+    Parameters
+    ----------
+    seed
+        Shared run seed.
+    max_new_tokens
+        Continuation token cap per fixture.
+    fixture_ids
+        Fixtures shared by the precision arms.
+    candidates
+        Names of the compared candidates.
+    boundaries
+        Response-boundary token IDs by candidate.
+    fp32_fingerprint
+        Backend identity recorded for the FP32 arm.
+    bf16_fingerprint
+        Backend identity recorded for the BF16 arm.
+    declared_dtype
+        Checkpoint dtype declaration, when available.
+    native_dtype
+        Observed native execution dtype.
+    arm_dtype
+        Observed comparison execution dtype.
+
+    Returns
+    -------
+    dict[str, Any]
+        JSON-compatible precision protocol, including the fixture and backend
+        commitments.
+    """
     return {
         "version": PROTOCOL_VERSION,
         "seed": seed,
@@ -139,7 +202,20 @@ def protocol_fingerprint(protocol: dict[str, Any]) -> str:
 
 
 def cell_verdict(cell: dict[str, Any], expected_digest: str) -> bool:
-    """The verdict binding: digest equality plus the boundary."""
+    """The verdict binding: digest equality plus the boundary.
+
+    Parameters
+    ----------
+    cell
+        One completed measurement cell with digest and boundary evidence.
+    expected_digest
+        The corresponding expected answer digest.
+
+    Returns
+    -------
+    bool
+        Whether the answer digest matches and the boundary was observed.
+    """
     return bool(cell["answer_digest"] == expected_digest and cell["boundary_found"])
 
 
@@ -170,6 +246,23 @@ def selection_over(
     or candidates whose completed sets (within the population) differ.
     A candidate passes the population iff every one of its completed
     fixtures in it passed (the lab's unique-all-pass rule).
+
+    Parameters
+    ----------
+    records
+        Precision measurements across candidate and fixture pairs.
+    candidates
+        Candidate names included in the comparison.
+    arm
+        Precision arm whose verdicts are graded.
+    fixtures
+        Shared fixture IDs at which the arm is compared.
+
+    Returns
+    -------
+    dict[str, Any] | None
+        The selection decision and winner, or ``None`` for an incomplete or mismatched
+        population.
     """
     completed_sets: list[frozenset[str]] = []
     all_pass: dict[str, bool] = {}
@@ -272,6 +365,25 @@ def compute_derived(
     summaries, both paired-population selections, survival, and the
     falsification readout -- is computed here and recomputed by the
     diff validator's independent mirror.
+
+    Parameters
+    ----------
+    records
+        Ground records with the paired precision evidence.
+    candidates
+        Names of the evaluated candidates.
+    arm_passed
+        Stage-attested per-arm all-pass verdicts by candidate.
+    primary_decision
+        Decision of the primary evaluation, used to admit the comparison.
+    _primary_winner
+        Original winner retained as a caller compatibility argument.
+
+    Returns
+    -------
+    dict[str, Any]
+        The candidate summaries, paired metrics, selection evidence, and falsification
+        result.
     """
     ordered = sorted(records, key=lambda r: (str(r["candidate"]), str(r["fixture"])))
     blocks: dict[str, Any] = {}

@@ -192,6 +192,16 @@ def corpus_digest(cases: tuple[FuzzCase, ...]) -> str:
 
     File-case payloads are their bytes; no temp path ever enters the
     digest, so two runs of one seed agree on any machine.
+
+    Parameters
+    ----------
+    cases
+        Fixed-order cases whose identities and payload bytes are observed.
+
+    Returns
+    -------
+    str
+        The hexadecimal SHA-256 of the corpus representation.
     """
     hasher = hashlib.sha256()
     for case in cases:
@@ -307,6 +317,26 @@ def evaluate_case(
     Report details are fixed tokens plus, for a crash, the exception
     class name -- never exception message text, whose wording varies
     by interpreter version even when the outcome does not.
+
+    Parameters
+    ----------
+    case
+        One contract case and its expected behavior.
+    workdir
+        Local scratch location for a file-backed case.
+    parse_json
+        Callback that parses an in-memory dataset.
+    parse_csv
+        Callback that parses authoring CSV text.
+    load_json_file
+        Callback that loads a fixture path.
+    read_csv_file
+        Callback that reads authoring input from a path.
+
+    Returns
+    -------
+    CaseResult
+        A conformance observation with the expected and measured result.
     """
     if case.file_kind == "fifo" and not platform_caps.FIFO_SUPPORTED:
         # The shape cannot be created on this platform, so the loader
@@ -441,6 +471,18 @@ def run_fixtures_fuzz(args: argparse.Namespace, _parser: argparse.ArgumentParser
     1 on any finding. The parser argument is accepted for dispatch
     uniformity and is unused: this subcommand takes no parser-level
     validation.
+
+    Parameters
+    ----------
+    args
+        Parsed fixture-fuzz arguments.
+    _parser
+        CLI parser context supplied by the shared dispatcher.
+
+    Returns
+    -------
+    int
+        Zero when every case conforms and one when any case produces a finding.
     """
     seed = int(args.seed)
     report = run_fuzz(seed)

@@ -491,7 +491,20 @@ def canonical_order(spec: dict[str, Any]) -> list[str]:
 
 
 def arm_order(spec: dict[str, Any], arm: str) -> list[str]:
-    """The field enumeration order of one arm of a spec."""
+    """The field enumeration order of one arm of a spec.
+
+    Parameters
+    ----------
+    spec
+        Frozen field-order fixture with answer-field metadata.
+    arm
+        Canonical, reversed, answer-first, or answer-last condition.
+
+    Returns
+    -------
+    list[str]
+        The field names in the requested order. An unknown arm raises ``ValueError``.
+    """
     order = canonical_order(spec)
     if arm == "canonical":
         return order
@@ -537,7 +550,20 @@ def describe_ordered(schema: dict[str, Any], order: list[str]) -> str:
 
 
 def arm_prompt(spec: dict[str, Any], arm: str) -> str:
-    """The rendered user content for one (spec, arm)."""
+    """The rendered user content for one (spec, arm).
+
+    Parameters
+    ----------
+    spec
+        Question, context, schema, and identity for the fixture.
+    arm
+        Ordering to apply to the schema fields.
+
+    Returns
+    -------
+    str
+        The complete user prompt with the ordered schema and fixture reference.
+    """
     return (
         f"{spec['question']}\n"
         f"Context: {spec['context']}\n"
@@ -573,7 +599,20 @@ def spec_by_id(spec_id: str) -> dict[str, Any]:
 
 
 def expected_value_digest(spec: dict[str, Any], field: str) -> str:
-    """Digest of the canonical form of a spec's expected field value."""
+    """Digest of the canonical form of a spec's expected field value.
+
+    Parameters
+    ----------
+    spec
+        Fixture containing the expected answer map.
+    field
+        Answer field whose value the verifier checks.
+
+    Returns
+    -------
+    str
+        The hexadecimal digest of the field value in canonical JSON.
+    """
     return digest_text(_canonical_json(spec["answer"][field]))
 
 

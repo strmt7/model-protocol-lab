@@ -100,7 +100,7 @@ class DocsCurrencyTests(unittest.TestCase):
         """Inspect lexical documentation targets without importing the audited package."""
         from tempfile import TemporaryDirectory
 
-        from tools.callable_contract_audit import audit
+        from tools.callable_contract_audit import audit, audit_returns
 
         fixture = (
             "raise RuntimeError('audited source executed')\n"
@@ -117,6 +117,26 @@ class DocsCurrencyTests(unittest.TestCase):
             package.mkdir()
             (package / "example.py").write_text(fixture, encoding="utf-8")
             report = audit(Path(work))
+            (package / "results.py").write_text(
+                "def one() -> 'int':\n"
+                '    """One example."""\n'
+                "def stream() -> Iterator[str]:\n"
+                '    """Stream an example.\n\n'
+                "    Yields\n"
+                "    ------\n"
+                "    str\n"
+                "        One value.\n"
+                '    """\n'
+                "def stop() -> typing.Never: pass\n"
+                "def side_effect() -> None: pass\n"
+                "def maybe() -> int | typing.Never:\n"
+                '    """Return an optional result.\n\n'
+                "    Returns:\n"
+                "        The value when the call completes.\n"
+                '    """\n',
+                encoding="utf-8",
+            )
+            results = audit_returns(Path(work))
         self.assertEqual(
             report["totals"], {"modules": 1, "callables": 4, "public": 2, "missing": 1, "review": 1}
         )
@@ -125,6 +145,16 @@ class DocsCurrencyTests(unittest.TestCase):
         self.assertEqual(primary["unmentioned_parameters"], ["items", "final", "options"])
         self.assertEqual(method["name"], "Public.run")
         self.assertTrue(method["missing_docstring"])
+        self.assertEqual(results["totals"], {"modules": 2, "value_annotations": 3, "review": 1})
+        self.assertEqual(
+            results["modules"],
+            [
+                {
+                    "path": "model_protocol_lab/results.py",
+                    "targets": [{"name": "one", "line": 1, "return_annotation": "int"}],
+                }
+            ],
+        )
 
     def test_readme_names_every_run_probe_flag(self):
         """Readme names every run probe flag."""

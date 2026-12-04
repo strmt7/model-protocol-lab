@@ -64,6 +64,18 @@ def compare_token_ids(recorded: tuple[int, ...], replayed: tuple[int, ...]) -> d
     ``first_divergence`` is the index of the first position where the
     sequences differ, or the shared-prefix length when one sequence is
     a strict prefix of the other; it is ``None`` on an exact match.
+
+    Parameters
+    ----------
+    recorded
+        Continuation IDs stored in the source artifact.
+    replayed
+        Continuation IDs produced during replay.
+
+    Returns
+    -------
+    dict[str, Any]
+        Divergence status and the first differing position, where one exists.
     """
     shared = 0
     for recorded_id, replayed_id in zip(recorded, replayed, strict=False):
@@ -227,6 +239,16 @@ def precheck(data: Any) -> str | None:
     ``no_replayable_cells``) or ``None`` when the audit can run.
     ``verify`` consults this before constructing a backend, so a
     malformed artifact never triggers a checkpoint load.
+
+    Parameters
+    ----------
+    data
+        Decoded result document proposed for replay.
+
+    Returns
+    -------
+    str | None
+        An unavailability reason, or ``None`` when at least one cell can be attempted.
     """
     problem, _cells, _pending, _meta = _plan(data)
     return problem
@@ -301,6 +323,21 @@ def audit_determinism(
     echoed into the report and the certificate so the claim's scope is
     on the record. Never raises on malformed artifacts; backend
     exceptions become per-cell ``error`` outcomes.
+
+    Parameters
+    ----------
+    data
+        Decoded artifact with recorded search observations.
+    backend
+        Adapter used to repeat the recorded requests.
+    replay
+        Optional operator context to include in the receipt.
+
+    Returns
+    -------
+    dict[str, Any]
+        Replay verdict, counts, and per-cell evidence, or a reason the audit is
+        unavailable.
     """
     problem, cells, pending, meta = _plan(data)
     n_entries = (

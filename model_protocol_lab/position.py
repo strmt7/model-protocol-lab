@@ -171,6 +171,22 @@ def layout_options(
     options. Options must be distinct strings: duplicates would silently
     shorten the layout (the distractor filter removes every copy), so
     they are rejected fail-closed. Raises ``ValueError`` on bad input.
+
+    Parameters
+    ----------
+    options
+        Distinct option strings.
+    correct
+        Correct option to place at the condition’s specified position.
+    condition
+        Prescribed position of the correct option.
+    seed
+        Seed used to shuffle the other options.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The reordered options for the same fixture.
     """
     if type(options) is not tuple or not options:
         raise ValueError("options must be a nonempty tuple")
@@ -198,7 +214,21 @@ def layout_options(
 
 
 def render_options(question: str, layout: tuple[str, ...]) -> str:
-    """Render the question plus the option layout as fixture text."""
+    """Render the question plus the option layout as fixture text.
+
+    Parameters
+    ----------
+    question
+        Nonblank question text.
+    layout
+        Two to four option strings in display order.
+
+    Returns
+    -------
+    str
+        The question, labeled options, and response instruction. Invalid inputs raise
+        ``ValueError``.
+    """
     if type(question) is not str or not question.strip():
         raise ValueError("question must be a nonblank string")
     if type(layout) is not tuple or not 2 <= len(layout) <= len(LABELS):
@@ -251,6 +281,23 @@ def primacy_index(n_first: int, correct_first: int, n_last: int, correct_last: i
     Returns ``None`` when either condition has no fixtures or the
     counts are malformed (never raises on bad input; the caller decides
     the fail-closed detail code). The index is bounded in [-1, 1].
+
+    Parameters
+    ----------
+    n_first
+        Number of fixtures with the correct option first.
+    correct_first
+        Correct generations in that first-position population.
+    n_last
+        Number of fixtures with the correct option last.
+    correct_last
+        Correct generations in that last-position population.
+
+    Returns
+    -------
+    float | None
+        First-position accuracy minus last-position accuracy, or ``None`` for invalid
+        counts.
     """
     for value in (n_first, correct_first, n_last, correct_last):
         if type(value) is not int or value < 0:

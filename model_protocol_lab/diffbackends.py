@@ -369,6 +369,26 @@ def diff_backends(
     joint multi-stop criteria bounds the match walk by the longest stop,
     an implementation artifact the lab does not reproduce (see
     ``emulate_hf_stop_string``).
+
+    Parameters
+    ----------
+    prompt_ids
+        Prompt token IDs given to the decoder.
+    output_ids
+        Recorded continuation IDs to replay through the stop rules.
+    stop_texts
+        Declared stop strings for both emulations.
+    eos_id
+        Optional EOS token ID.
+    min_tokens
+        Output floor supplied to stop policies that use it.
+    backend
+        Tokenizer adapter supplying the required decode observations.
+
+    Returns
+    -------
+    dict[str, Any]
+        Emulated stop decisions, pairwise differences, and availability information.
     """
     prompt_ids = _checked_ids(prompt_ids, "prompt_ids", cap=MAX_PROMPT_IDS)
     output_ids = _checked_ids(output_ids, "output_ids", cap=MAX_OUTPUT_IDS)
@@ -871,6 +891,35 @@ def fidelity_section_data(
     when no observation is usable. Observations are truncated at
     ``MAX_DIVERGENCE_OBSERVATIONS`` like the divergence entry.
     ``on_record`` receives each completed arm before the next dispatch.
+
+    Parameters
+    ----------
+    observations
+        Search observations recorded by the reference backend.
+    stop_texts
+        Stop texts shared by emulation and serving.
+    eos_id
+        Observed EOS token ID, when available.
+    min_tokens
+        Generation floor for applicable stop handling.
+    backend
+        Serving adapter used to repeat the observed requests.
+    decode
+        Reference token decoding callback.
+    seed
+        Seed used when repeating the serving requests.
+    cancel
+        Optional cooperative cancellation event.
+    on_record
+        Optional callback for each completed fidelity record.
+    _reserve_execution
+        Optional reservation callback used before executing serving work.
+
+    Returns
+    -------
+    dict[str, Any] | None
+        Fidelity evidence for usable observations, or ``None`` when no records are
+        available.
     """
     from . import servingbackends
     from .core import request_seed_for
@@ -1038,6 +1087,18 @@ def run_diff_backends(args: argparse.Namespace, parser: argparse.ArgumentParser)
     ``add_special_tokens=False``, runs :func:`diff_backends`, and prints the
     result JSON to stdout. Input validation fails fast (exit 2, argparse
     style); checkpoint/tokenizer problems exit 1 with a fixed message.
+
+    Parameters
+    ----------
+    args
+        Parsed backend comparison arguments.
+    parser
+        CLI parser used to report argument errors.
+
+    Returns
+    -------
+    int
+        The process exit status for the requested comparison.
     """
     if args.min_tokens < 0:
         parser.error("--min-tokens must be a non-negative integer")
