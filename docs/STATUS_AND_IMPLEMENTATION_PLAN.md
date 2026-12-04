@@ -13,13 +13,14 @@ The 0.2.0 release decision remains with the repository owner. An exact
 candidate needs the complete release-policy result, an executable
 artifact rehearsal, and current analyzer evidence. RR-05 is parked.
 
-The complete 0.2.0 release policy rejected `e3f5234` on one required
+The complete 0.2.0 release policy rejected `293e0fa` on one required
 workflow, the Findings guard. Its original CodeQL archive verified
 against the exact workflow attempt, enforcement timestamps, and
 artifact digest. It recorded zero open CodeQL alerts. DeepSource was
-unconfigured. The serving journal, tokenizer, measurement, and MCP
-transport checkpoints recorded the same two analyzer outcomes.
-[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47337744685) ·
+unconfigured. The fixture, serving journal, tokenizer, measurement,
+and MCP transport checkpoints recorded the same two analyzer outcomes.
+[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47350306530) ·
+[Fixture guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47337744685) ·
 [Serving journal guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47320692793) ·
 [Tokenizer guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47300882938) ·
 [Measurement guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47293231151) ·
@@ -60,6 +61,22 @@ modes. The artifact hashes bind the physical distributions.
 [Artifact rehearsal](STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)
 
 ## Latest verified checkpoint
+
+The `293e0fa` structured grading checkpoint ran 10,710 unittest cases
+with five skips and covered 67,197 of 70,446 statements and branches.
+Pytest passed 10,706 cases with 10 skips. The hosted Linux matrix
+passed the exact coverage gate. Windows completed all eight chunks with
+10,090 cases collected. Strict MkDocs resolved 7,510 internal links.
+
+The source distribution passed its 207-module installed scope and
+reproduced the wheel byte for byte. The installed wheel matched the
+pinned tokenizer matrix and the 22-request SmolLM CPU replay,
+including results JSON, HTML, and the progress journal.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/293e0fab1c103a45008eacd126d8819b0694a9) ·
+[Linux CI](https://github.com/strmt7/model-protocol-lab/actions/runs/47350306467) ·
+[Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47350306536)
+
+### Fixture-contract checkpoint
 
 The `e3f5234` fixture-contract checkpoint ran 10,710 unittest cases
 with five skips and covered 67,191 of 70,440 statements and branches.
@@ -940,6 +957,12 @@ primary receipt.
 [Pinned checkpoints](REAL_CHECKPOINT_VALIDATION.md)
 
 ## Implementation steps for token and compute efficiency
+
+The prefix-cache profile now sums shared trie-node counts during the
+block aggregation traversal. Each shared prefix contributes one
+cacheable position per passing prompt. The 4,340-cell replay matched the
+former per-prompt walk and the stage now checks its observation total
+against all candidate rows before producing a comparison.
 
 1. Choose the smallest candidate set that answers the release question.
    Start with the checkpoint's declared native template and the same

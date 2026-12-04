@@ -526,12 +526,17 @@ class CacheProfileProfileTests(unittest.TestCase):
             experiments.cache_profile_profile(("a", "b"), broken)["detail"],
             "stage_invalid",
         )
-        broken2 = dict(stage)
-        broken2["n_observations"] = -1
-        self.assertEqual(
-            experiments.cache_profile_profile(("a", "b"), broken2)["detail"],
-            "stage_invalid",
-        )
+        for count in (-1, 0, 3):
+            with self.subTest(count=count):
+                broken_total = {**stage, "n_observations": count}
+                self.assertEqual(
+                    experiments.cache_profile_profile(("a",), broken_total)["detail"],
+                    "stage_invalid",
+                )
+        subset = experiments.cache_profile_profile(("a",), stage)
+        self.assertTrue(subset["available"])
+        self.assertEqual(subset["n_observations"], 2)
+        self.assertEqual(set(subset["per_candidate"]), {"a"})
         broken3 = dict(stage)
         broken3["per_candidate"] = [1, 2]
         self.assertEqual(

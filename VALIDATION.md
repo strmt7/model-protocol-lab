@@ -923,6 +923,18 @@ reproducible from the repository root in a fresh virtual environment.
   surveyed harnesses; it is this lab's own discipline, not an industry
   standard.
 
+## Prefix-cache profile checks (2026-12-04)
+
+- The paired control matched 4,340 profile cells, including varied block
+  sizes, duplicate prompts, and nonevaluable inputs.
+- Across 25 alternating CPU measurements, the shared-prefix workload
+  of 262,400 prompt tokens took a median of 25.1 ms, down from 38.2 ms.
+  The disjoint-prefix workload of 65,536 tokens took 57.3 ms, compared
+  with 57.2 ms previously. These measurements cover local aggregation.
+- Inconsistent stage totals return `stage_invalid`. Valid projections
+  retain the full stage total, including observations for candidates
+  outside the requested comparison.
+
 ## Structured stage grading checks (2026-12-04)
 
 - The nine-fixture, two-candidate control admits nine schemas and reuses

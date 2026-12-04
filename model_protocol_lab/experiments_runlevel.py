@@ -3536,14 +3536,12 @@ def cache_profile_stage(
         raise ValueError(f"block_size must be a positive int, got {block_size!r}")
     records: dict[str, list[Any]] = {}
     seen: dict[str, int] = {}
-    n_observations = 0
     for obs in observations:
         if type(obs) is not dict:
             continue
         candidate = obs.get("candidate")
         if type(candidate) is not str or not candidate:
             continue
-        n_observations += 1
         seen[candidate] = seen.get(candidate, 0) + 1
         if obs.get("status") != "completed":
             # Fail-closed: the observation stays visible via the
@@ -3560,7 +3558,7 @@ def cache_profile_stage(
         cell["n"] = n_seen
         per_candidate[candidate] = cell
     return {
-        "n_observations": n_observations,
+        "n_observations": sum(seen.values()),
         "block_size": block_size,
         "per_candidate": per_candidate,
     }
@@ -3683,7 +3681,9 @@ def cache_profile_profile(
     candidates
         Ordered tuple of distinct nonblank candidate names.
     stage
-        Measurement produced by :func:`cache_profile_stage`.
+        Measurement produced by :func:`cache_profile_stage`. Its observation
+        count covers every stage candidate, including rows outside the
+        requested comparison.
 
     Returns
     -------
@@ -3711,9 +3711,13 @@ def cache_profile_profile(
     per_candidate = stage.get("per_candidate")
     if type(per_candidate) is not dict or not all(type(k) is str for k in per_candidate):
         return {"available": False, "detail": "stage_invalid"}
+    counted_observations = 0
     for entry in per_candidate.values():
         if not _cache_profile_cell_valid(entry, block_size):
             return {"available": False, "detail": "stage_invalid"}
+        counted_observations += entry["n"]
+    if counted_observations != n_observations:
+        return {"available": False, "detail": "stage_invalid"}
     evaluable: dict[str, float] = {}
     excluded: list[str] = []
     evaluable_counts: list[int] = []

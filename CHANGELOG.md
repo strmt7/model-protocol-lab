@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (prefix-cache profile, 2026-12-04)
+
+- Count cacheable tokens during the existing trie traversal.
+- Reject stage totals that disagree with the candidate observation counts.
+- Document the modeled cache conditions and stage total.
+
 ### Changed (structured grading, 2026-12-04)
 
 - Reuse admitted schemas when grading responses across candidate formats.

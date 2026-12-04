@@ -72,9 +72,7 @@ from __future__ import annotations
 
 from typing import Any
 
-#: Pinned default block size: vLLM automatic prefix caching hashes and
-#: caches full blocks of 16 tokens. A parameter (other engines differ),
-#: recorded in every output so a number is reproducible.
+#: Lab default for the full-block estimate, recorded with the result.
 DEFAULT_BLOCK_SIZE = 16
 
 
@@ -133,28 +131,29 @@ def _prefix_trie(prompts: list[tuple[int, ...]]) -> tuple[_TrieNode, int]:
     return root, node_count
 
 
-def _trie_aggregates(root: _TrieNode, block_size: int) -> tuple[int, int, int]:
-    """(shared_prefixes, block_cacheable_blocks, distinct_block_prefixes).
+def _trie_aggregates(root: _TrieNode, block_size: int) -> tuple[int, int, int, int]:
+    """Count cacheable positions and distinct prefixes at both granularities.
 
-    One traversal carrying depth: a node at depth d is the prefix of
-    length d. Shared means count >= 2; the block aggregates take the
-    shared nodes at block-aligned depths, contributing their count
-    to ``block_cacheable_blocks`` and one each to
-    ``distinct_block_prefixes``.
+    A shared node represents one cacheable position in each prompt
+    passing through it. Its depth determines whether it also ends a
+    full block.
     """
+    cacheable_tokens = 0
     shared_prefixes = 0
     block_cacheable_blocks = 0
     distinct_block_prefixes = 0
     stack = [(child, 1) for child in root.children.values()]
     while stack:
         node, depth = stack.pop()
-        if node.count >= 2:
+        count = node.count
+        if count >= 2:
+            cacheable_tokens += count
             shared_prefixes += 1
             if depth % block_size == 0:
                 distinct_block_prefixes += 1
-                block_cacheable_blocks += node.count
+                block_cacheable_blocks += count
         stack.extend((child, depth + 1) for child in node.children.values())
-    return shared_prefixes, block_cacheable_blocks, distinct_block_prefixes
+    return cacheable_tokens, shared_prefixes, block_cacheable_blocks, distinct_block_prefixes
 
 
 def candidate_cache_profile(
@@ -163,22 +162,26 @@ def candidate_cache_profile(
 ) -> dict[str, Any]:
     """Aggregate one candidate's prefix-cache sharability.
 
-    ``records`` are raw prompt values (any type); non-evaluable ones
-    are excluded fail-closed (see :func:`is_evaluable_prompt`) and stay
-    visible via ``n`` vs ``n_evaluable``. ``block_size`` is a caller
-    contract: a non-positive or non-integer value raises
-    ``ValueError``.
+    Parameters
+    ----------
+    records
+        Raw prompt values. :func:`is_evaluable_prompt` determines which
+        contribute token evidence. Every record contributes to ``n``.
+    block_size
+        Positive number of tokens in a complete cache block.
 
-    Returns the cell dict: counts (``n``, ``n_evaluable``,
-    ``total_tokens``, ``cacheable_tokens``, ``shared_prefixes``,
-    ``achievable_tokens``, ``block_cacheable_blocks``,
-    ``distinct_block_prefixes``, ``achievable_blocks``,
-    ``n_duplicate_prompts``) and fractions (``mean_prompt_tokens``,
-    ``potential_token_fraction``, ``achievable_token_fraction``,
-    ``potential_block_fraction``, ``achievable_block_fraction``).
-    Fractions and the mean are ``None`` when nothing is evaluable --
-    never 0.0, which would falsely assert "no sharing" (cycle-168
-    red-team R5).
+    Returns
+    -------
+    dict[str, Any]
+        Prompt and duplicate counts, shared prefix counts, and potential
+        and achievable fractions at token and block granularity. The
+        mean prompt length and fractions are ``None`` when no prompt is
+        evaluable.
+
+    Raises
+    ------
+    ValueError
+        The records container or block size is invalid.
     """
     if type(records) is not list:
         raise ValueError(f"records must be a list, got {type(records).__name__}")
@@ -208,15 +211,6 @@ def candidate_cache_profile(
         }
     root, _node_count = _prefix_trie(prompts)
     total_tokens = sum(len(prompt) for prompt in prompts)
-    # One walk per prompt down the trie: position k is cacheable iff
-    # the node at depth k+1 is shared (count >= 2).
-    cacheable_tokens = 0
-    for prompt in prompts:
-        node = root
-        for token in prompt:
-            node = node.children[token]
-            if node.count >= 2:
-                cacheable_tokens += 1
     # Duplication is exact-prompt multiplicity, counted separately
     # (SCI-B-02): a prompt that is merely a proper prefix of a
     # longer one is not a duplicate, so the terminal trie node's
@@ -227,8 +221,8 @@ def candidate_cache_profile(
     for prompt in prompts:
         multiplicity[prompt] = multiplicity.get(prompt, 0) + 1
     n_duplicate_prompts = sum(count for count in multiplicity.values() if count >= 2)
-    shared_prefixes, block_cacheable_blocks, distinct_block_prefixes = _trie_aggregates(
-        root, block_size
+    cacheable_tokens, shared_prefixes, block_cacheable_blocks, distinct_block_prefixes = (
+        _trie_aggregates(root, block_size)
     )
     # Exact per the module docstring: every shared prefix contributes
     # exactly one unavoidable first-occurrence miss in every order.

@@ -12692,3 +12692,19 @@ states that protocol and the meaning of its local results.
 The stage admitted the same nine schemas for two candidates and used
 them for all 18 responses. The comparison reproduced the candidate
 rates and 14 direct-classifier cases with the repeated validation removed.
+
+## 2026-12-04 Prefix-cache traversal and stage totals
+
+vLLM describes full-block caching with a parent hash, block tokens,
+and additional identity fields such as LoRA IDs and cache salts. Its
+block size can take an engine-selected default. The lab records an
+explicit block size and counts reusable prefixes under a cold,
+unlimited cache model.
+[vLLM prefix caching](https://docs.vllm.ai/en/latest/design/prefix_caching/) ·
+[vLLM engine arguments](https://docs.vllm.ai/en/latest/configuration/engine_args/#-block-size)
+
+Each shared token-trie node contributes its passing-prompt count to the
+potential token total. Computing that sum during the block traversal
+matched the results of a second walk over all prompts in 4,340 profile
+cells. The stage also checks its aggregate observation count before
+projecting candidate rows.
