@@ -319,12 +319,12 @@
     "stability": {
       "changed": false,
       "new": {
-        "decision_retained": 0,
+        "decision_retained": 2,
         "n_evaluable": 4,
         "winner_retained": 2
       },
       "old": {
-        "decision_retained": 0,
+        "decision_retained": 2,
         "n_evaluable": 4,
         "winner_retained": 2
       }

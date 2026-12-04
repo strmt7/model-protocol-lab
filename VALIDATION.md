@@ -1,5 +1,20 @@
 # Validation status
 
+The [status and implementation plan](docs/STATUS_AND_IMPLEMENTATION_PLAN.md#latest-verified-checkpoint)
+links the newest verified commits, hosted jobs, local artifact rehearsals,
+and remaining release gates. The dated entries below retain their original
+source and test scope.
+
+A controlled December 3 probe reproduced false search flips when only the
+primary run's held-out label changed, including all three option-position
+conditions. The corrected analysis keeps the original run label and
+compares search verdicts. On the pinned
+SmolLM-360M-Instruct CPU replay, all seven genuine flips persisted across
+perturbation, healing, hierarchy, and prefill. Search, held-out results,
+portfolio, and forward-work accounting matched. A position-only replay
+preserved three more measured changes. The four sealed report pairs
+passed all 14 checks each. [Model and fixture settings](docs/REAL_CHECKPOINT_VALIDATION.md#native-chatml-on-cpu-2026-11-30)
+
 ## Evidence — continuous development, cycles 10–246 (executed 2026-10-14 → 2026-11-11, Python 3.12.3, Linux x86-64)
 
 Consolidated record for the continuous autonomous development period
@@ -909,6 +924,10 @@ reproducible from the repository root in a fresh virtual environment.
   standard.
 
 ## Cloud checks (2026-12-03)
+
+- `python -m pytest --collect-only -q -p no:cacheprovider` collected
+  **10,700 tests** with the hashed `dev-hf` lock after adding the diagnostic
+  search decision and portfolio attribution controls.
 
 - `python -m pytest --collect-only -q -p no:cacheprovider` collected
   **10,695 tests** after adding the local adapter shutdown and MCP model

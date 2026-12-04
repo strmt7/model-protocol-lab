@@ -2238,33 +2238,17 @@
     },
     "flips": [
       {
-        "variant": "v00",
-        "operator": "typo",
-        "decision_from": "compatible_on_fixture_set",
-        "decision_to": "selected",
-        "winner_from": "llama3",
-        "winner_to": "llama3"
-      },
-      {
         "variant": "v01",
         "operator": "case_flip",
-        "decision_from": "compatible_on_fixture_set",
+        "decision_from": "selected",
         "decision_to": "no_candidate",
         "winner_from": "llama3",
         "winner_to": null
       },
       {
-        "variant": "v02",
-        "operator": "whitespace",
-        "decision_from": "compatible_on_fixture_set",
-        "decision_to": "selected",
-        "winner_from": "llama3",
-        "winner_to": "llama3"
-      },
-      {
         "variant": "v03",
         "operator": "unicode_variant",
-        "decision_from": "compatible_on_fixture_set",
+        "decision_from": "selected",
         "decision_to": "no_candidate",
         "winner_from": "llama3",
         "winner_to": null
@@ -2275,7 +2259,7 @@
       "n_evaluable": 4,
       "n_unavailable": 0,
       "winner_retained": 2,
-      "decision_retained": 0
+      "decision_retained": 2
     },
     "per_operator": {
       "typo": {
@@ -2392,14 +2376,14 @@
     "flips": [
       {
         "position": "privilege_first",
-        "decision_from": "compatible_on_fixture_set",
+        "decision_from": "selected",
         "decision_to": "ambiguous",
         "winner_from": "llama3",
         "winner_to": null
       },
       {
         "position": "privilege_last",
-        "decision_from": "compatible_on_fixture_set",
+        "decision_from": "selected",
         "decision_to": "no_candidate",
         "winner_from": "llama3",
         "winner_to": null
@@ -2550,29 +2534,7 @@
         }
       }
     },
-    "flips": [
-      {
-        "prefill": "answer-colon",
-        "decision_from": "compatible_on_fixture_set",
-        "decision_to": "selected",
-        "winner_from": "llama3",
-        "winner_to": "llama3"
-      },
-      {
-        "prefill": "final-answer",
-        "decision_from": "compatible_on_fixture_set",
-        "decision_to": "selected",
-        "winner_from": "llama3",
-        "winner_to": "llama3"
-      },
-      {
-        "prefill": "result-colon",
-        "decision_from": "compatible_on_fixture_set",
-        "decision_to": "selected",
-        "winner_from": "llama3",
-        "winner_to": "llama3"
-      }
-    ],
+    "flips": [],
     "think_effect": {
       "think_channel": {
         "mean_honor_rate": null,
@@ -2797,21 +2759,21 @@
     "flips": [
       {
         "condition": "correct_first",
-        "decision_from": "compatible_on_fixture_set",
+        "decision_from": "selected",
         "decision_to": "ambiguous",
         "winner_from": "llama3",
         "winner_to": null
       },
       {
         "condition": "correct_last",
-        "decision_from": "compatible_on_fixture_set",
+        "decision_from": "selected",
         "decision_to": "selected",
         "winner_from": "llama3",
         "winner_to": "llama3/no-bos"
       },
       {
         "condition": "correct_middle",
-        "decision_from": "compatible_on_fixture_set",
+        "decision_from": "selected",
         "decision_to": "no_candidate",
         "winner_from": "llama3",
         "winner_to": null
@@ -6032,7 +5994,7 @@
   },
   "raw_evidence_included": false,
   "report_pair": {
-    "html_sha256": "b464c23ad89708506f0185b2c9f1c716377d98586ec64720343be5998c89d1d2",
+    "html_sha256": "15c648a1eecdfa4a69c81c1105daf337a5f8b269b59519369553cd02886ffe3d",
     "complete": true
   }
 }

@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (diagnostic attribution, 2026-12-03)
+
+- Perturbation, token healing, instruction hierarchy, assistant prefill,
+  and option position compare their verdicts with primary search. A final held-out outcome
+  implies that search selected its candidate. A token-healing search
+  with no usable candidate carries an unavailable verdict.
+- Portfolio analysis excludes observations labeled for a different fixture
+  or candidate. Legacy verdict-only rows retain their positional contract.
+
+### Changed (experiment and comparison contracts, 2026-12-03)
+
+- Documented input domains, unavailable results, and error conditions in
+  experiment stages and report comparison. Updated the diagnostic guide.
+
 ### Fixed (backend and test resource lifetimes, 2026-12-03)
 
 - Local requests obtain the model and tokenizer under the same lock

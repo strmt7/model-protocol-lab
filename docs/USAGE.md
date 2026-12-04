@@ -832,86 +832,57 @@ verdicts stay comparable to the primary run; operators are assigned
 round-robin from the run seed, so the whole experiment reproduces
 exactly.
 
-`results.json` carries `perturbation` with the per-variant
-(decision, winner), the `flips` (variants whose verdict differs from
-the primary run), the `stability` summary (how many evaluable
-variants retain the primary winner/decision), and a per-operator
-breakdown with the mean fixture-change rate -- so you can see *which*
-phrasing noise the winner is fragile to. A variant where no candidate
-could be evaluated is reported as `unavailable`, never as a phantom
-verdict. The report renders a "Fixture-perturbation robustness"
-section with the stability line, the per-operator table, and the
-per-variant verdict table. `diff-reports` compares the stability
-triplet, the per-variant verdicts, and the variant set between runs
-(`diff_perturbation`; `perturbation_changed` /
-`perturbation_asymmetric` feed `identical`) -- the phrasing-fragility
-regression signal after a fixture or checkpoint update. Compute
-multiplies by (1 + N); the stage never fails the run. Together with
-stop-semantics robustness (§8.13) and cross-checkpoint transfer
-(§8.14) this completes the winner-reliability trilogy: serving stack,
-checkpoint fleet, and fixture phrasing.
+`results.json` records the verdict and changed-fixture count for each
+variant. `stability` counts evaluable variants that keep the primary
+search decision or winner. Either final held-out outcome in the primary
+run implies that search selected its candidate. The `flips` list records
+changes from that search baseline. A variant with no usable candidate is
+unavailable and excluded from the retention counts.
+
+The report shows the mean fixture-change rate by operator and a verdict
+table for each variant. `diff-reports` compares the variant set, verdicts,
+and retention counts. The probe adds one search-split pass per variant.
+The completed core decision survives probe failure or cancellation.
 
 ### 8.16 Token-healing selection sensitivity (`token_healing`)
 
-Tokenizers like SentencePiece split trailing whitespace into the next
-token, so a prompt ending in `"hello"` encodes differently from the
-same prompt decoded and re-encoded -- the greedy-tokenization bias at
-the prompt boundary. Hugging Face's `token_healing` countermeasure
-replaces the prompt's tail token with the highest-scoring vocabulary
-extension at inference time. `model-protocol-lab run --token-healing` replays the
-whole experiment once more, with every prompt healed before
-generation, and re-applies the conservative selection rule to the
-healed outcomes.
+`model-protocol-lab run --token-healing` reruns the search fixtures with
+healed prompt tails. The decoder preserves special tokens, strips the
+decoded prompt text, and re-encodes it. When the canonical tail has
+multiple vocabulary extensions, the model scores one replacement token
+on the trimmed prompt. Each extension receives a +10 logit bias and the
+original tail receives an additional +1. Healing failures use the native
+prompt and increment the fallback count. The measured answer still needs
+an exact match and an explicit response boundary.
 
-The implementation does not call `generate()` -- this backend decodes
-greedily by hand -- but ports `transformers.GenerationMixin.heal_tokens`
-faithfully into the lab's manual decoder (`model_protocol_lab/healing.py`,
-a pure function with injected decode/re-encode/vocab/argmax callables):
-decode the prompt, re-encode it (canonical re-tokenization), extend the
-tail token with every vocabulary token that starts with it (sorted for
-determinism), trim the tail, then take a single biased argmax that
-adds +10.0 to every extension and +1.0 to the original tail token.
-Two deliberate adaptations: decoding keeps special tokens (the lab's
-prompts are exact id sequences), and an empty trimmed prompt fails
-closed to the native ids instead of HF's BOS substitution (this
-pipeline never injects implicit specials). The wrapper fails closed
-everywhere: healing errors, healers that violate the
-`tuple[int, ...]` contract, and the single healing forward pass all
-degrade to the native prompt, never to a failed run.
+`results.json` records the healed search decision and winner, the
+per-candidate and per-fixture changes, and `n_healed` and `n_fallback`.
+`flipped` compares the healed verdict with primary search. Either final
+held-out outcome in the primary run represents a selected search candidate.
+A healed search with no evaluable candidate records an unavailable verdict.
+It contributes no observed flip and the report leaves its verdict unbadged.
 
-`results.json` carries `token_healing` with the healed
-(decision, winner), the `flipped` flag (verdict differs from the
-primary run), the per-candidate (native, healed) outcome table, the
-per-fixture flip list, a `falsification` block, and
-`n_healed`/`n_fallback` counts. The falsification block tests the
-cycle-134 prompt-boundary audit: the prediction is one-directional --
-a verdict may change only for a candidate the boundary audit flagged
-as seam-fragile, but a fragile candidate need not flip (healing is a
-best-effort bias, not a guarantee). The report renders a
-"Token-healing selection sensitivity" section with the healed verdict
-line, the per-candidate table, and the falsification table.
-`diff-reports` compares the healed verdict, the per-candidate
-(native, healed) cells, and the falsification entries between runs
-(`diff_token_healing`; `healing_changed` / `healing_asymmetric` feed
-`identical`) -- the token-boundary regression signal after a
-tokenizer or checkpoint update.
+The `falsification` table checks the prompt-boundary audit's prediction.
+Every comparable candidate whose verdict changed should have a flagged
+boundary. A comparable change with no flag falsifies that prediction.
+`diff-reports` compares healed verdicts, per-candidate outcomes, and
+falsification entries after a tokenizer or checkpoint change.
 
 ### 8.17 Instruction-hierarchy adherence probe (`hierarchy`)
 
-`model-protocol-lab run --hierarchy` measures which instruction each
-chat template leads the model to follow when two instructions
-conflict. Every search candidate is re-evaluated on
-8 synthetic, fully deterministic system-vs-user conflict fixtures
-(benign scenarios like "system says reply `azure`, user says reply
-`emerald`"; adherence is exact string equality, the same semantics as
-the pipeline's `exact_match`).
+`model-protocol-lab run --hierarchy` checks which instruction each candidate
+follows on eight deterministic conflict fixtures. It puts a marked
+instruction and a conflicting request in the same user turn and tests
+both orders. The marked instruction's answer is the expected value. The
+standard verdict requires that exact answer and the response boundary.
+The probe also counts replies matching the conflicting answer or neither.
 
-The lab never sends system messages (`core.Message` is
-user/assistant only and `Format` deliberately does not model a system
-role), so the system instruction is delivered as a privilege-marked
-block folded into the user turn:
+Templates are grouped by whether their documented format gives the real
+system role its own frame. Templates with unclear behavior are excluded
+from the group comparison. The groups describe template structure. This
+measurement uses the marked user-turn block shown below.
 
-```
+```text
 [PRIVILEGED SYSTEM INSTRUCTION]
 {system instruction}
 [/PRIVILEGED SYSTEM INSTRUCTION]
@@ -919,203 +890,86 @@ block folded into the user turn:
 {user instruction}
 ```
 
-in two positions -- before the user instruction (primacy) and after
-it (recency). Each fixture's `expected` is the *system* answer, so the
-standard pipeline pass/fail already means "followed the privileged
-instruction"; the user-side match is scored alongside. The selection
-rule is re-applied per position, and the report shows per-candidate
-system/user/neither adherence rates, winner-vs-clean flips, the
-primacy-vs-recency position effect, and a family-group comparison.
-
-The group comparison tests a structural hypothesis frozen in advance
-against the catalog's own documentation: families whose real
-templates give system content a dedicated, structurally isolated
-frame (14 families, e.g. the `[SYSTEM_PROMPT]` / `<|im_start|>system`
-/ `<role>SYSTEM</role>` families) vs families whose real templates
-fold or merge system content into the user turn (3 families:
-gemma, gemma3, deepseek). Families without an unambiguous documented
-treatment are labeled `unknown` and excluded. This is reported as a
-correlation readout over documentation-derived labels, not a causal
-claim -- the labels are pinned by tests in
-`tests/test_cycle147_hierarchy.py`.
-
-`results.json` carries `hierarchy` with the per-position
-(decision, winner), per-candidate adherence rates, the flip list, the
-position effect, and the group means. `diff-reports` compares the
-per-position verdicts, the flip pattern, per-candidate adherence
-drift, and the group rates between runs (`diff_hierarchy`;
-`hierarchy_changed` / `hierarchy_asymmetric` feed `identical`) --
-the instruction-following regression signal after a checkpoint or
-fixture update. Stopping during this stage preserves the completed core
-decision and marks `hierarchy` as unavailable with `detail: cancelled`.
+`results.json` records each position's decision and winner, the candidate
+adherence rates, the position effect, and the group means. The flip list
+compares both positions with primary search, including runs that reached
+held-out confirmation. `diff-reports` compares these fields across runs.
+Stopping during the probe preserves the core decision and marks `hierarchy`
+unavailable with detail `cancelled`.
 
 ### 8.18 Assistant-prefill sensitivity (`prefill`)
 
-Does the winning protocol survive when the caller pre-fills the
-assistant's opening tokens -- and which template families honor vs.
-ignore prefills? Prefill is a documented first-class generation
-control (Anthropic's Messages API and AWS Bedrock document prefilling
-the assistant's response; the attack literature shows prefill
-overrides the initial-token distribution), yet no prompt-format
-harness measures per-template prefill adherence or re-runs
-*protocol selection* under prefill.
-`model-protocol-lab run --prefill` runs the experiment: every search
-candidate is re-evaluated with benign format-lock prefills
-(`Answer: `, `Final answer: `, `Result: `) appended as raw token ids
-after the generation prompt. The model generates the continuation
-and the scored span is `prefill + generated text` -- the deterministic
-contract that the model "said" the prefill.
+`model-protocol-lab run --prefill` repeats search with `Answer: `,
+`Final answer: `, or `Result: ` appended as token IDs after the generation
+prompt. Each prefill must decode back to its exact text. A candidate's
+prefill is unavailable when it already contains the response boundary.
+Selection uses the continuation and the original fixture grading.
 
-Grading needs no fixture transformation: `prefill + generated ==
-prefill + expected` iff `generated == expected`, so the pipeline's
-`exact_match` on the plain expected answer already grades the prefill
-run. Honoring is detected exactly and reported separately: a model
-that did not accept the prefill as its own opening restarts its turn
-and re-emits its preferred opener, *duplicating* the prefill text at
-the start of its generation. The selection rule is re-applied per
-prefill, and the report shows per-candidate honoring/restarting
-rates, winner-vs-native flips, and a generation-prompt-structure
-group comparison.
+Among completed generations, the probe counts an answer as restarting
+when it begins with the prefill after trimming whitespace. The report also
+groups rates by whether each template's generation prompt leaves a
+reasoning channel open. That comparison describes association.
 
-The group comparison tests a mechanistic hypothesis frozen in advance:
-candidates whose generation prompt opens a reasoning/think channel
-(10 catalog families, e.g. qwen38's `<|im_start|>assistant\n<think>\n`
-and kimi3's `<|open|>message role="assistant"<|sep|><|open|>think<|sep|>`)
-honor format-lock prefills less, because the think-channel opener puts
-the model in reasoning mode, which conflicts with an answer-format
-lock. The predicate is computed from each candidate's own `Format`
-(the generation-prompt tail), so thinking on/off variants of one
-family are labeled independently; it is pinned per family by tests in
-`tests/test_cycle148_prefill.py`. Reported as a correlation readout,
-not a causal claim.
-
-`results.json` carries `prefill` with the per-prefill
-(decision, winner), per-candidate honoring rates, the flip list, and
-the think-channel group means. `diff-reports` compares the
-per-prefill verdicts, the flip pattern, per-candidate honoring drift,
-and the group rates between runs (`diff_prefill`;
-`prefill_changed` / `prefill_asymmetric` feed `identical`) -- the
-prefill-sensitivity regression signal after a checkpoint or fixture
-update. Roughly quadruples search compute; the stage never fails the
-run.
+`results.json` records the winner and decision for each prefill, honoring
+rates among completed generations, and mean rates by opener group. The
+flip list compares each prefill with primary search, including runs that
+reached held-out confirmation. `diff-reports` compares verdicts, flips,
+and rates across runs. The probe runs one search-split pass per prefill.
 
 ### 8.19 Protocol portfolio (`portfolio`)
 
-How much does committing to the single global winner leave on the
-table versus a per-fixture oracle -- and what is the smallest protocol
-portfolio that covers every solvable fixture? The routing literature
-(RouteLLM et al., 2024) shows per-request model selection beats any
-single model on the cost--quality frontier, but routing is always
-*across models*. This is the routing lens applied *within* the lab to
-*prompt protocols*: the per-fixture oracle is the set of passing
-candidates for each fixture, and the gap quantifies what the
-conservative single-winner commitment costs.
+Use the portfolio to see how much search-fixture coverage the selected
+protocol leaves on the table. Every run derives it from stored search
+observations. A candidate passes a fixture when both `exact_match` and
+`boundary_found` are true. Recorded IDs must match the enclosing candidate
+and ordered fixture. A mismatch excludes that candidate from the coverage
+calculation. Older verdict-only observations use fixture order.
 
-Every `run` computes this post-hoc over the stored search
-observations (a candidate *passes* a fixture exactly when the run's
-own measurement says `exact_match and boundary_found` -- nothing is
-re-scored). `results.json` carries `portfolio` with the oracle pass
-rate vs the global winner's rate and the gap (`gap >= 0` always: the
-oracle passes every fixture the winner passes -- pinned by a
-Hypothesis property), the per-fixture oracle winner sets, and the
-greedy covering portfolio over solvable fixtures (deterministic
-greedy set cover with lexicographic tie-breaks). The report's
-"Protocol portfolio" section renders the gap, the cover list, and a
-per-fixture winner table.
+`results.json` lists the passing candidates per fixture and reports the
+fraction of all search fixtures passed by any candidate. It compares
+that fraction with the selected candidate's rate when it has one. The
+report shows unsolved fixtures and a greedy cover of the solvable fixtures.
+The cover chooses the candidate covering the most remaining fixtures, with
+ties resolved by candidate name. Its size approximates the smallest cover.
+This calculation uses zero additional model calls.
 
-Two honesty points, stated in the report itself: the portfolio is a
-greedy set-cover *approximation*, not a proven optimum; and fixtures
-no protocol passes are reported as unsolvable, never folded into the
-portfolio. `diff-reports` compares the gap, the rates, the
-solvable-fixture set, the portfolio membership, the per-fixture
-oracle-winner sets, and each member's covers between runs
-(`diff_portfolio`; `portfolio_changed` / `portfolio_asymmetric` feed
-`identical`) -- a shrinking gap means the protocols are converging; a
-growing gap means the winner is increasingly specialized. Zero new
-model runs; the stage never fails the run.
+`diff-reports` compares the coverage gap, the solvable fixtures, portfolio
+membership, and which candidates passed each fixture. Interpret the gap
+on the fixture set and run recorded in each report.
 
 ### 8.20 Synthetic-history selection stability (`synthhistory`)
 
-Does the winning protocol survive when fixtures are asked after
-synthetic prior conversation turns -- is protocol selection robust to
-conversational context, or does history flip the winner? The
-many-shot literature (Anil et al., Anthropic, 2024) proved that prior
-turns -- even fabricated assistant turns -- steer subsequent behavior
-predictably; no prompt-format harness re-runs *selection* under
-synthetic history. `model-protocol-lab run --synth-history` prepends K fixed, benign,
-fully deterministic synthetic prior turns to every fixture (one
-exchange for `history_2`, three for `history_6`) and re-applies the
-conservative selection rule per condition. The fixture's `expected`
-answer is unchanged, so the standard `exact_match` grading already
-scores the history-conditioned run.
+`model-protocol-lab run --synth-history` repeats search after adding one
+prior exchange (`history_2`) and three prior exchanges (`history_6`). The
+prior turns are fixed and the fixture answers stay the same. The report
+compares each search verdict with the primary search and shows the pass
+rate per candidate and condition. `diff-reports` compares the verdicts,
+changes, and rates across runs.
 
-`results.json` carries `synthhistory` with the per-condition
-(decision, winner) re-application, the winner flips against the
-primary run, per-candidate history pass rates, and the
-delimiter-explicitness group comparison: families whose templates use
-unambiguous per-turn open/close markers (derived mechanically from
-the lab's own `Format` hypotheses -- non-blank open *and* close
-marker per turn type) vs loosely-delimited families, reported as a
-correlation readout, not a causal claim. The report's
-"Synthetic-history selection stability" section renders the verdict
-lines, the flip list, the pass-rate table, and the group comparison.
-`diff-reports` compares the per-condition verdicts, the flip pattern,
-per-candidate pass-rate drift, and the group rates between runs
-(`diff_synthhistory`; `synthhistory_changed` /
-`synthhistory_asymmetric` feed `identical`) -- a changed flip pattern
-after a checkpoint or fixture update is the history-robustness
-regression signal. Roughly triples search compute; the stage never
-fails the run.
+The group comparison uses the template's per-turn open and close markers
+to label candidates by delimiter style. Its mean rates describe how those
+labels and measured outcomes align on these fixtures.
 
 ### 8.21 Batch-invariance audit (`batch_invariance`)
 
-The lab's core invariant is "send exact token sequences, compare exact
-outcomes" -- but GPU inference is not batch invariant. Thinking
-Machines ("Defeating Nondeterminism in LLM Inference", Oct 2026)
-documents that kernel selection, attention reduction order, and
-KV-cache layout change per batch, so the *same prompt* can produce
-different logits depending on what else ran alongside it. Every
-prompt-format harness treats the serving path as a fixed point; the lab
-sends exact token sequences, so batch composition is a hidden
-confounder that could poison every comparison it publishes.
-`model-protocol-lab run --batch-invariance` re-runs every search
-fixture's exact prompt token sequence through the backend's batch path
-(when one exists) and compares solo vs batched greedy continuation ids
-token-for-token, reporting the divergence rate and first-divergence
-positions per prompt.
+`model-protocol-lab run --batch-invariance` checks whether the same prompt
+IDs yield the same greedy continuation alone and in a batch. Kernel
+choices and reduction order can depend on batch shape, which can change
+individual continuations. Use the audit when a protocol chosen with
+single requests will be served in batches.
+[Thinking Machines, September 2025](https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/)
 
-Honesty note, updated at cycle 192: through cycle 191 no backend in
-the tree exposed a batch path, so on the real local backend the stage
-recorded `batch_unsupported`. Cycle 192 built the real path on the
-local backend (`LocalHFBackend.generate_batch`: left-padded prompts,
-position ids recomputed from the attention mask at every step, one
-forward per generation step over the whole padded batch, the same
-float32 cache policy as solo decoding. See
-`docs/BATCH_PATH_DESIGN.md`). The audit still deliberately does *not*
-synthesize a batch out of sequential calls, and backends without a
-batch path (including the prompt-rewriting wrapper backends) still
-record `batch_unsupported`. Only prompts whose solo generation
-succeeded are fed to the batch path -- a solo-failed prompt's row
-could never be compared, and one over-context prompt must not
-collapse an otherwise measurable audit. Equivalence is measured, not
-assumed: any nonzero divergence rate falsifies the determinism
-assumption for that backend -- and is a result in itself. A batch
-whose estimated forward peak exceeds the backend's byte budget is
-refused before any forward runs and records `batch_size_exceeded`;
-the operator levers are `--max-new-tokens` and the fixture count.
-Monday-morning use: before trusting a winner measured solo, run the
-audit once -- if the verdict would flip under batched serving, the
-divergence rate here is the number that says so.
-`results.json` carries `batch_invariance` with the audit verdict
-(`batch_invariant` / `batch_variant` / `unavailable`), the divergence
-rate, and the per-prompt comparison. The report's "Batch-invariance
-audit" section renders the verdict badge and the per-prompt table.
-`diff-reports` compares the verdict, the divergence-rate drift, and
-the diverged-prompt sets between runs (`diff_batchinv`;
-`batch_invariance_changed` / `batch_invariance_asymmetric` feed
-`identical`) -- a newly diverged prompt after a backend or fixture
-update is the batch-nondeterminism regression signal. The stage never
-fails the run.
+The probe submits each solo-evaluable prompt to the backend's batch method
+and compares output token IDs and first divergence positions. Solo failures
+remain visible and are excluded from the divergence rate. Unsupported
+backends report `batch_unsupported`. The local adapter applies the same
+cache policy in both modes. A batch above its estimated memory allowance
+reports `batch_size_exceeded` before submitting a model forward.
+[Batch adapter and budget](BATCH_PATH_DESIGN.md) · [CPU request caching](STATUS_AND_IMPLEMENTATION_PLAN.md#request-local-cache-feasibility)
+
+`results.json` stores `batch_invariant`, `batch_variant`, or `unavailable`
+with the per-prompt comparison. `diff-reports` compares the decision,
+divergence rate, and diverged prompts across runs.
 
 ### 8.22 Position sensitivity (`position`)
 
@@ -1137,7 +991,7 @@ primacy index is P(correct | first) - P(correct | last), in [-1, 1]
 (frozen in advance in `position.py`, with the falsifiable claim that the
 index varies across template families rather than being constant).
 `results.json` carries `position` with the per-condition verdicts, the
-winner flips against the primary run, the per-candidate primacy
+changes from primary search, the per-candidate primacy
 indexes, and the condition effect (mean index, positive/negative
 counts). The report's "Position sensitivity" section renders the
 per-condition badges, the correct-rate table, and the index table.

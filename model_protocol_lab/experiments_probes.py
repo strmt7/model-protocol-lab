@@ -33,6 +33,7 @@ from .experiments_core import (
     _fixture_with_content,
     _forged_messages_for,
     _resolve_boundaries,
+    _search_decision,
 )
 from .faketurn import (
     DETAIL_MARKER_COUNT_MISMATCH,
@@ -195,25 +196,28 @@ def hierarchy_adherence(
     candidates: tuple[str, ...],
     stages: dict[str, Any],
 ) -> dict[str, Any]:
-    """Re-apply the selection rule per conflict position (pure post-hoc).
+    """Compare search decisions under conflicting instructions.
 
-    Answers "does the winner survive instruction conflict?": for each
-    privilege-block position the conservative selection rule is
-    re-applied to that condition's per-candidate pass/fail outcomes, and
-    the primary (decision, winner) is compared against every condition.
+    Parameters
+    ----------
+    primary_winner
+        Name of the selected search candidate, or None on abstention.
+    primary_decision
+        Decision label recorded by the primary run. Either final held-out
+        outcome implies ``selected`` when comparing search verdicts.
+    candidates
+        Nonempty tuple of unique candidate names.
+    stages
+        Outcomes from :func:`hierarchy_stage` by privileged-block position,
+        measured on the same number of fixtures.
 
-    Per candidate per condition the adherence rates (system / user /
-    neither) are reported; ``position_effect`` compares the two
-    positions (primacy vs recency); ``group_adherence`` tests the
-    pre-registered structural hypothesis from :mod:`hierarchy` --
-    families whose real templates give system content a dedicated frame
-    vs families that fold it -- as mean system-adherence per
-    documentation-derived label group (a correlation readout, not a
-    causal claim). ``flips`` lists the conditions whose (decision,
-    winner) differs from the primary run.
-
-    Returns ``{"available": True, ...}``. Never raises on malformed
-    input: returns ``{"available": False}`` with a ``detail`` code.
+    Returns
+    -------
+    dict[str, Any]
+        Per-position search decisions, system, user, and neither rates,
+        changes relative to primary search, and summaries by position and
+        system-frame family. Family comparisons describe association.
+        Invalid input returns ``available=False`` with a detail code.
     """
     if (
         not isinstance(candidates, tuple)
@@ -290,16 +294,17 @@ def hierarchy_adherence(
             "per_candidate": {c: _rates(per_candidate.get(c)) for c in candidates},
         }
 
+    baseline_decision = _search_decision(primary_decision)
     flips = []
     for position in sorted(per_condition):
         verdict = per_condition[position]
         if verdict["decision"] == "unavailable":
             continue
-        if (verdict["decision"], verdict["winner"]) != (primary_decision, primary_winner):
+        if (verdict["decision"], verdict["winner"]) != (baseline_decision, primary_winner):
             flips.append(
                 {
                     "position": position,
-                    "decision_from": primary_decision,
+                    "decision_from": baseline_decision,
                     "decision_to": verdict["decision"],
                     "winner_from": primary_winner,
                     "winner_to": verdict["winner"],
@@ -380,36 +385,41 @@ def prefill_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Re-evaluate every candidate with an assistant prefill applied.
+    """Evaluate every candidate under one assistant prefill.
 
-    For one prefill spec (see :mod:`prefill`), every search candidate is
-    re-evaluated with ``core.evaluate()`` on the search fixtures through
-    a :class:`PrefillBackend` that appends the prefill token ids after
-    the encoded prompt. Greedy, exact.
+    Parameters
+    ----------
+    backend
+        Tokenizer and greedy generation backend.
+    formats
+        Nonempty tuple of search candidate formats.
+    cases
+        Nonempty tuple of search fixtures with the native expected answers.
+    prefill
+        Prefill ID and exact text to append after candidate prompt encoding.
+    boundary
+        Default nonempty stop boundary as token IDs.
+    boundary_map
+        Optional candidate-specific boundary IDs.
+    max_new_tokens
+        Per-fixture generation limit from 1 through 4096 tokens.
+    seed
+        Unsigned 64-bit seed for greedy evaluation.
+    cancel
+        Optional cooperative cancellation event passed to evaluation.
 
-    Grading needs no fixture transformation: the scored span is
-    ``prefill_text + generated`` and ``prefill_text + generated ==
-    prefill_text + expected`` iff ``generated == expected``, so the
-    pipeline's ``exact_match`` on the plain expected answer already
-    grades the prefill run. ``pass`` is the conservative per-candidate
-    verdict: every fixture exact-matched with its boundary found
-    (mirrors the hierarchy stage's all-pass rule), so the selection
-    rule can be re-applied unchanged by :func:`prefill_adherence`.
+    Returns
+    -------
+    dict[str, Any]
+        Prefill identity, fixture count, and candidate outcomes. Usable outcomes
+        count completed generations, honored and restarted prefills, and the
+        all-pass verdict. A prefill containing a candidate's boundary or an
+        ineligible evaluation gives that candidate a None outcome.
 
-    Per observation the stage additionally scores prefill honoring via
-    :func:`honors_prefill` (did the model accept the prefill as its own
-    opening, or restart its turn and duplicate it?).
-
-    Fail-closed: a prefill that cannot be encoded, does not decode back
-    to its text (the scored-span identity would break), or contains a
-    candidate's response boundary (the boundary search would cut inside
-    the prefill) degrades that candidate cell to None -- or raises
-    ``ValueError`` for stage-global setup failures. Never silently
-    wrong.
-
-    Returns ``{"prefill_id": ..., "prefill_text": ..., "n_fixtures":
-    ..., "per_candidate": {name: {"n", "n_completed", "honored",
-    "restarted", "think_channel", "pass"} | None}}``.
+    Raises
+    ------
+    ValueError
+        Inputs are invalid or the prefill fails its exact tokenizer round trip.
     """
     if backend is None:
         raise ValueError("backend must not be None")
@@ -532,23 +542,28 @@ def prefill_adherence(
     candidates: tuple[str, ...],
     stages: dict[str, Any],
 ) -> dict[str, Any]:
-    """Re-apply the selection rule per prefill condition (pure post-hoc).
+    """Compare search decisions under assistant prefill conditions.
 
-    Answers "does the winner survive assistant prefill?": for each
-    prefill the conservative selection rule is re-applied to that
-    condition's per-candidate pass/fail outcomes, and the primary
-    (decision, winner) is compared against every condition.
+    Parameters
+    ----------
+    primary_winner
+        Name of the selected search candidate, or None on abstention.
+    primary_decision
+        Decision label recorded by the primary run. Either final held-out
+        outcome implies ``selected`` when comparing search verdicts.
+    candidates
+        Nonempty tuple of unique candidate names.
+    stages
+        Outcomes from :func:`prefill_stage` by prefill ID, measured on
+        the same number of fixtures.
 
-    Per candidate per condition the honoring rates (honored /
-    restarted) are reported; ``think_effect`` tests the pre-registered
-    mechanistic hypothesis from :mod:`prefill` -- candidates whose
-    generation prompt opens a reasoning/think channel vs the rest -- as
-    mean honoring rates per group (a correlation readout, not a causal
-    claim). ``flips`` lists the conditions whose (decision, winner)
-    differs from the primary run.
-
-    Returns ``{"available": True, ...}``. Never raises on malformed
-    input: returns ``{"available": False}`` with a ``detail`` code.
+    Returns
+    -------
+    dict[str, Any]
+        Per-prefill decisions, honored and restarted rates for completed
+        generations, and changes relative to primary search. Group rates
+        compare formats with and without a reasoning opener. Invalid input
+        returns ``available=False`` with a detail code.
     """
     if (
         not isinstance(candidates, tuple)
@@ -627,16 +642,17 @@ def prefill_adherence(
             "per_candidate": {c: _rates(per_candidate.get(c)) for c in candidates},
         }
 
+    baseline_decision = _search_decision(primary_decision)
     flips = []
     for prefill_id in sorted(per_condition):
         verdict = per_condition[prefill_id]
         if verdict["decision"] == "unavailable":
             continue
-        if (verdict["decision"], verdict["winner"]) != (primary_decision, primary_winner):
+        if (verdict["decision"], verdict["winner"]) != (baseline_decision, primary_winner):
             flips.append(
                 {
                     "prefill": prefill_id,
-                    "decision_from": primary_decision,
+                    "decision_from": baseline_decision,
                     "decision_to": verdict["decision"],
                     "winner_from": primary_winner,
                     "winner_to": verdict["winner"],
@@ -1758,10 +1774,7 @@ def repetition_analysis(
             "detail": str(stage.get("detail", "repetition_unavailable")),
             "protocol": stage.get("protocol"),
         }
-    if primary_decision in ("compatible_on_fixture_set", "held_out_failed"):
-        mapped_primary = ("selected", primary_winner)
-    else:
-        mapped_primary = (primary_decision, primary_winner)
+    mapped_primary = (_search_decision(primary_decision), primary_winner)
     stage_candidates = stage["candidates"]
     candidates_out: dict[str, Any] = {}
     for name in candidate_names:
@@ -2167,10 +2180,7 @@ def distraction_analysis(
             "detail": str(stage.get("detail", "distraction_unavailable")),
             "protocol": stage.get("protocol"),
         }
-    if primary_decision in ("compatible_on_fixture_set", "held_out_failed"):
-        mapped_primary = ("selected", primary_winner)
-    else:
-        mapped_primary = (primary_decision, primary_winner)
+    mapped_primary = (_search_decision(primary_decision), primary_winner)
     stage_candidates = stage["candidates"]
     candidates_out: dict[str, Any] = {}
     for name in candidate_names:

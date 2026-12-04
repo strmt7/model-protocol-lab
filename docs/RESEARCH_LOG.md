@@ -12554,3 +12554,39 @@ pins matched 24 solo streams and three padded batch rows. The same
 policy must hold across phase caps, resumed observations, and replay.
 [PyTorch reproducibility](https://docs.pytorch.org/docs/stable/notes/randomness.html) ·
 [Measured CPU comparisons](STATUS_AND_IMPLEMENTATION_PLAN.md#request-local-cache-feasibility)
+
+## 2026-12-03 Protocol portfolio and search baselines
+
+Ong et al.'s RouteLLM paper, revised in February 2025, learns to choose
+between a strong and weak model from preference data. OpenRouter's current
+Auto Router selects an allowed model per request under a routing policy.
+The lab's portfolio answers a different question from recorded evidence.
+For one checkpoint and fixture set, it counts where any measured prompt
+protocol passed and describes a greedy cover of those fixtures.
+[RouteLLM](https://arxiv.org/abs/2406.18665) ·
+[OpenRouter Auto Router](https://openrouter.ai/docs/guides/routing/routers/auto-router)
+
+SciPy 1.18 documents mixed-integer linear programming with explicit
+integrality constraints. A minimum cover could use one binary variable
+per candidate and one coverage constraint per solvable fixture. The
+current diagnostic keeps its deterministic greedy cover and reports its
+approximate status. It needs neither a new solver nor model inference.
+[SciPy `milp`](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.milp.html)
+
+Two controlled checks located attribution errors in the lab. Reversing
+established fixture IDs inflated portfolio coverage from 50% to 100%.
+Changing only a native run's label from `selected` to either held-out
+outcome raised flips in perturbation, healing, hierarchy, prefill, and
+option-position diagnostics despite the same search winner.
+The label describes what happened after search, so comparison now uses
+one search decision projection. The report preserves the original run
+label for readers who need the held-out context.
+
+The batch guide dates Thinking Machines' analysis to September 2025 and
+scopes it to serving behavior affected by batch shape. The lab measures
+raw continuation IDs across solo and batch calls and records solo failures
+separately. The history guide describes the lab's fixed benign prior
+turns. Anthropic's 2024 study gives evidence that prior conversation can
+influence later behavior, with a different task and fixture design.
+[Batch invariance](https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/) ·
+[Prior conversation study](https://www.anthropic.com/research/many-shot-jailbreaking)

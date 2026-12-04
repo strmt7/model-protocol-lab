@@ -1352,14 +1352,19 @@ def _perturbation_section(result: dict[str, Any]) -> str:
 
 
 def _token_healing_section(result: dict[str, Any]) -> str:
-    """Token-healing selection sensitivity: does healing flip the winner?
+    """Render the token-healing verdict and boundary prediction checks.
 
-    Every search candidate re-evaluated with HF-style token healing
-    applied to each prompt (search split only); the selection rule
-    re-applied to the healed verdicts. The falsification table tests the
-    lab's own boundary-canonicality audit as a predictor: only
-    seam-fragile candidates should change verdict under healing.
-    Renders nothing when the token-healing experiment did not run.
+    Parameters
+    ----------
+    result
+        Stored experiment result with a token-healing section when available.
+
+    Returns
+    -------
+    str
+        HTML containing the measured verdict, candidate outcomes, and
+        falsification table. An unevaluable search has no verdict badge.
+        A missing or structurally unusable section produces an empty string.
     """
     healing: Any = result.get("token_healing")
     if type(healing) is not dict or not healing.get("available"):
@@ -1388,10 +1393,13 @@ def _token_healing_section(result: dict[str, Any]) -> str:
         + " / "
         + escape(_name(primary_winner))
     )
-    if flipped:
-        verdict_line += ' <span class="badge fail">flipped</span>'
-    else:
-        verdict_line += ' <span class="badge pass">stable</span>'
+    if healed_decision != "unavailable":
+        badge = (
+            ' <span class="badge fail">flipped</span>'
+            if flipped
+            else ' <span class="badge pass">stable</span>'
+        )
+        verdict_line += badge
 
     cand_rows = []
     for cand in sorted(str(c) for c in per_candidate):

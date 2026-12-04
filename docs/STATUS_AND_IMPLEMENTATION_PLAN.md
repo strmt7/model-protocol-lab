@@ -40,6 +40,22 @@ modes. The artifact hashes bind the physical distributions.
 
 ## Latest verified checkpoint
 
+The `763bb96` backend lifecycle checkpoint passed 10,689 local
+unittest executions with 5 skips and 95.47% coverage. The
+strict site resolved 7,428 local links across 70 pages. The
+isolated source distribution passed 7,599 tests with 9 skips
+in its declared scope and rebuilt the same wheel. From the installed wheel,
+both supported Transformers
+versions reproduced the CPU cache evidence. The installed adapter refused
+all six queued operations after shutdown and completed already admitted
+work. The MCP self-test passed from the wheel.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/763bb9603bc27421cf5275f78a00d7b7c9fb17c6) ·
+[Linux](https://github.com/strmt7/model-protocol-lab/actions/runs/47218594436) ·
+[Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47218594406) ·
+[Docs](https://github.com/strmt7/model-protocol-lab/actions/runs/47218594704)
+
+### CPU request cache checkpoint
+
 The December 3 `0e31210` cache checkpoint passed 10,687 local tests
 with five skips and 95.47% coverage. The exact tree passed the four
 uncached controls, the two cached Transformers pins, and the cached
@@ -47,7 +63,10 @@ report-pair bundle checks. The extracted source distribution passed its
 207-module test scope and rebuilt the same wheel. The installed wheel
 reproduced the source result bytes on both Transformers pins, with
 24 matched raw token streams and all 14 bundle checks per pin. All 112
-live long options appear in usage and the changelog.
+live long options appear in usage and the changelog. Hosted Linux ran
+10,687 tests on each supported Python version. Windows passed eight
+chunks covering 10,067 collected tests. Documentation and cross-platform
+smoke checks passed.
 [Commit](https://github.com/strmt7/model-protocol-lab/commit/0e312100935048d5aab8d6e28675c75268712fe9) ·
 [Linux](https://github.com/strmt7/model-protocol-lab/actions/runs/47203036577) ·
 [Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47203036545)
@@ -298,10 +317,10 @@ function and method definitions at `045e09d`. It found 1,037 public-named
 callables, including 14 methods with no docstring in the serving layer.
 The inventory flagged 639 public-named callables whose prose omitted at
 least one argument name. After the contract passes for execution, serving,
-reports, fixture authoring, contamination checks, template probes, and
-MCP handlers, all 1,039 public-named callables have a docstring and
-582 are flagged for argument review based on missing names. Reviewers
-check each contract's meaning against source and tests.
+reports, fixture authoring, contamination checks, template probes, MCP
+handlers, and experiment diagnostics, all 1,039 public-named callables
+have a docstring. The inventory flags 555 for argument review based on
+missing names. Review each contract against its source and tests.
 
 | Review pass | Source and documentation | Acceptance check |
 | --- | --- | --- |
@@ -320,6 +339,26 @@ their callers. Run the existing portability, documentation, and exact CI
 gates for the resulting tree.
 [Contributor conventions](https://github.com/strmt7/model-protocol-lab/blob/main/CONTRIBUTING.md#documentation-obligations) ·
 [Public architecture](explanation/architecture.md) · [Command reference](reference/index.md)
+
+#### Callable review order
+
+Use the current inventory to choose a pass, then read the definitions and
+representative callers before editing. The counts below identify the largest
+remaining groups in this snapshot. Recompute them after each pass.
+
+| Sequence | Remaining inputs to review | Implementation and acceptance |
+| --- | --- | --- |
+| 1. Report comparisons | `diffreports_runlevel.py` (26), `diffreports_probes.py` (14) | Document section schemas and the `old`/`new` availability states. Check legacy and missing data, equal reports, and protocol mismatches. Confirm exact `diff-reports` JSON and gate exits. |
+| 2. Probe orchestration | `experiments_probes.py` (20), `experiments_forms.py` (17), `experiments_text.py` (15) | Document fixture provenance, arm order, response boundaries, context and generation limits, cancellation, ground records, and withheld decisions. Preserve raw measured cells in paired controls. |
+| 3. Protocol and renderer utilities | `surfacenoise.py` (19), `historyframe.py` (17), `dateline.py` (16) | Document deterministic inputs, normalized outputs, structural checks, and byte and token identity. Run each module's focused fixtures and seal representative report pairs. |
+| 4. Remaining package and contributor tooling | Re-inventory after each of the first three sequences. | Apply the same signature and result conventions. Follow live CLI help and MCP schemas, then verify installation and docs from the checked tree. |
+
+Review code changes and text-only changes independently. For docstring-only
+edits, compare Python syntax trees after removing docstrings and check that
+parameter sections follow signature order. For behavior changes, reproduce
+the old outcome first, add a targeted regression, and compare an ordinary
+completed outcome against its paired control. Rebuild the reference site,
+regenerate changed report examples, then run the exact pre-push gates.
 
 ### Fixture and template authoring
 
@@ -359,6 +398,48 @@ copies per full test process. They now own those copies through each
 test's cleanup context. The targeted unittest and pytest runs both
 passed 66 tests and left the mutation directory empty.
 [Unittest cleanup contexts](https://docs.python.org/3/library/unittest.html#unittest.TestCase.enterContext)
+
+#### Remaining MCP lifetime and client checks
+
+Sixteen normal scripted tool calls on the published server left sixteen
+idle watcher threads. A prototype reused the request event and completed
+all sixteen calls with zero leftover threads. The July 2026 spec also
+requires modern discovery and request-scoped response fields that differ
+from the current compatibility reply.
+
+1. Validate the JSON-RPC envelope before routing cancellation or starting
+   a tool worker. Share the admitted request event with the sweep.
+2. Place a cooperative deadline on the active sweep and retire the timer
+   after each result. Observe a worker timeout and verify that a cancelled
+   queued request releases without loading a checkpoint.
+3. Validate per-request modern metadata. Check discovery, listing,
+   tool replies, and unsupported protocol versions against the published
+   wire fields. Keep the existing legacy handshake and response fixtures.
+4. Keep request events valid until their replies reach ordered publication.
+   Exercise modern cancellation of an already queued reply and verify the
+   next response still arrives. Repeat with legacy completion behavior,
+   EOF, a closed output stream, and the installed MCP entry point.
+   [July 2026 discovery](https://modelcontextprotocol.io/specification/2026-07-28/server/discover) ·
+   [Stdio cancellation](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio#cancellation)
+
+### Diagnostic attribution and comparison
+
+Report the decision at the phase each diagnostic measures. Perturbation,
+healing, instruction hierarchy, prefill, option position, history,
+few-shot, repetition, distraction, leading claims, and date lines
+compare against primary search. Either held-out outcome
+means search found one candidate. Preserve the recorded run decision in
+the output and use the search decision for flip and retention calculations.
+Rehearse unchanged and changed winners under both held-out outcomes. A
+healing stage with zero evaluated candidates reports an unavailable verdict
+and omits the flip or stability badge, including when rendering older data.
+
+Keep portfolio coverage bound to the search fixture IDs and candidate
+names. Unequal or reordered IDs exclude that candidate. Verdict-only
+legacy payloads retain their ordering requirement. Compare the pure cover
+against the independent greedy oracle, including ties and unsolved fixtures.
+[Diagnostic usage](USAGE.md#819-protocol-portfolio-portfolio) ·
+[Research sources](RESEARCH_LOG.md#2026-12-03-protocol-portfolio-and-search-baselines)
 
 ### CLI startup dependencies
 

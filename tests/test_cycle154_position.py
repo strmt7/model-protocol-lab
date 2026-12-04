@@ -482,7 +482,7 @@ class PositionStageTests(unittest.TestCase):
             )
 
 
-def _run_analysis(policy):
+def _run_analysis(policy, primary_decision="selected"):
     """Run analysis."""
     specs = validate_position_specs(POSITION_SPECS)
     stages = {}
@@ -497,7 +497,7 @@ def _run_analysis(policy):
             max_new_tokens=16,
             seed=20261012,
         )
-    return position_sensitivity("alpha", "selected", CANDIDATES, stages)
+    return position_sensitivity("alpha", primary_decision, CANDIDATES, stages)
 
 
 class PositionSensitivityTests(unittest.TestCase):
@@ -514,11 +514,15 @@ class PositionSensitivityTests(unittest.TestCase):
         """Test flips detected."""
         # Under correct_last the recency-biased beta wins; under
         # correct_first the primacy-biased alpha wins.
-        result = _run_analysis({"alpha": 0, "beta": -1})
-        flip_conditions = {flip["condition"] for flip in result["flips"]}
-        self.assertIn("correct_last", flip_conditions)
-        self.assertIn("correct_middle", flip_conditions)
-        self.assertNotIn("correct_first", flip_conditions)
+        for decision in ("selected", "compatible_on_fixture_set", "held_out_failed"):
+            with self.subTest(decision=decision):
+                result = _run_analysis({"alpha": 0, "beta": -1}, primary_decision=decision)
+                self.assertEqual(result["primary_decision"], decision)
+                flip_conditions = {flip["condition"] for flip in result["flips"]}
+                self.assertEqual(flip_conditions, {"correct_last", "correct_middle"})
+                self.assertTrue(
+                    all(flip["decision_from"] == "selected" for flip in result["flips"])
+                )
 
     def test_condition_effect(self):
         """Test condition effect."""

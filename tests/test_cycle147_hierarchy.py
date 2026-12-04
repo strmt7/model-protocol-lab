@@ -392,6 +392,15 @@ class HierarchyAdherenceTests(unittest.TestCase):
             ),
         }
 
+    def test_held_out_labels_do_not_add_a_flip(self):
+        """The same search decision survives the first conflict position."""
+        for decision in ("compatible_on_fixture_set", "held_out_failed"):
+            with self.subTest(decision=decision):
+                result = hierarchy_adherence("alpha", decision, CANDIDATES, self._stages())
+                self.assertEqual(result["primary_decision"], decision)
+                self.assertEqual([flip["position"] for flip in result["flips"]], ["privilege_last"])
+                self.assertEqual(result["flips"][0]["decision_from"], "selected")
+
     def test_selection_reapplied_per_condition(self):
         """Test selection reapplied per condition."""
         result = hierarchy_adherence("alpha", "selected", CANDIDATES, self._stages())
@@ -875,12 +884,12 @@ class HierarchyMutationGateTests(unittest.TestCase):
         verdict = per_condition[position]
         if verdict["decision"] == "unavailable":
             continue
-        if (verdict["decision"], verdict["winner"]) != (primary_decision, primary_winner):""",  # noqa: E501
+        if (verdict["decision"], verdict["winner"]) != (baseline_decision, primary_winner):""",  # noqa: E501
             """    for position in sorted(per_condition):
         verdict = per_condition[position]
         if verdict["decision"] == "unavailable":
             continue
-        if (verdict["decision"], verdict["winner"]) == (primary_decision, primary_winner):  # MUTANT""",  # noqa: E501
+        if (verdict["decision"], verdict["winner"]) == (baseline_decision, primary_winner):  # MUTANT""",  # noqa: E501
             self._flip_scenario,
         )
 

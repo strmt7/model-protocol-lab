@@ -391,6 +391,23 @@ class PerturbationRobustnessTests(unittest.TestCase):
         self.assertEqual(out["per_variant"]["v00"]["decision"], "selected")
         self.assertEqual(out["per_variant"]["v00"]["winner"], "alpha")
 
+    def test_held_out_labels_keep_the_search_baseline(self):
+        """Keep one unchanged search and record one real change after either held-out outcome."""
+        stage = _stage_dict(
+            {
+                "v00": ("typo", {"alpha": True, "beta": False}, 0, 2),
+                "v01": ("typo", {"alpha": False, "beta": True}, 2, 2),
+            }
+        )
+        for decision in ("compatible_on_fixture_set", "held_out_failed"):
+            with self.subTest(decision=decision):
+                out = _robustness(stage, decision=decision)
+                self.assertEqual(out["primary_decision"], decision)
+                self.assertEqual(out["stability"]["decision_retained"], 2)
+                self.assertEqual(out["stability"]["winner_retained"], 1)
+                self.assertEqual([flip["variant"] for flip in out["flips"]], ["v01"])
+                self.assertEqual(out["flips"][0]["decision_from"], "selected")
+
     def test_flip_detected(self):
         """Test flip detected."""
         stage = _stage_dict(

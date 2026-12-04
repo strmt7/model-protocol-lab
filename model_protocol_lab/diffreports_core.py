@@ -758,24 +758,20 @@ def _held_counts(result: dict[str, Any]) -> tuple[str | None, dict[str, int | No
 
 
 def _fixture_outcomes(observations: Any) -> tuple[dict[str, str], int]:
-    """Map fixture id -> "pass"/"fail" from stored observations.
+    """Collect stored fixture verdicts for one candidate.
 
-    pass requires both the exact answer and the boundary token match (the
-    same criterion ``mpl run`` uses). Malformed observations are skipped
-    and counted so the skip is visible, never silent.
+    Parameters
+    ----------
+    observations
+        Stored observation rows with fixture IDs and boolean answer and
+        boundary verdicts.
 
-    NOTE (documented inconsistency, behavior deliberately unchanged): a
-    duplicate fixture id inside one candidate's observations is last-wins
-    (each row overwrites the previous one), while a duplicate candidate
-    name in "search" is first-wins for *verdicts* (``_search_verdicts``
-    skips repeat names) but last-wins for *evidence* (``_stage_evidence``
-    has no repeat-name guard, so a later entry with usable observations
-    overwrites the earlier entry's outcomes; a later entry with none
-    silently leaves the earlier outcomes in place). The two conventions
-    were written at different times against different assumptions; ``mpl run`` never emits either
-    duplicate, so reconciling them would change only hostile-input
-    behavior. Left as-is rather than inventing a tie-break rule a future
-    reader might mistake for a guarantee.
+    Returns
+    -------
+    tuple[dict[str, str], int]
+        Fixture outcomes and the count of malformed rows. Passing requires
+        both checks. A repeated fixture ID uses the last usable row. An
+        absent observation list yields empty evidence.
     """
     outcomes: dict[str, str] = {}
     skipped = 0
@@ -800,10 +796,21 @@ def _fixture_outcomes(observations: Any) -> tuple[dict[str, str], int]:
 def _stage_evidence(
     result: dict[str, Any], stage: str
 ) -> tuple[dict[str, dict[str, str]], int, bool]:
-    """Per-candidate fixture outcomes for one stage.
+    """Collect candidate-level evidence for one run stage.
 
-    Returns (candidate -> fixture -> outcome, skipped_count, present) where
-    present is False when the side carries no usable evidence at all.
+    Parameters
+    ----------
+    result
+        Validated results with search entries and optional held-out evidence.
+    stage
+        Search or held-out stage.
+
+    Returns
+    -------
+    tuple[dict[str, dict[str, str]], int, bool]
+        Candidate-to-fixture outcomes, count of skipped rows, and whether
+        any usable evidence was present. Repeated candidate names use the
+        last entry with usable evidence.
     """
     per_candidate: dict[str, dict[str, str]] = {}
     skipped = 0
@@ -829,7 +836,20 @@ def _stage_evidence(
 
 
 def _config_snapshot(result: dict[str, Any]) -> dict[str, Any]:
-    """The comparability-relevant configuration of one run."""
+    """Project the comparison configuration from one loaded report.
+
+    Parameters
+    ----------
+    result
+        Report containing candidate entries and optional runtime fields.
+
+    Returns
+    -------
+    dict[str, Any]
+        Sorted format families and candidates, per-candidate boundaries,
+        output limit, and backend fingerprint. Optional unavailable scalar
+        values are represented by None.
+    """
     # Set-based dedup: the old `name not in names` list scan was O(n^2) and
     # hung ~1.5h on 800k candidate names. First-occurrence order is kept for
     # stability of the sorted() output contract.
@@ -858,7 +878,7 @@ def _config_snapshot(result: dict[str, Any]) -> dict[str, Any]:
 
 
 def _drift(old: dict[str, Any], new: dict[str, Any]) -> list[dict[str, Any]]:
-    """Exact config-drift entries, in a fixed field order."""
+    """Return changed configuration fields from ``old`` and ``new`` in fixed order."""
     old_snap, new_snap = _config_snapshot(old), _config_snapshot(new)
     entries: list[dict[str, Any]] = []
     for field in ("families", "candidates", "max_new_tokens", "boundaries", "backend_fingerprint"):
@@ -871,17 +891,20 @@ def _fixture_set_drift(
     old_evidence: dict[str, dict[str, dict[str, str]]],
     new_evidence: dict[str, dict[str, dict[str, str]]],
 ) -> list[dict[str, Any]]:
-    """Fixture-set drift, gated on evidence presence on both sides.
+    """Identify fixture sets that differ between reports.
 
-    Comparing runs measured on different fixture files is the same class
-    of operator mistake as config drift, so it is flagged here rather than
-    silently unioning the sets.
+    Parameters
+    ----------
+    old_evidence
+        Previous fixture outcomes grouped by stage and candidate.
+    new_evidence
+        Current fixture outcomes grouped by stage and candidate.
 
-    NOTE: the gate lives in ``diff_reports`` as one any-stage flag per side
-    (search or held-out), not per-stage. When one side carries search
-    evidence and the other only held-out evidence, the drift entries and
-    "absent" fixture diffs for the empty stages are still emitted with an
-    empty id list on that side.
+    Returns
+    -------
+    list[dict[str, Any]]
+        Old and new sorted fixture IDs for each changed stage. When both
+        reports carry some evidence, an absent stage contributes no IDs.
     """
     entries: list[dict[str, Any]] = []
     for stage in ("search", "held_out"):
@@ -927,11 +950,32 @@ def diff_reports(
     old_label: str = "old",
     new_label: str = "new",
 ) -> dict[str, Any]:
-    """Compare two loaded ``results.json`` dicts; deterministic.
+    """Compare two admitted results objects using their recorded evidence.
 
-    Same inputs always produce the same output dict (iteration order is
-    fixed by sorting; serialization with ``sort_keys=True`` is
-    byte-identical). No model, no network.
+    Parameters
+    ----------
+    old
+        Baseline results mapping accepted by the report reader.
+    new
+        Candidate results mapping accepted by the report reader.
+    all_fixtures
+        Include fixture rows whose outcomes agree across the two reports.
+    old_label
+        Display label for the baseline source.
+    new_label
+        Display label for the candidate source.
+
+    Returns
+    -------
+    dict[str, Any]
+        Derived decision, selection, configuration, and fixture changes,
+        plus the available optional analyses. Results are deterministic and
+        consume no model or network work.
+
+    Raises
+    ------
+    ValueError
+        A report declares an unsupported schema version.
     """
     if not supports_report_schema(old) or not supports_report_schema(new):
         raise ValueError("results_unsupported_schema_version")
@@ -2186,7 +2230,7 @@ def _compact(value: Any) -> str:
 
 
 def render_summary(diff: dict[str, Any]) -> str:
-    """Human-readable summary for stderr; stdout stays parseable JSON."""
+    """Render the derived ``diff`` as text for the comparison summary stream."""
     # Family functions, resolved lazily at call time:
     # the module graph stays acyclic (families import
     # core; core imports no family at module level).
@@ -2662,34 +2706,29 @@ def _checks_junit_suites(
 
 
 def run_diff_reports(args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
-    """Implement ``mpl diff-reports``; returns the process exit code.
+    """Read two reports and emit their derived comparison.
 
-    JSON goes to stdout, the human-readable summary to stderr (mirroring
-    ``diff-backends``). A successful comparison exits 0 even when it finds
-    differences -- differences are the tool's useful output, not a failure.
+    Parameters
+    ----------
+    args
+        Parsed result paths and options for fixture detail, regression gating,
+        and optional JUnit output.
+    _parser
+        Root parser used to report incompatible command options.
 
-    With ``--gate`` (R4 adjudication) the same outputs are printed, the
-    JSON gains a top-level ``gate`` object carrying the verdict and both
-    direction counts, and the exit code becomes the gate's branch
-    signal: 0 for ``no_change``/``improvement``/``change``, 2 for
-    ``regression``/``unavailable``. Without ``--gate`` the output is
-    byte-identical to the pre-gate contract. ``--junit`` additionally
-    writes a JUnit XML report derived from the same diff dict; an
-    unwritable path exits 1 after the normal outputs print.
+    Returns
+    -------
+    int
+        Zero after a successful comparison. Gate mode returns two for a
+        regression or unavailable gate verdict. An unreadable report, invalid
+        gate setting, or failed JUnit write returns one. A standalone
+        threshold without gate mode is a usage error.
 
-    Output contract (cycle 217, restructured cycle 225): both sinks
-    print the DERIVED diff dict only, never the loaded input payloads, so
-    no input-only field can reach either sink. The ``confidentiality``
-    section's name refers to the behavioral labeled-block exposure probe
-    (cycle 169), not to secret material: the section carries only an
-    availability enum, booleans, numeric gaps, and candidate labels from
-    structurally validated payloads -- no prompt, completion, or
-    credential material exists in it to leak. Cycle 225 carries that
-    section through the pipeline as data, by key (see
-    ``_payload_section``), so the lexical sensitive-data flow CodeQL
-    reported against these two prints in alerts #24/#25 no longer
-    exists by construction; the emitted bytes are unchanged and are
-    pinned by the cycle-169/217/225 tests.
+    Notes
+    -----
+    The JSON diff goes to stdout and the human summary to stderr. Both are
+    built from the derived comparison. JUnit uses the same comparison and
+    gate result.
     """
     gate_mode = getattr(args, "gate", False)
     junit_path = getattr(args, "junit", None)

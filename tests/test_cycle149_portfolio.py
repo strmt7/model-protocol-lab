@@ -425,6 +425,21 @@ class PortfolioAnalysisTests(unittest.TestCase):
         analysis = portfolio_analysis(result, cases)
         self.assertFalse(analysis["available"])
 
+    def test_explicit_observation_identity_must_match_search_entry(self):
+        """Exclude reordered or misattributed observations from the oracle."""
+        cases = (_case("f1"), _case("f2"))
+        valid = _entry("alpha", [_obs("alpha", "f1", False, True), _obs("alpha", "f2", True, True)])
+        for observations in (
+            [_obs("beta", "f2", True, True), _obs("beta", "f1", False, True)],
+            [_obs("alpha", "f1", True, True), _obs("beta", "f2", False, True)],
+        ):
+            with self.subTest(observations=observations):
+                result = _result([valid, _entry("beta", observations)], decision="no_candidate")
+                analysis = portfolio_analysis(result, cases)
+                self.assertEqual(analysis["excluded_candidates"], ["beta"])
+                self.assertEqual(analysis["oracle"]["solvable_fixture_ids"], ["f2"])
+                self.assertEqual(analysis["oracle"]["oracle_pass_rate"], 0.5)
+
     def test_hostile_inputs_never_raise(self):
         """Test hostile inputs never raise."""
         cases = (_case("f1"),)

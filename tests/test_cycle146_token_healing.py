@@ -729,6 +729,16 @@ class HealingDeltaTests(unittest.TestCase):
         self.assertFalse(d["flipped"])
         self.assertEqual(d["per_candidate"]["alpha"]["verdict_changed"], False)
 
+    def test_same_search_winner_after_either_held_out_outcome(self):
+        """Keep the run decision and compare the healed verdict to native search."""
+        recorded = {"alpha": "pass", "beta": "fail"}
+        for decision in ("compatible_on_fixture_set", "held_out_failed"):
+            with self.subTest(decision=decision):
+                result = _delta(recorded, recorded, primary=(decision, "alpha"))
+                self.assertEqual(result["primary_decision"], decision)
+                self.assertEqual(result["healed_winner"], "alpha")
+                self.assertFalse(result["flipped"])
+
     def test_flipped_winner(self):
         """Test flipped winner."""
         d = _delta({"alpha": "pass", "beta": "fail"}, {"alpha": "fail", "beta": "pass"})
@@ -754,6 +764,13 @@ class HealingDeltaTests(unittest.TestCase):
         )
         self.assertEqual(d["healed_decision"], "unavailable")
         self.assertIsNone(d["healed_winner"])
+        self.assertFalse(d["flipped"])
+        for recorded_flag in (False, True):
+            with self.subTest(recorded_flag=recorded_flag):
+                section = _token_healing_section({"token_healing": {**d, "flipped": recorded_flag}})
+                self.assertIn("Healed verdict: <strong>unavailable", section)
+                self.assertNotIn(">flipped</span>", section)
+                self.assertNotIn(">stable</span>", section)
 
     def test_falsification_table(self):
         """Test falsification table."""
@@ -906,7 +923,9 @@ class HealingDeltaTests(unittest.TestCase):
             primary_winner = rng.choice([None] + passed or [None])
             if primary_winner is None:
                 primary_winner = rng.choice(list(cands) + [None])
-            primary_decision = rng.choice(["selected", "compatible_on_fixture_set", "x"])
+            primary_decision = rng.choice(
+                ["selected", "compatible_on_fixture_set", "held_out_failed", "x"]
+            )
             healed = {"outcomes": healed_outcomes, "n_healed": 2, "n_fallback": 0}
             audit = {"available": True, "per_candidate": audit_cands}
             got = healing_delta(primary_winner, primary_decision, cands, native, healed, audit)
@@ -957,7 +976,11 @@ def _oracle_healing_delta(primary_winner, primary_decision, candidates, native, 
             if w
             else ("no_candidate", None)
         )
-    flipped = (hd, hw) != (primary_decision, primary_winner)
+    baseline = {
+        "compatible_on_fixture_set": "selected",
+        "held_out_failed": "selected",
+    }.get(primary_decision, primary_decision)
+    flipped = hd != "unavailable" and (hd, hw) != (baseline, primary_winner)
     pc = {}
     for c in candidates:
         ne = native.get(c) if type(native.get(c)) is dict else {}

@@ -1,48 +1,13 @@
-"""Oracle-mixture / protocol-portfolio gap analysis (research wave-2 idea 4).
+"""Compare stored search coverage across prompt protocols.
 
-The question: how much does committing to a single global winning
-protocol leave on the table versus a per-fixture oracle -- and what is
-the smallest protocol portfolio that covers every solvable fixture?
+A recorded fixture passes when the candidate produced an exact answer
+and the explicit boundary. The per-fixture oracle counts a fixture
+when any candidate passes it. The gap compares that fraction with the
+selected candidate's fraction when search produced a winner.
 
-The routing literature (RouteLLM et al., 2024) shows per-request model
-selection beats any single model on the cost--quality frontier -- but
-routing is always *across models*. The lab's novel move is the routing
-lens applied *within* the lab to *prompt protocols*: the per-fixture
-oracle is the candidate (protocol) that passes each fixture, and the
-gap quantifies what the conservative single-winner commitment costs.
-This is pure post-hoc analysis over already-stored observations: zero
-new model runs, fully deterministic.
-
-Architectural grounding (read before extending this module):
-
-* A candidate *passes* a fixture exactly when the run's own measurement
-  says so: ``exact_match and boundary_found`` on the stored search
-  observation. No re-scoring, no re-judgment.
-* The per-fixture oracle winner set is the passing candidates for that
-  fixture, ordered by family name (deterministic tie-break): the oracle
-  is "any of these would have been a correct choice here", not a
-  single anointed protocol.
-* The covering portfolio is computed by **greedy set cover** with
-  deterministic tie-breaks (lexicographically smallest candidate name
-  wins every tie). Greedy is an *approximation* -- it is not guaranteed
-  to find the true minimum -- and every surface that reports the
-  portfolio says so. Reporting a "minimal portfolio" without that
-  caveat would be dishonest.
-* Only *solvable* fixtures (at least one passing candidate) are cover
-  targets: no protocol can cover a fixture nobody passes, so unsolvable
-  fixtures are reported separately, never folded into the portfolio.
-
-Two falsifiable claims, pre-registered here:
-
-1. ``gap >= 0`` always: the oracle passes every fixture the global
-   winner passes, so the oracle rate can never fall below the winner's
-   rate. Pinned by a Hypothesis property, not just asserted.
-2. The covering portfolio is small and concentrated: a handful of
-   protocols covers nearly all solvable fixtures. This is the empirical
-   claim the analysis *reports*; the module asserts nothing about it.
-
-Everything here is pure: validation, oracle rates, and greedy cover
-need no model and never touch the network.
+The greedy portfolio covers the same solvable fixtures and resolves
+ties by candidate name. It is an approximation of minimum set cover.
+All calculations use the stored verdicts and require no new inference.
 """
 
 from __future__ import annotations
@@ -56,10 +21,10 @@ PassingMap = dict[str, tuple[str, ...]]
 
 
 def validate_fixture_ids(fixture_ids: object) -> tuple[str, ...]:
-    """Validate the canonical fixture id tuple.
+    """Validate and return the ordered ``fixture_ids`` tuple.
 
-    Returns the ids as a tuple. Raises ``ValueError`` on a non-tuple,
-    an empty tuple, a non-string or blank id, or duplicate ids.
+    Raise ValueError for an empty tuple, a duplicate ID, or a value other
+    than a tuple of nonempty strings.
     """
     if type(fixture_ids) is not tuple or not fixture_ids:
         raise ValueError("fixture_ids must be a nonempty tuple")
@@ -72,12 +37,24 @@ def validate_fixture_ids(fixture_ids: object) -> tuple[str, ...]:
 
 
 def validate_passing(passing: object, fixture_ids: tuple[str, ...]) -> PassingMap:
-    """Validate candidate -> passed-fixture-ids and normalize it.
+    """Normalize the passed fixture IDs for every candidate.
 
-    Returns ``{candidate: sorted unique tuple of fixture ids}``. Raises
-    ``ValueError`` on: a non-dict ``passing``; an empty map; non-string
-    or blank candidate names; a non-tuple passed set; a non-string
-    fixture id; or a passed fixture id outside ``fixture_ids``.
+    Parameters
+    ----------
+    passing
+        Nonempty mapping from candidate names to tuples of passed fixture IDs.
+    fixture_ids
+        Ordered tuple of valid fixture IDs.
+
+    Returns
+    -------
+    PassingMap
+        Candidate map with deduplicated fixture IDs in sorted order.
+
+    Raises
+    ------
+    ValueError
+        A candidate name, fixture ID, or container violates its contract.
     """
     fixture_ids = validate_fixture_ids(fixture_ids)
     if type(passing) is not dict or not passing:
@@ -101,14 +78,24 @@ def validate_passing(passing: object, fixture_ids: tuple[str, ...]) -> PassingMa
 def per_fixture_oracle_winners(
     passing: PassingMap, fixture_ids: tuple[str, ...]
 ) -> dict[str, list[str]]:
-    """Per-fixture oracle winner sets; deterministic.
+    """Return the passing candidates for every solvable fixture.
 
-    For every *solvable* fixture (at least one passing candidate) the
-    sorted list of passing candidate names. The name sort is the
-    deterministic tie-break: the oracle offers "any of these", not a
-    single protocol. Returns only solvable fixtures; unsolvable
-    fixtures are not oracle-able. Inputs must already be validated
-    (see :func:`validate_passing`); raises ``ValueError`` otherwise.
+    Parameters
+    ----------
+    passing
+        Recorded passed fixture IDs grouped by candidate.
+    fixture_ids
+        Ordered tuple of fixtures considered by the oracle.
+
+    Returns
+    -------
+    dict[str, list[str]]
+        Solvable fixture IDs in input order mapped to sorted candidate names.
+
+    Raises
+    ------
+    ValueError
+        The fixture IDs or pass mapping are invalid.
     """
     passing = validate_passing(passing, fixture_ids)
     winners: dict[str, list[str]] = {}
@@ -124,17 +111,28 @@ def oracle_rates(
     fixture_ids: tuple[str, ...],
     winner: str | None,
 ) -> dict[str, object]:
-    """Oracle pass rate, winner pass rate, and the gap between them.
+    """Compute fixture coverage and the gap to the selected candidate.
 
-    ``oracle_pass_rate`` is the fraction of fixtures with at least one
-    passing candidate; ``winner_pass_rate`` is the winner's own fraction
-    (``None`` when there is no global winner -- then the gap is the
-    oracle rate itself). ``gap = oracle - winner`` is always ``>= 0``:
-    the oracle passes every fixture the winner passes. Returns
-    ``{"n_fixtures", "n_solvable", "solvable_fixture_ids",
-    "unsolvable_fixture_ids", "oracle_pass_rate", "winner_pass_rate",
-    "gap"}``. Raises ``ValueError`` on malformed input, including a
-    winner name not present in ``passing``.
+    Parameters
+    ----------
+    passing
+        Recorded passed fixture IDs grouped by candidate.
+    fixture_ids
+        Ordered fixture IDs defining the common denominator.
+    winner
+        Selected candidate name, or None when search abstained.
+
+    Returns
+    -------
+    dict[str, object]
+        Solvable and unsolvable fixture lists and counts, the fraction solved
+        by any candidate, the winner's fraction, and their difference. When
+        there is no winner, its fraction is None and the gap is the oracle rate.
+
+    Raises
+    ------
+    ValueError
+        The fixture IDs or pass mapping are invalid, or the winner is unknown.
     """
     passing = validate_passing(passing, fixture_ids)
     if winner is not None:
@@ -163,20 +161,31 @@ def oracle_rates(
 
 
 def _coverage_size(passing: PassingMap, uncovered: set[str], name: str) -> int:
-    """How many still-uncovered fixtures one candidate covers."""
+    """Count ``uncovered`` fixtures that candidate ``name`` passes in ``passing``."""
     return len(set(passing[name]) & uncovered)
 
 
 def greedy_cover(passing: PassingMap, fixture_ids: tuple[str, ...]) -> list[str]:
-    """Greedy covering protocol portfolio; deterministic.
+    """Build a deterministic greedy cover of the solvable fixtures.
 
-    Repeatedly picks the candidate covering the most still-uncovered
-    *solvable* fixtures; every tie is broken by lexicographically
-    smallest candidate name, so the output is fully deterministic. This
-    is a greedy *approximation* of the minimum set cover -- it is not
-    guaranteed optimal, and callers must report it as such. Returns the
-    portfolio members in greedy pick order (empty only when no fixture
-    is solvable). Raises ``ValueError`` on malformed input.
+    Parameters
+    ----------
+    passing
+        Recorded passed fixture IDs grouped by candidate.
+    fixture_ids
+        Ordered tuple of fixtures eligible for the coverage calculation.
+
+    Returns
+    -------
+    list[str]
+        Candidate names in greedy pick order, or an empty list when no fixture
+        passes. Each choice covers the most remaining targets, with ties broken
+        by candidate name. The result approximates a minimum cover.
+
+    Raises
+    ------
+    ValueError
+        The fixture IDs or pass mapping are invalid.
     """
     passing = validate_passing(passing, fixture_ids)
     target = {fid for fid in fixture_ids if any(fid in passed for passed in passing.values())}

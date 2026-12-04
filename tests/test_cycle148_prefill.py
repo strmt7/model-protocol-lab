@@ -546,6 +546,15 @@ class PrefillAdherenceTests(unittest.TestCase):
             ),
         }
 
+    def test_held_out_labels_do_not_add_a_flip(self):
+        """The same search decision survives the first assistant prefill."""
+        for decision in ("compatible_on_fixture_set", "held_out_failed"):
+            with self.subTest(decision=decision):
+                result = prefill_adherence("alpha", decision, CANDIDATES, self._stages())
+                self.assertEqual(result["primary_decision"], decision)
+                self.assertEqual([flip["prefill"] for flip in result["flips"]], ["final-answer"])
+                self.assertEqual(result["flips"][0]["decision_from"], "selected")
+
     def test_selection_reapplied_per_prefill(self):
         """Test selection reapplied per prefill."""
         result = prefill_adherence("alpha", "selected", CANDIDATES, self._stages())
@@ -977,12 +986,12 @@ class PrefillMutationGateTests(unittest.TestCase):
         verdict = per_condition[prefill_id]
         if verdict["decision"] == "unavailable":
             continue
-        if (verdict["decision"], verdict["winner"]) != (primary_decision, primary_winner):""",  # noqa: E501
+        if (verdict["decision"], verdict["winner"]) != (baseline_decision, primary_winner):""",  # noqa: E501
             """    for prefill_id in sorted(per_condition):
         verdict = per_condition[prefill_id]
         if verdict["decision"] == "unavailable":
             continue
-        if (verdict["decision"], verdict["winner"]) == (primary_decision, primary_winner):  # MUTANT""",  # noqa: E501
+        if (verdict["decision"], verdict["winner"]) == (baseline_decision, primary_winner):  # MUTANT""",  # noqa: E501
             self._flip_scenario,
         )
 

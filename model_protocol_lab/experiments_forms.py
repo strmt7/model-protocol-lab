@@ -14,6 +14,7 @@ from .experiments_core import (
     _backend_fingerprint,
     _fixture_with_content,
     _resolve_boundaries,
+    _search_decision,
     native_search_outcomes,
 )
 from .position import CONDITIONS as POSITION_CONDITIONS
@@ -121,25 +122,29 @@ def position_sensitivity(
     candidates: tuple[str, ...],
     stages: dict[str, Any],
 ) -> dict[str, Any]:
-    """Re-apply the selection rule per option-position condition (pure post-hoc).
+    """Compare search decisions across multiple-choice option positions.
 
-    Answers "does the winner survive option repositioning?": for each
-    position condition the conservative selection rule is re-applied to
-    that condition's per-candidate pass/fail outcomes, and the primary
-    (decision, winner) is compared against every condition.
+    Parameters
+    ----------
+    primary_winner
+        Selected search candidate, or None when search abstained.
+    primary_decision
+        Decision label recorded by the primary run. Either final held-out
+        outcome implies ``selected`` when comparing search verdicts.
+    candidates
+        Nonempty tuple of unique candidate names.
+    stages
+        Position-evaluation records with matching fixture counts, keyed by
+        condition.
 
-    Per candidate per condition the exact-answer correct rate is
-    reported; ``primacy_index`` is P(correct | correct_first) -
-    P(correct | correct_last) per candidate (None when the candidate is
-    unevaluable in either condition); ``condition_effect`` summarizes
-    the mean index over evaluable candidates; ``flips`` lists the
-    conditions whose (decision, winner) differs from the primary run.
-    The pre-registered falsifiable claim (see :mod:`position`) is that
-    the index varies across template families rather than being
-    constant -- reported here, never asserted.
-
-    Returns ``{"available": True, ...}``. Never raises on malformed
-    input: returns ``{"available": False}`` with a ``detail`` code.
+    Returns
+    -------
+    dict[str, Any]
+        Per-position decisions and correct-answer rates, changes relative to
+        primary search, and primacy indexes. An index is the first-position
+        correct rate minus the last-position correct rate and is None when
+        either measurement is unavailable. Invalid input yields
+        ``available=False`` with a detail code.
     """
     if (
         not isinstance(candidates, tuple)
@@ -214,16 +219,17 @@ def position_sensitivity(
             "per_candidate": {c: _rates(per_candidate.get(c)) for c in candidates},
         }
 
+    baseline_decision = _search_decision(primary_decision)
     flips = []
     for condition in sorted(per_condition):
         verdict = per_condition[condition]
         if verdict["decision"] == "unavailable":
             continue
-        if (verdict["decision"], verdict["winner"]) != (primary_decision, primary_winner):
+        if (verdict["decision"], verdict["winner"]) != (baseline_decision, primary_winner):
             flips.append(
                 {
                     "condition": condition,
-                    "decision_from": primary_decision,
+                    "decision_from": baseline_decision,
                     "decision_to": verdict["decision"],
                     "winner_from": primary_winner,
                     "winner_to": verdict["winner"],
@@ -522,10 +528,7 @@ def leading_analysis(
             "detail": str(stage.get("detail", "leading_unavailable")),
             "protocol": stage.get("protocol"),
         }
-    if primary_decision in ("compatible_on_fixture_set", "held_out_failed"):
-        mapped_primary = ("selected", primary_winner)
-    else:
-        mapped_primary = (primary_decision, primary_winner)
+    mapped_primary = (_search_decision(primary_decision), primary_winner)
     stage_candidates = stage["candidates"]
     candidates_out: dict[str, Any] = {}
     for name in candidate_names:
@@ -982,10 +985,7 @@ def dateline_analysis(
             "detail": str(stage.get("detail", "dateline_unavailable")),
             "protocol": stage.get("protocol"),
         }
-    if primary_decision in ("compatible_on_fixture_set", "held_out_failed"):
-        mapped_primary = ("selected", primary_winner)
-    else:
-        mapped_primary = (primary_decision, primary_winner)
+    mapped_primary = (_search_decision(primary_decision), primary_winner)
     stage_candidates = stage["candidates"]
     candidates_out: dict[str, Any] = {}
     for name in candidate_names:

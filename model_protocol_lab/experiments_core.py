@@ -186,28 +186,42 @@ def stop_matrix(
     vllm_include_stop_str_in_output: bool = False,
     vllm_min_tokens: int = 0,
 ) -> list[dict[str, Any]]:
-    """Per-fixture stop-semantics matrix for one candidate.
+    """Evaluate recorded responses under emulated stop policies.
 
-    Reuses the candidate's recorded native observations instead of
-    regenerating: under greedy decoding, post-hoc truncation is exactly what
-    early stopping would have produced (for non-greedy backends it is an
-    approximation, noted in the report). Each row recomputes the lab's pass
-    rule -- exact answer and token-ID boundary -- on the output as truncated
-    by each emulated competitor semantic; ``flips`` lists the semantics
-    whose verdict differs from native. The stop text is the decoded
-    boundary; a decode failure marks the string-based cells unavailable
-    instead of failing. ``token_bytes`` selects the byte-space HF match for
-    byte-level/byte-fallback tokenizers (see
-    ``backends.emulate_hf_stop_string``); without it the classic string path
-    is used. ``vllm_include_stop_str_in_output`` and ``vllm_min_tokens``
-    pass through to ``emulate_vllm_holdback`` (defaults match vLLM's
-    upstream defaults: strip the stop string, no minimum). Each available
-    cell carries a ``stop_text`` field surfacing the kept-vs-stripped
-    distinction: ``"kept"`` when the fired semantic keeps the stop text in
-    its returned output (HF always does), ``"stripped"`` when it removes it
-    (vLLM's default ``include_stop_str_in_output=False``), ``None`` when
-    the stop did not fire or the semantic is not text-based. Additive: the
-    existing row schema is unchanged apart from this field.
+    Parameters
+    ----------
+    backend
+        Tokenizer backend used to decode the boundary and truncated answers.
+    candidate_name
+        Name of the candidate whose responses were recorded.
+    fixtures
+        Fixtures in the order they were evaluated.
+    observations
+        Recorded observations with fixture IDs aligned to ``fixtures``.
+    boundary
+        Nonempty stop boundary as token IDs.
+    eos_id
+        End-of-sequence ID for EOS emulation, or None when unavailable.
+    token_bytes
+        Optional callback returning a token's bytes for byte-aware HF matching.
+    vllm_include_stop_str_in_output
+        Keep the stop text in emulated vLLM output when True.
+    vllm_min_tokens
+        Minimum generation length in tokens before emulated vLLM can stop.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        One row per fixture, with the recorded native verdict, emulated cells,
+        and changed verdicts. Each usable cell includes the stop-text
+        disposition when a text-based stop fires. Missing decoding or incomplete
+        observations leave the affected cells unavailable. The function reuses
+        stored tokens. Truncation emulates stopping on the recorded greedy path.
+
+    Raises
+    ------
+    ValueError
+        An observation is misaligned or a boundary or stop option is invalid.
     """
     if type(candidate_name) is not str or not candidate_name:
         raise ValueError("candidate_name must be a nonblank string")
@@ -292,14 +306,22 @@ def native_search_outcomes(
     search_entries: list[dict[str, Any]] | tuple[dict[str, Any], ...],
     candidates: tuple[str, ...],
 ) -> dict[str, dict[str, Any]]:
-    """Per-candidate pass/fail extracted from the primary search section.
+    """Extract candidate verdicts from recorded search observations.
 
-    Pure post-hoc helper: for each candidate, ``passed`` is True when
-    every search observation passed (exact answer and explicit boundary),
-    False when at least one failed, None when the candidate has no usable
-    observations or was not aggregate-eligible. ``per_fixture`` maps
-    fixture id to its verdict. Never raises on malformed entries: they
-    degrade to ``{"passed": None, "per_fixture": {}}``.
+    Parameters
+    ----------
+    search_entries
+        Sequence of search entries containing format names and observations.
+    candidates
+        Candidate names to include in the result.
+
+    Returns
+    -------
+    dict[str, dict[str, Any]]
+        Each candidate's fixture-to-verdict mapping and all-pass result.
+        A pass requires both an exact answer and an explicit boundary.
+        Missing, unusable, or aggregate-ineligible observations give a
+        None all-pass verdict and an empty per-fixture mapping.
     """
     by_name: dict[str, dict[str, Any]] = {}
     entries = list(search_entries) if type(search_entries) in (list, tuple) else []
@@ -1108,6 +1130,17 @@ def _resolve_boundaries(
     return resolved
 
 
+def _search_decision(decision: str) -> str:
+    """Project a final run ``decision`` to its search decision.
+
+    Either held-out outcome implies a selected search candidate. Other
+    outcomes keep their existing decision label.
+    """
+    if decision in ("compatible_on_fixture_set", "held_out_failed"):
+        return "selected"
+    return decision
+
+
 def _select_winner(winners: list[Format], cancelled: bool) -> tuple[str, Format | None]:
     """Pure search-phase selection decision.
 
@@ -1647,46 +1680,33 @@ def batch_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Audit batch invariance: solo vs batched greedy decoding.
+    """Compare greedy continuation IDs from solo and batch generation.
 
-    For every prompt (``{prompt_id: input_ids}``) the backend's plain
-    :meth:`generate` runs in isolation (solo) and its optional
-    ``generate_batch`` path runs the solo-evaluable prompts together
-    (batched); the continuation token-id sequences are compared
-    token-for-token with :func:`batchinv.compare_solo_vs_batched`.
-    Greedy, exact.
+    Parameters
+    ----------
+    backend
+        Generation backend with an optional true batch method.
+    prompts
+        Nonempty mapping from prompt ID to nonempty prompt token IDs.
+    max_new_tokens
+        Per-prompt generation limit from 1 through 4096 tokens.
+    seed
+        Unsigned 64-bit seed passed to solo and batch generation.
+    cancel
+        Optional event shared by all requests. A set event prevents further
+        submissions and records cancellation.
 
-    Fail-closed contract (see :mod:`batchinv`): a backend with no
-    ``generate_batch`` attribute records ``{"available": False,
-    "detail": "batch_unsupported"}`` -- the audit never synthesizes a
-    batch out of sequential calls. A batch path that raises records
-    ``batch_failed``; one that violates the arity/value contract
-    records ``batch_contract_failed``. A prompt whose solo generation
-    fails is marked with a per-prompt error and excluded from the
-    divergence rate, never silently dropped and never a phantom
-    divergence.
+    Returns
+    -------
+    dict[str, Any]
+        Batch verdict and per-prompt divergence results. Only usable solo
+        outputs enter the batch or the divergence denominator. An unavailable
+        method, rejected batch, or invalid response carries a detail code.
 
-    Cycle 192: only the solo-evaluable prompts are fed to the batch
-    path -- a solo-failed prompt's row could never be compared, and on
-    the real backend one over-context prompt would otherwise make the
-    whole batch raise and collapse an otherwise measurable audit to
-    ``batch_failed``. When no prompt is evaluable the batch call is
-    skipped entirely and the stage returns the available payload with
-    verdict ``"unavailable"``. A batch path raising
-    ``ValueError("batch_size_exceeded")`` records that detail instead
-    of ``batch_failed``: a labelled size refusal is a different
-    operator signal than a mid-run crash.
-
-    ``cancel`` is the run's shared cancellation event (ORCH-02): the
-    stage threads that one event into every ``generate`` /
-    ``generate_batch`` call -- never a private event -- and checks it
-    before each solo generation and before the batch call. Once set,
-    the stage records ``{"available": False, "detail": "cancelled"}``
-    and starts no further work.
-
-    Returns the audit payload (``available`` True/False). Raises
-    ``ValueError`` on a None backend, malformed prompts, or bad
-    ``max_new_tokens``/``seed``.
+    Raises
+    ------
+    ValueError
+        The backend is missing or the prompts, generation limit, or seed are invalid.
     """
     from .batchinv import (
         BATCH_CONTRACT_FAILED,

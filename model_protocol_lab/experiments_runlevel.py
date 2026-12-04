@@ -46,6 +46,7 @@ from .experiments_core import (
     _positive_number,
     _resolve_boundaries,
     _ScriptedEmissionBackend,
+    _search_decision,
     _share_in_unit,
     stop_matrix,
 )
@@ -85,29 +86,37 @@ def selection_robustness(
     vllm_include_stop_str_in_output: bool = False,
     vllm_min_tokens: int = 0,
 ) -> dict[str, Any]:
-    """Re-apply the selection rule under every stop semantic (post-hoc).
+    """Compare search decisions under emulated stop policies.
 
-    The stop matrix re-measures only the *winner* under emulated stop
-    semantics; the selection rule itself is only ever applied to native
-    generations. This answers "would a different protocol have won under my
-    serving stack's stop semantics?": for every search candidate it builds
-    the stop matrix (tokenizer-only, no model calls), re-derives
-    per-candidate pass/fail per semantic (exact answer + boundary under that
-    semantic's truncation), and re-applies the conservative
-    :func:`_select_winner` rule per semantic.
+    Parameters
+    ----------
+    backend
+        Tokenizer backend used to decode the boundary and truncated answers.
+    result
+        Recorded experiment with each candidate's search observations.
+    cases
+        Nonempty search fixture tuple in recorded order.
+    boundary
+        Default nonempty stop boundary as token IDs.
+    boundary_map
+        Candidate-specific boundary IDs when a report has no recorded IDs.
+    eos_id
+        End-of-sequence ID for EOS emulation, or None when unavailable.
+    token_bytes
+        Optional callback returning a token's bytes for byte-aware HF matching.
+    vllm_include_stop_str_in_output
+        Keep the stop text in emulated vLLM output when True.
+    vllm_min_tokens
+        Minimum generation length in tokens before emulated vLLM can stop.
 
-    Returns ``{"available": True, "per_semantic": {semantic: {"decision",
-    "winner"}}, "per_candidate": {name: {semantic: bool}}, "flips": [...]}``
-    where ``flips`` lists non-native semantics whose (decision, winner)
-    differs from native's. The native row reproduces the run's own
-    decision/winner by construction (consistency anchor, pinned by test).
-    A semantic whose emulation cannot run for every candidate (e.g. an
-    unknown EOS id) is reported as ``"unavailable"`` rather than as a
-    failure -- "unknown" must not masquerade as "no_candidate". A
-    candidate whose observations do not align is excluded (listed in
-    ``excluded_candidates``) so one bad record cannot poison the
-    verdicts. A missing/empty search yields ``{"available": False}``.
-    Never raises on malformed entries.
+    Returns
+    -------
+    dict[str, Any]
+        Per-policy decisions, per-candidate pass flags, excluded candidates,
+        unavailable policies, and changes relative to native search. A policy
+        requires a usable verdict from every included candidate. Invalid input
+        envelopes return ``available=False`` with a detail code. The analysis
+        reuses stored generations and calls only the tokenizer.
     """
     if type(result) is not dict:
         return {"available": False, "detail": "result_not_a_dict"}
@@ -223,29 +232,29 @@ def transfer_portability(
     candidates: tuple[str, ...],
     transfer: dict[str, dict[str, bool | None]],
 ) -> dict[str, Any]:
-    """Re-apply the selection rule per transfer checkpoint (pure post-hoc).
+    """Compare the primary search winner on transfer checkpoints.
 
-    Answers "does the primary winner also win on my other checkpoints?":
-    for each transfer checkpoint, the conservative selection rule is
-    re-applied to that checkpoint's per-candidate pass/fail outcomes, and
-    the primary winner's fate there is recorded.
+    Parameters
+    ----------
+    primary_winner
+        Name of the selected search candidate, or None on abstention.
+    primary_decision
+        Nonempty decision label to retain from the primary run.
+    candidates
+        Nonempty tuple of unique candidate names.
+    transfer
+        Mapping from checkpoint ID to candidate verdicts. True means the
+        candidate passed every fixture. False means it failed at least one.
+        None or a missing candidate means its verdict is unavailable.
 
-    ``transfer[checkpoint_id][candidate_name]`` is True when the candidate
-    passed every fixture at that checkpoint, False when it did not, and
-    None when it could not be evaluated there (e.g. boundary IDs outside
-    the checkpoint's vocabulary -- fail-closed, never silently skipped).
-
-    Returns ``{"available": True, "primary_winner": ..., "checkpoints":
-    [...], "per_checkpoint": {ckpt: {"decision", "winner"}}, "matrix":
-    {candidate: {ckpt: verdict}}, "transfer_verdict": ...}``. The per-cell
-    verdict is ``"transfers"`` (primary winner is the unique winner
-    there), ``"ties_there"``, ``"fails_there"``, or
-    ``"checkpoint_incompatible"``; non-winner candidates get
-    ``"wins_there"`` instead of ``"transfers"``. ``transfer_verdict`` is
-    ``"full"`` / ``"partial"`` / ``"none"`` over the evaluable
-    checkpoints, or ``"unavailable"`` when there is no primary winner or
-    no checkpoint to transfer to. Never raises on malformed input:
-    returns ``{"available": False}``.
+    Returns
+    -------
+    dict[str, Any]
+        Per-checkpoint search decisions, a candidate-by-checkpoint verdict
+        matrix, and the primary winner's transfer summary. An entirely
+        unevaluable checkpoint is unavailable. The summary counts the
+        evaluable primary-winner cells and is unavailable when none exist.
+        Invalid input returns ``available=False`` with a detail code.
     """
     if (
         not isinstance(candidates, tuple)
@@ -341,31 +350,43 @@ def transfer_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, dict[str, bool | None]]:
-    """Evaluate every candidate against each transfer checkpoint.
+    """Evaluate every candidate on each requested transfer checkpoint.
 
-    Re-runs ``core.evaluate()`` for every search candidate against each
-    additional local checkpoint, on the search split only (bounded, same
-    fixture limit), with the same boundary and max_new_tokens. Greedy,
-    exact. ``backend_factory(checkpoint_id)`` builds a backend per
-    checkpoint; any backend construction or evaluation failure records
-    None for that (checkpoint, candidate) cell -- fail-closed, never
-    silently skipped. Construction is lazy (ORCH-03): the factory is
-    called only when the stage reaches the checkpoint, and a backend
-    that offers ``close()`` is closed before the next checkpoint is
-    constructed, so at most one secondary backend is ever live.
+    Parameters
+    ----------
+    backend_factory
+        Load a backend for one checkpoint ID when its turn begins. A backend
+        that exposes ``close`` is released before the next checkpoint loads.
+    checkpoint_ids
+        One to four unique nonempty checkpoint identifiers in evaluation order.
+    formats
+        Nonempty tuple of candidate formats.
+    cases
+        Nonempty tuple of search fixtures used on every checkpoint.
+    boundary
+        Default nonempty response-boundary token ID sequence.
+    boundary_map
+        Optional per-candidate overrides for the default boundary.
+    max_new_tokens
+        Output steps per observation from 1 to 4,096.
+    seed
+        Unsigned 64-bit seed passed to the evaluator.
+    cancel
+        Shared event checked before loading, between candidates, and during
+        evaluation. Once set, remaining cells are unavailable.
 
-    ``cancel`` is the run's shared cancellation event (ORCH-02): it is
-    checked before each checkpoint's backend is constructed and before
-    each candidate's evaluation, and threaded into ``core.evaluate``.
-    Once set, every unexecuted cell records None -- the stage's
-    existing fail-closed cell value -- and no further backend is
-    constructed, so a cancelled transfer is indistinguishable in shape
-    from an incompatible-checkpoint transfer.
+    Returns
+    -------
+    dict[str, dict[str, bool | None]]
+        Mapping from checkpoint ID to each candidate's outcome. True means
+        all fixtures passed. False means the completed candidate failed at
+        least one fixture. None marks unavailable or interrupted cells.
 
-    Returns ``transfer[checkpoint_id][candidate_name]``: True when the
-    candidate passed every fixture there, False when it did not, None
-    when it could not be evaluated. Pure in its return contract (no
-    global state), though backend construction performs I/O.
+    Raises
+    ------
+    ValueError
+        The factory, ordered inputs, boundary settings, output cap, or seed
+        violates its contract.
     """
     if not callable(backend_factory):
         raise ValueError("backend_factory must be callable")
@@ -448,29 +469,43 @@ def perturbation_stage(
     max_new_tokens: int = 64,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Re-evaluate every candidate on perturbed fixture variants.
+    """Evaluate search candidates on deterministic fixture perturbations.
 
-    For each of ``n_variants`` deterministically perturbed fixture
-    variants (operator assigned round-robin by
-    :func:`perturbation.variant_plan`, seeded from ``seed``), every
-    search candidate is re-evaluated with ``core.evaluate()`` on the
-    search split only, with the same boundary and max_new_tokens.
-    Greedy, exact. Only fixture *message content* is perturbed --
-    ids, groups, and expected answers are preserved, so per-variant
-    verdicts stay comparable to the primary run.
+    Parameters
+    ----------
+    backend
+        Backend used for greedy generation and token decoding.
+    formats
+        Nonempty tuple of search candidate formats.
+    cases
+        Nonempty search fixture tuple. Perturbations change message content
+        while preserving fixture IDs, groups, and expected answers.
+    n_variants
+        Number of variants from 1 through 8.
+    operators
+        Nonempty tuple of unique supported operators applied in rotation.
+    seed
+        Unsigned 64-bit run seed. Each variant adds its index modulo 2**64.
+    boundary
+        Default nonempty stop boundary as token IDs.
+    boundary_map
+        Optional candidate-specific boundary IDs.
+    max_new_tokens
+        Per-fixture generation limit from 1 through 4096 tokens.
+    cancel
+        Optional cooperative cancellation event passed to evaluation.
 
-    Any backend construction or evaluation failure records None for
-    that (variant, candidate) cell -- fail-closed, never silently
-    skipped. ``changed_fixtures`` counts the fixtures whose message
-    content actually changed under the variant's operator, so a
-    no-op perturbation is reported honestly instead of inflating
-    stability.
+    Returns
+    -------
+    dict[str, Any]
+        Variant count and operators, with a record for each variant containing
+        the operator, seed, changed and total fixture counts, and candidate
+        verdicts. A failed or incomplete evaluation gives that cell None.
 
-    Returns ``{"n_variants": ..., "operators": [...], "variants":
-    {variant_id: {"operator", "seed", "changed_fixtures",
-    "n_fixtures", "outcomes": {candidate: bool | None}}}}``. Pure in
-    its return contract (no global state), though evaluation performs
-    I/O.
+    Raises
+    ------
+    ValueError
+        The backend is missing or a plan, fixture, boundary, or limit is invalid.
     """
     if backend is None:
         raise ValueError("backend must not be None")
@@ -539,29 +574,28 @@ def perturbation_robustness(
     candidates: tuple[str, ...],
     stage: dict[str, Any],
 ) -> dict[str, Any]:
-    """Re-apply the selection rule per perturbation variant (pure post-hoc).
+    """Compare search decisions across fixture perturbations.
 
-    Answers "does the winner survive fixture phrasing perturbations?":
-    for each perturbed variant the conservative selection rule is
-    re-applied to that variant's per-candidate pass/fail outcomes, and
-    the primary (decision, winner) is compared against every variant.
+    Parameters
+    ----------
+    primary_winner
+        Name of the selected search candidate, or None on abstention.
+    primary_decision
+        Decision label recorded by the primary run. Either final held-out
+        outcome implies ``selected`` when comparing search verdicts.
+    candidates
+        Nonempty tuple of unique candidate names.
+    stage
+        Variant payload from :func:`perturbation_stage`, including per-candidate
+        verdicts and the counts of changed and total fixtures.
 
-    A variant where no candidate could be evaluated is reported as
-    ``"unavailable"``, never as a phantom ``no_candidate`` --
-    "unknown" must not masquerade as a verdict. ``stability``
-    summarizes how many evaluable variants retain the primary winner
-    and the primary decision; ``per_operator`` breaks the retention
-    down by perturbation operator with the mean fixture-change rate,
-    so a reader can see *which* phrasing noise the winner is fragile
-    to. ``flips`` lists the evaluable variants whose (decision,
-    winner) differs from the primary run.
-
-    Returns ``{"available": True, "primary_winner": ...,
-    "primary_decision": ..., "n_variants": ..., "operators": [...],
-    "per_variant": {variant_id: {"operator", "decision", "winner",
-    "changed_fixtures", "changed_rate"}}, "flips": [...],
-    "stability": {...}, "per_operator": {...}}``. Never raises on
-    malformed input: returns ``{"available": False}``.
+    Returns
+    -------
+    dict[str, Any]
+        Per-variant verdicts, changes from primary search, retention counts,
+        and per-operator summaries. A variant with no evaluable candidate is
+        unavailable and excluded from comparison. Invalid input returns
+        ``available=False`` with a detail code.
     """
     if (
         not isinstance(candidates, tuple)
@@ -628,17 +662,18 @@ def perturbation_robustness(
         }
 
     evaluable = [v for v in per_variant.values() if v["decision"] != "unavailable"]
+    baseline_decision = _search_decision(primary_decision)
     flips = []
     for vid in sorted(per_variant):
         verdict = per_variant[vid]
         if verdict["decision"] == "unavailable":
             continue
-        if (verdict["decision"], verdict["winner"]) != (primary_decision, primary_winner):
+        if (verdict["decision"], verdict["winner"]) != (baseline_decision, primary_winner):
             flips.append(
                 {
                     "variant": vid,
                     "operator": verdict["operator"],
-                    "decision_from": primary_decision,
+                    "decision_from": baseline_decision,
                     "decision_to": verdict["decision"],
                     "winner_from": primary_winner,
                     "winner_to": verdict["winner"],
@@ -654,7 +689,7 @@ def perturbation_robustness(
         "n_evaluable": len(evaluable),
         "n_unavailable": len(per_variant) - len(evaluable),
         "winner_retained": winner_retained,
-        "decision_retained": sum(1 for v in evaluable if v["decision"] == primary_decision),
+        "decision_retained": sum(1 for v in evaluable if v["decision"] == baseline_decision),
     }
     per_operator: dict[str, dict[str, Any]] = {}
     for vid in sorted(per_variant):
@@ -708,25 +743,38 @@ def healing_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Re-evaluate every candidate with token-healed prompts.
+    """Rerun the search fixtures with token-healed prompt tails.
 
-    Wraps ``backend`` in :class:`backends.TokenHealingBackend` (raising
-    ``ValueError`` when the backend cannot heal) and re-runs
-    ``core.evaluate()`` for every search candidate on the search split
-    only, with the same boundary and max_new_tokens. Greedy, exact.
-    Only the prompt tail is healed -- fixtures, boundaries, and scoring
-    are unchanged, so healed verdicts stay comparable to the primary
-    run.
+    Parameters
+    ----------
+    backend
+        Backend with a callable token-healing method and generation support.
+    formats
+        Nonempty tuple of search candidate formats.
+    cases
+        Nonempty tuple of search fixtures to score against their original answers.
+    boundary
+        Default nonempty stop boundary as token IDs.
+    boundary_map
+        Optional candidate-specific boundary IDs.
+    max_new_tokens
+        Per-fixture generation limit from 1 through 4096 tokens.
+    seed
+        Unsigned 64-bit run seed for greedy evaluation.
+    cancel
+        Optional cooperative cancellation event passed to evaluation.
 
-    Any evaluation failure records None for that candidate --
-    fail-closed, never silently skipped. ``n_healed`` / ``n_fallback``
-    report how many prompts actually healed vs fell back to native ids.
+    Returns
+    -------
+    dict[str, Any]
+        Fixture IDs, healing and fallback counts, and per-candidate all-pass
+        and per-fixture verdicts. Failed or incomplete candidate evaluations
+        carry a None verdict and an empty per-fixture map.
 
-    Returns ``{"outcomes": {candidate: {"passed": bool | None,
-    "per_fixture": {fixture_id: bool}, "n_passed": int, "n_total":
-    int}}, "fixture_ids": [...], "n_healed": int, "n_fallback": int,
-    "n_fixtures": int}``. Pure in its return contract (no global
-    state), though evaluation performs I/O.
+    Raises
+    ------
+    ValueError
+        The backend cannot heal tokens or a boundary or evaluation limit is invalid.
     """
     if backend is None:
         raise ValueError("backend must not be None")
@@ -797,22 +845,35 @@ def healing_delta(
     healed: dict[str, Any],
     boundary_audit: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    """Compare native vs token-healed selection verdicts (pure post-hoc).
+    """Compare the token-healed search verdict with primary search.
 
-    Answers "does token healing change the winning protocol -- and does
-    the lab's own boundary-canonicality audit predict which candidates
-    flip?": the conservative selection rule is re-applied to the healed
-    per-candidate outcomes; the healed (decision, winner) is compared
-    against the primary run; per-candidate verdict deltas and per-fixture
-    flips are listed; and the falsification table checks the lab's own
-    prediction -- a candidate's verdict may only change under healing
-    when the boundary audit flagged it seam-fragile -- candidate by
-    candidate, so a negative result is as informative as a positive one.
+    Parameters
+    ----------
+    primary_winner
+        Name of the selected search candidate, or None on abstention.
+    primary_decision
+        Decision label recorded by the primary run. Either final held-out
+        outcome implies ``selected`` when comparing search verdicts.
+    candidates
+        Nonempty tuple of unique candidate names.
+    native_outcomes
+        Per-candidate native observation verdicts from
+        :func:`native_search_outcomes`.
+    healed
+        Outcome and healing counts from :func:`healing_stage`.
+    boundary_audit
+        Optional boundary audit giving per-candidate usable and problem counts.
 
-    ``native_outcomes`` is the :func:`native_search_outcomes` mapping;
-    ``healed`` is the :func:`healing_stage` payload; ``boundary_audit``
-    is the ``audit_search_observations`` payload (or None). Never raises
-    on malformed input: returns ``{"available": False}``.
+    Returns
+    -------
+    dict[str, Any]
+        Overall healed decision, per-candidate verdict changes, and changes
+        for fixtures with both observations. The falsification table checks
+        whether a comparable changed candidate was flagged as having a fragile
+        boundary. Unknown candidate changes are represented by None. The
+    fixture list uses IDs with verdicts on both sides. A healed search
+    without evaluable candidates records no flip. Invalid input
+        returns ``available=False`` with a detail code.
     """
     if (
         not isinstance(candidates, tuple)
@@ -867,6 +928,7 @@ def healing_delta(
 
     if all(v is None for v in healed_passed.values()):
         healed_decision, healed_winner = "unavailable", None
+        flipped = False
     else:
         winners = [c for c in candidates if healed_passed[c] is True]
         # Mirrors _select_winner(winners, cancelled=False).
@@ -876,7 +938,10 @@ def healing_delta(
             healed_decision, healed_winner = "ambiguous", None
         else:
             healed_decision, healed_winner = "no_candidate", None
-    flipped = (healed_decision, healed_winner) != (primary_decision, primary_winner)
+        flipped = (healed_decision, healed_winner) != (
+            _search_decision(primary_decision),
+            primary_winner,
+        )
 
     per_candidate: dict[str, dict[str, Any]] = {}
     for cand in candidates:
@@ -977,24 +1042,42 @@ def synthhistory_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Re-evaluate every candidate with synthetic history prepended.
+    """Evaluate every search candidate under one synthetic history condition.
 
-    For one history ``condition`` (see :mod:`synthhistory`), every
-    search candidate is re-evaluated with ``core.evaluate()`` on the
-    given history-conditioned fixtures, with the same boundary and
-    max_new_tokens. Greedy, exact. The fixture's ``expected`` is
-    unchanged by history prepending, so the pipeline's ``exact_match``
-    already grades the history-conditioned run.
+    Parameters
+    ----------
+    backend
+        Backend used for greedy generation and token decoding.
+    formats
+        Nonempty tuple of search candidate formats.
+    history_fixtures
+        Nonempty fixture tuple with prior turns already inserted. Expected
+        answers are inherited from the original search fixtures.
+    condition
+        Supported synthetic history label carrying the turn count.
+    boundary
+        Default nonempty stop boundary as token IDs.
+    boundary_map
+        Optional candidate-specific boundary IDs.
+    max_new_tokens
+        Per-fixture generation limit from 1 through 4096 tokens.
+    seed
+        Unsigned 64-bit run seed for greedy evaluation.
+    cancel
+        Optional cooperative cancellation event passed to evaluation.
 
-    Any backend construction or evaluation failure records None for that
-    candidate cell -- fail-closed, never silently skipped. ``pass`` is
-    the conservative per-candidate verdict: every history fixture
-    exactly matched with its boundary found (mirrors the hierarchy
-    stage's all-pass rule), so the selection rule can be re-applied
-    unchanged by :func:`synthhistory_stability`.
+    Returns
+    -------
+    dict[str, Any]
+        Condition, turn and fixture counts, and per-candidate outcomes. A
+        candidate passes if every fixture has an exact answer and boundary.
+        A failed or incomplete evaluation has a None outcome.
 
-    Returns ``{"condition": ..., "n_turns": ..., "n_fixtures": ...,
-    "per_candidate": {name: {"n", "passed", "pass"} | None}}``.
+    Raises
+    ------
+    ValueError
+        A condition, fixture tuple, boundary, or generation limit is invalid,
+        or no backend or candidates were supplied.
     """
     if backend is None:
         raise ValueError("backend must not be None")
@@ -1065,24 +1148,28 @@ def synthhistory_stability(
     candidates: tuple[str, ...],
     stages: dict[str, Any],
 ) -> dict[str, Any]:
-    """Re-apply the selection rule per history condition (pure post-hoc).
+    """Compare search decisions across synthetic history conditions.
 
-    Answers "does the winner survive synthetic history?": for each
-    history condition the conservative selection rule is re-applied to
-    that condition's per-candidate pass/fail outcomes, and the primary
-    (decision, winner) is compared against every condition.
+    Parameters
+    ----------
+    primary_winner
+        Name of the selected search candidate, or None on abstention.
+    primary_decision
+        Decision label recorded by the primary run. Either final held-out
+        outcome implies ``selected`` when comparing search verdicts.
+    candidates
+        Nonempty tuple of unique candidate names.
+    stages
+        Outcomes from :func:`synthhistory_stage` keyed by condition. Stages
+        must agree on the fixture count.
 
-    Per candidate per condition the history pass rate is reported;
-    ``flips`` lists the conditions whose (decision, winner) differs from
-    the primary run; ``group_pass_rates`` tests the pre-registered
-    structural hypothesis from :mod:`synthhistory` -- families whose
-    templates use unambiguous per-turn open/close markers vs families
-    with loose delimiting -- as mean history pass rate per
-    mechanically-derived label group (a correlation readout, not a
-    causal claim).
-
-    Returns ``{"available": True, ...}``. Never raises on malformed
-    input: returns ``{"available": False}`` with a ``detail`` code.
+    Returns
+    -------
+    dict[str, Any]
+        Per-condition decisions, per-candidate pass rates, changes relative
+        to primary search, and mean pass rates grouped by delimiter style.
+        The group comparison describes association. Invalid input returns
+        ``available=False`` with a detail code.
     """
     if (
         not isinstance(candidates, tuple)
@@ -1157,18 +1244,7 @@ def synthhistory_stability(
             "per_candidate": {c: _rates(per_candidate.get(c)) for c in candidates},
         }
 
-    # The primary decision is the run-level verdict ("compatible_on_fixture_set",
-    # "held_out_failed", ...); per-condition verdicts use the selection
-    # vocabulary ("selected", "ambiguous", "no_candidate"). A run that reached
-    # held-out evaluation necessarily selected its winner, so map the two
-    # success decisions onto the selection vocabulary for an apples-to-apples
-    # flip comparison -- otherwise every successful run would report a phantom
-    # flip wherever history re-selects the identical winner. Other run
-    # outcomes (ambiguous / no_candidate / failed / cancelled) compare verbatim.
-    if primary_decision in ("compatible_on_fixture_set", "held_out_failed"):
-        primary_verdict = ("selected", primary_winner)
-    else:
-        primary_verdict = (primary_decision, primary_winner)
+    primary_verdict = (_search_decision(primary_decision), primary_winner)
     flips = []
     for condition in sorted(per_condition):
         verdict = per_condition[condition]
@@ -1228,29 +1304,44 @@ def fewshot_stage(
     cancel: Event | None = None,
     _held_out_baseline: tuple[str, dict[str, bool]] | None = None,
 ) -> dict[str, Any]:
-    """Compare zero-shot and both demo orders for every candidate.
+    """Evaluate baseline prompts and two orders of the same demonstrations.
 
-    Demos are sampled (seeded, v1 k=2) from ``demo_cases`` -- the search
-    split -- and every arm is measured on ``eval_cases`` -- the held-out
-    split -- so a demo fixture can never evaluate itself (the
-    contamination guard). Three arms per candidate: ``baseline`` (0-shot),
-    ``order_a`` and ``order_b`` (the two demo orders, see
-    :mod:`fewshot`). Greedy, exact; the pipeline's ``exact_match``
-    grades every arm unchanged because demo prepending leaves each
-    fixture's ``expected`` untouched. The CLI may supply the selected
-    candidate's matching live confirmation for its zero-shot arm.
+    Parameters
+    ----------
+    backend
+        Adapter that encodes prompts and generates continuations.
+    formats
+        Nonempty tuple of candidate formats.
+    demo_cases
+        Search fixtures from which the stage selects two demonstrations.
+    eval_cases
+        Held-out fixtures measured under all three arms.
+    boundary
+        Default nonempty response-boundary token ID sequence.
+    boundary_map
+        Optional per-format boundary overrides.
+    max_new_tokens
+        Output steps per observation from 1 to 4,096.
+    seed
+        Unsigned 64-bit seed passed to the evaluator.
+    cancel
+        Shared cancellation event for the observations in each arm.
+    _held_out_baseline
+        Optional selected candidate and its complete live confirmation
+        verdicts by held-out fixture ID. Supplies that candidate's baseline.
 
-    A candidate cell degrades to None on backend/evaluation failure --
-    fail-closed, never a phantom gain. Raises ``ValueError`` on
-    caller-contract violations (None backend, bad formats/demo/eval
-    cases, bad boundary). A demo pool smaller than the v1 k returns the
-    fail-closed ``{"available": False, "detail":
-    "insufficient_demo_pool"}`` payload instead of raising: a data
-    condition, not a caller bug.
+    Returns
+    -------
+    dict[str, Any]
+        Demonstration IDs, arms, and exact-answer-and-boundary verdicts per
+        candidate and held-out fixture. A failed candidate is unavailable.
+        A demo pool smaller than two yields ``insufficient_demo_pool``.
 
-    Returns ``{"available": True, "k", "demo_ids", "n_eval", "arms",
-    "per_candidate": {name: {"n_eval", "verdicts": {fid: {arm:
-    bool|None}}} | None}}``.
+    Raises
+    ------
+    ValueError
+        The backend, ordered inputs, boundary settings, output cap, or seed
+        violates its contract.
     """
     if backend is None:
         raise ValueError("backend must not be None")
@@ -1397,26 +1488,32 @@ def fewshot_gain(
     candidates: tuple[str, ...],
     stage: dict[str, Any],
 ) -> dict[str, Any]:
-    """Analyze few-shot demonstration gain x template family (pure post-hoc).
+    """Summarize how demonstration order changes recorded verdicts.
 
-    Answers "do demos move verdicts, and does the demo order matter,
-    differently per template?": per candidate, ``gain`` (mean over the
-    two demo orders of the k-shot vs 0-shot verdict-change rate) and
-    ``order_sensitivity`` (population std of the two per-order rates),
-    both computed on the frozen common population of fixtures with a
-    verdict on all three arms — the population ``n_evaluable``
-    counts (SCI-B-03). The ``per_order`` rates stay pairwise, each
-    with its own denominator. The selection rule is re-applied per
-    arm (baseline, order_a, order_b) and each arm's (decision,
-    winner) is compared against the primary run.
+    Parameters
+    ----------
+    primary_winner
+        Selected candidate from the primary run, or None when it abstained.
+    primary_decision
+        Primary experiment decision.
+    candidates
+        Ordered tuple of distinct nonblank candidate names.
+    stage
+        Recorded baseline and demonstration-order verdicts from
+        ``fewshot_stage``.
 
-    The pre-registered falsifiable claim (see :mod:`fewshot`) is that
-    gain and order_sensitivity are identical across families; family
-    differences are the finding. "Gain" is a verdict-change rate, never
-    a quality judgment.
+    Returns
+    -------
+    dict[str, Any]
+        Per-candidate verdict-change rates, order sensitivity, and each arm's
+        selection. The headline statistics use fixtures measured in all
+        three arms. Per-order rates retain their pairwise denominators.
+        Invalid or unavailable stage data yields a matching detail code.
 
-    Never raises on malformed input: returns ``{"available": False}``
-    with a ``detail`` code.
+    Notes
+    -----
+    Gain measures verdict changes. The protocol compares those rates across
+    families, using the same fixtures for both demonstration orders.
     """
     if (
         not isinstance(candidates, tuple)
@@ -1543,10 +1640,7 @@ def fewshot_gain(
             "n_evaluable": sum(1 for r in rates.values() if r is not None),
             "per_candidate": rates,
         }
-    if primary_decision in ("compatible_on_fixture_set", "held_out_failed"):
-        primary_verdict = ("selected", primary_winner)
-    else:
-        primary_verdict = (primary_decision, primary_winner)
+    primary_verdict = (_search_decision(primary_decision), primary_winner)
     flips = []
     for arm in FEWSHOT_ARMS:
         verdict = per_arm[arm]
@@ -1618,69 +1712,44 @@ def budget_frontier(
     native_decision: str,
     native_winner: str | None,
 ) -> dict[str, Any]:
-    """Token-budget robustness frontier for the search stage.
+    """Derive search decisions under every smaller output allowance.
 
-    Recomputes, from the recorded search observations alone, what the pass
-    counts -- and the selection decision -- would have been at every
-    smaller token budget, answering "was the token cap load-bearing for
-    this verdict?". No model calls: truncating a recorded greedy output to
-    budget ``b`` is exactly what generating with the cap at ``b`` would have
-    produced, by the same post-hoc argument as the stop matrix.
+    Parameters
+    ----------
+    search
+        Ordered candidate results from a completed search. Every entry
+        covers the same fixtures in the same order and retains observations.
+    boundary
+        Nonempty default response-boundary token ID sequence. An entry's
+        recorded boundary overrides this value.
+    max_new_tokens
+        Native output allowance from 1 to 4,096.
+    native_decision
+        Completed experiment decision used to recover the native search state.
+    native_winner
+        Candidate chosen by search, or None when search abstained.
 
-    The derivation is exact, not sampled. For an observation that passed
-    natively with the boundary first occurring at token offset ``cut``, it
-    passes at every budget ``b >= cut + len(boundary)`` (the boundary
-    occurrence and the answer region are unchanged) and at no smaller
-    budget (``cut`` is the first occurrence, so no complete boundary fits
-    in a shorter prefix). An observation that did not pass natively cannot
-    pass at any smaller budget: truncation removes tokens, so it cannot
-    create a boundary or repair the answer region. Each candidate is
-    therefore summarized by its per-fixture minimal passing budgets, from
-    which the pass curve and the per-budget selection decision follow
-    arithmetically.
+    Returns
+    -------
+    dict[str, Any]
+        Minimum passing allowance per candidate and fixture, passing-count
+        and decision step points, flip ranges, the stable allowance floor,
+        and the boundary completions that account for each flip range.
 
-    Returns per-candidate minimal budgets and pass-count step points,
-    per-budget decision step points, the budget ranges where the decision
-    or winner differs from native (``flip_ranges``), ``budget_robust``,
-    and ``safe_budget_floor`` -- the first budget from which the native
-    decision never flips again (1 when nothing flips, None when a flip
-    span reaches the sweep maximum) -- and ``flip_attribution``: for each
-    flip span, the (candidate, fixture) observations whose minimal passing
-    budget falls inside the span, sorted by (min_budget, candidate,
-    fixture). Pass counts can only change at those marks, so these are
-    exactly the pass-status changes the span brackets: the observations to
-    inspect when asking why the decision flips there.
+    Raises
+    ------
+    ValueError
+        The recorded decision or its candidate results violate the required
+        shape or matching fixture order.
 
-    Structural fact: the per-budget full-passer set only grows with the
-    budget, so once the native decision is reached it can never be left
-    again -- ``flip_ranges`` is always ``[]`` or a single prefix span
-    ``[[1, K]]`` with ``K < max_new_tokens``. The merge logic below keeps
-    the general form; the invariant is pinned by
-    ``test_flip_ranges_is_always_a_single_prefix_span``.
-
-    Consistency: the post-hoc ``decision_at`` used here is exactly the
-    pipeline's selection rule (``experiments._select_winner`` over the
-    candidates with every search fixture passing) within this function's
-    contract of a completed search decision. This rests on three
-    invariants, pinned by
-    ``tests/test_cycle129_selection_consistency_audit.py``: (1)
-    ``exact_match`` is gated on ``status == "completed"`` at the single
-    ``Observation`` construction site, so the pass predicate here is
-    exactly ``_summary``'s; the explicit status check below is
-    defense-in-depth for foreign payloads and can only under-count. (2)
-    ``aggregate_eligible`` reports cover every planned fixture, so the
-    per-candidate fixture count here is the pipeline's ``planned_count``.
-    (3) A passing observation's boundary completes inside its recorded
-    output, so every ``min_budget <= max_new_tokens`` and the post-hoc
-    full-passer set at the sweep maximum is the native one --
-    ``decision_at(max_new_tokens)`` is the recorded native decision by
-    construction.
-    When a search entry carries its own
-    ``boundary_token_ids`` (per-candidate boundaries, Cycle 2), that entry's
-    curve is derived with its own boundary; entries without the field use
-    the ``boundary`` argument.
-    Raises ValueError when the search did not complete (there is no native
-    decision to compare against) or the inputs are malformed.
+    Notes
+    -----
+    A natively passing greedy stream first passes at the end of its first
+    boundary. Its verdict persists at every higher allowance. The set of
+    all-pass candidates therefore grows monotonically, and the decision
+    differs from native in at most one prefix range. The maximum measured
+    allowance recovers the native decision. The computation uses the
+    recorded IDs and invokes no backend.
     """
     if type(search) not in (list, tuple) or not search:
         raise ValueError("search must be a nonempty list of result entries")
@@ -1867,29 +1936,33 @@ def held_out_budget_floor(
     max_new_tokens: int,
     native_verdict: str,
 ) -> dict[str, Any]:
-    """Post-hoc token-budget floor for the held-out verification stage.
+    """Derive the held-out verdict at smaller output allowances.
 
-    Recomputes, from the recorded held-out observations alone, at which
-    token budgets the verification verdict would still have held --
-    answering "was the token cap load-bearing for the verification?".
-    No model calls, by the same greedy prefix-determinism argument as
-    :func:`budget_frontier`.
+    Parameters
+    ----------
+    observations
+        Ordered nonempty held-out observations with recorded output IDs.
+    boundary
+        Nonempty token ID sequence identifying the response boundary.
+    max_new_tokens
+        Native output allowance from 1 to 4,096.
+    native_verdict
+        Completed held-out verdict, either ``compatible_on_fixture_set`` or
+        ``held_out_failed``.
 
-    The held-out verdict is monotone in the budget: a natively-passing
-    observation passes at every budget ``b >= min_budget`` and at no
-    smaller one, so the verdict flips from ``held_out_failed`` to
-    ``compatible_on_fixture_set`` at most once -- at the maximum of the
-    per-fixture minimal budgets. Returns the per-fixture minimal budgets,
-    the native verdict, ``safe_budget_floor`` (that flip budget, or None
-    when the held-out did not pass natively: no budget achieves a passing
-    verification), and ``budget_robust`` (the verdict is identical at
-    every budget 1..max_new_tokens -- true exactly when the floor is 1,
-    or when the held-out failed natively and the failure holds
-    everywhere).
+    Returns
+    -------
+    dict[str, Any]
+        Minimum passing allowance for each fixture and the first allowance
+        that can still pass every fixture. A natively failing confirmation
+        has no passing floor. The result also reports whether the native
+        verdict holds at every allowance.
 
-    Raises ValueError when the observations are malformed or
-    inconsistent with ``native_verdict`` (a compatible verdict alongside
-    a failing fixture, or a failed verdict with every fixture passing).
+    Raises
+    ------
+    ValueError
+        Inputs are malformed or the observations disagree with the native
+        verdict.
     """
     if type(observations) not in (list, tuple) or not observations:
         raise ValueError("observations must be a nonempty list of observation dicts")
@@ -1937,26 +2010,26 @@ def portfolio_analysis(
     result: dict[str, Any],
     cases: tuple[Fixture, ...],
 ) -> dict[str, Any]:
-    """Oracle-mixture / protocol-portfolio gap (pure post-hoc).
+    """Compare the recorded winner with per-fixture and portfolio coverage.
 
-    Derives per-candidate per-fixture pass from the stored search
-    observations (exact answer AND explicit boundary -- the run's own
-    measurement, never re-scored) and reports:
+    Parameters
+    ----------
+    result
+        Recorded experiment with named search entries and observations. A
+        pass requires an exact answer and boundary. Explicit observation
+        identifiers must match the enclosing candidate and ordered fixture.
+        Legacy observations may supply verdicts in fixture order alone.
+    cases
+        Ordered nonempty search fixture tuple.
 
-    * the per-fixture oracle: passing candidates per fixture,
-      oracle pass rate vs the global winner's rate, and the gap;
-    * the greedy covering protocol portfolio over solvable fixtures.
-
-    The oracle and the portfolio answer "how much does the single
-    global winner leave on the table, and which small protocol set
-    would cover every solvable fixture?" -- the routing lens of
-    RouteLLM applied within the lab to prompt protocols, not models.
-    Zero new model runs; fully deterministic.
-
-    A candidate whose observations do not align with ``cases`` is
-    excluded (one bad record cannot poison the verdicts). Never raises
-    on malformed input: returns ``{"available": False}`` with a
-    ``detail`` code.
+    Returns
+    -------
+    dict[str, Any]
+        Oracle coverage and winner gap, a greedy covering set of formats,
+        and any excluded candidates. A candidate with an invalid observation
+        is excluded from both comparisons. Unusable input yields
+        ``available=False`` with a detail code. This analysis uses recorded
+        observations without calling a model.
     """
     if type(result) is not dict:
         return {"available": False, "detail": "result_not_a_dict"}
@@ -1983,6 +2056,12 @@ def portfolio_analysis(
             for case, obs in zip(cases, observations, strict=True):
                 if type(obs) is not dict:
                     raise ValueError("observation not a dict")
+                identity = (obs.get("candidate", name), obs.get("fixture", case.id))
+                if any(type(value) is not str for value in identity) or identity != (
+                    name,
+                    case.id,
+                ):
+                    raise ValueError("observation identity does not match candidate and fixture")
                 if obs.get("exact_match") is True and obs.get("boundary_found") is True:
                     passed.append(case.id)
             passing[name] = tuple(passed)
