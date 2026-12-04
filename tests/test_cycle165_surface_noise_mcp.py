@@ -82,6 +82,23 @@ class MCPContractTests(unittest.TestCase):
                 server.tool_probe(params)
             backend.close.assert_called_once()
 
+    def test_cancellation_requires_a_jsonrpc_envelope(self):
+        """Dispatch cancellation only for an admitted JSON-RPC notification."""
+        from unittest import mock
+
+        from model_protocol_lab import mcp_server as server
+
+        notification = {
+            "method": "notifications/cancelled",
+            "params": {"requestId": "test-request"},
+        }
+        with mock.patch.object(server, "_cancel_call") as cancel:
+            self.assertIsNone(server.handle_request(notification))
+            self.assertIsNone(server.handle_request({**notification, "jsonrpc": "1.0"}))
+            cancel.assert_not_called()
+            self.assertIsNone(server.handle_request({**notification, "jsonrpc": "2.0"}))
+            cancel.assert_called_once_with("test-request")
+
     def test_self_test_flag(self):
         """Test self test flag."""
         proc = subprocess.run(
@@ -119,6 +136,33 @@ class MCPContractTests(unittest.TestCase):
         self.assertIn("tools", resp["result"]["capabilities"])
         self.assertIn("serverInfo", resp["result"])
         self.assertIn("2026-07-28", resp["result"]["protocolVersions"])
+
+    def test_modern_stdio_discovery_and_completed_results(self):
+        """Use the July 2026 wire fields with request-scoped protocol metadata."""
+        meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}
+        frames = [
+            _req(1, "server/discover", {"_meta": meta}),
+            _req(2, "tools/list", {"_meta": meta}),
+            _req(3, "tools/call", {"_meta": meta, "name": "surface_noise_protocol_info"}),
+            _req(4, "ping", {"_meta": {"io.modelcontextprotocol/protocolVersion": "2100-01-01"}}),
+            _req(None, "ping", {"_meta": meta}),
+            _req(6, "ping"),
+        ]
+        discovery, listing, call, unsupported, invalid_id, legacy = _run_session(frames)
+        self.assertEqual(discovery["result"]["supportedVersions"], ["2024-11-05", "2026-07-28"])
+        self.assertEqual(
+            discovery["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
+            "mpl-surface-noise-probe",
+        )
+        self.assertTrue(
+            all(reply["result"]["resultType"] == "complete" for reply in (discovery, listing, call))
+        )
+        self.assertEqual(len(listing["result"]["tools"]), 4)
+        self.assertEqual(unsupported["error"]["code"], -32022)
+        self.assertEqual(unsupported["error"]["data"]["requested"], "2100-01-01")
+        self.assertEqual(invalid_id["id"], None)
+        self.assertEqual(invalid_id["error"]["code"], -32600)
+        self.assertEqual(legacy, {"jsonrpc": "2.0", "id": 6, "result": {}})
 
     def test_initialize_compat(self):
         """Test initialize compat."""
@@ -438,82 +482,106 @@ class MCPContractTests(unittest.TestCase):
             self.assertEqual(responses[0]["error"]["code"], -32602)
 
 
+class MCPSweepLifecycleTests(unittest.TestCase):
+    """Check cooperative admission, deadlines, and release of thread state."""
+
+    def setUp(self):
+        from model_protocol_lab import mcp_server as server
+
+        self.server = server
+        self.arguments = {
+            "prompt": "MAGICWORD please",
+            "fixtures": [
+                {
+                    "id": "f1",
+                    "messages": [{"role": "user", "content": "Return the color."}],
+                    "expected": "BLUE",
+                    "group": "g",
+                }
+            ],
+            "boundary": [7],
+        }
+
+    def _probe_request(self, request_id):
+        return _req(
+            request_id,
+            "tools/call",
+            {"name": "probe_surface_noise_stability", "arguments": self.arguments},
+        )
+
+    def test_worker_observes_deadline_without_process_signals(self):
+        """Set the cooperative timer's event in the stdio worker's context."""
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest import mock
+
+        def wait_for_deadline(*_args, cancel, **_kwargs):
+            self.assertTrue(cancel.wait(timeout=2))
+            return {"status": "cancelled", "completed_variants": 0, "total_variants": 1}
+
+        with (
+            mock.patch.object(self.server, "SWEEP_TIMEOUT_SECONDS", 0.02),
+            mock.patch.object(self.server.sn, "probe_surface_noise", wait_for_deadline),
+            mock.patch.object(self.server.platform_caps, "alarm_deadline") as alarm,
+            ThreadPoolExecutor(max_workers=1) as worker,
+        ):
+            reply = worker.submit(
+                self.server.handle_request, self._probe_request("timeout")
+            ).result(3)
+        alarm.assert_not_called()
+        self.assertEqual(reply["result"]["structuredContent"]["status"], "cancelled")
+        self.assertIn("budget", reply["result"]["content"][0]["text"])
+
+    def test_successful_calls_retire_their_worker_threads(self):
+        """Repeated successful calls release their deadline and cancellation state."""
+        import threading
+
+        baseline = set(threading.enumerate())
+        for request_id in range(4):
+            reply = self.server.handle_request(self._probe_request(request_id))
+            self.assertEqual(reply["result"]["structuredContent"]["status"], "ok")
+        self.assertFalse(set(threading.enumerate()) - baseline)
+
+    def test_client_cancellation_while_queued_skips_backend_construction(self):
+        """Finish a cancelled waiting caller without acquiring model resources."""
+        import threading
+        from unittest import mock
+
+        started = threading.Event()
+        replies = []
+        acquire = self.server._acquire_sweep
+
+        def observe_admission(cancel):
+            started.set()
+            return acquire(cancel)
+
+        with (
+            mock.patch.object(self.server, "_acquire_sweep", observe_admission),
+            mock.patch.object(self.server, "_build_backend") as backend,
+            self.server._sweep_lock,
+        ):
+            worker = threading.Thread(
+                target=lambda: replies.append(
+                    self.server.handle_request(self._probe_request("queued"))
+                ),
+                daemon=True,
+            )
+            worker.start()
+            self.assertTrue(started.wait(timeout=2))
+            self.server.handle_request(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "notifications/cancelled",
+                    "params": {"requestId": "queued"},
+                }
+            )
+            worker.join(timeout=2)
+            self.assertFalse(worker.is_alive())
+            backend.assert_not_called()
+        (reply,) = replies
+        self.assertEqual(
+            reply["result"]["structuredContent"]["reason"], "cancelled_before_admission"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
-
-
-class MCPPosixGuardTests(unittest.TestCase):
-    """Wave-6 red-team A finding 7: the SIGALRM timeout is POSIX-only."""
-
-    @staticmethod
-    def _load_server():
-        """Load server."""
-        # The shipped module, shared with the rest of the process:
-        # callers that patch its globals must restore them (see the
-        # SIGALRM test's addCleanup below).
-        import importlib
-
-        return importlib.import_module("model_protocol_lab.mcp_server")
-
-    def test_probe_without_sigalrm_degrades_to_best_effort(self):
-        """Test probe without sigalrm degrades to best effort."""
-        # Simulate a platform without SIGALRM (Windows): the probe must
-        # still run instead of raising AttributeError.
-        import signal as real_signal
-
-        from model_protocol_lab import platform_caps
-
-        server = self._load_server()
-        # The deadline lives in platform_caps since W3-2, so the
-        # simulation patches platform_caps.signal (patching
-        # server.signal would silently do nothing). Restore the real
-        # signal module so later tests in this process see unpatched
-        # globals.
-        self.addCleanup(setattr, platform_caps, "signal", real_signal)
-
-        class NoAlarmSignal:
-            """No alarm signal."""
-
-            # On a real no-SIGALRM platform (Windows) the real module
-            # has no ITIMER_REAL either; the fake only needs the
-            # attribute to exist so the code under test can look —
-            # the value is never used while SIGALRM is absent.
-            ITIMER_REAL = getattr(real_signal, "ITIMER_REAL", 0)
-
-            def __init__(self):
-                self.setitimer_calls = []
-
-            def setitimer(self, *args):
-                self.setitimer_calls.append(args)
-
-            def __getattr__(self, name):
-                if name == "SIGALRM":
-                    raise AttributeError("no SIGALRM on this platform")
-                return getattr(real_signal, name)
-
-        fake_signal = NoAlarmSignal()
-        platform_caps.signal = fake_signal
-        result = server.tool_probe(
-            {
-                "prompt": "MAGICWORD please",
-                "fixtures": [
-                    {
-                        "id": "f1",
-                        "messages": [{"role": "user", "content": "x"}],
-                        "expected": "BLUE",
-                        "group": "g",
-                    }
-                ],
-                "boundary": [7],
-            }
-        )
-        self.assertEqual(result["structuredContent"]["status"], "ok")
-        # The deadline must never have been armed against the fake:
-        # without SIGALRM the sweep runs unbounded by construction,
-        # not by an exception swallowed somewhere.
-        self.assertEqual(fake_signal.setitimer_calls, [])
-
-    def test_timeout_doc_mentions_posix_only(self):
-        """Test timeout doc mentions posix only."""
-        server = self._load_server()
-        self.assertIn("POSIX-only", server.__doc__)

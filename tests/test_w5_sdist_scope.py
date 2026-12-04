@@ -263,7 +263,7 @@ class RunnerGateTests(unittest.TestCase):
                     self.assertEqual(snapshot.read_bytes(), artifact.read_bytes())
                 elif label == "package origin probe":
                     self.assertEqual(args[1:3], ["-I", "-c"])
-                    self.assertEqual(cwd.parent, work)
+                    self.assertTrue(cwd.parent.samefile(work))
                     stdout = b"model_protocol_lab/__init__.py"
                 return subprocess.CompletedProcess(args, 0, stdout, b"")
 

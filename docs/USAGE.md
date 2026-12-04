@@ -4440,11 +4440,13 @@ observed flip" is an **upper bound** over the searched subset (it errs
 toward false confidence, never a guarantee), and scores are comparable
 only under identical fixtures, backend, and protocol fingerprint. It
 says nothing about semantic paraphrase, prompt injection, hierarchy
-attacks, or tool-call adherence under noise. An MCP server
-(`model-protocol-lab-mcp`, stdlib-only, shipped in the package)
-exposes the same instrument to agents; from a checkout,
-`python tools/surface_noise_mcp_server.py` launches the same
-server. Configure a client with:
+attacks, or tool-call adherence under noise.
+
+### MCP client configuration
+
+`model-protocol-lab-mcp` exposes the instrument over stdio. A checkout can
+launch the same server with `python tools/surface_noise_mcp_server.py`.
+Set the following client configuration.
 
 ```json
 {
@@ -4463,20 +4465,37 @@ with a scripted backend. The wire accepts request lines up to 16 MiB.
 The prompt limit is 1,048,576 characters. Text summaries retain up to
 65,536 characters and append a marker when cut.
 
-The server registers the request's cancellation event before
-starting its tool worker. A `notifications/cancelled` frame can reach
-an in-flight tool even when a ping response is waiting its turn.
-Replies follow frame order. A pre-start cancellation skips the tool.
-A running surface-noise sweep polls the event between variants and
-reports how many variants completed before it stopped.
-Local model construction, measurement, and cleanup run under the
-probe lock. Each probe releases its adapter before another probe
-loads a checkpoint.
+Local model construction, measurement, and cleanup run under one sweep
+lock. A request cancelled while waiting for the lock returns without
+loading a checkpoint. An admitted sweep has a cooperative 600-second
+deadline on Windows and POSIX. The adapter checks cancellation between
+backend operations. Loading or an in-flight operation can finish before
+the sweep reacts. Each sweep retires its timer on exit.
 
-Closing stdin gives in-flight calls one shared two-second grace
-period. The server then sets the remaining events and gives workers
+A separate writer sends replies in request order. An unread stdout pipe
+can delay those replies while stdin continues to accept cancellation.
+Closing stdin gives in-flight calls one shared two-second grace period.
+The server then sets the remaining events and gives workers and output
 one shared ten-second drain before it exits.
 [MCP stdio cancellation](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/cancellation)
+
+Send `_meta.io.modelcontextprotocol/protocolVersion` with value
+`2026-07-28` in the request's `params` to use the modern stdio response
+shape. `server/discover` returns `supportedVersions`, tool capabilities
+and server identity. A completed discovery, ping, listing, or tool call
+uses `resultType: "complete"`. An unsupported declared revision returns
+`-32022` with the accepted revision list. The legacy `initialize`
+handshake and existing replies remain available when the client omits
+modern metadata.
+
+The server checks the JSON-RPC envelope before admitting tools or acting
+on `notifications/cancelled`. A modern client cancellation suppresses
+that request's reply, including a result already waiting for an earlier
+frame. Other replies keep their order. Legacy calls that finish after
+cancellation can return the tool's cancelled status.
+[Discovery](https://modelcontextprotocol.io/specification/2026-07-28/server/discover) ·
+[Stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio) ·
+[Version negotiation](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
 
 ## 15. Exit codes and output formats
 

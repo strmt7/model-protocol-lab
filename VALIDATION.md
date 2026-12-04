@@ -923,6 +923,22 @@ reproducible from the repository root in a fresh virtual environment.
   surveyed harnesses; it is this lab's own discipline, not an industry
   standard.
 
+## MCP transport checks (2026-12-04)
+
+- `python -m pytest --collect-only -q -p no:cacheprovider` collected
+  **10,708 tests** with the hashed `dev-hf` lock. The stdio controls cover
+  legacy and request-scoped framing, output order, and cancellation while
+  output is blocked or before a worker enters a tool.
+
+The EOF control retires the registration of a tool that outlives the
+shared drain. A separately registered call remains active.
+
+The archive-scope test now compares directories by filesystem identity.
+On Windows, the prior assertion saw a short temporary path and the
+same directory's expanded path as different strings. A local alias
+reproduced the failing assertion and passed with the corrected check.
+[Windows failure receipt](https://github.com/strmt7/model-protocol-lab/actions/runs/47243486369/artifacts/15798935056)
+
 ## Cloud checks (2026-12-04)
 
 - `python -m pytest --collect-only -q -p no:cacheprovider` collected

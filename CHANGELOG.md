@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (MCP stdio transport, 2026-12-04)
+
+- Support request-scoped MCP 2026-07-28 metadata, discovery and completed
+  result framing alongside the legacy initialization protocol.
+- Route explicit cancellations while other replies are queued or stdout
+  is blocked. Preserve reply order and bound the EOF drain across all
+  workers and the writer.
+- Use a portable cooperative timeout for admitted sweeps. Retire each
+  timer, retire abandoned request registrations at shutdown, and skip
+  model loading for cancelled queued sweeps.
+- Check source-distribution test directories by filesystem identity.
+  Windows temporary paths may appear with a short alias.
+
 ### Fixed (installation and pre-flight evidence, 2026-12-04)
 
 - Check the installed source distribution's import origin in its isolated

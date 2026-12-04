@@ -59,14 +59,16 @@ documentation work, tracked in the ledger under RR-16.)
 
 | Tool | Class | Notes |
 | --- | --- | --- |
-| `probe_surface_noise_stability` | experimental | Bounded by `MAX_REQUEST_CHARS` = 1 MiB and per-fixture caps (§3) |
+| `probe_surface_noise_stability` | experimental | Prompt capped at 1,048,576 characters, with separate fixture limits (§3) |
 | `surface_noise_hardening_notes` | experimental | Invalid-input verdict is the frozen `-32602` since cycle 244 |
 | `surface_noise_protocol_info` | experimental | — |
 | `surface_noise_controls` | experimental | — |
 
-Transport is stdio JSON-RPC with strict framing (duplicate members,
-non-finite constants and surrogates are rejected at the frame layer).
-Envelope-shape validation gaps found by the audit are RTI-06 (ledger).
+Transport is stdio JSON-RPC. The frame reader rejects duplicate members,
+non-finite constants, and lone surrogates. Envelope and tool-argument
+validation precede dispatch. The July 2026 per-request metadata selects
+modern stdio results and cancellation behavior. The legacy initialize
+handshake remains available. [MCP usage](USAGE.md#14-surface-noise-self-consistency-probe-surface-noise)
 
 ### 1.4 Backends
 

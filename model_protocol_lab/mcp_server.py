@@ -1,35 +1,15 @@
 """Stdio MCP server for the surface-noise self-consistency probe.
 
-Gives coding agents first-class access to the probe: measure a prompt's
-stability under surface-form noise, read the frozen protocol, run the
-built-in controls, and surface hardening counterfactuals — all
-deterministic, local, and offline, with zero LLM calls beyond the
-backend under test.
+Expose surface-noise measurements, frozen protocols, synthetic controls,
+and observed counterfactuals via newline-delimited JSON-RPC 2.0 on stdio.
+The server accepts tools directly, provides a legacy ``initialize``
+handshake and answers ``server/discover``. Scope and compatibility for
+current clients are recorded in the CLI usage guide.
 
-Standard library only (json, sys, threading). Speaks MCP over
-stdio using newline-delimited JSON-RPC 2.0. Protocol acceptance is
-liberal on purpose: ``tools/list`` / ``tools/call`` work with no prior
-``initialize`` (stateless servers must not require it), the 2024-11-05
-``initialize`` handshake is also accepted but never required, and
-``server/discover`` is implemented.
-
-Caveat, stated plainly: the 2026-07-28 MCP spec revision (stateless
-rewrite) could not be verified against the published spec text at build
-time — only secondary write-ups were available. The server is therefore
-designed to interoperate with both framings rather than to certify
-against one. Re-check before claiming conformance.
-
-Sweep bounds (FlitzZip pattern, POSIX enforcement): every sweep
-dimension is capped in the tool schema, one sweep runs at a time
-(threading lock), cancellation is cooperative between forwards with a
-fail-closed ``status: "cancelled"`` (never a partial score). The 600 s
-wall-clock budget is enforced with ``SIGALRM``/``ITIMER_REAL`` and is
-therefore POSIX-only: on platforms without ``SIGALRM`` — and on calls
-served from a non-main thread, where signal calls are unavailable —
-the sweep still runs, but the budget degrades to best-effort (not
-enforced) rather than failing the call. A host timer armed before the
-sweep is saved and re-armed afterwards, so embedding the probe never
-eats the caller's alarm.
+One sweep owns the backend at a time. A cancelled request waiting for
+admission does not load a checkpoint. A portable, cooperative wall-clock
+deadline signals the active sweep between backend operations. An in-flight
+backend operation may finish before the sweep can observe cancellation.
 
 Shipped in the wheel with the ``model-protocol-lab-mcp`` console
 script. Run it as:
@@ -46,19 +26,25 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import json
 import math
 import os
 import sys
 import threading
 import time
+from dataclasses import dataclass
 from typing import Any, Literal, NoReturn, cast
 
 from model_protocol_lab import __version__, datasets, platform_caps
 from model_protocol_lab import surfacenoise as sn
 from model_protocol_lab.core import Backend, Fixture, Message
 
-PROTOCOL_VERSIONS = ["2024-11-05", "2026-07-28"]
+_LEGACY_PROTOCOL_VERSION = "2024-11-05"
+_MODERN_PROTOCOL_VERSION = "2026-07-28"
+_PROTOCOL_VERSION_META = "io.modelcontextprotocol/protocolVersion"
+_SERVER_INFO_META = "io.modelcontextprotocol/serverInfo"
+PROTOCOL_VERSIONS = [_LEGACY_PROTOCOL_VERSION, _MODERN_PROTOCOL_VERSION]
 SERVER_INFO = {"name": "mpl-surface-noise-probe", "version": "1.0.0"}
 
 # Sweep bounds. Rationale documented per bound; none is user-raisable
@@ -280,6 +266,16 @@ def _result(content_text: str, structured: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+def _acquire_sweep(cancel: threading.Event) -> bool:
+    """Acquire the sweep lock, or return false when cancelled before admission."""
+    while not cancel.is_set():
+        if _sweep_lock.acquire(timeout=0.05):
+            if not cancel.is_set():
+                return True
+            _sweep_lock.release()
+    return False
+
+
 def tool_probe(params: dict[str, Any]) -> dict[str, Any]:
     """Measure one prompt against the frozen surface-noise protocol.
 
@@ -320,58 +316,64 @@ def tool_probe(params: dict[str, Any]) -> dict[str, Any]:
     # for a non-object spec; a bare ValueError here was mapped to
     # -32603 (internal error) by the generic handler, reporting a
     # client-caused invalid-params error as a server fault (cycle 202).
-    with _sweep_lock:
-        backend = _build_backend(backend_spec)
+    client_cancel = current_call_event()
+    cancel = client_cancel if client_cancel is not None else threading.Event()
+    budget_elapsed = threading.Event()
+
+    def expire_budget() -> None:
+        """Signal cooperative cancellation for the active sweep deadline."""
+        budget_elapsed.set()
+        cancel.set()
+
+    if _acquire_sweep(cancel):
         try:
-            fingerprint = backend.fingerprint
-            protocol = sn.freeze_surface_noise_protocol(
-                backend_fingerprint=fingerprint, fixtures=fixtures
-            )
-            cancel = threading.Event()
-            # Client cancellation (ORCH-02): when this call was dispatched
-            # through handle_request, its registered event is merged in -- a
-            # daemon watcher copies it into the sweep's own event, so the
-            # SIGALRM budget and the client share one cancellation surface.
-            client_cancel = current_call_event()
-            if client_cancel is not None and client_cancel is not cancel:
-
-                def _watch_client() -> None:
-                    """Watch client."""
-                    client_cancel.wait()
-                    cancel.set()
-
-                threading.Thread(target=_watch_client, daemon=True).start()
-
-            # The budget deadline is platform_caps.alarm_deadline -- the single
-            # typed implementation doctor's render watchdog also uses.
-            # SIGALRM/ITIMER_REAL do not exist on Windows, and signal calls are
-            # main-thread-only: where the deadline cannot arm, the context
-            # manager yields unarmed and the sweep runs unbounded (the
-            # best-effort degradation documented above) rather than letting a
-            # signal error escape as -32603 from a worker thread (BH2B-10).
-            # Expiry only sets the cancel event; the sweep polls it between
-            # forwards. A pre-existing host timer is saved before arming and
-            # re-armed at teardown by the context manager (BH2B-09) -- the
-            # host's alarm is never silently eaten.
-            with platform_caps.alarm_deadline(SWEEP_TIMEOUT_SECONDS, cancel.set):
-                report = sn.probe_surface_noise(
-                    prompt,
-                    fixtures,
-                    backend,
-                    protocol,
-                    boundary=boundary,
-                    max_new_tokens=max_new_tokens,
-                    seed=seed,
-                    cancel=cancel,
-                )
+            deadline = threading.Timer(SWEEP_TIMEOUT_SECONDS, expire_budget)
+            deadline.daemon = True
+            deadline.start()
+            try:
+                backend = _build_backend(backend_spec)
+                try:
+                    protocol = sn.freeze_surface_noise_protocol(
+                        backend_fingerprint=backend.fingerprint, fixtures=fixtures
+                    )
+                    report = sn.probe_surface_noise(
+                        prompt,
+                        fixtures,
+                        backend,
+                        protocol,
+                        boundary=boundary,
+                        max_new_tokens=max_new_tokens,
+                        seed=seed,
+                        cancel=cancel,
+                    )
+                finally:
+                    close = getattr(backend, "close", None)
+                    if callable(close):
+                        with contextlib.suppress(Exception):
+                            close()
+            finally:
+                deadline.cancel()
+                deadline.join()
         finally:
-            close = getattr(backend, "close", None)
-            if callable(close):
-                with contextlib.suppress(Exception):
-                    close()
+            _sweep_lock.release()
+    else:
+        report = {
+            "instrument": sn.PROBE_NAME,
+            "protocol_version": sn.PROBE_VERSION,
+            "status": "cancelled",
+            "reason": "cancelled_before_admission",
+            "completed_variants": 0,
+            "total_variants": 0,
+            "n_fixtures": len(fixtures),
+        }
 
     status = report.get("status")
-    if status == "cancelled" and client_cancel is not None and client_cancel.is_set():
+    if (
+        status == "cancelled"
+        and client_cancel is not None
+        and client_cancel.is_set()
+        and (not budget_elapsed.is_set() or client_cancel.cancelled_by_client)
+    ):
         summary = (
             "probe cancelled by client: "
             f"{report.get('completed_variants')}/{report.get('total_variants')} "
@@ -609,60 +611,76 @@ def _valid_request_id(value: Any) -> bool:
 # id of each in-flight tools/call to its cancellation event. The
 # serve loop dispatches tool calls on worker threads, so a
 # ``notifications/cancelled`` frame read while a call is running can
-# set that call's event; the surface-noise tool merges the
-# registered event with its own SIGALRM budget event. At stdio EOF
+# set that call's event. The surface-noise measurement uses the same
+# event for cooperative cancellation on a sweep timeout. At stdio EOF
 # every outstanding event is set -- a disconnected client cancels
 # its in-flight work by definition. A client must not reuse an id
 # while its call is in flight; if one does, both dispatches are
 # tracked under that id (BH12-4) and a cancellation naming the id
 # sets every event registered under it -- the client cancelled
 # that id, and both calls claim to be it.
-_IN_FLIGHT: dict[Any, set[threading.Event]] = {}
+class _CallEvent(threading.Event):
+    """Track explicit client cancellation separately from shutdown."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.cancelled_by_client = False
+
+
+_IN_FLIGHT: dict[Any, set[_CallEvent]] = {}
 _IN_FLIGHT_LOCK = threading.Lock()
 _CURRENT_CALL = threading.local()
 
 
-def current_call_event() -> threading.Event | None:
+def current_call_event() -> _CallEvent | None:
     """Return the current thread's tool cancellation event, or None outside a call."""
     return getattr(_CURRENT_CALL, "event", None)
 
 
-def _register_call(request_id: Any) -> threading.Event:
-    """Register call."""
-    event = threading.Event()
+def _register_call(request_id: Any) -> _CallEvent:
+    """Register an in-flight request ID and return its event."""
+    event = _CallEvent()
     with _IN_FLIGHT_LOCK:
         _IN_FLIGHT.setdefault(request_id, set()).add(event)
     return event
 
 
-def _complete_call(request_id: Any, event: threading.Event) -> None:
-    """Complete call."""
+def _complete_call(request_id: Any, event: _CallEvent) -> bool:
+    """Retire the event and return whether the client cancelled the call."""
     with _IN_FLIGHT_LOCK:
         events = _IN_FLIGHT.get(request_id)
         if events is not None:
             events.discard(event)
             if not events:
                 del _IN_FLIGHT[request_id]
+        return event.cancelled_by_client
 
 
 def _cancel_call(request_id: Any) -> None:
-    """Cancel call."""
+    """Mark each still-pending call for a client's ``request_id`` as cancelled."""
     with _IN_FLIGHT_LOCK:
-        events = list(_IN_FLIGHT.get(request_id, ()))
-    for event in events:
-        event.set()
+        for event in _IN_FLIGHT.get(request_id, ()):
+            event.cancelled_by_client = True
+            event.set()
 
 
-def _cancel_all_calls() -> None:
-    """Cancel all calls."""
-    with _IN_FLIGHT_LOCK:
-        events = [event for group in _IN_FLIGHT.values() for event in group]
-    for event in events:
-        event.set()
+def _request_method(request: dict[str, Any]) -> str | None:
+    """Return the validated JSON-RPC method from a decoded frame."""
+    method = request.get("method")
+    if request.get("jsonrpc") == "2.0" and type(method) is str:
+        return method
+    return None
+
+
+def _protocol_version(request: dict[str, Any]) -> Any:
+    """Read the reserved version from a decoded request's optional metadata."""
+    params = request.get("params")
+    meta = params.get("_meta") if type(params) is dict else None
+    return meta.get(_PROTOCOL_VERSION_META) if type(meta) is dict else None
 
 
 def handle_request(
-    request: dict[str, Any], *, _call_event: threading.Event | None = None
+    request: dict[str, Any], *, _call_event: _CallEvent | None = None
 ) -> dict[str, Any] | None:
     """Dispatch a JSON-RPC frame after validating its request envelope.
 
@@ -691,8 +709,9 @@ def handle_request(
     # executes nothing -- it only sets the registered cancellation
     # event of the in-flight call it names, which is the MCP
     # protocol's own cancellation contract.
+    method = _request_method(request)
     if "id" not in request:
-        if request.get("method") == "notifications/cancelled":
+        if method == "notifications/cancelled":
             params = request.get("params")
             if (
                 type(params) is dict
@@ -701,28 +720,45 @@ def handle_request(
             ):
                 _cancel_call(params["requestId"])
         return None
-    method = request.get("method")
     request_id = request.get("id")
+    version = _protocol_version(request)
+    modern = version == _MODERN_PROTOCOL_VERSION
+    valid_id = type(request_id) in (str, int) if modern else _valid_request_id(request_id)
     # Envelope validation (RTI-06; JSON-RPC 2.0 section 5.1): a frame
     # that is not a valid Request object -- wrong or missing jsonrpc
     # version, an id that is not a string/number/null, a non-string
     # method -- is an Invalid Request (-32600) and never dispatches.
     # When the id itself is invalid it cannot be echoed, so the error
-    # is reported with a null id, as the spec requires. (Notifications
-    # returned above, before this check: they are never answered, so
-    # their envelope is never judged here.)
-    if (
-        request.get("jsonrpc") != "2.0"
-        or not _valid_request_id(request_id)
-        or type(method) is not str
-    ):
+    # is reported with a null id. A valid notification can act without
+    # a response.
+    if method is None or not valid_id:
         return {
             "jsonrpc": "2.0",
-            "id": request_id if _valid_request_id(request_id) else None,
+            "id": request_id if valid_id else None,
             "error": {"code": -32600, "message": "invalid request"},
         }
 
+    def complete(payload: dict[str, Any]) -> dict[str, Any]:
+        """Wrap the completed method payload for the selected stdio revision."""
+        if modern:
+            payload = {**payload, "resultType": "complete"}
+        return {"jsonrpc": "2.0", "id": request_id, "result": payload}
+
+    cancelled = False
     try:
+        if version is not None:
+            if type(version) is not str or len(version) != 10:
+                raise MCPError(-32602, "protocol version must be a revision date")
+            if version not in PROTOCOL_VERSIONS:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "error": {
+                        "code": -32022,
+                        "message": "Unsupported protocol version",
+                        "data": {"supported": PROTOCOL_VERSIONS, "requested": version},
+                    },
+                }
         # Stateless: no initialize required. The 2024-11-05 handshake is
         # accepted for older clients but never required.
         if method == "initialize":
@@ -730,7 +766,7 @@ def handle_request(
                 "jsonrpc": "2.0",
                 "id": request_id,
                 "result": {
-                    "protocolVersion": PROTOCOL_VERSIONS[0],
+                    "protocolVersion": _LEGACY_PROTOCOL_VERSION,
                     "capabilities": {"tools": {}},
                     "serverInfo": SERVER_INFO,
                 },
@@ -738,22 +774,26 @@ def handle_request(
         if method == "notifications/initialized":
             return None
         if method == "server/discover":
-            return {
-                "jsonrpc": "2.0",
-                "id": request_id,
-                "result": {
+            if modern:
+                return complete(
+                    {
+                        "supportedVersions": PROTOCOL_VERSIONS,
+                        "capabilities": {"tools": {}},
+                        "_meta": {_SERVER_INFO_META: SERVER_INFO},
+                    }
+                )
+            return complete(
+                {
                     "serverInfo": SERVER_INFO,
                     "protocolVersions": PROTOCOL_VERSIONS,
                     "capabilities": {"tools": {}},
-                },
-            }
+                }
+            )
         if method == "ping":
-            return {"jsonrpc": "2.0", "id": request_id, "result": {}}
+            return complete({})
         if method == "tools/list":
-            return {
-                "jsonrpc": "2.0",
-                "id": request_id,
-                "result": {
+            return complete(
+                {
                     "tools": [
                         {
                             "name": name,
@@ -762,8 +802,8 @@ def handle_request(
                         }
                         for name, spec in TOOLS.items()
                     ]
-                },
-            }
+                }
+            )
         if method == "tools/call":
             params = request.get("params")
             if params is None:
@@ -792,10 +832,12 @@ def handle_request(
             finally:
                 _CURRENT_CALL.event = previous_event
                 if _call_event is None:
-                    _complete_call(request_id, event)
-            return {"jsonrpc": "2.0", "id": request_id, "result": result}
+                    cancelled = _complete_call(request_id, event)
+            return None if modern and cancelled else complete(result)
         raise MCPError(-32601, f"method not found: {method}")
     except MCPError as exc:
+        if modern and cancelled:
+            return None
         return {
             "jsonrpc": "2.0",
             "id": request_id,
@@ -806,6 +848,8 @@ def handle_request(
         # to echo the exception's type and message, which leaks
         # library internals (and, for UnicodeEncodeError, hostile
         # input bytes) to the client. The code stays -32603.
+        if modern and cancelled:
+            return None
         return {
             "jsonrpc": "2.0",
             "id": request_id,
@@ -901,35 +945,37 @@ def _reject_frame_float(text: str) -> float:
 _RESPONSE_LOCK = threading.Lock()
 
 
-def _write_response(response: dict[str, Any]) -> bool:
-    """Write one response frame; False when the client has gone away.
-
-    A routine client disconnect surfaces as a pipe error on the
-    flush — BrokenPipeError on POSIX, the WinError 109/232 or
-    EINVAL shapes on Windows (see :func:`platform_caps.is_closed_output_pipe`; pre-fix
-    the server died with a traceback, exit 120). The
-    session is over at that point: report False so serve() ends it
-    cleanly with exit 0, and point the stdout fd at devnull so the
-    interpreter's shutdown flush cannot re-raise on the dead pipe
-    (F3). Writes are serialized on a module lock: tool calls run on
-    worker threads (ORCH-02), so two responses can never interleave
-    on the wire.
-    """
+def _write_response(response: dict[str, Any], *, fd: int | None = None) -> bool:
+    """Publish one JSON line and return whether the output stream is open."""
     with _RESPONSE_LOCK:
-        return _write_response_locked(response)
-
-
-def _write_response_locked(response: dict[str, Any]) -> bool:
-    """Write response locked."""
-    try:
-        sys.stdout.write(json.dumps(response, default=str) + "\n")
-        sys.stdout.flush()
-    except OSError as exc:
-        if not platform_caps.is_closed_output_pipe(exc):
-            raise
-        platform_caps.discard_closed_output(sys.stdout)
-        return False
+        try:
+            line = json.dumps(response, default=str) + "\n"
+            if fd is None:
+                sys.stdout.write(line)
+                sys.stdout.flush()
+            else:
+                pending = memoryview(line.encode("ascii"))
+                while pending:
+                    written = os.write(fd, pending)
+                    if written == 0:
+                        raise OSError(errno.EIO, "empty write to MCP stdout")
+                    pending = pending[written:]
+        except OSError as exc:
+            if not platform_caps.is_closed_output_pipe(exc):
+                raise
+            if fd is None:
+                platform_caps.discard_closed_output(sys.stdout)
+            return False
     return True
+
+
+def _duplicate_stdout() -> int | None:
+    """Give the writer an owned descriptor when stdout exposes one."""
+    try:
+        fd = sys.stdout.fileno()
+    except (AttributeError, OSError, ValueError):
+        return None
+    return os.dup(fd) if type(fd) is int else None
 
 
 #: Bounds for the stdio-EOF shutdown (ORCH-02): in-flight calls
@@ -938,6 +984,20 @@ def _write_response_locked(response: dict[str, Any]) -> bool:
 #: server exits (BH12-3).
 _EOF_GRACE_SECONDS = 2.0
 _EOF_DRAIN_SECONDS = 10.0
+
+
+@dataclass(frozen=True)
+class _PendingReply:
+    payload: dict[str, Any] | None
+    request_id: Any = None
+    event: _CallEvent | None = None
+    modern: bool = False
+
+    def finish(self) -> dict[str, Any] | None:
+        """Retire a pending response and suppress an explicitly cancelled modern call."""
+        if self.event is not None and _complete_call(self.request_id, self.event) and self.modern:
+            return None
+        return self.payload
 
 
 def serve(argv: list[str] | None = None) -> int:
@@ -978,53 +1038,89 @@ def serve(argv: list[str] | None = None) -> int:
     if args.self_test:
         return self_test()
     stdin = sys.stdin.buffer
-    workers: set[threading.Thread] = set()
+    workers: dict[threading.Thread, tuple[Any, _CallEvent]] = {}
     worker_lock = threading.Lock()
-    # The reader can handle cancellation while an earlier reply is pending.
-    # Ready replies wait for their frame's turn, including parse errors.
-    write_lock = threading.Lock()
-    ready: dict[int, dict[str, Any] | None] = {}
+    # Queue replies without touching stdout from the input or tool threads.
+    reply_condition = threading.Condition()
+    ready: dict[int, _PendingReply] = {}
     next_seq = 0
-    write_turn = 0
+    input_done = False
+    write_error: OSError | None = None
     output_closed = threading.Event()
 
-    def publish(seq: int, response: dict[str, Any] | None) -> bool:
-        nonlocal write_turn
-        with write_lock:
+    def discard_ready() -> None:
+        """Retire buffered calls while the caller holds the reply condition."""
+        for response in ready.values():
+            response.finish()
+        ready.clear()
+
+    def write_replies(fd: int | None) -> None:
+        """Write ready replies in frame order without holding the reply condition."""
+        nonlocal write_error
+        turn = 0
+        try:
+            while not output_closed.is_set():
+                with reply_condition:
+                    while turn not in ready and not input_done and not output_closed.is_set():
+                        reply_condition.wait()
+                    if output_closed.is_set() or turn not in ready:
+                        return
+                    reply = ready.pop(turn).finish()
+                turn += 1
+                if reply is not None and not _write_response(reply, fd=fd):
+                    return
+        except OSError as error:
+            write_error = error
+        finally:
+            with reply_condition:
+                output_closed.set()
+                discard_ready()
+            if fd is not None:
+                os.close(fd)
+
+    def publish(seq: int, response: _PendingReply) -> bool:
+        with reply_condition:
             if output_closed.is_set():
+                response.finish()
                 return False
             ready[seq] = response
-            while write_turn in ready:
-                reply = ready.pop(write_turn)
-                write_turn += 1
-                if reply is not None and not _write_response(reply):
-                    output_closed.set()
-                    ready.clear()
-                    return False
+            reply_condition.notify()
             return True
 
     def reply_inline(response: dict[str, Any]) -> bool:
         nonlocal next_seq
         seq = next_seq
         next_seq += 1
-        return publish(seq, response)
+        return publish(seq, _PendingReply(response))
 
-    def _dispatch_call(frame: dict[str, Any], seq: int, event: threading.Event | None) -> None:
+    def _dispatch_call(frame: dict[str, Any], seq: int, event: _CallEvent) -> None:
         response = None
         try:
             response = handle_request(frame, _call_event=event)
         finally:
-            if event is not None:
-                _complete_call(frame["id"], event)
+            pending = _PendingReply(
+                response, frame["id"], event, _protocol_version(frame) == _MODERN_PROTOCOL_VERSION
+            )
             try:
-                publish(seq, response)
+                publish(seq, pending)
             finally:
                 with worker_lock:
-                    workers.discard(threading.current_thread())
+                    workers.pop(threading.current_thread(), None)
 
-    def live_workers() -> tuple[threading.Thread, ...]:
+    def live_workers() -> dict[threading.Thread, tuple[Any, _CallEvent]]:
         with worker_lock:
-            return tuple(workers)
+            return workers.copy()
+
+    # An unread pipe can block the writer. The owned raw descriptor avoids
+    # holding Python's buffered stdout lock during interpreter shutdown.
+    stdout_fd = _duplicate_stdout()
+    writer = threading.Thread(target=write_replies, args=(stdout_fd,), daemon=True)
+    try:
+        writer.start()
+    except BaseException:
+        if stdout_fd is not None:
+            os.close(stdout_fd)
+        raise
 
     while not output_closed.is_set():
         raw = stdin.readline(MAX_LINE_CHARS + 1)
@@ -1078,27 +1174,29 @@ def serve(argv: list[str] | None = None) -> int:
             ):
                 break
             continue
-        if request.get("method") == "tools/call" and "id" in request:
-            # Tool calls run on a worker thread (ORCH-02): the read
-            # loop keeps reading, so a notifications/cancelled frame
-            # or an EOF can reach a call while it is still running.
+        if (
+            _request_method(request) == "tools/call"
+            and "id" in request
+            and _valid_request_id(request["id"])
+        ):
+            # The read loop stays available to route cancellation or EOF
+            # while an admitted tool request runs in a worker.
             seq = next_seq
             next_seq += 1
             request_id = request["id"]
-            event = _register_call(request_id) if _valid_request_id(request_id) else None
+            event = _register_call(request_id)
             worker = threading.Thread(
                 target=_dispatch_call, args=(request, seq, event), daemon=True
             )
             with worker_lock:
-                workers.add(worker)
+                workers[worker] = (request_id, event)
             try:
                 worker.start()
             except BaseException:
-                if event is not None:
-                    event.set()
-                    _complete_call(request_id, event)
+                event.set()
+                _complete_call(request_id, event)
                 with worker_lock:
-                    workers.discard(worker)
+                    workers.pop(worker, None)
                 raise
             continue
         response = handle_request(request)
@@ -1115,11 +1213,23 @@ def serve(argv: list[str] | None = None) -> int:
     grace_deadline = time.monotonic() + _EOF_GRACE_SECONDS
     for worker in live_workers():
         worker.join(timeout=max(0.0, grace_deadline - time.monotonic()))
-    _cancel_all_calls()
+    for _, event in live_workers().values():
+        event.set()
     drain_deadline = time.monotonic() + _EOF_DRAIN_SECONDS
     for worker in live_workers():
         worker.join(timeout=max(0.0, drain_deadline - time.monotonic()))
-    output_closed.set()
+    with reply_condition:
+        input_done = True
+        reply_condition.notify()
+    writer.join(timeout=max(0.0, drain_deadline - time.monotonic()))
+    with reply_condition:
+        output_closed.set()
+        discard_ready()
+        reply_condition.notify()
+    for request_id, event in live_workers().values():
+        _complete_call(request_id, event)
+    if write_error is not None:
+        raise write_error
     return 0
 
 

@@ -700,6 +700,7 @@ class McpCancelTests(unittest.TestCase):
         self.assertIn("w3", marks)
         self.assertLess(marks["w3"], 3.0)
         self.assertLess(elapsed, 13.0)
+        self.assertTrue({"g1", "g2", "g3"}.isdisjoint(mcp_server._IN_FLIGHT))
 
     def test_stdio_ping_does_not_block_cancellation_or_reorder_replies(self) -> None:
         started = threading.Event()
@@ -742,6 +743,134 @@ class McpCancelTests(unittest.TestCase):
         self.assertEqual([reply["id"] for reply in replies], ["work", "ping", None])
         self.assertTrue(replies[0]["result"]["saw_cancellation"])
         self.assertEqual(replies[2]["error"]["code"], -32700)
+
+    def test_modern_cancellation_suppresses_a_queued_reply(self) -> None:
+        """Retire a cancelled completed response without delaying later requests."""
+        allow_first = threading.Event()
+        second_queued = threading.Event()
+        real_thread = threading.Thread
+        version = {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}
+
+        def tool_frame(request_id):
+            return self._wire_frame(
+                id=request_id,
+                method="tools/call",
+                params={
+                    "_meta": version,
+                    "name": "probe_surface_noise_stability",
+                    "arguments": {"case": request_id},
+                },
+            )
+
+        def track_queued_reply(*, target, args, daemon):
+            def call():
+                target(*args)
+                if isinstance(args[0], dict) and args[0]["id"] == "second":
+                    second_queued.set()
+
+            return real_thread(target=call, daemon=daemon)
+
+        def handler(arguments):
+            case = arguments["case"]
+            if case == "first":
+                self.assertTrue(allow_first.wait(timeout=5))
+            return {"case": case}
+
+        def frames():
+            yield tool_frame("first")
+            yield tool_frame("second")
+            self.assertTrue(second_queued.wait(timeout=5))
+            yield self._wire_frame(method="notifications/cancelled", params={"requestId": "second"})
+            allow_first.set()
+            yield self._wire_frame(id="ping", method="ping", params={"_meta": version})
+
+        lines = iter(frames())
+        reader = mock.Mock()
+        reader.buffer.readline.side_effect = lambda _limit: next(lines, b"")
+        writer = io.StringIO()
+        with (
+            mock.patch.object(mcp_server.threading, "Thread", side_effect=track_queued_reply),
+            mock.patch.dict(
+                mcp_server.TOOLS["probe_surface_noise_stability"], {"handler": handler}
+            ),
+            mock.patch.object(sys, "stdin", reader),
+            mock.patch.object(sys, "stdout", writer),
+        ):
+            self.assertEqual(mcp_server.serve([]), 0)
+        replies = [json.loads(line) for line in writer.getvalue().splitlines()]
+        self.assertEqual([reply["id"] for reply in replies], ["first", "ping"])
+        self.assertEqual(replies[0]["result"], {"case": "first", "resultType": "complete"})
+        self.assertEqual(replies[1]["result"], {"resultType": "complete"})
+        self.assertEqual(mcp_server._IN_FLIGHT, {})
+
+    def test_stdio_reads_cancellation_and_eof_with_unread_output(self) -> None:
+        """A blocked reply leaves input and bounded shutdown available."""
+        program = """
+from pathlib import Path
+import sys
+sys.path.insert(0, sys.argv[1])
+from model_protocol_lab import mcp_server
+mcp_server._EOF_GRACE_SECONDS = 0.10
+mcp_server._EOF_DRAIN_SECONDS = 0.20
+markers = Path(sys.argv[2])
+write_response = mcp_server._write_response
+handle_request = mcp_server.handle_request
+
+def handler(_arguments):
+    return {"content": [{"type": "text", "text": "x" * (4 * 1024 * 1024)}]}
+
+def publish(*args, **kwargs):
+    markers.joinpath("writer-started").touch()
+    return write_response(*args, **kwargs)
+
+def dispatch(frame, **kwargs):
+    value = handle_request(frame, **kwargs)
+    if frame.get("method") == "notifications/cancelled":
+        markers.joinpath("cancelled").touch()
+    return value
+
+mcp_server.TOOLS["probe_surface_noise_stability"]["handler"] = handler
+mcp_server._write_response = publish
+mcp_server.handle_request = dispatch
+raise SystemExit(mcp_server.serve([]))
+"""
+        with (
+            TemporaryDirectory() as scratch,
+            subprocess.Popen(
+                [sys.executable, "-I", "-B", "-c", program, str(REPO_ROOT), scratch],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            ) as child,
+        ):
+            assert child.stdin is not None and child.stderr is not None
+            markers = Path(scratch)
+            try:
+                child.stdin.write(
+                    self._wire_frame(
+                        id="work",
+                        method="tools/call",
+                        params={"name": "probe_surface_noise_stability"},
+                    )
+                )
+                child.stdin.flush()
+                expires = time.monotonic() + 8
+                while not markers.joinpath("writer-started").is_file():
+                    self.assertIsNone(child.poll())
+                    self.assertLess(time.monotonic(), expires)
+                    time.sleep(0.01)
+                child.stdin.write(self._wire_frame(id="ping", method="ping"))
+                child.stdin.write(
+                    self._wire_frame(method="notifications/cancelled", params={"requestId": "work"})
+                )
+                child.stdin.close()
+                self.assertEqual(child.wait(timeout=5), 0)
+                self.assertTrue(markers.joinpath("cancelled").is_file())
+                self.assertEqual(child.stderr.read(), b"")
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait(timeout=5)
 
     def test_stdio_can_cancel_before_the_worker_enters_a_tool(self) -> None:
         approaching_handler = threading.Event()

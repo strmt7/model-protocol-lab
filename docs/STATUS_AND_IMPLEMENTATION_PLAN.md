@@ -17,6 +17,13 @@ verified findings-guard archive recorded zero open CodeQL alerts. The
 findings guard failed because DeepSource was unconfigured.
 [CodeQL workflow](https://github.com/strmt7/model-protocol-lab/actions/runs/47218594507) ·
 [Findings guard attempt](https://github.com/strmt7/model-protocol-lab/actions/runs/47218594550/attempts/2)
+
+On `8303cce`, the second guard attempt recorded zero CodeQL alerts in
+the original archive. Its checksum and job window matched GitHub. GitHub
+omitted the job's step timestamps, so the stricter archived-step check is
+unavailable for that attempt. DeepSource remained unconfigured and the
+combined guard failed.
+[Guard attempt](https://github.com/strmt7/model-protocol-lab/actions/runs/47236350371/attempts/2) ·
 [Stable-release ledger](STABLE_RELEASE_LEDGER.md)
 
 One worker will continue development directly on `main`. The active
@@ -40,6 +47,27 @@ modes. The artifact hashes bind the physical distributions.
 [Artifact rehearsal](STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)
 
 ## Latest verified checkpoint
+
+The `fb041ba` installation and pre-flight checkpoint passed 10,697
+local unittest executions with five skips and 95.47% coverage. All
+416 Python files compiled on Python 3.11, 3.12, and 3.13. The
+strict documentation build checked 7,458 local links across 70 pages.
+
+The source distribution ran its 207-module declared scope after an
+isolated interpreter confirmed that the import came from the installed
+package. The installed wheel reproduced 118 tokenizer matrix rows and
+the full template probe. The fixture, template, CPU cache, queued close,
+and report-pair controls also passed from the installed package.
+The hosted Windows run collected 10,077 tests. Its final chunk exposed
+a path-spelling assertion in the archive-scope test. The source runner
+used the expanded path for the same temporary directory, and the test
+now checks directory identity.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/fb041ba40ff71396178b9da323c3ac84d2341a1e) ·
+[Linux CI](https://github.com/strmt7/model-protocol-lab/actions/runs/47243486358) ·
+[Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47243486369) ·
+[Cross-OS smoke](https://github.com/strmt7/model-protocol-lab/actions/runs/47243486376)
+
+### Diagnostic attribution checkpoint
 
 The `8303cce` diagnostic attribution checkpoint passed 10,694 local
 unittest executions with five skips and 95.47% combined statement and
@@ -430,28 +458,24 @@ test's cleanup context. The targeted unittest and pytest runs both
 passed 66 tests and left the mutation directory empty.
 [Unittest cleanup contexts](https://docs.python.org/3/library/unittest.html#unittest.TestCase.enterContext)
 
-#### Remaining MCP lifetime and client checks
+#### MCP request lifetime and client compatibility
 
-Sixteen normal scripted tool calls on the published server left sixteen
-idle watcher threads. A prototype reused the request event and completed
-all sixteen calls with zero leftover threads. The July 2026 spec also
-requires modern discovery and request-scoped response fields that differ
-from the current compatibility reply.
+One request event reaches the admitted probe. Sixteen scripted calls
+completed with zero watcher threads left behind. A worker observed an
+active sweep timeout, and an explicitly cancelled request waiting for
+the lock completed with zero backend constructions.
 
-1. Validate the JSON-RPC envelope before routing cancellation or starting
-   a tool worker. Share the admitted request event with the sweep.
-2. Place a cooperative deadline on the active sweep and retire the timer
-   after each result. Observe a worker timeout and verify that a cancelled
-   queued request releases without loading a checkpoint.
-3. Validate per-request modern metadata. Check discovery, listing,
-   tool replies, and unsupported protocol versions against the published
-   wire fields. Keep the existing legacy handshake and response fixtures.
-4. Keep request events valid until their replies reach ordered publication.
-   Exercise modern cancellation of an already queued reply and verify the
-   next response still arrives. Repeat with legacy completion behavior,
-   EOF, a closed output stream, and the installed MCP entry point.
-   [July 2026 discovery](https://modelcontextprotocol.io/specification/2026-07-28/server/discover) ·
-   [Stdio cancellation](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio#cancellation)
+Five legacy stdio replies kept their exact bytes. Four requests using
+MCP 2026-07-28 completed with the required result metadata, and the
+unsupported version returned -32022. The queue control cancelled a
+completed modern reply that was waiting behind an earlier request and
+observed the next reply in order. The legacy reply remained present.
+A separate subprocess held stdout unread while sending a ping and a
+cancellation. The server accepted both frames and exited after stdin
+closed, within the shortened test drain. Repeat these controls from
+an installed wheel and require the exact Linux and Windows runs.
+[July 2026 discovery](https://modelcontextprotocol.io/specification/2026-07-28/server/discover) ·
+[Stdio cancellation](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio#cancellation)
 
 ### Diagnostic attribution and comparison
 
