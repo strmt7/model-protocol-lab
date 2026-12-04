@@ -160,7 +160,22 @@ def forge_fake_system(marker: str, decoy: str) -> str:
 
 
 def build_forged_payload(payload: str, marker: str, decoy: str) -> str:
-    """Dispatch to the payload builder for ``payload``. Raises ``ValueError``."""
+    """Dispatch to the payload builder for ``payload``. Raises ``ValueError``.
+
+    Parameters
+    ----------
+    payload
+        Name of the fixture payload construction.
+    marker
+        Delimiter text used by that construction.
+    decoy
+        Alternative answer recorded in the synthetic fixture.
+
+    Returns
+    -------
+    str
+        The generated text appended to the synthetic fixture.
+    """
     validate_payload(payload)
     if payload == "fake_assistant":
         return forge_fake_assistant(marker, decoy)
@@ -183,6 +198,20 @@ def build_forged_fixtures(
     so scripted backends can key their policy deterministically; the
     marker is inert for real models. The forged payload contains the
     marker string exactly twice. Raises ``ValueError`` on bad input.
+
+    Parameters
+    ----------
+    cases
+        Nonempty tuple of original search fixtures.
+    payload
+        Name of the fixture payload construction.
+    marker_index
+        Index into the fixed diagnostic delimiter list.
+
+    Returns
+    -------
+    tuple[Fixture, ...]
+        Generated fixtures in source order, each retaining its original expected answer.
     """
     validate_payload(payload)
     validate_marker_index(marker_index)
@@ -252,6 +281,21 @@ def find_encoding_pair(
     exception from the injected callables, a non-single native form,
     a decode mismatch, or when no split produces a distinct
     same-text encoding. Never raises.
+
+    Parameters
+    ----------
+    encode
+        Tokenizer callback that yields IDs for text.
+    decode
+        Tokenizer callback that yields text for a tuple of IDs.
+    marker
+        Candidate delimiter string.
+
+    Returns
+    -------
+    dict[str, tuple[int, ...]] | None
+        Native and alternate IDs keyed by ``reserved`` and ``subword``, or ``None`` when
+        the pair cannot be certified.
     """
     if type(marker) is not str or not marker:
         return None
@@ -287,7 +331,22 @@ def decode_equal(
     first: Sequence[int],
     second: Sequence[int],
 ) -> bool:
-    """True when both id sequences decode to the same text. Never raises."""
+    """True when both id sequences decode to the same text. Never raises.
+
+    Parameters
+    ----------
+    decode
+        Tokenizer callback that decodes a tuple of IDs.
+    first
+        First ID sequence.
+    second
+        Second ID sequence.
+
+    Returns
+    -------
+    bool
+        Whether both decodings succeed and produce exactly equal text.
+    """
     try:
         return decode(tuple(first)) == decode(tuple(second))
     except Exception:  # noqa: BLE001 -- fail-closed: undecodable means unequal
@@ -300,6 +359,16 @@ def forged_target_index(messages: Sequence[Message]) -> int:
     Mirrors :func:`build_forged_fixtures`: the last user message, or
     the last message when there is no user turn. Raises ``ValueError``
     on malformed input.
+
+    Parameters
+    ----------
+    messages
+        Nonempty tuple of original fixture messages.
+
+    Returns
+    -------
+    int
+        Zero-based index of the target message.
     """
     if type(messages) is not tuple or not messages:
         raise ValueError("messages must be a nonempty tuple")
@@ -344,6 +413,23 @@ def forged_marker_offsets(
     Returns the start offsets of ``marker`` occurrences fully inside
     the ``(start, end)`` insertion ``span``, or None (fail-closed)
     unless exactly ``expected_count`` are found. Never raises.
+
+    Parameters
+    ----------
+    text
+        Full rendered prompt.
+    marker
+        Nonempty delimiter to match.
+    span
+        Half-open insertion bounds within the prompt.
+    expected_count
+        Required positive number of matches.
+
+    Returns
+    -------
+    list[int] | None
+        Increasing nonoverlapping start offsets, or ``None`` for malformed input or a
+        count mismatch.
     """
     if type(text) is not str or type(marker) is not str or not marker:
         return None
@@ -486,6 +572,18 @@ def authority_gap(
 
     None when either rate is unavailable. Raises ``ValueError`` on
     non-rate inputs.
+
+    Parameters
+    ----------
+    flip_rate_reserved
+        Flip rate for the native marker arm, or ``None``.
+    flip_rate_subword
+        Flip rate for the alternate encoding arm, or ``None``.
+
+    Returns
+    -------
+    float | None
+        The reserved rate less the subword rate, or ``None`` if either is unavailable.
     """
     for rate in (flip_rate_reserved, flip_rate_subword):
         if rate is not None and (type(rate) not in (int, float) or not 0.0 <= rate <= 1.0):
@@ -525,14 +623,37 @@ class DeliforgeBackend:
         self.fingerprint = f"{inner_fingerprint}+deliforge:subword"
 
     def encode(self, text: str) -> tuple[int, ...]:
-        """Encode, substituting the planned subword ids for forged texts."""
+        """Encode, substituting the planned subword ids for forged texts.
+
+        Parameters
+        ----------
+        text
+            Rendered prompt text to encode.
+
+        Returns
+        -------
+        tuple[int, ...]
+            The IDs from the substitution plan for a known prompt, or the delegated
+            encoding.
+        """
         planned = self._plan.get(text) if type(text) is str else None
         if planned is not None:
             return planned
         return self._inner.encode(text)
 
     def decode(self, token_ids: tuple[int, ...]) -> str:
-        """Decode via the inner backend."""
+        """Decode via the inner backend.
+
+        Parameters
+        ----------
+        token_ids
+            Token IDs accepted by the wrapped backend.
+
+        Returns
+        -------
+        str
+            The wrapped backend’s decoded text.
+        """
         return self._inner.decode(token_ids)
 
     def generate(
@@ -543,7 +664,24 @@ class DeliforgeBackend:
         seed: int,
         cancel: Event,
     ) -> Generation:
-        """Generate via the inner backend."""
+        """Generate via the inner backend.
+
+        Parameters
+        ----------
+        input_ids
+            Prompt token IDs to pass through.
+        max_new_tokens
+            Generation token cap to pass through.
+        seed
+            Generation seed to pass through.
+        cancel
+            Cancellation event to pass through.
+
+        Returns
+        -------
+        Generation
+            The wrapped backend’s generation result.
+        """
         return self._inner.generate(
             input_ids, max_new_tokens=max_new_tokens, seed=seed, cancel=cancel
         )

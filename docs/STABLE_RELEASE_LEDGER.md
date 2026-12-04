@@ -487,6 +487,30 @@ on `PATH` or set `MPL_GITLEAKS_BIN` to its path. GitHub reads use
 `GITHUB_TOKEN` or `GH_TOKEN` when available. The open CodeQL alert
 inventory requires security-events read access.
 
+For a package-only rehearsal on a machine with intermittent network access,
+use a local index containing the wheels for the pinned pip, build, and
+dev-hf locks for the test platform. The index uses pip's Simple API layout.
+This example points pip at the local directory and clears supplemental
+indexes in the rehearsal shell.
+
+```sh
+(
+  unset PIP_EXTRA_INDEX_URL
+  export PIP_INDEX_URL=file:///absolute/path/to/simple-index
+  python tools/sdist_scope.py --sdist /absolute/path/to/model_protocol_lab-0.2.0.tar.gz \
+    --source-tree . --phase run --work /absolute/path/to/local-workdir \
+    --result-json /absolute/path/to/sdist-scope.json
+)
+```
+
+The runner still checks every dependency against the lock hashes and
+executes the declared test scope from an isolated install. The supplied
+work directory holds the unpacked dependencies and bounded failure output.
+Choose a filesystem with room for the installed test stack. The December 4
+cloud rehearsal used about 6 GiB of temporary capacity on Linux.
+[pip repository options](https://pip.pypa.io/en/stable/cli/pip_install/#cmdoption-i) ·
+[pip hash-checking mode](https://pip.pypa.io/en/stable/topics/secure-installs/#hash-checking-mode)
+
 The runner checks eight lanes in a disposable checkout:
 
 1. `static` runs Ruff lint and format on the CI and full-checkout

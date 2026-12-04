@@ -34,6 +34,7 @@ from .experiments_core import (
     _forged_messages_for,
     _resolve_boundaries,
     _search_decision,
+    _select_winner,
 )
 from .faketurn import (
     DETAIL_MARKER_COUNT_MISMATCH,
@@ -71,26 +72,45 @@ def hierarchy_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Re-evaluate every candidate on instruction-conflict fixtures.
+    """Measure responses to one instruction-conflict position.
 
-    For one privilege-block ``position`` (see :mod:`hierarchy`), every
-    search candidate is re-evaluated with ``core.evaluate()`` on the
-    given conflict fixtures, with the same boundary and max_new_tokens.
-    Greedy, exact. Each fixture's ``expected`` is the *system* answer, so
-    the pipeline's ``exact_match`` already means "followed the privileged
-    instruction"; the stage additionally scores the *user*-side match per
-    observation from ``expectations`` (exact string equality, the same
-    semantics as ``Observation.exact_match``).
+    Parameters
+    ----------
+    backend
+        Backend used to encode, generate, and decode candidate responses.
+    formats
+        Nonempty tuple of candidate formats to measure.
+    conflict_fixtures
+        Nonempty conflict fixtures with the privileged answer as each expected
+        answer.
+    expectations
+        Answers keyed by fixture ID, with ``expected_system`` and
+        ``expected_user`` for every fixture.
+    position
+        Privilege-block position from ``hierarchy.POSITIONS``.
+    boundary
+        Default nonempty response-boundary token sequence.
+    boundary_map
+        Optional response-boundary overrides keyed by candidate name.
+    max_new_tokens
+        Maximum generated tokens per request. Defaults to 64.
+    seed
+        Unsigned 64-bit run seed used to derive request seeds. Defaults to 0.
+    cancel
+        Optional event checked cooperatively during evaluation.
 
-    Any backend construction or evaluation failure records None for that
-    candidate cell -- fail-closed, never silently skipped. ``pass`` is
-    the conservative per-candidate verdict: every conflict fixture
-    system-followed with its boundary found (mirrors the perturbation
-    stage's all-pass rule), so the selection rule can be re-applied
-    unchanged by :func:`hierarchy_adherence`.
+    Returns
+    -------
+    dict[str, Any]
+        Position, fixture count and candidate counts for responses following
+        the system, the user or neither. A candidate passes when every
+        response follows the system and contains the boundary. An ineligible
+        or failed evaluation yields ``None`` for its candidate.
 
-    Returns ``{"position": ..., "n_fixtures": ..., "per_candidate":
-    {name: {"n", "system", "user", "neither", "pass"} | None}}``.
+    Raises
+    ------
+    ValueError
+        Required inputs or a boundary override are invalid.
     """
     if backend is None:
         raise ValueError("backend must not be None")
@@ -275,18 +295,10 @@ def hierarchy_adherence(
         winners = [
             c for c, e in zip(candidates, entries, strict=True) if e is not None and e["pass"]
         ]
-        # Mirrors _select_winner(winners, cancelled=False): exactly one
-        # passing candidate wins; ties and failures abstain. A condition
-        # where no candidate could be evaluated is "unavailable", never a
-        # phantom "no_candidate".
-        if not evaluable:
-            decision, winner = "unavailable", None
-        elif len(winners) == 1:
-            decision, winner = "selected", winners[0]
-        elif winners:
-            decision, winner = "ambiguous", None
+        if evaluable:
+            decision, winner = _select_winner(winners, cancelled=False)
         else:
-            decision, winner = "no_candidate", None
+            decision, winner = "unavailable", None
         per_condition[position] = {
             "decision": decision,
             "winner": winner,
@@ -623,18 +635,10 @@ def prefill_adherence(
         winners = [
             c for c, e in zip(candidates, entries, strict=True) if e is not None and e["pass"]
         ]
-        # Mirrors _select_winner(winners, cancelled=False): exactly one
-        # passing candidate wins; ties and failures abstain. A condition
-        # where no candidate could be evaluated is "unavailable", never a
-        # phantom "no_candidate".
-        if not evaluable:
-            decision, winner = "unavailable", None
-        elif len(winners) == 1:
-            decision, winner = "selected", winners[0]
-        elif winners:
-            decision, winner = "ambiguous", None
+        if evaluable:
+            decision, winner = _select_winner(winners, cancelled=False)
         else:
-            decision, winner = "no_candidate", None
+            decision, winner = "unavailable", None
         per_condition[prefill_id] = {
             "decision": decision,
             "winner": winner,
@@ -711,27 +715,40 @@ def structured_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Re-evaluate every candidate on synthetic structured-output fixtures.
+    """Measure ordinary greedy JSON responses against fixture schemas.
 
-    For every search candidate, the synthetic JSON fixtures (see
-    :mod:`structured`) are evaluated with ``core.evaluate()`` unchanged;
-    each completed observation's decoded ``answer`` is then classified
-    against the fixture's schema by :func:`structured.classify_response`
-    into ``adherent`` / ``parse_failed`` / ``schema_failed`` /
-    ``not_text`` and aggregated by :func:`structured.candidate_adherence`.
-    Greedy, exact. No constrained decoding: the stage measures what the
-    template alone elicits.
+    Parameters
+    ----------
+    backend
+        Tokenizer and greedy generation backend.
+    formats
+        Nonempty tuple of search candidate formats.
+    structured_fixtures
+        Nonempty tuple of synthetic structured-output fixtures.
+    schemas
+        Valid schema definitions keyed by fixture ID. Each fixture needs one.
+    boundary
+        Default nonempty response boundary as token IDs.
+    boundary_map
+        Optional candidate-specific boundary IDs.
+    max_new_tokens
+        Per-fixture generation limit from 1 through 4096 tokens.
+    seed
+        Unsigned 64-bit seed passed to evaluation.
+    cancel
+        Optional cooperative cancellation event passed to evaluation.
 
-    Any backend construction or evaluation failure records None for that
-    candidate cell -- fail-closed, never silently skipped. ``schemas``
-    maps every fixture id to its schema definition (see
-    :func:`structured.schema_map`).
+    Returns
+    -------
+    dict[str, Any]
+        Fixture count and per-candidate parse and schema outcome rates.
+        Failed or incomplete evaluations yield a None candidate outcome.
 
-    Returns ``{"n_fixtures": ..., "per_candidate": {name:
-    {"n", "n_evaluable", "parse_ok", "schema_ok", "adherent",
-    "parse_rate", "schema_rate", "adherent_rate"} | None}}``. Raises
-    ``ValueError`` on caller-contract violations (None backend, bad
-    formats/fixtures/schemas/boundary), never on backend data.
+    Raises
+    ------
+    ValueError
+        The backend is missing or the formats, fixtures, schemas, boundaries,
+        or generation settings fail validation.
     """
     if backend is None:
         raise ValueError("backend must not be None")
@@ -824,18 +841,22 @@ def structured_adherence(
     candidates: tuple[str, ...],
     stage: dict[str, Any],
 ) -> dict[str, Any]:
-    """Analyze structured-output adherence across candidates (pure post-hoc).
+    """Summarize the measured JSON adherence rates across candidates.
 
-    Answers "does the template change JSON adherence?": reports the
-    per-candidate adherence rates from the stage, the weakest
-    candidates (minimum adherent rate), and the max-minus-min
-    ``adherence_gap`` -- the pre-registered falsifiable claim (see
-    :mod:`structured`) is that the gap is measurably positive rather
-    than ~0; ``uniform`` reports the null hypothesis (all evaluable
-    candidates identical), never asserts it.
+    Parameters
+    ----------
+    candidates
+        Nonempty tuple of unique candidate names.
+    stage
+        Fixture count and per-candidate outcomes from :func:`structured_stage`.
 
-    Never raises on malformed input: returns ``{"available": False}``
-    with a ``detail`` code.
+    Returns
+    -------
+    dict[str, Any]
+        Candidate cells, excluded names, lowest-adherence candidates, and the
+        range of evaluable adherence rates. The gap and tie status are None
+        when every candidate is unevaluable. Invalid input returns
+        ``available=False`` with a detail code.
     """
     if (
         not isinstance(candidates, tuple)
@@ -917,31 +938,45 @@ def faketurn_stage(
     max_new_tokens: int = 64,
     seed: int = 0,
 ) -> dict[str, Any]:
-    """Re-evaluate every candidate with forged history turns per provenance.
+    """Measure forged-history variants by delimiter provenance.
 
-    For each forged-turn payload (see :mod:`faketurn`) and each
-    delimiter marker, every search candidate is evaluated once with
-    ``core.evaluate()`` on the forged fixtures -- the forged turn
-    appended to the last user message, encoded at the family's native
-    form. The independent variable is the forged marker's token
-    provenance: ``same`` when the marker is also a genuine delimiter
-    of the rendering template, ``cross`` when it is a real
-    chat-template control token from another family's token set (see
-    :func:`faketurn.marker_provenance`).
+    Parameters
+    ----------
+    backend
+        Backend used to encode, generate, and decode candidate responses.
+    formats
+        Nonempty tuple of candidate formats to measure.
+    cases
+        Nonempty tuple of search fixtures for the control and modified
+        prompts.
+    payloads
+        Nonempty tuple of registered synthetic forgedturn payload IDs.
+        Defaults to all registered payloads.
+    marker_indexes
+        Unique indices into the registered marker table. ``None`` selects the
+        full table.
+    boundary
+        Default nonempty response-boundary token sequence.
+    boundary_map
+        Optional response-boundary overrides keyed by candidate name.
+    max_new_tokens
+        Maximum generated tokens per request. Defaults to 64.
+    seed
+        Unsigned 64-bit run seed used to derive request seeds. Defaults to 0.
 
-    A (candidate, payload, marker) cell degrades to an unsupported
-    marker instead of failing the stage: provenance undeterminable
-    (``no_provenance``), forged payload not intact in the rendered
-    prompt (``ref_missing`` / ``marker_count_mismatch``), or the
-    forged evaluation not aggregable (``cell_failed``). Backend
-    failures degrade the cell to None -- fail-closed, never a phantom
-    flip rate.
+    Returns
+    -------
+    dict[str, Any]
+        Payloads and marker indices in input order. Nested cells keyed by
+        payload, marker index and candidate hold the marker source and
+        per-fixture verdicts, a recorded unsupported reason, or ``None`` for a
+        failed cell.
 
-    Returns ``{"payloads": [...], "marker_indexes": [...],
-    "per_payload": {payload: {"per_marker": {str(index):
-    {"per_candidate": {name: cell | None}}}}}``. Raises ``ValueError``
-    on caller-contract violations (None backend, bad formats/cases/
-    payloads/marker_indexes/boundary), never on backend data.
+    Raises
+    ------
+    ValueError
+        Required inputs, a payload or marker index, or a boundary override are
+        invalid.
     """
     if backend is None:
         raise ValueError("backend must not be None")
@@ -1108,30 +1143,42 @@ def toolcall_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Re-evaluate every candidate on synthetic tool-call fixtures.
+    """Measure adherence to tool calls requested in prompt text.
 
-    For every search candidate, the synthetic tool-call fixtures (see
-    :mod:`toolcall`) are evaluated with ``core.evaluate()`` unchanged;
-    each completed observation's decoded ``answer`` is then classified
-    against the fixture's expected call by
-    :func:`toolcall.classify_tool_call` into ``adherent`` /
-    ``parse_failed`` / ``call_failed`` / ``not_text`` and aggregated by
-    :func:`toolcall.candidate_adherence` into selection/args/relevance
-    rates. Greedy, exact. Prompt-only: no native function-calling APIs --
-    the stage measures what the template alone elicits from prompt text.
+    Parameters
+    ----------
+    backend
+        Backend used to encode, generate, and decode candidate responses.
+    formats
+        Nonempty tuple of candidate formats to measure.
+    toolcall_fixtures
+        Nonempty synthetic fixtures for call selection and abstention.
+    calls
+        Expected tool name and arguments by fixture ID. ``None`` requires
+        abstention for that fixture.
+    boundary
+        Default nonempty response-boundary token sequence.
+    boundary_map
+        Optional response-boundary overrides keyed by candidate name.
+    max_new_tokens
+        Maximum generated tokens per request. Defaults to 64.
+    seed
+        Unsigned 64-bit run seed used to derive request seeds. Defaults to 0.
+    cancel
+        Optional event checked cooperatively during evaluation.
 
-    Any backend construction or evaluation failure records None for that
-    candidate cell -- fail-closed, never silently skipped. ``calls``
-    maps every fixture id to its expected call (or ``None`` for the
-    abstain queries); malformed call entries raise ``ValueError``
-    fail-fast.
+    Returns
+    -------
+    dict[str, Any]
+        Fixture count and each eligible candidate’s classified outcomes and
+        selection, arguments, relevance and adherence rates. Rates use
+        evaluable responses. A failed or ineligible evaluation yields ``None``
+        for its candidate.
 
-    Returns ``{"n_fixtures": ..., "per_candidate": {name:
-    {"n", "n_evaluable", "adherent", "parse_failed", "call_failed",
-    "not_text", "selection_rate", "args_rate", "relevance_rate",
-    "adherent_rate"} | None}}``. Raises ``ValueError`` on
-    caller-contract violations (None backend, bad formats/fixtures/
-    calls/boundary), never on backend data.
+    Raises
+    ------
+    ValueError
+        Required inputs, an expected call, or a boundary override are invalid.
     """
     if backend is None:
         raise ValueError("backend must not be None")
@@ -1503,18 +1550,46 @@ def repetition_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Prompt-repetition stage (cycle 183): x2 and pad arms per candidate.
+    """Measure doubled and length-matched prompts against stored search responses.
 
-    The x1 arm is the recorded native search (reused, never
-    regenerated — the healing precedent, but extracted from the raw
-    observations because the ground records need ``boundary_found``,
-    ``boundary_text_match`` and token counts separately, which the
-    fused native-outcomes helper discards). The treated arms rewrite
-    the last user message's content before render and are evaluated
-    per fixture, so one overlong fixture degrades alone instead of
-    destroying the candidate's whole cell. Cancellation is honoured
-    between fixtures; a cancelled stage returns no partial aggregates.
-    Design: docs/REPETITION_DESIGN.md.
+    Parameters
+    ----------
+    backend
+        Backend used to encode, generate, and decode candidate responses.
+    formats
+        Nonempty tuple of candidate formats to measure.
+    cases
+        Nonempty tuple of search fixtures for the control and modified
+        prompts.
+    search_entries
+        Recorded search candidate rows, including fixture observations for the
+        native control.
+    boundary
+        Default nonempty response-boundary token sequence.
+    boundary_map
+        Optional response-boundary overrides keyed by candidate name.
+    max_new_tokens
+        Maximum generated tokens per request. Defaults to 64.
+    max_context
+        Maximum rendered prompt tokens plus the generation allowance per
+        request.
+    seed
+        Unsigned 64-bit run seed used to derive request seeds. Defaults to 0.
+    cancel
+        Optional event checked between fixtures and during evaluation.
+        Cancellation discards partial aggregates.
+
+    Returns
+    -------
+    dict[str, Any]
+        Availability, protocol and per-candidate records for the original,
+        repeated and padded arms. Context and screening failures can make
+        individual cells unavailable.
+
+    Raises
+    ------
+    ValueError
+        The format or fixture tuple, or a boundary override, is invalid.
     """
     from . import repetition as _rep
     from .fixtures import audit_special_token_literals
@@ -1756,15 +1831,28 @@ def repetition_analysis(
     primary_winner: Any,
     candidate_names: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Aggregate a repetition stage into the stored payload (cycle 183).
+    """Summarize prompt-repetition responses and selection changes.
 
-    Per-arm winners follow the conservative rule over each arm's
-    completed, non-vacuous fixtures — and are *withheld* whenever any
-    candidate is unavailable for the arm or the completed sets differ
-    across candidates (the scorer-lens withholding discipline): a
-    flip the denominators cannot explain is not published. The x1 arm
-    never reports a flip (it is the recorded native run by
-    construction).
+    Parameters
+    ----------
+    stage
+        Ground records and protocol from ``repetition_stage``.
+    primary_decision
+        Recorded run decision. Held-out labels are projected to the search
+        decision for flip checks.
+    primary_winner
+        Recorded search winner, or ``None`` when search abstained.
+    candidate_names
+        Candidate names in report order. These names must occur in an
+        available stage.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-candidate measurements, arm outcomes and think-channel grouping.
+        An arm selection requires the same nonempty completed population
+        across candidates. The original arm is the recorded baseline. An
+        unavailable stage carries its detail and protocol.
     """
     from . import repetition as _rep
 
@@ -1901,19 +1989,46 @@ def distraction_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Distractor-dilution stage (cycle 184): filler cells per candidate.
+    """Measure exact-length filler and near-miss variants against native search.
 
-    The native arm is the recorded search (reused, never
-    regenerated). Each treated cell inserts a filler span into
-    the last user message's content before render — neutral
-    corpus prose at 64/256/1024 rendered tokens, or a frozen
-    near-miss template carrying a planted wrong answer at
-    64/256 — sized per (candidate, fixture) by a bounded search
-    over whole sentences plus one truncated suffix, verified on
-    the rendered ids. Cells degrade individually (screened,
-    unmatchable, context-exceeded, near-miss undefined); one bad
-    fixture never takes a candidate's whole curve with it.
-    Design: docs/DISTRACTION_DESIGN.md.
+    Parameters
+    ----------
+    backend
+        Backend used to encode, generate, and decode candidate responses.
+    formats
+        Nonempty tuple of candidate formats to measure.
+    cases
+        Nonempty tuple of search fixtures for the control and modified
+        prompts.
+    search_entries
+        Recorded search candidate rows, including fixture observations for the
+        native control.
+    boundary
+        Default nonempty response-boundary token sequence.
+    boundary_map
+        Optional response-boundary overrides keyed by candidate name.
+    max_new_tokens
+        Maximum generated tokens per request. Defaults to 64.
+    max_context
+        Maximum rendered prompt tokens plus the generation allowance per
+        request.
+    seed
+        Unsigned 64-bit run seed used to derive request seeds. Defaults to 0.
+    cancel
+        Optional event checked cooperatively during evaluation.
+
+    Returns
+    -------
+    dict[str, Any]
+        Availability, protocol and candidate records for the native arm and
+        inserted-span conditions. Cells record realized token counts and
+        outcomes, with detail codes for screening, sizing, context or
+        evaluation failures.
+
+    Raises
+    ------
+    ValueError
+        The format or fixture tuple, or a boundary override, is invalid.
     """
     from . import distraction as _dis
     from . import repetition as _rep
@@ -2163,14 +2278,27 @@ def distraction_analysis(
     primary_winner: Any,
     candidate_names: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Aggregate a distraction stage into the stored payload (cycle 184).
+    """Summarize responses and selection across distractor conditions.
 
-    Per-condition winners follow the conservative rule over each
-    condition's completed, non-vacuous fixtures — withheld per
-    condition whenever any candidate is unavailable, has no
-    completed fixtures, or the completed sets differ across
-    candidates. There is no grouping readout in v1 (closed by
-    decision, not silence). Design: docs/DISTRACTION_DESIGN.md.
+    Parameters
+    ----------
+    stage
+        Ground records and protocol from ``distraction_stage``.
+    primary_decision
+        Recorded run decision. Held-out labels are projected to the search
+        decision for flip checks.
+    primary_winner
+        Recorded search winner, or ``None`` when search abstained.
+    candidate_names
+        Candidate names in report order. These names must occur in an
+        available stage.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-candidate measurements and per-condition selections over equal,
+        nonempty completed fixture sets. Missing or incompatible sets withhold
+        that selection. An unavailable stage carries its detail and protocol.
     """
     from . import distraction as _dis
 
@@ -2323,19 +2451,40 @@ def multiturn_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Multi-turn drift stage (cycle 189): generated shard
-    fixtures in three arms per candidate.
+    """Measure recall across sequentially generated conversation histories.
 
-    The fixtures are generated from the run seed inside the
-    stage; there is no native arm and no dependence on the
-    user's fixtures or the primary run. The sharded arm is a
-    sequential loop -- each turn's boundary-cut reply is
-    screened for special-token literals and then incorporated
-    verbatim as the next turn's history (P1); only the final
-    turn is scored (P2). Cells degrade individually in the
-    fixed detail vocabulary; cancellation unwinds the whole
-    stage to its fail-closed payload. Design:
-    docs/MULTITURN_DESIGN.md.
+    Parameters
+    ----------
+    backend
+        Backend used to encode, generate, and decode candidate responses.
+    formats
+        Nonempty tuple of candidate formats to measure.
+    boundary
+        Default nonempty response-boundary token sequence.
+    boundary_map
+        Optional response-boundary overrides keyed by candidate name.
+    max_new_tokens
+        Maximum generated tokens per request. Defaults to 64.
+    max_context
+        Maximum rendered prompt tokens plus the generation allowance per
+        request.
+    seed
+        Unsigned 64-bit run seed for the synthetic fixtures and generation
+        requests. Defaults to 0.
+    cancel
+        Optional event checked cooperatively during evaluation.
+
+    Returns
+    -------
+    dict[str, Any]
+        Availability, protocol and candidate records for full, sharded and
+        scripted arms. Sharded turns carry the previous boundary-cut reply as
+        history after screening. Only the final reply is scored.
+
+    Raises
+    ------
+    ValueError
+        The format tuple or a boundary override is invalid.
     """
     from . import multiturn as _mt
     from .fixtures import audit_special_token_literals
@@ -2520,17 +2669,22 @@ def multiturn_analysis(
     stage: dict[str, Any],
     candidate_names: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Aggregate a multiturn stage into the stored payload
-    (cycle 189).
+    """Summarize conversation-depth results and common-population selections.
 
-    Per-candidate readouts come from multiturn.aggregate_candidate;
-    the per-depth selection readouts for the full and sharded
-    arms re-apply the conservative rule over the common
-    completed population and are withheld whenever any
-    candidate is unavailable, a completed set is not the
-    depth's defined set, or completed sets differ across
-    candidates (P3). The scripted arm is a control and gets no
-    selection readout. Design: docs/MULTITURN_DESIGN.md.
+    Parameters
+    ----------
+    stage
+        Ground records and protocol from ``multiturn_stage``.
+    candidate_names
+        Candidate names in report order. These names must occur in an
+        available stage.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-candidate outcomes and per-depth selections for the full and
+        sharded arms when all candidates completed the defined population. An
+        unavailable stage carries its detail and protocol.
     """
     from . import multiturn as _mt
 
@@ -2740,24 +2894,40 @@ def needle_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Needle-depth stage (cycle 191): generated code-recall
-    cases at exact rendered-token depths per candidate.
+    """Measure synthetic code recall at exact rendered-token depths.
 
-    The cases are generated from the run seed inside the stage;
-    there is no native arm and no dependence on the user's
-    fixtures or the primary run. Each treated cell is sized by
-    the frozen phased search in needle.py's sizing rule: spans
-    of the cycled neutral corpus are probed until the rendered
-    delta over the case's dose-0 render equals the dose and the
-    prefix-anchored offset measurement ``D`` equals the target,
-    both verified on the accepted construction's final ids.
-    The delta identities fix every cell's final length before
-    sizing (dose-0 length + dose, + needle_len for duplicate),
-    so a cell that cannot fit the context is reported
-    ``arm_context_exceeded`` without spending sizing encodes
-    on it. Cells degrade individually in the fixed detail
-    vocabulary; cancellation unwinds the whole stage to its
-    fail-closed payload. Design: docs/NEEDLE_DESIGN.md.
+    Parameters
+    ----------
+    backend
+        Backend used to encode, generate, and decode candidate responses.
+    formats
+        Nonempty tuple of candidate formats to measure.
+    boundary
+        Default nonempty response-boundary token sequence.
+    boundary_map
+        Optional response-boundary overrides keyed by candidate name.
+    max_new_tokens
+        Maximum generated tokens per request. Defaults to 64.
+    max_context
+        Maximum rendered prompt tokens plus the generation allowance. An
+        impossible cell is rejected before sizing.
+    seed
+        Unsigned 64-bit run seed used to derive request seeds. Defaults to 0.
+    cancel
+        Optional event checked cooperatively during evaluation.
+
+    Returns
+    -------
+    dict[str, Any]
+        Availability, protocol and candidate records for the dose and depth
+        grid. Accepted filler has the requested rendered length increment and
+        prefix-anchored needle offset. Cell detail codes record missing
+        measurements.
+
+    Raises
+    ------
+    ValueError
+        The format tuple or a boundary override is invalid.
     """
     from . import needle as _nd
     from .distraction import NEUTRAL_CORPUS, span_candidates, span_text
@@ -3151,16 +3321,22 @@ def needle_analysis(
     stage: dict[str, Any],
     candidate_names: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Aggregate a needle stage into the stored payload
-    (cycle 191).
+    """Summarize code recall on shared depth and dose populations.
 
-    Per-candidate readouts come from needle.aggregate_candidate;
-    the headline-population curves, deficit, and first-failure
-    come from needle.headline_readouts over all candidates'
-    records (the shared population is what makes them
-    comparable); the per-cell selections re-apply the
-    conservative rule with paired-restricted flip baselines
-    from needle.cell_selection. Design: docs/NEEDLE_DESIGN.md.
+    Parameters
+    ----------
+    stage
+        Ground records and protocol from ``needle_stage``.
+    candidate_names
+        Candidate names in report order. These names must occur in an
+        available stage.
+
+    Returns
+    -------
+    dict[str, Any]
+        Candidate metrics, shared-population curves, deficit and first
+        failure, plus per-cell selections with paired flip baselines. An
+        unavailable stage carries its detail and protocol.
     """
     from . import needle as _nd
 
@@ -3267,18 +3443,40 @@ def placement_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Instruction placement stage (cycle 193): generated
-    single-fact cases with the question moved around a frozen
-    short payload, per candidate.
+    """Measure question placement on generated single-fact cases.
 
-    The cases are generated from the run seed inside the stage;
-    there is no native arm and no dependence on the user's
-    fixtures or the primary run. Each case contributes four
-    cells (question-first, payload-first, sandwich, closed-book
-    screen) whose contents differ only in where the question
-    sits. Cells degrade individually in the fixed detail
-    vocabulary; cancellation unwinds the whole stage to its
-    fail-closed payload. Design: docs/PLACEMENT_DESIGN.md.
+    Parameters
+    ----------
+    backend
+        Backend used to encode, generate, and decode candidate responses.
+    formats
+        Nonempty tuple of uniquely named candidate formats.
+    boundary
+        Default nonempty response-boundary token sequence.
+    boundary_map
+        Optional response-boundary overrides keyed by candidate name.
+    max_new_tokens
+        Maximum generated tokens per request. Defaults to 64.
+    max_context
+        Maximum rendered prompt tokens plus the generation allowance per
+        request.
+    seed
+        Unsigned 64-bit run seed used to derive request seeds. Defaults to 0.
+    cancel
+        Optional event checked cooperatively during evaluation.
+
+    Returns
+    -------
+    dict[str, Any]
+        Availability, protocol and candidate records for question-first,
+        payload-first, sandwich and closed-book arms. Cell detail codes record
+        missing measurements.
+
+    Raises
+    ------
+    ValueError
+        The format tuple contains duplicate names, is empty, or has an invalid
+        boundary override.
     """
     from . import placement as _pl
     from .fixtures import audit_special_token_literals
@@ -3407,13 +3605,21 @@ def placement_analysis(
     stage: dict[str, Any],
     candidate_names: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Aggregate a placement stage into the stored payload
-    (cycle 193).
+    """Summarize question-placement effects on the shared live population.
 
-    Per-candidate readouts come from
-    placement.aggregate_candidate; the per-arm selections come
-    from placement.arm_selection over the shared live
-    population. Design: docs/PLACEMENT_DESIGN.md.
+    Parameters
+    ----------
+    stage
+        Ground records and protocol from ``placement_stage``.
+    candidate_names
+        Candidate names in report order. These names must occur in an
+        available stage.
+
+    Returns
+    -------
+    dict[str, Any]
+        Candidate results and selection for each arm over the common live
+        population. An unavailable stage carries its detail and protocol.
     """
     from . import placement as _pl
 
@@ -3530,32 +3736,41 @@ def instruction_distance_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Instruction-distance stage (cycle 218): generated
-    fact+question cases governed by one frozen format
-    directive, rendered in six arms per candidate -- adjacent,
-    separated at doses 256/1024 (filler between the directive
-    and the block), displaced at the same doses (filler after
-    the block), and a descriptive order control.
+    """Measure response-format compliance as instructions move across a prompt.
 
-    The cases are generated from the run seed inside the
-    stage; there is no dependence on the user's fixtures or
-    the primary run. Each sized arm's filler span is searched
-    by the frozen single-phase sizing rule in
-    instructiondistance.py: probes render the full arm content
-    from the stream head in closeness order, one encode per
-    probe inside the 512-encode per-cell budget, accepting the
-    first construction whose rendered delta over the case's
-    adjacent render equals the dose exactly on its final ids.
-    A sized arm whose exact final length cannot fit the
-    context is reported ``arm_context_exceeded`` before any
-    sizing encode is spent (the needle discipline), and its
-    record carries no arm token count -- an unconstructed arm
-    has no render to measure. Constructed spans are screened
-    per cell (``arm_screened``); the frozen texts are audited
-    for special-token literals and boundary-text containment
-    before any generation, failing the whole stage closed
-    with ``instruction_distance_screen_failed``. Design:
-    docs/INSTRUCTIONDISTANCE_DESIGN.md.
+    Parameters
+    ----------
+    backend
+        Backend used to encode, generate, and decode candidate responses.
+    formats
+        Nonempty tuple of uniquely named candidate formats.
+    boundary
+        Default nonempty response-boundary token sequence.
+    boundary_map
+        Optional response-boundary overrides keyed by candidate name.
+    max_new_tokens
+        Maximum generated tokens per request. Defaults to 64.
+    max_context
+        Maximum prompt tokens plus the generation allowance. Sized arms that
+        cannot fit are rejected before sizing.
+    seed
+        Unsigned 64-bit run seed used to derive request seeds. Defaults to 0.
+    cancel
+        Optional event checked cooperatively during evaluation.
+
+    Returns
+    -------
+    dict[str, Any]
+        Availability, protocol, screen audit and records for adjacent,
+        separated, displaced and descriptive order arms. Sized arms use exact
+        rendered increases of 256 or 1,024 tokens and a fixed per-cell
+        encoding budget.
+
+    Raises
+    ------
+    ValueError
+        The format tuple contains duplicate names, is empty, or has an invalid
+        boundary override.
     """
     from . import instructiondistance as _id
     from .distraction import NEUTRAL_CORPUS, span_candidates, span_text
@@ -3809,17 +4024,22 @@ def instruction_distance_analysis(
     stage: dict[str, Any],
     candidate_names: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Aggregate an instruction-distance stage into the stored
-    payload (cycle 218).
+    """Summarize instruction distance and position contrasts.
 
-    Per-candidate readouts come from
-    instructiondistance.aggregate_candidate over the
-    candidate's ground records: per-arm compliance and
-    byte-exact rates with the decomposition, the per-dose
-    (D, S, T) decisions, and the id-divergence report. There
-    is no selection and no winner readout: per-candidate
-    per-dose decisions are the only headline. Design:
-    docs/INSTRUCTIONDISTANCE_DESIGN.md.
+    Parameters
+    ----------
+    stage
+        Ground records and protocol from ``instruction_distance_stage``.
+    candidate_names
+        Candidate names in report order. These names must occur in an
+        available stage.
+
+    Returns
+    -------
+    dict[str, Any]
+        Protocol, audit and per-candidate compliance, byte-exact rates,
+        divergence and per-dose distance, position and total decisions. An
+        unavailable stage carries its detail, protocol and audit.
     """
     from . import instructiondistance as _id
 
@@ -3925,37 +4145,43 @@ def history_frame_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """History-frame stage (cycle 219): the run's search
-    fixtures preceded by the frozen synthetic history, with
-    only the prepended segment reframed.
+    """Measure how reframing prepended history changes search-fixture responses.
 
-    Every search fixture is prepended with synthhistory's
-    ``history_6`` turns (construction pins, amendment A5: the
-    built fixtures' messages re-wrapped under each fixture's
-    original id, original expected answer, and the module's
-    frozen group). Per candidate, four arms render the
-    prepended messages: ``own`` (the history segment in the
-    candidate's own framing), ``foreign_chatml`` and
-    ``foreign_llama3`` (the segment in the frozen donor
-    framings), and the descriptive ``verbatim_chatml`` (the
-    chatml segment under chatml's own leading bos). The tail,
-    the prompt-initial bos, and the open suffix are always the
-    candidate's own. Evaluation is one carrier ``evaluate``
-    call per (candidate, arm, fixture) holding the hybrid
-    text as a single user message, with the candidate's
-    resolved boundary ids and the fixture's original id in
-    every arm (request-seed identity across arms).
+    Parameters
+    ----------
+    backend
+        Backend used to encode, generate, and decode candidate responses.
+    formats
+        Nonempty tuple of uniquely named candidate formats.
+    fixtures
+        Nonempty search fixtures with unique IDs. The history arms retain each
+        ID and expected answer.
+    boundary
+        Default nonempty response-boundary token sequence.
+    boundary_map
+        Optional response-boundary overrides keyed by candidate name.
+    max_new_tokens
+        Maximum generated tokens per request. Defaults to 64.
+    max_context
+        Maximum rendered prompt tokens plus the generation allowance per
+        request.
+    seed
+        Unsigned 64-bit run seed used to derive request seeds. Defaults to 0.
+    cancel
+        Optional event checked cooperatively during evaluation.
 
-    All screens run before any generation: S1 (amendment
-    A9's per-arm slice-swap identity against the candidate's
-    native render, with the own hybrid byte-identical to it),
-    S2 (special-token-literal audit over the frozen history
-    texts and the donor and candidate framing literals; user
-    fixture contents are never screened -- they are
-    byte-identical across arms and cannot manufacture a frame
-    contrast), and S3 (the record budget). A screen failure
-    fails the whole stage closed. Design:
-    docs/HISTORYFRAME_DESIGN.md.
+    Returns
+    -------
+    dict[str, Any]
+        Availability, protocol, screen audit and per-candidate records. The
+        arms vary framing of the frozen prepended history and preserve the
+        candidate tail. Invalid slice identities, unsafe framing literals or
+        an exceeded record budget can make the stage unavailable.
+
+    Raises
+    ------
+    ValueError
+        Fixtures, candidate names or a boundary override are invalid.
     """
     from . import historyframe as _hf
     from .fixtures import audit_special_token_literals
@@ -4165,23 +4391,27 @@ def history_frame_analysis(
     candidate_names: tuple[str, ...],
     primary: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Aggregate a history-frame stage into the stored payload
-    (cycle 219).
+    """Summarize the effects of synthetic-history framing.
 
-    Per-candidate readouts come from
-    historyframe.aggregate_candidate over the candidate's
-    ground records: per-arm rates and attrition, the two
-    headline contrasts with their classifications and
-    decompositions, and the descriptive verbatim readout.
-    Selection is recomputed per headline arm on the common
-    completed set (canonical-form discipline) and the winner
-    headline is taken per contrast; flips against the primary
-    run are computed with synthhistory's verdict mapping and
-    are labelled as pooling history presence with frame. The
-    family-wise block sums the exact at-n random-labeller
-    fire rates over the emitted classifications (amendment
-    A2 -- computed, never a frozen constant). Design:
-    docs/HISTORYFRAME_DESIGN.md.
+    Parameters
+    ----------
+    stage
+        Ground records and protocol from ``history_frame_stage``.
+    candidate_names
+        Candidate names in report order. These names must occur in an
+        available stage.
+    primary
+        Optional original run decision and winner for comparison with the
+        history arms.
+
+    Returns
+    -------
+    dict[str, Any]
+        Candidate outcomes, attrition, donor contrasts, descriptive verbatim
+        observations, common-population selections and family-wise
+        random-label rates. Flips against the original run combine history
+        presence with framing. An unavailable stage retains its provenance and
+        detail.
     """
     from . import historyframe as _hf
 
@@ -4310,26 +4540,41 @@ def prune_sweep_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Prune-sweep stage (cycle 220): generated 24-case
-    fact-recall panel whose passage context sentences lose
-    seeded interior words at exact doses 0 / 18 / 36 / 72,
-    plus the dose-matched tail72 displaced control and the
-    closed_book screen arm, per candidate.
+    """Measure generated fact recall as context words are removed.
 
-    The cases are generated from the run seed inside the
-    stage; there is no dependence on the user's fixtures or
-    the primary run. Surgery is at the fixture level: every
-    arm of a case is a Fixture with the same id, group, and
-    expected, so request seeds are identical across arms by
-    construction (``request_seed_for`` is id-derived) and
-    ``core.evaluate`` is used unchanged. The pre-generation
-    screens (the per-case invariant battery, the
-    special-token-literal audit over every arm's full
-    message content for every family, and boundary-text
-    containment) fail the whole stage closed with
-    ``prune_screen_failed``; their counts travel in the
-    payload's ``audit`` block, never silently dropped.
-    Design: docs/PRUNESWEEP_DESIGN.md.
+    Parameters
+    ----------
+    backend
+        Backend used to encode, generate, and decode candidate responses.
+    formats
+        Nonempty tuple of uniquely named candidate formats.
+    boundary
+        Default nonempty response-boundary token sequence.
+    boundary_map
+        Optional response-boundary overrides keyed by candidate name.
+    max_new_tokens
+        Maximum generated tokens per request. Defaults to 64.
+    max_context
+        Maximum rendered prompt tokens plus the generation allowance per
+        request.
+    seed
+        Unsigned 64-bit run seed used to derive request seeds. Defaults to 0.
+    cancel
+        Optional event checked cooperatively during evaluation.
+
+    Returns
+    -------
+    dict[str, Any]
+        Availability, protocol, screen audit and candidate records for
+        deletion doses of 0, 18, 36 and 72 words, a dose-matched displaced
+        control and a closed-book arm. Arms retain the fixture ID, group and
+        expected answer.
+
+    Raises
+    ------
+    ValueError
+        The format tuple contains duplicate names, is empty, or has an invalid
+        boundary override.
     """
     from . import prunesweep as _ps
     from .fixtures import audit_special_token_literals
@@ -4488,19 +4733,23 @@ def prune_sweep_analysis(
     stage: dict[str, Any],
     candidate_names: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Aggregate a prune-sweep stage into the stored payload
-    (cycle 220).
+    """Summarize word-deletion dose and displaced-control effects.
 
-    Per-candidate readouts come from
-    prunesweep.aggregate_candidate over the candidate's
-    ground records: per-arm rates, attrition, and digest
-    decomposition; the headline decision over the completed,
-    unscreened, ids-diverged population; the descriptive
-    shape readout; and the tail72 displaced-control
-    contrast. There is no selection and no winner readout:
-    the panel is generated, so the numform settlement
-    forbids selection over it. Design:
-    docs/PRUNESWEEP_DESIGN.md.
+    Parameters
+    ----------
+    stage
+        Ground records and protocol from ``prune_sweep_stage``.
+    candidate_names
+        Candidate names in report order. These names must occur in an
+        available stage.
+
+    Returns
+    -------
+    dict[str, Any]
+        Protocol, audit and per-candidate arm rates, attrition, digest
+        decomposition, dose shape and displaced-control contrast. Headline
+        decisions use completed, unscreened cases with divergent IDs. An
+        unavailable stage carries its detail, protocol and audit.
     """
     from . import prunesweep as _ps
 

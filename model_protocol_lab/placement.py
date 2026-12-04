@@ -285,7 +285,19 @@ def arm_content(case: dict[str, Any], arm: str) -> str:
 
 
 def canonical_generated_rows(seed: int) -> list[list[Any]]:
-    """The canonical generated set the ground digest binds."""
+    """Build the ordered placement rows bound by the ground digest.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed that generates the frozen fact-recall cases.
+
+    Returns
+    -------
+    list[list[Any]]
+        Generated fixture identity and original case material in protocol
+        order.
+    """
     return [
         [
             case["fixture_id"],
@@ -321,9 +333,20 @@ def case_material_sha256() -> str:
 
 
 def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
-    """The frozen instrument description a payload is checked
-    against: arms, case material, floors, budgets, and the
-    seed/backend pair that generated the set.
+    """Build the frozen placement protocol record.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed that generates the frozen fact-recall cases.
+    backend_fingerprint : str
+        Recorded identity of the inference backend.
+
+    Returns
+    -------
+    dict[str, Any]
+        Arm definitions, material and generated-case digests, thresholds,
+        limits and run identities.
     """
     return {
         "version": PROTOCOL_VERSION,
@@ -344,7 +367,20 @@ def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
 
 
 def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
-    """SHA-256 over the canonical protocol object."""
+    """Hash the canonical placement protocol record.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed that generates the frozen fact-recall cases.
+    backend_fingerprint : str
+        Recorded identity of the inference backend.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the sorted, compact protocol JSON.
+    """
     canonical = json.dumps(
         protocol_object(seed, backend_fingerprint),
         sort_keys=True,
@@ -384,8 +420,17 @@ def screened(record: dict[str, Any]) -> bool:
 
 
 def live_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Records that enter placement populations: not
-    closed-book-screened.
+    """Keep the rows admitted to placement measurement populations.
+
+    Parameters
+    ----------
+    records : list[dict[str, Any]]
+        Candidate ground rows including their screening flags.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Records that passed the closed-book screen, in original order.
     """
     return [r for r in records if not screened(r)]
 
@@ -439,11 +484,22 @@ def _pair_block(
 
 
 def both_fail_dominant(n_qf_only: int, n_pf_only: int, n_neither: int) -> bool:
-    """The joint-collapse state: both layouts fail the same
-    cases at least as often as either direction flips, and at
-    or above the discordance floor. A candidate in this state
-    has a capability story, not a placement story, and never
-    counts as falsified.
+    """Check whether paired failure dominates the layout comparison.
+
+    Parameters
+    ----------
+    n_qf_only : int
+        Pairs that passed only with question first.
+    n_pf_only : int
+        Pairs that passed only with payload first.
+    n_neither : int
+        Pairs that failed in both layouts.
+
+    Returns
+    -------
+    bool
+        Whether both layouts fail together at least as often as either one-
+        sided outcome and the joint count meets the discordance floor.
     """
     return n_neither >= max(n_qf_only, n_pf_only) and n_neither >= MIN_DISCORDANT
 
@@ -456,16 +512,32 @@ def classify_placement(
     control_level: int | None,
     joint_collapse: bool,
 ) -> str:
-    """The headline classification (total function).
+    """Classify the measured placement contrast using its matched control.
 
-    Decision list, first match wins (docs/PLACEMENT_DESIGN.md).
-    The floors gate this label only. ``control_unavailable``
-    sits after ``control_set_too_small`` deliberately: a
-    control set below the floor reports its size problem
-    before its absence, and the branch stays reachable for
-    direct calls with a sufficient-but-empty control set,
-    which real aggregates cannot produce (a nonempty control
-    set always yields a level).
+    Parameters
+    ----------
+    n_paired : int
+        Number of measured fixture pairs in the comparison population.
+    qf_only : int
+        Number of paired fixtures that passed only in the question-first
+        arm.
+    pf_only : int
+        Number of paired fixtures that passed only in the payload-first arm.
+    n_control : int
+        Number of eligible matched filler-control comparisons.
+    control_level : int | None
+        Recorded discordance level of the matched control, or ``None`` when
+        unavailable.
+    joint_collapse : bool
+        Whether both layouts failed together at or above the required
+        threshold.
+
+    Returns
+    -------
+    str
+        Recorded label for insufficient evidence, joint failure, no
+        discordance, a comparison within the control level or a placement
+        effect beyond the control.
     """
     d = qf_only + pf_only
     if n_paired < MIN_PAIRED_EVALUABLE:
@@ -493,14 +565,32 @@ def effect_falsified(
     control_level: int | None,
     joint_collapse: bool,
 ) -> bool:
-    """The pre-registered falsification boolean.
+    """Check whether the observed placement contrast meets the falsification rule.
 
-    True iff ``n_paired >= MIN_PAIRED_EVALUABLE`` and not
-    joint collapse and (no discordance, or discordance at or
-    below a sufficient control level). Exactly the
-    ``no_discordance_observed`` / ``within_sandwich_control``
-    outcomes at a sufficient population -- the boolean and the
-    classification are two views of one condition.
+    Parameters
+    ----------
+    n_paired : int
+        Number of measured fixture pairs in the comparison population.
+    qf_only : int
+        Number of paired fixtures that passed only in the question-first
+        arm.
+    pf_only : int
+        Number of paired fixtures that passed only in the payload-first arm.
+    n_control : int
+        Number of eligible matched filler-control comparisons.
+    control_level : int | None
+        Recorded discordance level of the matched control, or ``None`` when
+        unavailable.
+    joint_collapse : bool
+        Whether both layouts failed together at or above the required
+        threshold.
+
+    Returns
+    -------
+    bool
+        Whether the paired floor is met, joint failure is absent, and either
+        no discordance was measured or discordance stayed within a
+        sufficient control level.
     """
     if n_paired < MIN_PAIRED_EVALUABLE or joint_collapse:
         return False
@@ -606,11 +696,18 @@ def aggregate_candidate(records: list[dict[str, Any]]) -> dict[str, Any]:
 def shared_live_fixtures(
     records_by_candidate: dict[str, list[dict[str, Any]]],
 ) -> frozenset[str]:
-    """Fixture ids recorded for every candidate and screened
-    for none of them: the conditions population. A case any
-    candidate answered closed-book is not a clean shared
-    measurement, so the shared readout screens by union while
-    the per-candidate blocks screen per candidate.
+    """Find the shared placement cases eligible for all candidates.
+
+    Parameters
+    ----------
+    records_by_candidate : dict[str, list[dict[str, Any]]]
+        Ground rows keyed by the measured candidate.
+
+    Returns
+    -------
+    frozenset[str]
+        Fixture identifiers recorded for all candidates and admitted by all
+        their closed-book screens.
     """
     populations: list[frozenset[str]] = []
     for records in records_by_candidate.values():
@@ -658,14 +755,21 @@ def arm_selection(
     records_by_candidate: dict[str, list[dict[str, Any]]],
     arm: str,
 ) -> dict[str, Any]:
-    """Per-arm selection readout over the shared live
-    population, with the flip against the payload-first
-    baseline recomputed on the same restricted completed set
-    (comparing against the full-set baseline would mix set
-    differences into the flip). Withheld when the restricted
-    completed sets differ across candidates or are empty; the
-    baseline arm's own flip is False when not withheld, and a
-    flip is None when either side is withheld.
+    """Compute the layout’s selection on the common completed cases.
+
+    Parameters
+    ----------
+    records_by_candidate : dict[str, list[dict[str, Any]]]
+        Ground rows keyed by the measured candidate.
+    arm : str
+        Protocol arm whose recorded selection is requested.
+
+    Returns
+    -------
+    dict[str, Any]
+        Decision, winner, withholding detail and comparison with payload
+        first on the same completed cases. Mismatched or empty sets withhold
+        the selection.
     """
     shared = shared_live_fixtures(records_by_candidate)
     own = _selection_over(records_by_candidate, arm, shared)

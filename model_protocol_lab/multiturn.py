@@ -231,7 +231,18 @@ def generate_fixtures(seed: int) -> list[dict[str, Any]]:
 
 
 def canonical_generated_rows(seed: int) -> list[list[Any]]:
-    """The canonical generated set the ground digest binds."""
+    """Build the canonical generated history rows.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed used to generate or pair the fixed cases.
+
+    Returns
+    -------
+    list[list[Any]]
+        Ordered case rows defining the generated material and ground digest.
+    """
     return [
         [
             fixture["fixture_id"],
@@ -268,9 +279,20 @@ def template_digest() -> str:
 
 
 def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
-    """The frozen instrument description a payload is checked
-    against: families, depths, templates, floors, budgets, and
-    the seed/backend pair that generated the set.
+    """Build the frozen history measurement protocol.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed used to generate or pair the fixed cases.
+    backend_fingerprint : str
+        Recorded identity of the inference backend.
+
+    Returns
+    -------
+    dict[str, Any]
+        Prompt families, measured depths, templates, thresholds, limits,
+        case digests and run identities.
     """
     return {
         "version": PROTOCOL_VERSION,
@@ -291,7 +313,20 @@ def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
 
 
 def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
-    """SHA-256 over the canonical protocol object."""
+    """Hash the canonical multi-turn protocol record.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed used to generate or pair the fixed cases.
+    backend_fingerprint : str
+        Recorded identity of the inference backend.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of sorted compact protocol JSON.
+    """
     canonical = json.dumps(
         protocol_object(seed, backend_fingerprint),
         sort_keys=True,
@@ -475,13 +510,19 @@ def aggregate_candidate(records: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def classify_candidate(depths: dict[str, Any]) -> str:
-    """The candidate classification: a total function of the
-    per-depth counts (docs/MULTITURN_DESIGN.md). A depth is
-    evaluable when its paired denominator reaches the floor;
-    the strong label requires at-floor paired self-history
-    evidence at a single depth; discordance in either
-    direction counts (a one-directional null would acquit a
-    surface that only improves verdicts).
+    """Classify one candidate’s evidence across conversation depths.
+
+    Parameters
+    ----------
+    depths : dict[str, Any]
+        Per-depth paired denominators and history or delivery contrast
+        counts.
+
+    Returns
+    -------
+    str
+        Outcome based on paired case counts, self-history effects and
+        delivery or scripted-history differences.
     """
     evaluable = [block for block in depths.values() if block["n_paired"] >= MIN_PAIRED_EVALUABLE]
     if not evaluable:

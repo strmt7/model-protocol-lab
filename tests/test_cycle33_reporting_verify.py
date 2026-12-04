@@ -719,7 +719,8 @@ def _check_logprob(rep):
         ],
     }
     html = rep._logprob_section({"logprob_diagnostic": diag, "search": []})
-    assert "mean \u2265 -0.5 nats/token" in html  # declared bands note
+    assert "the high band starts at -0.5 nats per answer token" in html
+    assert "the low band is below -3.0" in html
     assert "-0.62" in html and "-1.23" in html  # 2-decimal cells
     assert "&lt;b&gt;derailed&lt;/b&gt;" in html
     assert "&lt;c&gt;" in html

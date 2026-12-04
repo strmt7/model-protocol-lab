@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (diagnostic measurement and reference, 2026-12-04)
+
+- Apply the same conservative selection rule across search and diagnostics.
+  Suppress stop-policy and portfolio conclusions when every candidate is
+  ineligible for the reported comparison.
+- Reuse evidence availability rules in diagnostic report comparison.
+  Retain decoded lengths and the matched text during vLLM stop replay
+  while validating the full recorded continuation.
+- Describe teacher-forced likelihood bands in JSON and HTML using the
+  measured counts. Keep the existing structured interpretation labels.
+- Keep the frozen order of filler proposals while bounding their search.
+  Use a midpoint scan for exact repeats in longer target messages. Reuse
+  earlier target draws when generating the full emphasis panel.
+- Align callable contracts and the usage, architecture, and probe guides
+  with the recorded measurement and verification scope.
+
 ### Changed (MCP stdio transport, 2026-12-04)
 
 - Support request-scoped MCP 2026-07-28 metadata, discovery and completed

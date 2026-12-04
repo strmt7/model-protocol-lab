@@ -1,120 +1,17 @@
-"""History-frame probe (cycle 219, research wave-11 rank 3;
-fresh review BUILD-as-amended, coordinator #61).
+"""Measure how reframing frozen history changes search-fixture responses.
 
-Every search fixture of the run is preceded by the frozen
-synthetic history (synthhistory ``history_6``: six scripted
-turns, three exchanges). The probe reframes ONLY that
-prepended segment: the history turns are rendered once in the
-candidate's own framing (the ``own`` arm) and once in each of
-two frozen foreign framings (``foreign_chatml``,
-``foreign_llama3``), while the fixture's own messages -- the
-tail -- plus the prompt-initial bos and the open suffix are
-always the candidate's own. A fourth arm, ``verbatim_chatml``,
-differs from ``foreign_chatml`` only in the leading bos
-string and is descriptive only: its discordance against its
-headline twin is the BOS-substitution share.
+The own and foreign arms vary the framing of six scripted history messages.
+Each uses the candidate's initial BOS, fixture tail, and assistant opening.
+The descriptive verbatim arm changes the leading BOS as well. The stage
+checks exact slice identity, frozen text and framing literals, and the
+record budget before generation. Fixture identities and answers remain
+bound to each arm for paired evaluation.
 
-Binding design pins (docs/HISTORYFRAME_DESIGN.md, the
-candidate text as amended by the fresh review's amendments
-A1--A10):
-
-* Segment semantics (section 6.3, frozen): a segment function
-  over Format fields with the ``is not None`` fallback
-  semantics of ``core.Format.render``; repeat_bos follows the
-  segment's family at global message indices; the history
-  family's bos appears in no headline prompt; the history
-  family's open suffix never appears; no separator is
-  inserted at the seam. Under A == B the hybrid reproduces
-  ``Format.render`` byte-identically.
-* Construction pins (amendment A5): the stage takes
-  ``build_history_fixtures``' messages and re-wraps them
-  under each fixture's original id, original ``expected``,
-  and this module's frozen group label; the built fixtures'
-  namespaced ids are never stage fixture ids (they would
-  change request seeds). The history is free of answer
-  vocabulary and task content (synthhistory's discipline);
-  its conversational phrasing is common-mode across arms.
-* Screens (amendments A9): S1 is the per-arm slice-swap
-  identity, checked pre-generation for every arm of every
-  fixture -- each hybrid must equal the candidate's native
-  render with only the history-segment slice exchanged, and
-  the own hybrid must equal the native render byte for byte;
-  S2 audits the frozen history texts and the donor/candidate
-  framing literals for special-token literals; S3 is the
-  budget check. Any screen failure fails the whole stage
-  closed before any generation.
-* Own-arm claim (amendment A10): the own arm is
-  byte-identical to synthhistory's ``history_6`` render of
-  the same messages. Verdict-identity with the synthhistory
-  STAGE is not claimed: that stage runs namespaced ids, hence
-  different request seeds. This stage's baseline is its own
-  ``own`` arm.
-* Verbatim accounting (amendment A1): when the chatml bos
-  equals the candidate's bos, ``verbatim_chatml`` is
-  byte-identical to ``foreign_chatml``; the arm is then
-  inapplicable for that candidate -- counted and printed,
-  never pooled, never read as a BOS share of zero. The
-  verbatim construction removes only the LEADING bos of its
-  headline twin. Applicability is derived from the recorded
-  bos digests, never carried as a bare flag. The
-  single-donor asymmetry (there is no ``verbatim_llama3``)
-  is printed scope.
-* Records (amendment A4): per-arm token-id digests ride in
-  every record (negation's ``digest_ids`` pattern); the
-  ids-identical gate is derived from digest equality, and
-  ``id_length_delta`` is recomputed from the recorded arm
-  token counts, never trusted as carried.
-* Scorer: the cell verdict is byte-exact conjoined with
-  boundary presence (``core.py:797`` via the carrier
-  evaluation), no stripping or parsing anywhere on the
-  headline path. Discordant pairs decompose as
-  ``boundary_only`` (answer digests equal), ``exact_only``
-  (digests differ, both boundaries found), or ``mixed``; all
-  three counts print beside every classification.
-* Classification (per candidate, per headline contrast),
-  over paired completed render-divergent ids-divergent
-  cases: n < 10 -> ``insufficient``; d = 0 ->
-  ``no_discordance_observed``; d < 6 -> ``below_threshold``;
-  a == b -> ``discordant_balanced``; else two-sided exact
-  McNemar p < 0.05 -> ``discordant_asymmetric``, else
-  ``below_threshold``. The n floor of 10 stands as a frozen
-  conservative constant (amendment A3: the smallest
-  interior-attainable n is 8; the printed operating
-  characteristics, derived with the floor in place, are its
-  justification). The falsification boolean is
-  ``discordant_asymmetric`` alone. Discordance is never
-  pooled across candidates or contrasts.
-* Family-wise (amendment A2): the expectation is computed
-  from the exact at-n random-labeller fire rate of this
-  rule, summed over the run's emitted classifications --
-  never a frozen constant. At n = 100 over 48 decisions that
-  is 1.76 expected false labels, P(at least one) 0.83.
-* Operating characteristics: the correlated-null column of
-  the round-1 PoC is dropped (amendment A7 -- no reading of
-  it is reproducible); the printed bounds stand under every
-  executed reading (random fire at most 3.6 percent,
-  competent at most 3.1 percent, at every tabulated N). The
-  symmetric-jitter grid (amendment A6) is printed in the
-  section: fire 0.0004 / 0.0048 / 0.0213 at epsilon 0.01 /
-  0.02 / 0.05, D-invariant under the symmetric model;
-  one-sided variants are arm-asymmetric perturbations, i.e.
-  inside the alternative, and are named as such.
-* Residuals (amendment A8): the section names the arm-level
-  directional channels -- batch composition and numerics
-  correlated with the foreign prompts' length -- beside the
-  length/encoding consequences. The label certifies
-  string-level discordance on this run, not a mechanism.
-* Selection: per headline arm, the conservative selection
-  recomputed on the common completed set (canonical-form
-  discipline, withheld on mismatched or empty sets); winner
-  headlines per contrast in canonical-form's vocabulary.
-  Flips against the primary run are printed separately and
-  labelled as pooling history presence with frame -- never
-  the headline.
-* Counts: 4 arms x at most 100 search fixtures x at most 24
-  candidates = 9,600 generations legal maximum (headline
-  arms 7,200); 2,400 ground records; the house 12 MiB
-  records cap.
+The analysis compares completed pairs with exact answer and boundary
+verdicts, and reports direction, encoding strata, and common-population
+selections. A flip against the original run combines history presence and
+framing. ``docs/HISTORYFRAME_DESIGN.md`` records the frozen construction,
+classification rule, thresholds, and scope.
 """
 
 from __future__ import annotations
@@ -325,8 +222,18 @@ def digest_text(text: str) -> str:
 
 
 def digest_ids(ids: tuple[int, ...]) -> str:
-    """SHA-256 hex digest of a render id sequence, so records
-    carry the sequence's identity without its contents.
+    """Fingerprint an ordered sequence of token IDs.
+
+    Parameters
+    ----------
+    ids
+        Token IDs in their original order. An empty tuple is valid.
+
+    Returns
+    -------
+    str
+        SHA-256 hex digest of their comma-separated ASCII decimal
+        representation.
     """
     canonical = ",".join(str(i) for i in ids)
     return hashlib.sha256(canonical.encode("ascii")).hexdigest()
@@ -382,11 +289,25 @@ def _open_suffix(final_fmt: Format) -> str:
 
 
 def hybrid_text(hist_fmt: Format, final_fmt: Format, messages: tuple[Any, ...]) -> str:
-    """The hybrid render: the final format's bos, the history
-    segment in the history format's framing, the tail in the
-    final format's framing, the final format's open suffix.
-    Under hist == final this reproduces ``Format.render``
-    byte-identically (screen S1).
+    """Render a fixture using one history frame and one final format.
+
+    Parameters
+    ----------
+    hist_fmt
+        Format that supplies framing for the prepended history turns.
+    final_fmt
+        Candidate format that supplies the remaining prompt and open assistant
+        suffix.
+    messages
+        Ordered history and fixture messages. The first six messages are the
+        history segment.
+
+    Returns
+    -------
+    str
+        Exact prompt text with the final format’s initial BOS and assistant
+        opening, the history segment framed by the history format, and the
+        original tail framed by the final format.
     """
     k = min(HISTORY_TURNS, len(messages))
     return (
@@ -398,10 +319,24 @@ def hybrid_text(hist_fmt: Format, final_fmt: Format, messages: tuple[Any, ...]) 
 
 
 def verbatim_text(hist_fmt: Format, final_fmt: Format, messages: tuple[Any, ...]) -> str:
-    """The descriptive verbatim arm: the history format's bos
-    followed by the hybrid with ONLY the leading final-format
-    bos removed (amendment A1 -- internal bos occurrences of
-    repeat_bos formats are never touched).
+    """Render the descriptive donor-BOS arm.
+
+    Parameters
+    ----------
+    hist_fmt
+        Format that supplies framing for the prepended history turns.
+    final_fmt
+        Candidate format that supplies the remaining prompt and open assistant
+        suffix.
+    messages
+        Ordered history and fixture messages. The first six messages are the
+        history segment.
+
+    Returns
+    -------
+    str
+        Hybrid prompt text with its leading BOS replaced by the history
+        format’s BOS. Internal BOS strings remain in their original positions.
     """
     hybrid = hybrid_text(hist_fmt, final_fmt, messages)
     if final_fmt.bos and hybrid.startswith(final_fmt.bos):
@@ -410,9 +345,21 @@ def verbatim_text(hist_fmt: Format, final_fmt: Format, messages: tuple[Any, ...]
 
 
 def history_segment_digest(fmt: Format, messages: tuple[Any, ...]) -> str:
-    """Digest of one format's history segment over
-    ``messages`` -- the render-divergence primitive the
-    records carry.
+    """Fingerprint a framed history segment.
+
+    Parameters
+    ----------
+    fmt
+        Format used to frame the history turns.
+    messages
+        Ordered history and fixture messages. The first six messages are the
+        history segment.
+
+    Returns
+    -------
+    str
+        SHA-256 hex digest of the UTF-8 encoded segment, excluding the prompt’s
+        leading BOS.
     """
     return digest_text(history_segment(fmt, messages))
 
@@ -424,12 +371,26 @@ def slice_swap_identity(
     arm_segment: str,
     bos: str,
 ) -> bool:
-    """Amendment A9's strengthened S1: the hybrid equals the
-    native render with only the history-segment slice
-    exchanged. Assembly-level seam corruption (a separator
-    inserted or dropped at the seam, a tail byte altered)
-    fails this identity for the affected arm even when the
-    diagonal hybrid(B, B) is intact.
+    """Check exact preservation around a history-frame replacement.
+
+    Parameters
+    ----------
+    native_text
+        Complete native render from the candidate format.
+    hybrid
+        Complete candidate render for the measured comparison arm.
+    native_segment
+        Candidate-framed history segment to replace.
+    arm_segment
+        History segment rendered using the comparison arm’s format.
+    bos
+        Leading beginning-of-sequence text in the native render.
+
+    Returns
+    -------
+    bool
+        True when the native prompt begins with its BOS and native segment, and
+        the hybrid equals that prompt after replacing only the segment.
     """
     prefix = bos + native_segment
     if not native_text.startswith(prefix):
@@ -445,11 +406,28 @@ def verbatim_slice_identity(
     bos: str,
     arm_bos: str,
 ) -> bool:
-    """The verbatim arm's slice identity: the native render
-    with only the history-segment slice exchanged and the
-    leading bos substituted by the history format's bos --
-    the arm's defining difference. Seam corruption fails it
-    exactly as it fails the headline identity.
+    """Check exact preservation around a donor-BOS and history replacement.
+
+    Parameters
+    ----------
+    native_text
+        Complete native render from the candidate format.
+    verbatim
+        Complete prompt for the descriptive donor-BOS arm.
+    native_segment
+        Candidate-framed history segment to replace.
+    arm_segment
+        History segment rendered using the comparison arm’s format.
+    bos
+        Leading beginning-of-sequence text in the native render.
+    arm_bos
+        Leading beginning-of-sequence text supplied by the donor arm.
+
+    Returns
+    -------
+    bool
+        True when the supplied verbatim render equals the native prompt with
+        its initial BOS and history segment replaced.
     """
     prefix = bos + native_segment
     if not native_text.startswith(prefix):
@@ -458,9 +436,18 @@ def verbatim_slice_identity(
 
 
 def carrier_format(final_fmt: Format) -> Format:
-    """The carrier Format holding a hybrid text as a single
-    user message: empty framing fields render the message
-    verbatim (verified against ``Format.render``).
+    """Build the carrier used to evaluate a pre-rendered prompt.
+
+    Parameters
+    ----------
+    final_fmt
+        Candidate format whose name identifies the resulting observation.
+
+    Returns
+    -------
+    Format
+        Empty-framing format with the candidate name. It emits the text of a
+        single user message verbatim.
     """
     from .core import Format
 
@@ -468,10 +455,20 @@ def carrier_format(final_fmt: Format) -> Format:
 
 
 def verbatim_applicable(own_bos_digest: Any, donor_bos_digest: Any) -> bool:
-    """Amendment A1's applicability, derived from digests:
-    the verbatim arm is applicable iff the candidate's bos
-    differs from the chatml donor's bos (equal bos strings
-    make the arm byte-identical to its headline twin).
+    """Check whether the donor BOS differs from the candidate BOS.
+
+    Parameters
+    ----------
+    own_bos_digest
+        Recorded digest of the candidate’s leading BOS string.
+    donor_bos_digest
+        Recorded digest of the donor’s leading BOS string.
+
+    Returns
+    -------
+    bool
+        True when both values are strings and their digests differ. Equal
+        digests suppress the redundant descriptive arm.
     """
     return (
         type(own_bos_digest) is str
@@ -520,13 +517,20 @@ def framing_literals(fmt: Format) -> tuple[str, ...]:
 
 
 def encoding_stratum(backend: Any, fmt: Format) -> dict[str, Any]:
-    """The run-level encoding stratum for one foreign family
-    (section 6.5): per framing literal, ``token_real`` iff
-    the backend encodes it to exactly one id; the stratum is
-    ``all_single`` when every literal is token-real,
-    ``all_fragmented`` when none is, else ``mixed``. A
-    run-time measurement of the checkpoint's tokenizer,
-    never a design-time assertion.
+    """Measure atomic-token coverage for one format’s history frame.
+
+    Parameters
+    ----------
+    backend
+        Backend providing the tokenizer’s encode method.
+    fmt
+        History format contributing framing literals.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-literal single-token flags and an all_single, all_fragmented, or
+        mixed label. An empty literal set uses all_single.
     """
     literals: dict[str, bool] = {}
     for literal in framing_literals(fmt):
@@ -563,11 +567,23 @@ def _history_material_sha256() -> str:
 
 
 def protocol_object(seed: int, backend_fingerprint: str, fixture_ids: list[str]) -> dict[str, Any]:
-    """The frozen instrument description a payload is checked
-    against (amendment A4's sibling-pattern protocol): arms,
-    the donor pair, the prepend, floors, budgets, the history
-    material digest, and the seed / backend / fixture-set
-    identity that generated the records.
+    """Describe the frozen history-frame measurement.
+
+    Parameters
+    ----------
+    seed
+        Run seed bound to the protocol.
+    backend_fingerprint
+        Recorded identity of the measured backend.
+    fixture_ids
+        Ordered list of fixture IDs included in the protocol.
+
+    Returns
+    -------
+    dict[str, Any]
+        Frozen arms, donor formats, budgets, count floors, transcript and
+        segment-rule digests, and the run’s seed, backend and fixture
+        identities.
     """
     return {
         "version": PROTOCOL_VERSION,
@@ -595,7 +611,23 @@ def protocol_object(seed: int, backend_fingerprint: str, fixture_ids: list[str])
 
 
 def protocol_fingerprint(seed: int, backend_fingerprint: str, fixture_ids: list[str]) -> str:
-    """SHA-256 over the canonical protocol object."""
+    """Fingerprint the history-frame measurement protocol.
+
+    Parameters
+    ----------
+    seed
+        Run seed bound to the protocol.
+    backend_fingerprint
+        Recorded identity of the measured backend.
+    fixture_ids
+        Ordered list of fixture IDs included in the protocol.
+
+    Returns
+    -------
+    str
+        SHA-256 hex digest of the UTF-8 protocol JSON with sorted keys, compact
+        separators and ASCII escapes.
+    """
     canonical = json.dumps(
         protocol_object(seed, backend_fingerprint, fixture_ids),
         sort_keys=True,
@@ -615,16 +647,23 @@ def _mcnemar_p(a: int, b: int) -> float | None:
 
 
 def classify_history_frame(n: int, own_only: int, foreign_only: int) -> str:
-    """The section classification (total function of the
-    paired count and the discordant split; section 6.6).
+    """Classify the observed paired discordance.
 
-    n < 10 -> ``insufficient`` (withheld, never acquittal);
-    d = 0 -> ``no_discordance_observed``; d < 6 ->
-    ``below_threshold``; a == b -> ``discordant_balanced``
-    (descriptive only); else exact McNemar p < 0.05 ->
-    ``discordant_asymmetric`` (the falsification boolean),
-    else ``below_threshold`` (an observed null at this
-    panel, weak evidence, never invariance).
+    Parameters
+    ----------
+    n
+        Number of paired completed observations.
+    own_only
+        Pairs passing only with the candidate’s own history frame.
+    foreign_only
+        Pairs passing only with the donor history frame.
+
+    Returns
+    -------
+    str
+        A frozen outcome label based on the minimum paired count, discordance
+        count and exact McNemar test. Only discordant_asymmetric marks the
+        reported directional finding.
     """
     if n < MIN_N:
         return "insufficient"
@@ -642,11 +681,20 @@ def classify_history_frame(n: int, own_only: int, foreign_only: int) -> str:
 
 
 def decompose_pair(own_cell: dict[str, Any], foreign_cell: dict[str, Any]) -> str:
-    """The decomposition class of one discordant pair:
-    ``boundary_only`` when the answer digests are equal (the
-    discordance is a boundary event), ``exact_only`` when the
-    digests differ and both boundaries were found, else
-    ``mixed``.
+    """Classify a discordant pair by answer and boundary evidence.
+
+    Parameters
+    ----------
+    own_cell
+        Completed record for the candidate’s history frame.
+    foreign_cell
+        Completed record for the donor’s history frame.
+
+    Returns
+    -------
+    str
+        boundary_only when answer digests match, exact_only when they differ
+        and both boundaries were found, or mixed.
     """
     if own_cell.get("answer_digest") == foreign_cell.get("answer_digest"):
         return "boundary_only"
@@ -908,9 +956,19 @@ def aggregate_candidate(records: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def shared_fixtures(records_by_candidate: dict[str, list[dict[str, Any]]]) -> frozenset[str]:
-    """Fixture ids recorded for every candidate: the
-    selection conditions' population (canonical-form
-    discipline).
+    """Find fixture IDs recorded for every candidate.
+
+    Parameters
+    ----------
+    records_by_candidate
+        Ordered ground records keyed by candidate name, with a fixture ID on
+        every record.
+
+    Returns
+    -------
+    frozenset[str]
+        Intersection of recorded fixture IDs across candidate lists. An empty
+        candidate mapping yields an empty set.
     """
     populations: list[frozenset[str]] = []
     for records in records_by_candidate.values():
@@ -968,9 +1026,22 @@ def arm_selection(
     records_by_candidate: dict[str, list[dict[str, Any]]],
     arm: str,
 ) -> dict[str, Any]:
-    """Per-arm selection readout over the shared population
-    (canonical-form discipline): withheld when the restricted
-    completed sets differ across candidates or are empty.
+    """Select a candidate on the same completed population for one arm.
+
+    Parameters
+    ----------
+    records_by_candidate
+        Ordered ground records keyed by candidate name, with a fixture ID on
+        every record.
+    arm
+        History-frame condition key to compare.
+
+    Returns
+    -------
+    dict[str, Any]
+        Decision, winner and withholding status. A missing, empty, or
+        mismatched completed population gives an unavailable decision with a
+        detail code.
     """
     shared = shared_fixtures(records_by_candidate)
     own = _selection_over(records_by_candidate, arm, shared) if shared else None
@@ -985,12 +1056,21 @@ def arm_selection(
 
 
 def winner_headline(baseline: Any, other: Any) -> dict[str, Any]:
-    """The winner headline for one contrast, as a total
-    function of the two arms' selections (canonical-form
-    semantics): selection-vs-abstention is NEVER a winner
-    change; ``winner_changed`` is True only for a genuine
-    winner change, and None when either selection was
-    withheld (the comparison is then undefined, not stable).
+    """Compare the selections for two history-frame arms.
+
+    Parameters
+    ----------
+    baseline
+        Candidate selection recorded for the baseline arm.
+    other
+        Candidate selection recorded for the comparison arm.
+
+    Returns
+    -------
+    dict[str, Any]
+        Headline, detail and winner change flag. The flag is None if selection
+        is missing or withheld. A selected-to-abstained transition has its own
+        headline.
     """
     if not isinstance(baseline, dict) or not isinstance(other, dict):
         return {
@@ -1018,12 +1098,21 @@ def winner_headline(baseline: Any, other: Any) -> dict[str, Any]:
 def primary_flips(
     conditions: dict[str, Any], primary: dict[str, Any] | None
 ) -> list[dict[str, Any]]:
-    """Flips of the per-arm selections against the primary
-    run (synthhistory's verdict mapping): the run's success
-    decisions map onto the selection vocabulary, other
-    outcomes compare verbatim; withheld arms never flip.
-    These flips pool history presence with frame and are
-    printed separately, never as the headline.
+    """Compare measured history arms with the primary search decision.
+
+    Parameters
+    ----------
+    conditions
+        Selections by history-frame arm, including withheld flags.
+    primary
+        Original run decision and winner if available.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Changes in decision or winner on usable headline arms. Held-out
+        outcomes project to their selected search result, and withholding
+        contributes no flip.
     """
     if not isinstance(primary, dict):
         return []

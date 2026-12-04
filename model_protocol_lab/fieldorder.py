@@ -549,7 +549,23 @@ def arm_prompt(spec: dict[str, Any], arm: str) -> str:
 
 
 def spec_by_id(spec_id: str) -> dict[str, Any]:
-    """Look up a frozen spec by id; raises ValueError if unknown."""
+    """Read a frozen case specification.
+
+    Parameters
+    ----------
+    spec_id : str
+        Identifier in the frozen specification table.
+
+    Returns
+    -------
+    dict[str, Any]
+        Specification for the requested identifier.
+
+    Raises
+    ------
+    ValueError
+        The identifier is unknown.
+    """
     for spec in FIELD_ORDER_SPECS:
         if spec["id"] == spec_id:
             return spec
@@ -641,12 +657,21 @@ def parse_document(text: object) -> dict[str, Any]:
 
 
 def field_correct(spec: dict[str, Any], field: str, field_values: dict[str, Any]) -> bool:
-    """Whether a produced field value equals the expected value.
+    """Check a recorded field value against its expected commitment.
 
-    Derived from the commitment: the key must be present with a
-    canonical string whose digest equals the expected value's
-    canonical digest. A None (no canonical form) is incorrect
-    for every field.
+    Parameters
+    ----------
+    spec : dict[str, Any]
+        Frozen schema and expected field values.
+    field : str
+        Name of the field being checked.
+    field_values : dict[str, Any]
+        Recorded canonical values keyed by field name.
+
+    Returns
+    -------
+    bool
+        Whether the canonical field value matches the expected digest.
     """
     value = field_values.get(field)
     if type(value) is not str:
@@ -655,14 +680,22 @@ def field_correct(spec: dict[str, Any], field: str, field_values: dict[str, Any]
 
 
 def schema_ok(spec: dict[str, Any], kind: str, field_values: dict[str, Any]) -> bool:
-    """The recomputed schema verdict for one parsed document.
+    """Recompute the recorded document’s schema verdict.
 
-    The verdict is the flat schema check over the reconstructed
-    document and nothing else (the frozen CHECKING rule):
-    duplicate keys are an adherence condition, not a schema
-    input. A None value fails its key's check before
-    reconstruction, so the verdict is False whenever any value
-    has no canonical form.
+    Parameters
+    ----------
+    spec : dict[str, Any]
+        Frozen schema and expected field values.
+    kind : str
+        Recorded kind of parsed document.
+    field_values : dict[str, Any]
+        Recorded canonical values keyed by field name.
+
+    Returns
+    -------
+    bool
+        Whether the reconstructed canonical fields satisfy the declared
+        schema.
     """
     from .structured import check_schema
 
@@ -680,7 +713,22 @@ def schema_ok(spec: dict[str, Any], kind: str, field_values: dict[str, Any]) -> 
 
 
 def record_derived(spec: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
-    """All scored quantities of one record, derived from its fields."""
+    """Derive the scored results from one field-order record.
+
+    Parameters
+    ----------
+    spec : dict[str, Any]
+        Frozen schema and expected field values.
+    record : dict[str, Any]
+        Ground row carrying the document kind, fields and completion
+        details.
+
+    Returns
+    -------
+    dict[str, Any]
+        Parse status, schema adherence, answer correctness and combined
+        verdict.
+    """
     kind = record["document_kind"]
     field_values = record["field_values"]
     parse_ok = kind in ("object", "non_object")
@@ -700,7 +748,21 @@ def record_derived(spec: dict[str, Any], record: dict[str, Any]) -> dict[str, An
 
 
 def sign_test_p(n_pos: int, n_neg: int) -> float:
-    """Exact two-sided sign-test p-value for discordant counts."""
+    """Calculate the exact two-sided sign-test probability.
+
+    Parameters
+    ----------
+    n_pos : int
+        Number of eligible pairs favoring the first direction.
+    n_neg : int
+        Number of eligible pairs favoring the second direction.
+
+    Returns
+    -------
+    float
+        Two-sided probability for the discordant counts, with 1.0 for an
+        empty set.
+    """
     n = n_pos + n_neg
     if n == 0:
         return 1.0
@@ -935,7 +997,21 @@ def aggregate_candidate(records: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
-    """The field-order protocol object (fingerprint added by the stage)."""
+    """Build the frozen field-order protocol record.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed used to generate or pair the fixed cases.
+    backend_fingerprint : str
+        Recorded identity of the inference backend.
+
+    Returns
+    -------
+    dict[str, Any]
+        Specification and rule identities, resource limits and run
+        identities.
+    """
     if type(seed) is not int or isinstance(seed, bool):
         raise ValueError("seed must be an int")
     return {
@@ -956,5 +1032,18 @@ def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
 
 
 def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
-    """Digest binding the whole protocol object."""
+    """Hash the canonical field-order protocol record.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed used to generate or pair the fixed cases.
+    backend_fingerprint : str
+        Recorded identity of the inference backend.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the canonical protocol JSON.
+    """
     return digest_text(_canonical_json(protocol_object(seed, backend_fingerprint)))

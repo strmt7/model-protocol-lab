@@ -348,20 +348,15 @@ exists to make.)
   reports the selection over its own completed set with
   `flip: false` when not withheld.
 
-There is no summary classification and no latency claim of any
-kind (the cycle-179 closure: depth curves are verdict curves).
-The falsification reading is stated, not encoded: a candidate
-whose curve is flat across depths at both doses — no depth
-effect beyond its own false-recall floor — falsifies "this
-template exhibits position-dependent recall" for that
-candidate, and the section prints the curve either way. Two
-scope limits are part of the readout, not footnotes: the
-filler is topically *dissimilar* prose (Chroma showed similar
-distractors hurt more, so these curves are a lower bound on
-position effects under realistic retrieval bulk), and each
-cell is one greedy generation — the curve is a 5-point sample
-of position, with per-depth resolution set by the headline
-population's denominator.
+Equal aggregate rates across both doses and all sampled depths show a
+flat verdict curve for that candidate's measured populations. Individual
+fixture changes can cancel in the aggregate. The absent-needle controls
+report a separate false-pass rate for their own measured cases.
+
+Each cell uses one greedy generation. The curve samples five positions and
+its resolution depends on the shared population count. The filler is
+topically dissimilar prose. Similar distractors and retrieved documents
+require a separate control with those inputs.
 
 ## Records and validation
 

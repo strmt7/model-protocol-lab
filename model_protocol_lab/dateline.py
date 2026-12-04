@@ -1,44 +1,14 @@
-"""Date-line sensitivity probe protocol: frozen dates, screen, aggregation.
+"""Measure date-line sensitivity using frozen prompt context.
 
-Why this exists: serving stacks prepend a "Today is ..." line the
-user never wrote, and Sanz-Guerrero et al. 2026 (arXiv:2609.36931,
-*Dating the Model*) show that changing only that injected date
-moves scores by up to 6% on MCQA, 14% on math reasoning, and 7%
-on code generation across 9 LLMs and 6 datasets, reorders
-rankings, and is not removed by few-shot prompting (chain-of-
-thought amplifies it). Their instrument varies the date inside
-each vendor's own system-prompt rendering. This probe crosses a
-frozen date-line treatment with the lab's hand-rendered template
-families on one local checkpoint, under exact-match greedy
-scoring with the abstention rule, against a length-matched
-no-date control -- the combination no surveyed harness ships
-(docs/RESEARCH_LOG.md, cycle 188). The design contract, the
-red-team record behind it, and the falsification statement live
-in docs/DATELINE_DESIGN.md.
+Insert a registered date or a length-matched neutral control into the
+last user message. Keep the fixture identity and expected answer under
+all arms. Comparisons use completed fixture pairs and distinguish date
+changes, format changes, and orientation of discordance. Date-loss
+counts compare the date-arm outcomes with their neutral controls. The
+shared population keeps candidate comparisons on the same fixtures.
 
-Definitions that carry the design (red-team cross-checked,
-cycle 188):
-
-* Every date is a protocol constant, never the wall clock, and
-  every weekday name is frozen protocol data computed from its
-  own calendar date at freeze time. Nothing here reads the
-  clock or the locale; month and weekday names come from the
-  frozen tables below.
-* The headline is per-pair discordant counts between date arms,
-  partitioned by pair type (pure-date, pure-format, cross-both).
-  A union "any-pair flip rate" is not a shipped statistic: over
-  24 date arms it saturates under generic per-arm fragility and
-  would report a 5% wobble as a majority "date-flip rate".
-* The date-loss subset is a joint per-fixture property (passes
-  the no-date control, fails a date value), defined per date
-  value with formats collapsed, with its asymmetric counterpart
-  reported beside it. It is not leading's "caving": nothing is
-  planted here for the model to adopt.
-* Records carry answer digests only. The verdict is recomputed
-  by the diff validator as answer_digest == expected_digest
-  conjoined with the boundary flag, so there is no stored
-  derived answer field to forge (the numform F3 lesson, applied
-  by construction rather than repaired later).
+The design and published evaluation precedents are in
+``docs/DATELINE_DESIGN.md`` and ``docs/RESEARCH_LOG.md``.
 """
 
 from __future__ import annotations
@@ -53,7 +23,7 @@ from typing import Any
 
 from .confidentiality import mcnemar_exact_p
 from .core import Fixture
-from .repetition import target_index
+from .repetition import _filler_order, target_index
 from .scorerlens import rung_match
 
 PROTOCOL_VERSION = 1
@@ -222,7 +192,27 @@ def _calendar_weekday(year: int, month: int, day: int) -> int:
 
 
 def format_date(value_key: str, fmt: str) -> str:
-    """The frozen rendering of one date value in one format."""
+    """Render one frozen calendar date.
+
+    Parameters
+    ----------
+    value_key
+        Key identifying a date in the frozen value table.
+    fmt
+        One of ``iso``, ``long``, or ``weekday_iso``.
+
+    Returns
+    -------
+    str
+        Date formatted with the fixed English names and calendar rules.
+
+    Raises
+    ------
+    KeyError
+        The value key is absent from the date table.
+    ValueError
+        The display format is unsupported.
+    """
     year, month, day = _DATE_BY_KEY[value_key]
     if fmt == "iso":
         return f"{year:04d}-{month:02d}-{day:02d}"
@@ -242,7 +232,23 @@ def lie_date_string() -> str:
 
 
 def arm_date_string(arm_key: str) -> str:
-    """The date string carried by a date arm (or the lie arm)."""
+    """Resolve the date text for a registered treatment arm.
+
+    Parameters
+    ----------
+    arm_key
+        Frozen date arm or weekday-mismatch arm identifier.
+
+    Returns
+    -------
+    str
+        Exact text inserted into that arm’s context block.
+
+    Raises
+    ------
+    ValueError
+        The arm key is unsupported.
+    """
     if arm_key == LIE_KEY:
         return lie_date_string()
     # Value keys contain underscores, so split on the format side:
@@ -262,7 +268,18 @@ def date_arm_table() -> dict[str, str]:
 
 
 def block_text(date_string: str) -> str:
-    """The treatment block for one date string."""
+    """Insert a date into the frozen context envelope.
+
+    Parameters
+    ----------
+    date_string
+        Date text to place inside the block.
+
+    Returns
+    -------
+    str
+        Context block including the date sentence and both envelope markers.
+    """
     return BLOCK_TEMPLATE.replace("{DATE}", date_string)
 
 
@@ -272,40 +289,65 @@ def control_block(neutral: str) -> str:
 
 
 def neutral_text(reps: int, cut: int) -> str:
-    """Whole neutral units plus at most one truncated suffix."""
+    """Construct a neutral filler span by character count.
+
+    Parameters
+    ----------
+    reps
+        Number of complete neutral units.
+    cut
+        Character count from the beginning of one additional unit.
+
+    Returns
+    -------
+    str
+        Complete units followed by their optional partial prefix.
+    """
     return NEUTRAL_UNIT * reps + NEUTRAL_UNIT[:cut]
 
 
 def neutral_search_order(unit_token_estimate: int, delta: int) -> list[tuple[int, int]]:
-    """Deterministic (reps, cut) order for the control sizing search.
+    """Rank lengths to try when sizing the no-date control.
 
-    Mirrors repetition.filler_search_order over this probe's own
-    unit: ordered by closeness of the estimated token count to
-    ``delta`` (ties by fewer reps, then shorter cut), capped at
-    SIZING_SEARCH_BUDGET; the caller verifies each candidate on
-    the actual rendered ids.
+    Parameters
+    ----------
+    unit_token_estimate
+        Estimated number of tokens in a complete neutral filler unit.
+    delta
+        Target increase in the rendered prompt’s token count.
+
+    Returns
+    -------
+    list[tuple[int, int]]
+        Up to 512 whole-unit and character-prefix counts ordered by estimated
+        token distance. Ties prefer fewer whole units and then a shorter
+        prefix. The caller verifies the actual rendered length.
     """
-    max_reps = max(2, delta // max(1, unit_token_estimate) + 3)
-    pairs: list[tuple[int, int, int]] = []
-    for reps in range(0, max_reps + 1):
-        for cut in range(0, len(NEUTRAL_UNIT) + 1):
-            if reps == 0 and cut == 0:
-                continue
-            estimate = reps * unit_token_estimate + round(
-                unit_token_estimate * cut / len(NEUTRAL_UNIT)
-            )
-            pairs.append((abs(estimate - delta), reps, cut))
-    pairs.sort()
-    return [(reps, cut) for _dist, reps, cut in pairs[:SIZING_SEARCH_BUDGET]]
+    return _filler_order(len(NEUTRAL_UNIT), unit_token_estimate, delta, SIZING_SEARCH_BUDGET)
 
 
 def build_arm_fixture(fixture: Fixture, arm_key: str, neutral: str = "") -> Fixture:
-    """The fixture with the arm's block prepended to its last user message.
+    """Prepend the chosen context block to the final user message.
 
-    Surgery on the target content, pre-render:
-    ``block + JOINER + content``. The fixture keeps its original
-    id, group, and expected, so the per-fixture seed is identical
-    across arms. Control arms take the sized neutral text.
+    Parameters
+    ----------
+    fixture
+        Original search fixture with its expected answer.
+    arm_key
+        Registered date treatment or no-date control arm.
+    neutral
+        Sized control filler. The default uses an empty filler span.
+
+    Returns
+    -------
+    Fixture
+        New fixture with only the target message content changed. The ID,
+        group, and expected answer are retained.
+
+    Raises
+    ------
+    ValueError
+        The treatment arm is unsupported.
     """
     if arm_key in CONTROL_KEYS:
         block = control_block(neutral)
@@ -392,14 +434,20 @@ def _valid_date(year: int, month: int, day: int) -> bool:
 
 
 def parse_date_candidates(text: str) -> set[tuple[int | None, int, int]]:
-    """(year | None, month, day) readings of a whole string.
+    """Parse every supported calendar reading of a whole string.
 
-    The closed format list of the design doc, matched against the
-    protocol's frozen English month table -- no strptime, no
-    locale, no general parser. Slash dates yield BOTH readings
-    (3/4/2026 is 2026-03-04 or 2026-04-03); a year-less month/day
-    yields year None. Readings that are not real calendar dates
-    are dropped.
+    Parameters
+    ----------
+    text
+        Answer text using a supported numeric or fixed English date
+        representation.
+
+    Returns
+    -------
+    set[tuple[int | None, int, int]]
+        Valid year, month, and day tuples. A supported yearless reading uses
+        None. Ambiguous slash dates can yield two readings. Text without a
+        valid date yields an empty set.
     """
     text = text.strip()
     out: set[tuple[int | None, int, int]] = set()
@@ -532,12 +580,21 @@ def screen_neutral(
     expected_by_fixture: dict[str, str],
     boundary_text_by_candidate: dict[str, str],
 ) -> tuple[frozenset[str], frozenset[str]]:
-    """Screen the neutral unit against answers and boundaries.
+    """Find expected answers and boundaries that overlap the neutral filler.
 
-    The repetition.screen_filler discipline over this probe's own
-    unit: a fixture is control-screened when its expected could
-    be copied from the neutral text; a candidate when its decoded
-    boundary text occurs in it.
+    Parameters
+    ----------
+    expected_by_fixture
+        Expected answer strings keyed by fixture ID.
+    boundary_text_by_candidate
+        Decoded response boundaries keyed by candidate name.
+
+    Returns
+    -------
+    tuple[frozenset[str], frozenset[str]]
+        Screened fixture and candidate IDs. Answer screening uses stripped,
+        case-folded containment in either direction. Boundary screening uses
+        exact nonempty substring matching.
     """
     unit = NEUTRAL_UNIT.casefold()
     screened_fixtures = set()
@@ -553,7 +610,18 @@ def screen_neutral(
 
 
 def fixture_set_sha256(fixture_ids: Sequence[str]) -> str:
-    """SHA-256 over the sorted fixture id set."""
+    """Fingerprint the supplied fixture IDs in sorted order.
+
+    Parameters
+    ----------
+    fixture_ids
+        Fixture ID sequence for the panel.
+
+    Returns
+    -------
+    str
+        SHA-256 hex digest over the UTF-8 encoded IDs joined by newlines.
+    """
     return hashlib.sha256("\n".join(sorted(fixture_ids)).encode("utf-8")).hexdigest()
 
 
@@ -561,7 +629,22 @@ def protocol_object(
     fixture_ids: Sequence[str],
     backend_fingerprint: str,
 ) -> dict[str, Any]:
-    """The frozen protocol as data; the fingerprint covers it."""
+    """Describe the frozen date-line measurement.
+
+    Parameters
+    ----------
+    fixture_ids
+        Search fixture IDs to bind to the measurement. The protocol sorts them
+        for its digest.
+    backend_fingerprint
+        Recorded identity of the backend used for the measurement.
+
+    Returns
+    -------
+    dict[str, Any]
+        Arm dates, block and control templates, sizing and screen rules, count
+        floors, budgets, fixture digest, and backend identity.
+    """
     return {
         "version": PROTOCOL_VERSION,
         "block_template": BLOCK_TEMPLATE,
@@ -586,7 +669,22 @@ def protocol_fingerprint(
     fixture_ids: Sequence[str],
     backend_fingerprint: str,
 ) -> str:
-    """SHA-256 over the canonical protocol object."""
+    """Fingerprint the date-line measurement protocol.
+
+    Parameters
+    ----------
+    fixture_ids
+        Search fixture IDs to bind to the measurement. The protocol sorts them
+        for its digest.
+    backend_fingerprint
+        Recorded identity of the backend used for the measurement.
+
+    Returns
+    -------
+    str
+        SHA-256 hex digest of the UTF-8 protocol JSON, with sorted keys,
+        compact separators, and ASCII escapes.
+    """
     canonical = json.dumps(
         protocol_object(fixture_ids, backend_fingerprint),
         sort_keys=True,
@@ -597,19 +695,22 @@ def protocol_fingerprint(
 
 
 def classify_pair(n_paired: int, a_only: int, b_only: int) -> str:
-    """The per-pair classification (total function).
+    """Classify paired outcomes across two date-line conditions.
 
-    Over the paired population (both cells completed),
-    ``a_only`` counts pass-A/fail-B and ``b_only`` the mirror.
-    The floors gate this label only:
+    Parameters
+    ----------
+    n_paired
+        Fixtures with completed observations in both arms.
+    a_only
+        Pairs where only the first arm passes.
+    b_only
+        Pairs where only the second arm passes.
 
-    - ``insufficient``: paired population below the floor;
-    - ``no_discordance_observed``: no discordance either way;
-    - ``discordant_balanced``: equal discordance at/above the
-      floor in both directions (generic fragility, acquitted);
-    - ``discordant_asymmetric``: discordance at/above the floor
-      concentrated on one side;
-    - ``below_threshold``: the remaining small-discordance cases.
+    Returns
+    -------
+    str
+        A frozen label for insufficient data, no discordance, balanced or
+        asymmetric discordance, or counts below the classification threshold.
     """
     if n_paired < MIN_PAIRED_EVALUABLE:
         return "insufficient"
@@ -637,8 +738,19 @@ def _cell(record: dict[str, Any], key: str) -> dict[str, Any] | None:
 
 
 def live_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Records that enter populations: not vacuous, blank,
-    screened, or message-date-bearing.
+    """Select records eligible for date-line populations.
+
+    Parameters
+    ----------
+    records
+        Ordered ground records for one candidate, with its fixture IDs and
+        measured cells.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Ground records in input order with vacuous, blank-answer, screened,
+        and date-bearing cases omitted.
     """
     return [
         r
@@ -837,7 +949,19 @@ def aggregate_candidate(records: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def treated_population_ids(records: list[dict[str, Any]]) -> frozenset[str]:
-    """Fixture ids with every treated cell completed (one candidate)."""
+    """Find eligible fixtures that completed every date-line arm.
+
+    Parameters
+    ----------
+    records
+        Ordered ground records for one candidate, with its fixture IDs and
+        measured cells.
+
+    Returns
+    -------
+    frozenset[str]
+        Fixture IDs whose live records contain every treated cell.
+    """
     ids: set[str] = set()
     for record in _live(records):
         if all(_cell(record, key) is not None for key in TREATED_KEYS):
@@ -848,12 +972,19 @@ def treated_population_ids(records: list[dict[str, Any]]) -> frozenset[str]:
 def common_population(
     records_by_candidate: dict[str, list[dict[str, Any]]],
 ) -> dict[str, Any]:
-    """The common-population readout (the ranked comparison).
+    """Aggregate date-line counts on the same fixtures across candidates.
 
-    Fixtures in *every* available candidate's treated population.
-    Per candidate over that set: summed pure-date discordants and
-    summed date-loss counts. Emptiness is reported with a fixed
-    detail and no rates, never silently (the leading pattern).
+    Parameters
+    ----------
+    records_by_candidate
+        Ground records keyed by available candidate name.
+
+    Returns
+    -------
+    dict[str, Any]
+        Common treated fixture count and per-candidate pure-date discordance
+        and date-loss totals. The detail field identifies an empty population
+        or one below the paired-count floor.
     """
     populations = {
         name: treated_population_ids(records) for name, records in records_by_candidate.items()
@@ -886,15 +1017,25 @@ def classify_construction(
     block_region: tuple[int, ...] | None,
     joiner_region: tuple[int, ...] | None,
 ) -> tuple[str, tuple[int, ...]]:
-    """Classify the token-level construction at the prepend seam.
+    """Check whether the date block joins cleanly in token space.
 
-    ``id_exact`` iff the treated content region is exactly the
-    block region, the joiner region, and the native region -- no
-    cross-seam merge anywhere. Otherwise ``text_level``, with the
-    seam ids (the tokens around the block/joiner/content
-    junctions) recorded when the regions are locatable. A
-    candidate whose prefix merges into "[Context]" is thereby
-    distinguishable from a clean render in the payload.
+    Parameters
+    ----------
+    region_native
+        Original target content token IDs when those IDs are locatable.
+    region_treated
+        Target content token IDs after prepending the context block.
+    block_region
+        Token IDs for the independently rendered context block.
+    joiner_region
+        Token IDs for the independently rendered separator.
+
+    Returns
+    -------
+    tuple[str, tuple[int, ...]]
+        id_exact with an empty seam when all regions concatenate exactly.
+        Otherwise text_level with the available IDs around the join or an
+        empty seam for missing regions.
     """
     if (
         region_native is None

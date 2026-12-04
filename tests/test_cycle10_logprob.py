@@ -346,14 +346,14 @@ class InterpretationTests(unittest.TestCase):
         diag = self._diag(peak_on_target=True, exact_match=False)
         interp = diag["candidates"][0]["interpretation"]
         self.assertEqual(interp["kind"], "greedy_derailed")
-        self.assertIn("derail", interp["text"].lower())
+        self.assertIn("1 fixture in the high likelihood band", interp["text"])
 
     def test_low_logprob_failed_fixture_reads_weights_dont_know(self):
         """Test low logprob failed fixture reads weights dont know."""
         diag = self._diag(peak_on_target=False, exact_match=False)
         interp = diag["candidates"][0]["interpretation"]
         self.assertEqual(interp["kind"], "weights_dont_know")
-        self.assertIn("likelihood", interp["text"].lower())
+        self.assertIn("1 fixture in the low likelihood band", interp["text"])
 
     def test_no_failures_kind(self):
         """Test no failures kind."""
@@ -485,8 +485,8 @@ class ReportSectionTests(unittest.TestCase):
         self.assertIn('id="logprob-diagnostic"', html)
         # Per-candidate total/mean logprob are visible.
         self.assertIn("mean", html.lower())
-        # Plain-language reading separates the two failure attributions.
-        self.assertIn("derail", html.lower())
+        self.assertIn("high likelihood band", html)
+        self.assertIn("The bands describe likelihood under the recorded prompt.", html)
         # TOC links to the section.
         self.assertIn('href="#logprob-diagnostic"', html)
 

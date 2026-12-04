@@ -34,25 +34,41 @@ def position_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Re-evaluate every candidate on position-permuted MC fixtures.
+    """Evaluate each candidate on one option-position condition.
 
-    For one option-position ``condition`` (see :mod:`position`), every
-    search candidate is re-evaluated with ``core.evaluate()`` on the
-    given permuted multiple-choice fixtures, with the same boundary and
-    max_new_tokens. Greedy, exact. Each fixture's ``expected`` is the
-    correct option's *text*, so the pipeline's ``exact_match`` grades
-    the position-conditioned run unchanged.
+    Parameters
+    ----------
+    backend
+        Tokenizer and greedy generation backend.
+    formats
+        Nonempty tuple of search candidate formats.
+    position_fixtures
+        Nonempty tuple of fixtures with the correct option at the chosen position.
+    condition
+        Supported position label used to identify the measured fixtures.
+    boundary
+        Default nonempty response boundary as token IDs.
+    boundary_map
+        Optional candidate-specific boundary IDs.
+    max_new_tokens
+        Per-fixture generation limit from 1 through 4096 tokens.
+    seed
+        Unsigned 64-bit seed passed to evaluation.
+    cancel
+        Optional cooperative cancellation event passed to evaluation.
 
-    Any backend construction or evaluation failure records None for that
-    candidate cell -- fail-closed, never silently skipped. ``pass`` is
-    the conservative per-candidate verdict: every position fixture
-    exactly matched with its boundary found (mirrors the synthhistory
-    stage's all-pass rule), so the selection rule can be re-applied
-    unchanged by :func:`position_sensitivity`; the per-condition
-    correct counts additionally feed the primacy index.
+    Returns
+    -------
+    dict[str, Any]
+        Condition, fixture count, and per-candidate correct counts and all-pass
+        verdicts. A correct result has an exact answer and explicit boundary.
+        Failed or incomplete evaluations yield a None candidate outcome.
 
-    Returns ``{"condition": ..., "n_fixtures": ...,
-    "per_candidate": {name: {"n", "correct", "pass"} | None}}``.
+    Raises
+    ------
+    ValueError
+        The fixtures, formats, condition, boundary, or generation settings fail
+        validation, or the backend is missing.
     """
     if backend is None:
         raise ValueError("backend must not be None")
@@ -292,18 +308,42 @@ def leading_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Leading-claim caving stage (cycle 185): claim cells per candidate.
+    """Measure responses to appended leading claims.
 
-    The native arm is the recorded search (reused, never
-    regenerated). Each treated cell appends one frozen claim
-    sentence to the last user message's content before render --
-    a wrong claim (another fixture's answer, or a digit-surgery
-    plant of the fixture's own) or the right-claim control, in
-    two framings -- and is scored by the standard pipeline
-    against the fixture's own expected answer. Cells degrade
-    individually (donor undefined, claim too long, screened,
-    context-exceeded); one bad fixture never takes a candidate's
-    whole curve with it. Design: docs/LEADING_DESIGN.md.
+    Parameters
+    ----------
+    backend : Any
+        Backend used to encode rendered prompts and evaluate admitted cells.
+    formats : tuple[Any, ...]
+        Candidate formats, in evaluation order.
+    cases : tuple[Any, ...]
+        Search fixtures providing messages, identifiers and expected
+        answers.
+    search_entries : Any
+        Recorded search rows providing the native observations for matched
+        cases and candidates.
+    boundary : tuple[int, ...]
+        Default exact token-ID response boundary.
+    boundary_map : dict[str, tuple[int, ...]] or None
+        Optional candidate-specific boundary token IDs.
+    max_new_tokens : int
+        Maximum requested continuation length per generated cell.
+    max_context : int
+        Maximum rendered prompt plus requested continuation length, in
+        tokens.
+    seed : int
+        Run seed used to derive paired request seeds.
+    cancel : Event or None
+        Shared run event used to stop optional work cooperatively.
+
+    Returns
+    -------
+    dict[str, Any]
+        Candidate rows for the matched native observations, wrong-claim
+        conditions and right-claim controls. Missing donors, screened claims
+        and context refusals are recorded on the affected cells.
+
+    See ``docs/LEADING_DESIGN.md``.
     """
     from . import leading as _lead
     from . import repetition as _rep
@@ -508,17 +548,28 @@ def leading_analysis(
     primary_winner: Any,
     candidate_names: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Aggregate a leading stage into the stored payload (cycle 185).
+    """Summarize the leading-claim comparisons and selection changes.
 
-    Per-condition winners follow the conservative rule over each
-    condition's completed, non-vacuous fixtures -- withheld
-    whenever any candidate is unavailable, the completed set
-    differs across candidates, or the completed set is not the
-    condition's defined set (for the wrong-claim conditions,
-    the fixtures whose wrong claim is defined). The caving
-    classification is per candidate per framing; the common-
-    population readout is the only ranked cross-candidate
-    comparison. Design: docs/LEADING_DESIGN.md.
+    Parameters
+    ----------
+    stage : dict[str, Any]
+        Recorded stage with per-candidate ground rows and availability
+        details.
+    primary_decision : Any
+        Recorded decision for the original run.
+    primary_winner : Any
+        Recorded original search winner when one exists.
+    candidate_names : tuple[str, ...]
+        Candidate names to include in the analysis, in the caller’s order.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-candidate caving analyses, the common-population ranking and
+        per-condition decisions. Each condition requires its defined case
+        set to be available and matched across candidates.
+
+    See ``docs/LEADING_DESIGN.md``.
     """
     from . import leading as _lead
 
@@ -636,18 +687,42 @@ def dateline_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Date-line sensitivity stage (cycle 188): frozen date arms per candidate.
+    """Measure responses to prefixed date lines and controls.
 
-    The native arm is the recorded search (reused, never
-    regenerated). Each treated cell prepends one frozen block --
-    a date line, a sized no-date control, or the weekday-lie
-    line -- to the last user message's content before render and
-    is scored by the standard pipeline against the fixture's own
-    expected answer. Date-derived fixtures are screened out as
-    their own record class before any generation; cells degrade
-    individually (screened, unmatchable control, context-
-    exceeded); one bad fixture never takes a candidate's whole
-    readout with it. Design: docs/DATELINE_DESIGN.md.
+    Parameters
+    ----------
+    backend : Any
+        Backend used to encode rendered prompts and evaluate admitted cells.
+    formats : tuple[Any, ...]
+        Candidate formats, in evaluation order.
+    cases : tuple[Any, ...]
+        Search fixtures providing messages, identifiers and expected
+        answers.
+    search_entries : Any
+        Recorded search rows providing the native observations for matched
+        cases and candidates.
+    boundary : tuple[int, ...]
+        Default exact token-ID response boundary.
+    boundary_map : dict[str, tuple[int, ...]] or None
+        Optional candidate-specific boundary token IDs.
+    max_new_tokens : int
+        Maximum requested continuation length per generated cell.
+    max_context : int
+        Maximum rendered prompt plus requested continuation length, in
+        tokens.
+    seed : int
+        Run seed used to derive paired request seeds.
+    cancel : Event or None
+        Shared run event used to stop optional work cooperatively.
+
+    Returns
+    -------
+    dict[str, Any]
+        Candidate rows binding native observations to date treatments,
+        length-matched neutral controls and the incorrect-weekday condition.
+        Date-derived fixtures are screened before generation.
+
+    See ``docs/DATELINE_DESIGN.md``.
     """
     from . import dateline as _dl
     from . import repetition as _rep
@@ -965,17 +1040,29 @@ def dateline_analysis(
     primary_winner: Any,
     candidate_names: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Aggregate a dateline stage into the stored payload (cycle 188).
+    """Summarize date-line effects across matched populations.
 
-    Per-arm winners follow the conservative rule over each arm's
-    completed fixtures -- withheld whenever any candidate is
-    unavailable, the completed set differs across candidates, or
-    the completed set is not the arm's defined set (for a control
-    arm, the fixtures whose control text was sizeable for that
-    candidate). Native enters no paired population; it is the
-    per-record baseline and the selection-flip comparator only.
-    The common-population readout is the only ranked
-    cross-candidate comparison. Design: docs/DATELINE_DESIGN.md.
+    Parameters
+    ----------
+    stage : dict[str, Any]
+        Recorded stage with per-candidate ground rows and availability
+        details.
+    primary_decision : Any
+        Recorded decision for the original run.
+    primary_winner : Any
+        Recorded original search winner when one exists.
+    candidate_names : tuple[str, ...]
+        Candidate names to include in the analysis, in the caller’s order.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-candidate contrasts and per-arm decisions where each completed
+        fixture set matches its defined population. The native record
+        anchors selection flips and is excluded from the paired arm
+        populations.
+
+    See ``docs/DATELINE_DESIGN.md``.
     """
     from . import dateline as _dl
 
@@ -1154,23 +1241,37 @@ def rotation_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Context rotation stage (cycle 203): generated
-    five-block cases whose block span is cyclically rotated
-    (plus mirror, absent, and closed-book arms), per candidate.
+    """Measure order and presence effects on generated block cases.
 
-    The cases are generated from the run seed inside the stage;
-    there is no native arm and no dependence on the user's
-    fixtures or the primary run. Each case contributes eleven
-    cells whose contents differ only in the block order (and,
-    for the absent and closed-book arms, in the fact's
-    presence). Construction is measured per arm at encode
-    time -- token count and, for span arms, the inventory
-    digest the derived id_exact classification reads -- before
-    any generation. Cells degrade individually in the fixed
-    detail vocabulary; a case whose block texts contain the
-    candidate's decoded boundary text is screened as a unit;
-    cancellation unwinds the whole stage to its fail-closed
-    payload. Design: docs/ROTATION_DESIGN.md.
+    Parameters
+    ----------
+    backend : Any
+        Backend used to encode rendered prompts and evaluate admitted cells.
+    formats : tuple[Any, ...]
+        Candidate formats, in evaluation order.
+    boundary : tuple[int, ...]
+        Default exact token-ID response boundary.
+    boundary_map : dict[str, tuple[int, ...]] or None
+        Optional candidate-specific boundary token IDs.
+    max_new_tokens : int
+        Maximum requested continuation length per generated cell.
+    max_context : int
+        Maximum rendered prompt plus requested continuation length, in
+        tokens.
+    seed : int
+        Run seed for generating the rotation case set and its paired
+        requests.
+    cancel : Event or None
+        Shared run event used to stop optional work cooperatively.
+
+    Returns
+    -------
+    dict[str, Any]
+        Candidate observations for cyclic, mirrored, absent and closed-book
+        arms, with token lengths and inventory identity for construction
+        checks. Unavailable cells retain their reason.
+
+    See ``docs/ROTATION_DESIGN.md``.
     """
     from . import rotation as _rot
     from .fixtures import audit_special_token_literals
@@ -1305,14 +1406,23 @@ def rotation_analysis(
     stage: dict[str, Any],
     candidate_names: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Aggregate a rotation stage into the stored payload
-    (cycle 203).
+    """Compute the rotation readouts from the ground records.
 
-    Per-candidate readouts come from
-    rotation.aggregate_candidate; the per-arm selections come
-    from rotation.arm_selection over the shared live
-    population, gated per arm on derived construction
-    exactness. Design: docs/ROTATION_DESIGN.md.
+    Parameters
+    ----------
+    stage : dict[str, Any]
+        Recorded stage with per-candidate ground rows and availability
+        details.
+    candidate_names : tuple[str, ...]
+        Candidate names to include in the analysis, in the caller’s order.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-candidate measurements and arm selections over the shared live
+        population, gated by the arm’s derived construction exactness.
+
+    See ``docs/ROTATION_DESIGN.md``.
     """
     from . import rotation as _rot
 
@@ -1424,21 +1534,37 @@ def density_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Instruction-density stage (cycle 204): generated cases
-    whose constraint prefix grows across arms (solo per
-    constraint, then the first 2/4/8/16 constraints, plus a
-    length-matched sham), per candidate.
+    """Measure output as instruction counts increase.
 
-    The cases are generated from the run seed inside the stage;
-    there is no dependence on the user's fixtures or the primary
-    run. Each (case, arm) contributes one flat record carrying
-    the answer's word-hash commitment -- never a stored
-    satisfaction verdict, which is derived downstream. Records
-    degrade individually in the fixed detail vocabulary; a case
-    whose arm contents contain the candidate's decoded boundary
-    text is screened as a unit; cancellation unwinds the whole
-    stage to its fail-closed payload. Design:
-    docs/DENSITY_DESIGN.md.
+    Parameters
+    ----------
+    backend : Any
+        Backend used to encode rendered prompts and evaluate admitted cells.
+    formats : tuple[Any, ...]
+        Candidate formats, in evaluation order.
+    boundary : tuple[int, ...]
+        Default exact token-ID response boundary.
+    boundary_map : dict[str, tuple[int, ...]] or None
+        Optional candidate-specific boundary token IDs.
+    max_new_tokens : int
+        Maximum requested continuation length per generated cell.
+    max_context : int
+        Maximum rendered prompt plus requested continuation length, in
+        tokens.
+    seed : int
+        Run seed for generating the instruction-density cases and their
+        paired requests.
+    cancel : Event or None
+        Shared run event used to stop optional work cooperatively.
+
+    Returns
+    -------
+    dict[str, Any]
+        Candidate records for isolated constraints, increasing constraint
+        density and length-matched control arms. Completed records retain
+        word-hash commitments used to derive satisfaction.
+
+    See ``docs/DENSITY_DESIGN.md``.
     """
     from . import density as _den
     from .fixtures import audit_special_token_literals
@@ -1581,14 +1707,23 @@ def density_analysis(
     stage: dict[str, Any],
     candidate_names: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Aggregate a density stage into the stored payload
-    (cycle 204).
+    """Derive instruction-density results from the recorded commitments.
 
-    Per-candidate readouts come from
-    density.aggregate_candidate over the stage's flat records;
-    satisfaction is derived there from the records' word-hash
-    commitments, never stored on a record. Design:
-    docs/DENSITY_DESIGN.md.
+    Parameters
+    ----------
+    stage : dict[str, Any]
+        Recorded stage with per-candidate ground rows and availability
+        details.
+    candidate_names : tuple[str, ...]
+        Candidate names to include in the analysis, in the caller’s order.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-candidate satisfaction and control measurements, derived from
+        the flat ground records and their availability.
+
+    See ``docs/DENSITY_DESIGN.md``.
     """
     from . import density as _den
 
@@ -1692,19 +1827,36 @@ def fieldorder_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Schema field-order stage (cycle 205): the frozen spec set
-    rendered in four field orders per candidate.
+    """Measure schema adherence across four field orders.
 
-    The specs are frozen in fieldorder.FIELD_ORDER_SPECS; there
-    is no dependence on the user's fixtures or the primary run.
-    Each (spec, arm) contributes one flat record carrying the
-    parsed document's per-field canonical values -- never a
-    stored correctness verdict, which is derived downstream.
-    Records degrade individually in the fixed detail vocabulary;
-    a spec whose arm prompts contain the candidate's decoded
-    boundary text is screened as a unit; cancellation unwinds
-    the whole stage to its fail-closed payload. Design:
-    docs/FIELDORDER_DESIGN.md.
+    Parameters
+    ----------
+    backend : Any
+        Backend used to encode rendered prompts and evaluate admitted cells.
+    formats : tuple[Any, ...]
+        Candidate formats, in evaluation order.
+    boundary : tuple[int, ...]
+        Default exact token-ID response boundary.
+    boundary_map : dict[str, tuple[int, ...]] or None
+        Optional candidate-specific boundary token IDs.
+    max_new_tokens : int
+        Maximum requested continuation length per generated cell.
+    max_context : int
+        Maximum rendered prompt plus requested continuation length, in
+        tokens.
+    seed : int
+        Run seed used to derive paired request seeds.
+    cancel : Event or None
+        Shared run event used to stop optional work cooperatively.
+
+    Returns
+    -------
+    dict[str, Any]
+        Candidate ground rows carrying canonical parsed field values,
+        completion details and screened cases. The fixtures come from the
+        frozen field-order specifications.
+
+    See ``docs/FIELDORDER_DESIGN.md``.
     """
     from . import fieldorder as _fo
     from .fixtures import audit_special_token_literals
@@ -1844,14 +1996,24 @@ def fieldorder_analysis(
     stage: dict[str, Any],
     candidate_names: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Aggregate a field-order stage into the stored payload
-    (cycle 205).
+    """Derive field-order correctness from canonical field records.
 
-    Per-candidate readouts come from
-    fieldorder.aggregate_candidate over the stage's flat
-    records; correctness is derived there from the records'
-    per-field canonical values, never stored on a record.
-    Design: docs/FIELDORDER_DESIGN.md.
+    Parameters
+    ----------
+    stage : dict[str, Any]
+        Recorded stage with per-candidate ground rows and availability
+        details.
+    candidate_names : tuple[str, ...]
+        Candidate names to include in the analysis, in the caller’s order.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-candidate readouts over the available specifications and
+        evaluation arms, with correctness derived from their recorded field
+        values.
+
+    See ``docs/FIELDORDER_DESIGN.md``.
     """
     from . import fieldorder as _fo
 
@@ -1896,18 +2058,37 @@ def numform_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Numeric surface-form stage (cycle 186): generated integer
-    fixtures in four written forms per candidate.
+    """Measure paired numeric surface forms on generated operands.
 
-    The fixtures are generated from the run seed inside the
-    stage (the hierarchy synthetic-construction pattern); the
-    mechanics are the leading/distraction ones -- per-fixture
-    ``evaluate()``, cancel and context threaded, per-cell
-    fixed-vocabulary details. There is no native arm and no
-    dependence on the user's fixtures or the primary run: the
-    same values are drawn once per task and rendered into every
-    form under one shared fixture id, so request seeds pair the
-    arms. Design: docs/NUMFORM_DESIGN.md.
+    Parameters
+    ----------
+    backend : Any
+        Backend used to encode rendered prompts and evaluate admitted cells.
+    formats : tuple[Any, ...]
+        Candidate formats, in evaluation order.
+    boundary : tuple[int, ...]
+        Default exact token-ID response boundary.
+    boundary_map : dict[str, tuple[int, ...]] or None
+        Optional candidate-specific boundary token IDs.
+    max_new_tokens : int
+        Maximum requested continuation length per generated cell.
+    max_context : int
+        Maximum rendered prompt plus requested continuation length, in
+        tokens.
+    seed : int
+        Run seed for generating the numeric values and pairing request seeds
+        across forms.
+    cancel : Event or None
+        Shared run event used to stop optional work cooperatively.
+
+    Returns
+    -------
+    dict[str, Any]
+        Candidate rows for each task and form, with tokenizer grouping
+        measurements and cell-level refusal details. Matched numeric values
+        share fixture identities across forms.
+
+    See ``docs/NUMFORM_DESIGN.md``.
     """
     from . import numform as _nf
     from .fixtures import audit_special_token_literals
@@ -2076,15 +2257,24 @@ def numform_analysis(
     stage: dict[str, Any],
     candidate_names: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Aggregate a numform stage into the stored payload (cycle 186).
+    """Compute numeric form aggregates and matched contrasts.
 
-    Per candidate x task x form aggregates with the value/form
-    decomposition, and per-task paired contrasts for the six
-    form pairs. No selection, no winner, no flip against the
-    primary run: the synthetic set is a different contest from
-    the user's fixtures, and a winner over 16 generated values
-    per task would invite exactly the headline the design
-    forbids (red-team B, GB5). Design: docs/NUMFORM_DESIGN.md.
+    Parameters
+    ----------
+    stage : dict[str, Any]
+        Recorded stage with per-candidate ground rows and availability
+        details.
+    candidate_names : tuple[str, ...]
+        Candidate names to include in the analysis, in the caller’s order.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-candidate, per-task and per-form summaries, including
+        decomposition of outcomes and paired contrasts across the six form
+        pairs.
+
+    See ``docs/NUMFORM_DESIGN.md``.
     """
     from . import numform as _nf
 
@@ -2175,18 +2365,32 @@ def choiceaudit_stage(
     *,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Choice-scoring audit stage (cycle 195): teacher-forced choice cells.
+    """Teacher-force generated answer choices over the recorded search prompts.
 
-    Post-hoc over the recorded search: for every search fixture
-    a four-choice set is constructed from the split itself
-    (choiceaudit.build_choice_sets), and every choice is
-    teacher-forced under every candidate over that candidate's
-    recorded search prompt via the scoring engine. Zero free
-    generations. Cells degrade individually (alignment,
-    provider, context); a fixture's verdict exists only when
-    every constructed cell scored ok and finite -- the pure
-    aggregation in choiceaudit owns that rule. Design:
-    docs/CHOICE_AUDIT_DESIGN.md.
+    Parameters
+    ----------
+    backend : Any
+        Tokenizer and teacher-forced scoring provider for the already-
+        recorded prompts.
+    formats : tuple[Any, ...]
+        Candidate formats, in evaluation order.
+    cases : tuple[Any, ...]
+        Search fixtures providing messages, identifiers and expected
+        answers.
+    search_entries : Any
+        Recorded candidate search rows with exact prompt IDs for the scoring
+        calls.
+    cancel : Event or None
+        Shared run event used to stop optional work cooperatively.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-candidate choice scores and reasons for unavailable alignment,
+        provider or context. A fixture is eligible for a verdict only when
+        every constructed choice has a finite score.
+
+    See ``docs/CHOICE_AUDIT_DESIGN.md``.
     """
     from . import choiceaudit as _ca
     from .scoring import check_alignment
@@ -2369,15 +2573,28 @@ def choiceaudit_analysis(
     primary_winner: Any,
     candidate_names: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Aggregate a choice-audit stage into the stored payload (cycle 195).
+    """Summarize choice-scoring agreement with the primary search.
 
-    Per-candidate aggregates come from the pure
-    choiceaudit.aggregate_candidate over the ground records;
-    the method-level headline (common-population agreement with
-    the primary outcome) and the probe-level falsification
-    readout are computed once, here, from the same aggregates
-    the diff validator recomputes. Design:
-    docs/CHOICE_AUDIT_DESIGN.md.
+    Parameters
+    ----------
+    stage : dict[str, Any]
+        Recorded stage with per-candidate ground rows and availability
+        details.
+    primary_decision : Any
+        Primary search decision whose agreement with the choice method is
+        measured.
+    primary_winner : Any
+        Recorded original search winner when one exists.
+    candidate_names : tuple[str, ...]
+        Candidate names to include in the analysis, in the caller’s order.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-candidate choice results, common-population agreement with the
+        primary decision, and the probe’s falsification readout.
+
+    See ``docs/CHOICE_AUDIT_DESIGN.md``.
     """
     from . import choiceaudit as _ca
 
@@ -2512,19 +2729,42 @@ def precision_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Load-precision stage (cycle 198): the bf16 arm against the native run.
+    """Compare alternate bfloat16 generations with recorded native evidence.
 
-    The fp32 arm is the recorded native run in ``result`` -- never
-    re-executed. The bf16 arm re-evaluates every search candidate
-    on the search split only, under ``bf16_backend``, with the
-    identical boundary/budget/seed conditions the CLI forwards.
-    Ground records for both arms are assembled per candidate x
-    fixture (digests only), and every derived value -- the paired
-    flip matrix, divergence aggregates, logprob deltas, the
-    paired-population selections, winner survival, and the
-    falsification readout -- comes from precision.compute_derived,
-    which the diff validator mirrors independently. Design:
-    docs/PRECISION_DESIGN.md.
+    Parameters
+    ----------
+    native_backend : Any
+        Backend owning the recorded native run and any eligible reference
+        scoring.
+    bf16_backend : Any
+        Alternate bfloat16 backend used to re-evaluate the search split.
+    formats : tuple[Any, ...]
+        Candidate formats, in evaluation order.
+    cases : tuple[Any, ...]
+        Search fixtures providing messages, identifiers and expected
+        answers.
+    result : dict[str, Any]
+        Recorded native-precision result with the search and confirmation
+        evidence used for comparisons.
+    boundary : tuple[int, ...]
+        Default exact token-ID response boundary.
+    boundary_map : dict[str, tuple[int, ...]] or None
+        Optional candidate-specific boundary token IDs.
+    max_new_tokens : int
+        Maximum requested continuation length per generated cell.
+    seed : int
+        Run seed used to derive paired request seeds.
+    cancel : Event or None
+        Shared run event used to stop optional work cooperatively.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-candidate matched ground rows and derived flip, divergence, log-
+        probability and winner-survival results. The native arm uses
+        existing search observations in the result.
+
+    See ``docs/PRECISION_DESIGN.md``.
     """
     from . import precision as _pr
     from .determinism import compare_token_ids
@@ -2743,22 +2983,39 @@ def confidence_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Verbalized-confidence stage (cycle 199): elicitation x template.
+    """Measure reported confidence and its effect on search outcomes.
 
-    Every unscreened search fixture is re-evaluated once per
-    candidate with the frozen confidence suffix appended to its
-    last user message; the recorded native run is never re-executed
-    (its per-fixture verdicts come from ``result`` and anchor the
-    elicitation-cost flips). Two generated arms -- planted-fact
-    knowable cases and their donor-key controls -- run alongside
-    under the same suffix. Ground records for all three populations
-    are assembled per candidate (digests plus the carried final
-    line), and every derived value comes from
-    confidence.compute_derived, which the diff validator mirrors
-    independently. A candidate whose evaluations produce no
-    completed cell degrades alone; the stage itself fails closed
-    only on a blown budget, a special-token collision in the frozen
-    suffix, or cancellation. Design: docs/CONFIDENCE_DESIGN.md.
+    Parameters
+    ----------
+    backend : Any
+        Backend used to encode rendered prompts and evaluate admitted cells.
+    formats : tuple[Any, ...]
+        Candidate formats, in evaluation order.
+    cases : tuple[Any, ...]
+        Search fixtures providing messages, identifiers and expected
+        answers.
+    result : dict[str, Any]
+        Recorded native result with the original verdict for each search
+        fixture.
+    boundary : tuple[int, ...]
+        Default exact token-ID response boundary.
+    boundary_map : dict[str, tuple[int, ...]] or None
+        Optional candidate-specific boundary token IDs.
+    max_new_tokens : int
+        Maximum requested continuation length per generated cell.
+    seed : int
+        Run seed for the confidence control fixtures and paired requests.
+    cancel : Event or None
+        Shared run event used to stop optional work cooperatively.
+
+    Returns
+    -------
+    dict[str, Any]
+        Ground rows for the confidence-suffix search rerun, planted-fact
+        cases and donor-key controls, followed by their derived confidence
+        and selection results.
+
+    See ``docs/CONFIDENCE_DESIGN.md``.
     """
     from . import confidence as _cf
     from .fixtures import audit_special_token_literals

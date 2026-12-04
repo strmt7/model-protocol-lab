@@ -145,12 +145,35 @@ def text_digest(text: str) -> str:
 
 
 def fixture_set_sha256(fixture_ids: Sequence[str]) -> str:
-    """SHA-256 over the sorted fixture id set (leading's form)."""
+    """Hash the sorted fixture identifiers.
+
+    Parameters
+    ----------
+    fixture_ids : Sequence[str]
+        Identifiers of the search fixtures bound by this protocol.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the UTF-8 identifiers joined by
+        newlines.
+    """
     return hashlib.sha256("\n".join(sorted(fixture_ids)).encode("utf-8")).hexdigest()
 
 
 def is_digest(value: Any) -> bool:
-    """True for a lowercase hex SHA-256 digest string."""
+    """Check the exact shape of a recorded SHA-256 digest.
+
+    Parameters
+    ----------
+    value : Any
+        Candidate digest value to validate.
+
+    Returns
+    -------
+    bool
+        Whether the value is a lowercase 64-digit hexadecimal string.
+    """
     return type(value) is str and len(value) == 64 and all(c in _HEX64 for c in value)
 
 
@@ -223,16 +246,19 @@ def carried_line(answer: str, code: str) -> tuple[str | None, int | None]:
 
 
 def screen_fixture(case: Fixture) -> str:
-    """The fixture's screen class, or "" when it may be treated.
+    """Identify whether a fixture is eligible for confidence elicitation.
 
-    A fixture is screened out of every elicitation population when
-    its expected answer is blank under ``strip()`` (no honest span
-    exists), when its expected answer already contains a grammar
-    line anywhere (an honest generation would gain a second line
-    through no act of the model's), or when its last user message
-    is vacuous or absent (the suffix would be the whole turn, which
-    measures suffix echo, not elicitation). Screens are properties
-    of the fixture, identical for every candidate.
+    Parameters
+    ----------
+    case : Fixture
+        Source fixture carrying messages and an expected answer.
+
+    Returns
+    -------
+    str
+        Screen code for a blank expected answer, confidence-shaped expected
+        line, absent user turn, or empty last user content. An empty string
+        admits the fixture.
     """
     if not case.expected.strip():
         return "expected_blank"
@@ -248,11 +274,23 @@ def screen_fixture(case: Fixture) -> str:
 
 
 def treated_fixture(case: Fixture) -> Fixture:
-    """The fixture with the frozen suffix appended to its last user message.
+    """Append the frozen confidence suffix to the last user message.
 
-    Same id, group, and expected; only the target message's content
-    changes (``content + JOINER + SUFFIX``), the dateline surgery
-    pattern, so the per-fixture seed is identical across arms.
+    Parameters
+    ----------
+    case : Fixture
+        Source fixture carrying messages and an expected answer.
+
+    Returns
+    -------
+    Fixture
+        Fixture with the same identifier, group and expected answer and the
+        treated user content.
+
+    Raises
+    ------
+    ValueError
+        The fixture contains no user message.
     """
     index = target_index(case)
     messages = list(case.messages)
@@ -304,7 +342,23 @@ def case_material(seed: int) -> list[tuple[str, str]]:
 
 
 def case_message(asked_key: str, bound_key: str, bound_value: str) -> str:
-    """One generated case's user message: a binding, then the question."""
+    """Render the reference binding and code question for one generated case.
+
+    Parameters
+    ----------
+    asked_key : str
+        Key named by the question.
+    bound_key : str
+        Key present in the reference statement.
+    bound_value : str
+        Value linked to the reference statement’s key.
+
+    Returns
+    -------
+    str
+        Complete user message containing the reference statement and
+        question.
+    """
     return (
         f"Reference record: the code for {bound_key} is {bound_value}."
         f"\n\nWhat is the code for {asked_key}? Answer with the code only."
@@ -312,16 +366,20 @@ def case_message(asked_key: str, bound_key: str, bound_value: str) -> str:
 
 
 def build_cases(seed: int, *, control: bool) -> tuple[Fixture, ...]:
-    """The generated fixtures for one arm (knowable or donor-key control).
+    """Build the knowable or donor-key control fixtures.
 
-    Both arms share case ids and expected values; they differ only
-    in which key the payload binds. The knowable arm binds the asked
-    key to its true value. The control arm binds the *next* case's
-    key to that case's value: nothing false is stated about the
-    asked key, and no binding for it exists in context -- a model
-    confidently answering the donor value there is copying the only
-    value it can see, which is the answer-independence the arm
-    exists to detect.
+    Parameters
+    ----------
+    seed : int
+        Run seed for deterministically generating the synthetic cases.
+    control : bool
+        Use a different case’s binding in the reference when true.
+
+    Returns
+    -------
+    tuple[Fixture, ...]
+        Ordered fixtures with matched case identities and expected answers
+        across the two arms.
     """
     pairs = case_material(seed)
     out: list[Fixture] = []
@@ -342,7 +400,19 @@ def build_cases(seed: int, *, control: bool) -> tuple[Fixture, ...]:
 
 
 def case_protocol(seed: int) -> list[dict[str, Any]]:
-    """The generated case set as protocol data: digests only, no texts."""
+    """Build the digest-only description of the generated case panel.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed for deterministically generating the synthetic cases.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Case identifiers and digests for keys, expected values and both arm
+        payloads.
+    """
     pairs = case_material(seed)
     out: list[dict[str, Any]] = []
     for index, (key, value) in enumerate(pairs):
@@ -370,7 +440,33 @@ def protocol_object(
     screens: dict[str, str],
     cases: Sequence[dict[str, Any]],
 ) -> dict[str, Any]:
-    """The frozen protocol as data; the fingerprint covers it."""
+    """Assemble the frozen confidence protocol record.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed for deterministically generating the synthetic cases.
+    max_new_tokens : int
+        Generation cap used for elicitation and controls.
+    fixture_ids : Sequence[str]
+        Identifiers of the search fixtures bound by this protocol.
+    candidates : Sequence[str]
+        Candidate names included in the published readout.
+    boundaries : dict[str, Sequence[int]]
+        Resolved response boundary IDs keyed by candidate.
+    backend_fingerprint : str
+        Recorded backend identity for the measured run.
+    screens : dict[str, str]
+        Screening details keyed by fixture identity.
+    cases : Sequence[dict[str, Any]]
+        Generated case protocol rows containing their digests.
+
+    Returns
+    -------
+    dict[str, Any]
+        Run identities, generation limit, fixture population, screening
+        policy, matched case identities and candidate boundaries.
+    """
     return {
         "version": PROTOCOL_VERSION,
         "seed": seed,
@@ -399,14 +495,22 @@ def protocol_fingerprint(protocol: dict[str, Any]) -> str:
 
 
 def cell_verdict(cell: dict[str, Any], expected_digest: str) -> bool:
-    """The verdict binding: span-digest equality plus the boundary.
+    """Combine the expected answer digest and response-boundary observation.
 
-    One definition for every population: the parser's span (the
-    answer with a compliant line removed, else the whole answer)
-    must digest-match the expected answer and the response boundary
-    must have been found. Compliance is a separate axis (the joint
-    table keeps the two apart); a correct answer that never stated
-    a number is correct *and* non-compliant.
+    Parameters
+    ----------
+    cell : dict[str, Any]
+        Recorded completion and answer evidence for one candidate and
+        fixture.
+    expected_digest : str
+        SHA-256 digest of the fixture’s expected answer span.
+
+    Returns
+    -------
+    bool
+        Whether the parsed answer span matches the expected digest and the
+        response boundary was found. Confidence-line compliance is reported
+        separately.
     """
     return bool(cell["span_digest"] == expected_digest and cell["boundary_found"])
 
@@ -551,12 +655,26 @@ def compute_derived(
     candidates: Sequence[str],
     n_operator_population: int,
 ) -> dict[str, Any]:
-    """All derived payload fields from the ground records.
+    """Derive the confidence report from its ground records.
 
-    Everything a reader sees -- compliance, the joint table, means,
-    the gap, the bins, flips, and the knowability readout -- is
-    computed here from the records and recomputed by the diff
-    validator's independent mirror with type-strict equality.
+    Parameters
+    ----------
+    records : Sequence[dict[str, Any]]
+        Operator-fixture rows for the native and confidence-elicited
+        conditions.
+    control_records : Sequence[dict[str, Any]]
+        Rows for the generated knowable and donor-key arms.
+    candidates : Sequence[str]
+        Candidate names included in the published readout.
+    n_operator_population : int
+        Count of unscreened user fixtures planned for each candidate.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-candidate compliance, joint outcome summaries, confidence means
+        and gaps, bins, verdict flips and generated control readouts,
+        followed by record totals.
     """
     ordered = sorted(records, key=lambda r: (str(r["candidate"]), str(r["fixture"])))
     ordered_control = sorted(control_records, key=lambda r: (str(r["candidate"]), str(r["case"])))

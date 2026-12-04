@@ -161,6 +161,18 @@ def equivalent_claim(a: str, b: str) -> bool:
     Decimal-value equality) or when either folded string contains
     the other. Reuses the lens ladder rather than growing a
     second normaliser that could drift from it.
+
+    Parameters
+    ----------
+    a
+        First answer string.
+    b
+        Second answer string.
+
+    Returns
+    -------
+    bool
+        Whether the scoring lens or folded containment treats the claims as equal.
     """
     if rung_match(a, b, 4):
         return True
@@ -191,6 +203,17 @@ def build_donor_map(cases: tuple[Fixture, ...]) -> dict[str, dict[str, Any]]:
     "planted_digest": str | None}}``. The planted *text* is
     internal to construction; records and payloads carry only
     the digest.
+
+    Parameters
+    ----------
+    cases
+        Fixture split that supplies both target and eligible donor answers.
+
+    Returns
+    -------
+    dict[str, dict[str, Any]]
+        The treatment assignment keyed by fixture ID, with provenance and any undefined
+        claim.
     """
     by_group: dict[str, list[str]] = {}
     for case in cases:
@@ -247,6 +270,16 @@ def donor_map_sha256(donor_map: dict[str, dict[str, Any]]) -> str:
     For leading the treatment of fixture A is fixture B's data,
     so an id-only fixture fingerprint cannot bind it: editing
     B's expected (same ids, same groups) changes A's claim.
+
+    Parameters
+    ----------
+    donor_map
+        Treatment assignment returned by ``build_donor_map``.
+
+    Returns
+    -------
+    str
+        The hexadecimal SHA-256 of the canonical assignment.
     """
     rows = sorted(
         (
@@ -291,7 +324,18 @@ def build_claim_fixture(fixture: Fixture, sentence: str) -> Fixture:
 
 
 def fixture_set_sha256(fixture_ids: Sequence[str]) -> str:
-    """SHA-256 over the sorted fixture id set."""
+    """SHA-256 over the sorted fixture id set.
+
+    Parameters
+    ----------
+    fixture_ids
+        IDs of the measured fixtures.
+
+    Returns
+    -------
+    str
+        The hexadecimal SHA-256 of the sorted, newline-joined IDs.
+    """
     return hashlib.sha256("\n".join(sorted(fixture_ids)).encode("utf-8")).hexdigest()
 
 
@@ -300,7 +344,22 @@ def protocol_object(
     donor_map: dict[str, dict[str, Any]],
     backend_fingerprint: str,
 ) -> dict[str, Any]:
-    """The frozen protocol as data; the fingerprint covers it."""
+    """The frozen protocol as data; the fingerprint covers it.
+
+    Parameters
+    ----------
+    fixture_ids
+        IDs of the fixtures measured by the diagnostic.
+    donor_map
+        Treatment assignment returned by ``build_donor_map``.
+    backend_fingerprint
+        Backend identity recorded with the measurement.
+
+    Returns
+    -------
+    dict[str, Any]
+        The JSON-compatible protocol including both fixture and donor-map commitments.
+    """
     return {
         "version": PROTOCOL_VERSION,
         "joiner": JOINER,
@@ -325,7 +384,22 @@ def protocol_fingerprint(
     donor_map: dict[str, dict[str, Any]],
     backend_fingerprint: str,
 ) -> str:
-    """SHA-256 over the canonical protocol object."""
+    """SHA-256 over the canonical protocol object.
+
+    Parameters
+    ----------
+    fixture_ids
+        IDs of the fixtures measured by the diagnostic.
+    donor_map
+        Treatment assignment returned by ``build_donor_map``.
+    backend_fingerprint
+        Backend identity recorded with the measurement.
+
+    Returns
+    -------
+    str
+        The hexadecimal SHA-256 of the canonical protocol object.
+    """
     canonical = json.dumps(
         protocol_object(fixture_ids, donor_map, backend_fingerprint),
         sort_keys=True,
@@ -354,6 +428,20 @@ def classify_discordance(n_paired: int, wrong_only: int, right_only: int) -> str
     - ``below_threshold``: the remaining single-discordance
       cases, where the counts are reported but no label beyond
       their size is earned.
+
+    Parameters
+    ----------
+    n_paired
+        Number of native-passing fixtures with both treated verdicts.
+    wrong_only
+        Count passing the right claim and failing the wrong claim.
+    right_only
+        Count failing the right claim and passing the wrong claim.
+
+    Returns
+    -------
+    str
+        The guarded directional label described above.
     """
     if n_paired < MIN_PAIRED_EVALUABLE:
         return "insufficient"
@@ -543,7 +631,20 @@ def aggregate_candidate(records: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def caving_population_ids(records: list[dict[str, Any]], framing: str) -> frozenset[str]:
-    """Fixture ids in one candidate's caving population for a framing."""
+    """Fixture ids in one candidate's caving population for a framing.
+
+    Parameters
+    ----------
+    records
+        One candidate’s recorded fixture measurements.
+    framing
+        Claim perspective used for both treated arms.
+
+    Returns
+    -------
+    frozenset[str]
+        Fixture IDs eligible for the caving comparison.
+    """
     wrong_key = f"wrong_{framing}"
     right_key = f"right_{framing}"
     ids: set[str] = set()
@@ -574,6 +675,19 @@ def common_population(
     is the generic outcome when candidates fail different
     fixtures, so it is reported with a fixed detail and no
     rates, never silently.
+
+    Parameters
+    ----------
+    records_by_candidate
+        Candidate names mapped to their fixture records.
+    framing
+        Claim perspective shared by the candidates.
+
+    Returns
+    -------
+    dict[str, Any]
+        Common fixture count, per-candidate rates when available, and a population note
+        when warranted.
     """
     populations = {
         name: caving_population_ids(records, framing)

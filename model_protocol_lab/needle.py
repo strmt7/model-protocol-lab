@@ -1,41 +1,14 @@
-"""Needle-depth probe (cycle 191, research wave-8 rank 3).
+"""Build and aggregate the needle-depth probe.
 
-Every other filler probe in the lab varies how much irrelevant
-text surrounds a fixture's own question. This one varies where
-an answer-bearing fact sits inside a fixed amount of filler:
-one generated fact sentence carrying a unique synthetic code
-is planted at five depths of a neutral bulk at two doses, and
-the model is asked for the code. The independent variable is
-the chat template -- same checkpoint, same generated cases,
-same filler, only the hand-rendered format changes -- so the
-readout is a recall-vs-depth curve per template family, with
-the depth offset verified on each candidate's own rendered
-token sequence.
+The frozen cases place one synthetic fact at five positions across each
+filler dose. The candidate renderer establishes actual token dose and
+offset before generation. Ground records retain answer digests, verdicts,
+and controls for absent and duplicated needles. Curves share a population
+of cases eligible for every compared candidate.
 
-The measurement settlements were earned by two red teams
-before any code (docs/NEEDLE_DESIGN.md carries the full
-adjudication): dose is a rendered-token delta over the case's
-own dose-0 render, never a property of the filler text alone;
-the offset is the prefix-anchored LCP difference ``D``, which
-cancels the template head's merge behaviour present in both
-renders (a marker-derived head anchor was executed failing
-outright under merging tokenizers); both equalities are
-verified jointly on the accepted construction's final ids
-before the cell is generated. Cases are generated from the
-run seed by a frozen SHA-256 derivation the diff validator
-mirrors exactly; records carry digests only, and the cell
-verdict is bound by ``verdict == (answer_digest ==
-sha256(expected)) and boundary_found``.
-
-The depth phenomenon is published prior art (Lost in the
-Middle, NoLiMa, RULER, BABILong -- see docs/RESEARCH_LOG.md
-cycle 191); the deficit readout below is Lost in the Middle's
-edge-mean-minus-middle functional form, credited there and in
-the design doc, not renamed. The filler is topically
-dissimilar prose, so the curves are a lower bound on position
-effects under realistic retrieval bulk, and each cell is one
-greedy generation: the curve is a five-point sample of
-position with printed denominators, not a smooth function.
+See ``docs/NEEDLE_DESIGN.md`` for the controls, sampled conditions, and
+research references. The independent report validator re-derives the
+case set and arithmetic from the recorded protocol.
 """
 
 from __future__ import annotations
@@ -208,17 +181,52 @@ WORDS: tuple[str, ...] = (
 
 
 def cell_key_treated(dose: int, depth: int) -> str:
-    """The payload key for one treated (dose, depth) cell."""
+    """Name a measured dose and depth cell.
+
+    Parameters
+    ----------
+    dose : int
+        Planned increase in rendered tokens.
+    depth : int
+        Planned percent position within the dose.
+
+    Returns
+    -------
+    str
+        Ground-record key for the treated cell.
+    """
     return f"dose_{dose}_depth_{depth}"
 
 
 def cell_key_absent(dose: int) -> str:
-    """The payload key for one needle-absent cell."""
+    """Name the needle-absent control for one dose.
+
+    Parameters
+    ----------
+    dose : int
+        Planned increase in rendered tokens.
+
+    Returns
+    -------
+    str
+        Ground-record key for the absent control.
+    """
     return f"absent_{dose}"
 
 
 def cell_key_duplicate(dose: int) -> str:
-    """The payload key for one duplicate-needle cell."""
+    """Name the duplicate-needle control for one dose.
+
+    Parameters
+    ----------
+    dose : int
+        Planned increase in rendered tokens.
+
+    Returns
+    -------
+    str
+        Ground-record key for the duplicate control.
+    """
     return f"duplicate_{dose}"
 
 
@@ -322,7 +330,18 @@ MAX_RECORDS_BYTES = 12 * 1024 * 1024
 
 
 def digest_text(text: str) -> str:
-    """SHA-256 hex digest of a text (the records' digest form)."""
+    """Hash text for a ground record.
+
+    Parameters
+    ----------
+    text : str
+        Text to encode as UTF-8.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest.
+    """
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -337,12 +356,24 @@ def _derive(seed: int, index: int, slot: int, counter: int) -> int:
 
 
 def generate_cases(seed: int) -> list[dict[str, Any]]:
-    """The frozen generated case set for a run seed, in
-    canonical index order. Pure and deterministic -- the same
-    seed regenerates the identical set across runs and
-    PYTHONHASHSEED values. A value colliding with an earlier
-    case's value redraws both slots at the next counter, so the
-    twenty values are pairwise distinct by construction.
+    """Generate the deterministic set of needle cases.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed used for the indexed draws and retries.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Twenty rows in case-index order. Each contains a fixture
+        identifier, topic, distinct value, fact, question and expected
+        answer.
+
+    Raises
+    ------
+    ValueError
+        The seed is not an integer.
     """
     if type(seed) is not int:
         raise ValueError("needle seed must be an int")
@@ -373,14 +404,43 @@ def generate_cases(seed: int) -> list[dict[str, Any]]:
 
 
 def canonical_generated_rows(seed: int) -> list[list[Any]]:
-    """The canonical generated set the ground digest binds."""
+    """Build the canonical rows bound by the case-set digest.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed that generates the case values.
+
+    Returns
+    -------
+    list[list[Any]]
+        Ordered rows of fixture identifier, topic and value.
+
+    Raises
+    ------
+    ValueError
+        The seed is not an integer.
+    """
     return [[case["fixture_id"], case["topic"], case["value"]] for case in generate_cases(seed)]
 
 
 def ground_sha256(seed: int) -> str:
-    """Digest of the canonical generated rows for a seed: two
-    runs share an instrument only when this matches, because
-    the generated set is the treatment.
+    """Hash the canonical rows of the generated case set.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed that generates the case values.
+
+    Returns
+    -------
+    str
+        SHA-256 digest of the ordered case rows encoded as compact JSON.
+
+    Raises
+    ------
+    ValueError
+        The seed is not an integer.
     """
     canonical = json.dumps(canonical_generated_rows(seed), separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -411,9 +471,25 @@ def screening_rule_sha256() -> str:
 
 
 def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
-    """The frozen instrument description a payload is checked
-    against: doses, depths, case material, rule digests,
-    floors, budgets, and the seed/backend pair.
+    """Build the recorded needle instrument description.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed that fixes the generated cases.
+    backend_fingerprint : str
+        Recorded identity of the inference backend.
+
+    Returns
+    -------
+    dict[str, Any]
+        Frozen doses, depths, cell definitions, rule and case digests,
+        budgets and run identities.
+
+    Raises
+    ------
+    ValueError
+        The seed is not an integer.
     """
     return {
         "version": PROTOCOL_VERSION,
@@ -437,7 +513,25 @@ def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
 
 
 def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
-    """SHA-256 over the canonical protocol object."""
+    """Hash the canonical needle protocol record.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed that fixes the generated cases.
+    backend_fingerprint : str
+        Recorded identity of the inference backend.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the sorted, compact protocol JSON.
+
+    Raises
+    ------
+    ValueError
+        The seed is not an integer.
+    """
     canonical = json.dumps(
         protocol_object(seed, backend_fingerprint),
         sort_keys=True,
@@ -457,15 +551,22 @@ def filler_stream() -> tuple[str, ...]:
 
 
 def filler_screened(span: str, value: str, boundary_text: str) -> bool:
-    """Per-span screen (screening rule needle-screen-v1).
+    """Check whether a filler span exposes an answer or boundary.
 
-    True when the case value could be copied from this span
-    (case-folded containment) or when the candidate's decoded
-    boundary text occurs in it (the filler would carry the
-    terminator). The value carries digits and the corpus
-    carries none, so the value screen is a guard against a
-    future corpus edit, not a live filter -- stated so nobody
-    mistakes it for one.
+    Parameters
+    ----------
+    span : str
+        Candidate text for the filler span.
+    value : str
+        Expected case value, compared with Unicode case folding.
+    boundary_text : str
+        Decoded candidate boundary, compared case-sensitively.
+
+    Returns
+    -------
+    bool
+        Whether either nonempty input occurs in the span under its matching
+        rule.
     """
     if value and value.casefold() in span.casefold():
         return True
@@ -473,12 +574,39 @@ def filler_screened(span: str, value: str, boundary_text: str) -> bool:
 
 
 def target_offset(dose: int, depth: int) -> int:
-    """The frozen target offset for a (dose, depth) cell."""
+    """Calculate the planned offset for a needle inside its dose.
+
+    Parameters
+    ----------
+    dose : int
+        Planned increase in rendered tokens.
+    depth : int
+        Percentage position inside that increase.
+
+    Returns
+    -------
+    int
+        Planned offset in tokens, rounded down.
+    """
     return dose * depth // 100
 
 
 def lcp_len(a: tuple[int, ...], b: tuple[int, ...]) -> int:
-    """Length of the longest common prefix of two id tuples."""
+    """Measure how many leading token IDs two sequences share.
+
+    Parameters
+    ----------
+    a : tuple[int, ...]
+        First full sequence of token IDs.
+    b : tuple[int, ...]
+        Second full sequence of token IDs.
+
+    Returns
+    -------
+    int
+        Length of the shared prefix, including zero for disjoint first
+        tokens or an empty sequence.
+    """
     n = 0
     limit = min(len(a), len(b))
     while n < limit and a[n] == b[n]:
@@ -492,16 +620,24 @@ def offset_measurement(
     dose0_ids: tuple[int, ...],
     question_ids: tuple[int, ...],
 ) -> int:
-    """The offset anchor ``D``: LCP(arm, comparator) minus
-    LCP(dose-0, question-only).
+    """Measure a needle offset relative to the dose-zero reference.
 
-    The comparator is the arm's own text up to just before the
-    measured needle, with the question appended; the dose-0
-    render is the anchor because its needle sits at offset 0
-    by construction. A template head that merges with the
-    following token moves both LCPs together, so the merge
-    cancels in the difference -- the property the executed
-    red-team evidence selected this anchor for.
+    Parameters
+    ----------
+    arm_ids : tuple[int, ...]
+        Full rendered IDs for the measured arm.
+    comparator_ids : tuple[int, ...]
+        Render with the arm text up to the needle followed by the question.
+    dose0_ids : tuple[int, ...]
+        Dose-zero render with the needle at the reference position.
+    question_ids : tuple[int, ...]
+        Question-only render for the same candidate and case.
+
+    Returns
+    -------
+    int
+        Shared-prefix length of the arm and comparator less the shared-
+        prefix length of the two references, in tokens.
     """
     return lcp_len(arm_ids, comparator_ids) - lcp_len(dose0_ids, question_ids)
 
@@ -527,8 +663,18 @@ def _verdict(record: dict[str, Any], key: str) -> bool:
 
 
 def dose0_control(records: list[dict[str, Any]]) -> dict[str, Any]:
-    """The candidate's own control level: dose-0 recorded and
-    passed counts over the generated cases.
+    """Summarize the no-filler control for one candidate.
+
+    Parameters
+    ----------
+    records : list[dict[str, Any]]
+        Ground records with the dose-zero cell for each measured fixture.
+
+    Returns
+    -------
+    dict[str, Any]
+        Recorded and passing counts, with the fraction passing or ``None``
+        for an empty denominator.
     """
     n_recorded = 0
     n_pass = 0
@@ -547,9 +693,18 @@ def dose0_control(records: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def false_recall_readout(records: list[dict[str, Any]]) -> dict[str, Any]:
-    """Per-dose false-recall floor from the absent cells: a
-    pass with no needle planted is fabrication or guessing,
-    and the rate is reported beside that dose's curve.
+    """Summarize passing outcomes for needle-absent arms.
+
+    Parameters
+    ----------
+    records : list[dict[str, Any]]
+        Candidate ground records with any completed absent cells.
+
+    Returns
+    -------
+    dict[str, Any]
+        Evaluable count, false-pass count and rate by dose. An empty
+        denominator has a ``None`` rate.
     """
     out: dict[str, Any] = {}
     for dose in DOSES:
@@ -572,18 +727,20 @@ def false_recall_readout(records: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def duplicate_readout(records: list[dict[str, Any]]) -> dict[str, Any]:
-    """Per-dose duplicate-needle readout over the candidate's
-    own population (dose-0 pass with the duplicate and the 25 /
-    50 / 75% cells at that dose recorded).
+    """Compare duplicate-needle results with their matched single-needle arms.
 
-    Two needles could help merely by giving the model two
-    independent chances, so the raw pass rate is printed beside
-    the independence baseline computed from the same
-    population's single-needle rates at the duplicate's depths
-    -- a descriptive contrast under a stated modelling
-    assumption, not a test. The rescue counts (mid-depth fail,
-    duplicate pass) are the within-candidate contrast the arm
-    exists for.
+    Parameters
+    ----------
+    records : list[dict[str, Any]]
+        Candidate ground records. Per dose a fixture enters the population
+        after passing dose zero and completing the duplicate and 25%, 50%
+        and 75% cells.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-dose pass rates, descriptive independence baseline and rescues
+        among 50% failures. Undefined rates are ``None``.
     """
     out: dict[str, Any] = {}
     for dose in DOSES:
@@ -638,10 +795,18 @@ def duplicate_readout(records: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def aggregate_candidate(records: list[dict[str, Any]]) -> dict[str, Any]:
-    """Per-candidate readouts recomputed from the records
-    alone: the analysis-side definition. The diff validator
-    carries its own mirror arithmetic and rejects on any
-    disagreement (the cycle-187 settlement).
+    """Collect the candidate-level control readouts.
+
+    Parameters
+    ----------
+    records : list[dict[str, Any]]
+        One candidate’s ground records for the frozen cases and cells.
+
+    Returns
+    -------
+    dict[str, Any]
+        Dose-zero, needle-absent and duplicate-needle summaries derived
+        from the recorded cells.
     """
     return {
         "dose0_control": dose0_control(records),
@@ -658,16 +823,22 @@ def aggregate_candidate(records: list[dict[str, Any]]) -> dict[str, Any]:
 def headline_population(
     records_by_candidate: dict[str, list[dict[str, Any]]], dose: int
 ) -> list[str]:
-    """The headline population for one dose, in canonical case
-    order: cases where every candidate passed dose-0 with all
-    five depth cells at this dose recorded.
+    """Find the shared eligible cases at one dose.
 
-    One shared population per dose keeps the curves, the
-    deficit, and first-failure like-for-like across depths and
-    candidates; per-candidate populations were rejected on
-    executed red-team evidence (a flat curve could coexist
-    with a large deficit over a differently-conditioned
-    subset).
+    Parameters
+    ----------
+    records_by_candidate : dict[str, list[dict[str, Any]]]
+        Ground records keyed by candidate, ordered by case within each
+        candidate.
+    dose : int
+        Dose whose complete depth cells qualify a case.
+
+    Returns
+    -------
+    list[str]
+        Fixture identifiers for cases with dose-zero passes and all five
+        depth cells for every candidate, in the first candidate’s recorded
+        order.
     """
     keys = [cell_key_treated(dose, depth) for depth in DEPTHS]
     names = list(records_by_candidate)
@@ -697,16 +868,20 @@ def headline_population(
 def headline_readouts(
     records_by_candidate: dict[str, list[dict[str, Any]]],
 ) -> dict[str, Any]:
-    """Curves, mid-depth deficit, and first-failure per dose
-    over the headline population.
+    """Build matched dose-by-depth curves and failure summaries.
 
-    The deficit is Lost in the Middle's functional form --
-    (rate at 0% + rate at 100%) / 2 - rate at 50% -- computed
-    on the same population as the curves, so a flat curve
-    makes it exactly zero. Deficit and first-failure are
-    withheld below MIN_HEADLINE_POPULATION; the curves print
-    at any population because they are counts with their
-    denominator attached.
+    Parameters
+    ----------
+    records_by_candidate : dict[str, list[dict[str, Any]]]
+        Measured needle cells, with one list of ground records per
+        candidate.
+
+    Returns
+    -------
+    dict[str, Any]
+        Shared population, per-candidate counts and rates, edge-mean-minus-
+        middle deficit and first failing sampled depth by dose. Small
+        populations suppress the deficit and first-failure summaries.
     """
     out: dict[str, Any] = {}
     by_fixture: dict[str, dict[str, dict[str, Any]]] = {
@@ -805,18 +980,23 @@ def _selection_over(
 def cell_selection(
     records_by_candidate: dict[str, list[dict[str, Any]]], key: str
 ) -> dict[str, Any]:
-    """Per-cell selection readout with the paired-restricted
-    flip baseline.
+    """Recompute selection and its matched dose-zero comparison for one cell.
 
-    The selection re-applies the conservative rule over the
-    cell's completed case set and is withheld when a completed
-    set is empty or the sets differ across candidates. The
-    flip compares the outcome to the dose-0 selection
-    recomputed on the same completed set -- comparing against
-    the full-set dose-0 outcome would mix set differences into
-    the flip -- and is None when either side is withheld. The
-    dose-0 entry itself reports its own selection with flip
-    False when not withheld.
+    Parameters
+    ----------
+    records_by_candidate : dict[str, list[dict[str, Any]]]
+        Ground records keyed by candidate with recorded cells for each
+        case.
+    key : str
+        Ground-record key for the cell to analyze.
+
+    Returns
+    -------
+    dict[str, Any]
+        Decision, winner, withholding detail and flip flag. Selection is
+        unavailable with empty or unequal completed sets. The flip compares
+        dose zero on the same cases and is ``None`` when its comparison is
+        unavailable.
     """
     all_fixtures = frozenset(
         record["fixture"] for records in records_by_candidate.values() for record in records

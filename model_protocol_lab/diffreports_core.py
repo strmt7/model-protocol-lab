@@ -1,3 +1,9 @@
+"""Read and compare bounded result evidence.
+
+Validate each report side independently before comparing its sections.
+The public comparison API is in :mod:`model_protocol_lab.diffreports`.
+"""
+
 import argparse
 import hashlib
 import json
@@ -9,7 +15,7 @@ import sys
 from bisect import bisect_right
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from .registry import INSTRUMENTS
 from .report_schema import (
@@ -18,33 +24,35 @@ from .report_schema import (
     valid_attempted_count,
 )
 
-"""Deterministic comparison of two ``mpl run`` result directories.
-
-``diff-reports`` is the operator's iterate-and-compare tool: tweak a
-template or fixture, re-run, and see exactly what changed instead of
-eyeballing two HTML reports. The comparison is exact (no fuzzy matching),
-offline, and deterministic: the same two inputs always produce
-byte-identical output.
-
-Inputs are ``results.json`` files (or the report directories containing
-them) as written by :func:`model_protocol_lab.reporting.save_report`.
-Both inputs go through a bounded JSON reader (fixed error codes, no
-tracebacks): oversized, malformed, or hostile inputs cannot hang the tool
-or leak file content into error text.
-
-Per-fixture outcome comparison needs per-fixture evidence
-(``observations``), which ``results.json`` only carries when the run used
-``--include-evidence``. When either side lacks it, the tool says so
-plainly instead of guessing.
-"""
-
-
 MAX_RESULTS_BYTES = 32 * 1024 * 1024
 
 
 _CONTROL_CHARS = re.compile(
     r"[\x00-\x1f\x7f-\x9f\ud800-\udfff\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]"
 )
+
+
+def _section_availability(
+    old_usable: bool, new_usable: bool
+) -> Literal["both", "old", "new", "neither"]:
+    """Identify the report sides with usable evidence.
+
+    Parameters
+    ----------
+    old_usable
+        Whether the older section passed its validator.
+    new_usable
+        Whether the later section passed its validator.
+
+    Returns
+    -------
+    Literal["both", "old", "new", "neither"]
+        Labels the accepted sides. A comparer calculates changes only
+        when its required sections and observations are available.
+    """
+    if old_usable:
+        return "both" if new_usable else "old"
+    return "new" if new_usable else "neither"
 
 
 def _display_id(value: Any) -> str:
@@ -2081,14 +2089,7 @@ def _diff_labeled_block(old: Any, new: Any) -> dict[str, Any]:
 
     old_ok = _valid_confidentiality(old)
     new_ok = _valid_confidentiality(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result

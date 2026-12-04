@@ -21,26 +21,27 @@ def ws_canonicalization(
     ws_result: dict[str, Any],
     candidates: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Compare whitespace-variant runs against the native search outcomes.
+    """Compare whitespace-mutated input IDs and verdicts with primary search.
 
-    For every candidate and mutation: count id-sequence divergences
-    (variant input ids vs the ids the native run actually sent) and
-    verdict flips (variant exact-and-boundary verdict vs the native
-    per-fixture verdict). A flipped verdict on *identical* ids is
-    recorded separately as a determinism anomaly
-    (``n_same_ids_verdict_flips``) -- it cannot be whitespace
-    fragility, and counting it as such would be dishonest.
+    Parameters
+    ----------
+    native_outcomes
+        Search outcomes by candidate, including per-fixture verdicts.
+    native_input_ids
+        Recorded primary input IDs by candidate and fixture. None marks a
+        candidate without usable native IDs.
+    ws_result
+        Mutation results from :func:`ws_stage`.
+    candidates
+        Candidate names to include in the comparison.
 
-    Fail-closed: a candidate with no native outcomes, no native input
-    ids, or a None variant cell degrades to ``whitespace_robust: None``
-    with a ``detail`` code, never a phantom robust/​fragile verdict.
-    Never raises on malformed data: returns ``{"available": False}``
-    with a ``detail`` code.
-
-    Returns ``{"available": True, "mutations": [...],
-    "per_candidate": {name: {"per_mutation": ..., "aggregate": ...,
-    "whitespace_robust": bool | None, "detail": str | None}},
-    "fragile_candidates": [...], "excluded_candidates": [...]}``.
+    Returns
+    -------
+    dict[str, Any]
+        Per-mutation ID divergence and verdict-change counts and per-candidate
+        robustness. Changed verdicts on matching IDs are reported separately.
+        Unusable candidate comparisons are marked unavailable or excluded.
+        Malformed input envelopes return ``available=False`` with a detail code.
     """
     if type(native_outcomes) is not dict or type(native_input_ids) is not dict:
         return {"available": False, "detail": "native_data_malformed"}
@@ -253,19 +254,36 @@ def canonicalform_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Canonical-form stage (cycle 209): generated single-fact
-    cases rendered under NFC and NFD per candidate.
+    """Measure canonical Unicode form on generated fact-recall cases.
 
-    The cases are generated from the run seed inside the stage;
-    there is no native arm and no dependence on the user's
-    fixtures or the primary run. Each case contributes two
-    cells (NFC, NFD) whose contents differ only in canonical
-    form, plus the id-divergence measurement: the two arms'
-    full render id sequences are compared at encode time, so
-    the headline population (id-divergent paired cases) is
-    decided before any generation is spent, and ids-identical
-    cases are reported as the instrument-inapplicable share.
-    Design: docs/CANONICALFORM_DESIGN.md.
+    Parameters
+    ----------
+    backend : Any
+        Backend used to encode rendered prompts and evaluate admitted cells.
+    formats : tuple[Any, ...]
+        Candidate formats, in evaluation order.
+    boundary : tuple[int, ...]
+        Default exact token-ID response boundary.
+    boundary_map : dict[str, tuple[int, ...]] or None
+        Optional candidate-specific boundary token IDs.
+    max_new_tokens : int
+        Maximum requested continuation length per generated cell.
+    max_context : int
+        Maximum rendered prompt plus requested continuation length, in
+        tokens.
+    seed : int
+        Run seed for the frozen case generator and paired request seeds.
+    cancel : Event or None
+        Shared run event used to stop optional work cooperatively.
+
+    Returns
+    -------
+    dict[str, Any]
+        Candidate NFC and NFD observations with their full-render token-
+        equivalence evidence. The stage determines token divergence before
+        generation and records unavailable arms.
+
+    See ``docs/CANONICALFORM_DESIGN.md``.
     """
     from . import canonicalform as _cf
     from .fixtures import audit_special_token_literals
@@ -411,14 +429,23 @@ def canonicalform_analysis(
     stage: dict[str, Any],
     candidate_names: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Aggregate a canonical-form stage into the stored payload
-    (cycle 209).
+    """Summarize canonical-form comparisons over the shared population.
 
-    Per-candidate readouts come from
-    canonicalform.aggregate_candidate; the per-arm selections
-    come from canonicalform.arm_selection over the shared
-    population; the winner headline compares the two arms'
-    selections. Design: docs/CANONICALFORM_DESIGN.md.
+    Parameters
+    ----------
+    stage : dict[str, Any]
+        Recorded stage with per-candidate ground rows and availability
+        details.
+    candidate_names : tuple[str, ...]
+        Candidate names to include in the analysis, in the caller’s order.
+
+    Returns
+    -------
+    dict[str, Any]
+        Candidate contrasts and arm selections, with a comparison of the two
+        arms’ winners and the availability of the matched cases.
+
+    See ``docs/CANONICALFORM_DESIGN.md``.
     """
     from . import canonicalform as _cf
 
@@ -544,26 +571,36 @@ def record_notation_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Record-notation stage (cycle 221): a generated 24-case
-    panel of code tables, each rendered in two frozen notations
-    (prose sentences and canonical JSON) inside the user
-    message, plus the closed-book screen arm, per candidate.
+    """Compare prose and canonical JSON presentations of the same code table.
 
-    The cases are generated from the run seed inside the stage;
-    there is no dependence on the user's fixtures or the primary
-    run. Surgery is at the fixture level: every arm of a case is
-    a Fixture with the same id, group, and expected, so request
-    seeds are identical across arms by construction
-    (``request_seed_for`` is id-derived) and ``core.evaluate``
-    is used unchanged. The pre-generation screens (the per-case
-    invariant battery, the special-token-literal audit over
-    every arm's full message content for every family, and
-    boundary-text containment) fail the whole stage closed with
-    ``record_notation_screen_failed``; their counts travel in
-    the payload's ``audit`` block, never silently dropped. The
-    serialised-records byte cap degrades the whole stage to
-    ``record_notation_record_budget_exceeded``. Design:
-    docs/PAYLOADSERIALIZATION_DESIGN.md.
+    Parameters
+    ----------
+    backend : Any
+        Backend used to encode rendered prompts and evaluate admitted cells.
+    formats : tuple[Any, ...]
+        Candidate formats, in evaluation order.
+    boundary : tuple[int, ...]
+        Default exact token-ID response boundary.
+    boundary_map : dict[str, tuple[int, ...]] or None
+        Optional candidate-specific boundary token IDs.
+    max_new_tokens : int
+        Maximum requested continuation length per generated cell.
+    max_context : int
+        Maximum rendered prompt plus requested continuation length, in
+        tokens.
+    seed : int
+        Run seed for the frozen case generator and paired request seeds.
+    cancel : Event or None
+        Shared run event used to stop optional work cooperatively.
+
+    Returns
+    -------
+    dict[str, Any]
+        Candidate observations for both notations and the closed-book
+        screening arm. Corresponding arms share fixture identities and
+        paired request seeds.
+
+    See ``docs/PAYLOADSERIALIZATION_DESIGN.md``.
     """
     from . import recordnotation as _rn
     from .fixtures import audit_special_token_literals
@@ -742,18 +779,24 @@ def record_notation_analysis(
     stage: dict[str, Any],
     candidate_names: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Aggregate a record-notation stage into the stored
-    payload (cycle 221).
+    """Summarize recorded prose and JSON measurements.
 
-    Per-candidate readouts come from
-    recordnotation.aggregate_candidate over the candidate's
-    ground records and the regenerated panel: the audit counts,
-    per-arm rates with the section 4.4 diagnostics, the
-    headline paired discordance with its decomposition and
-    resolution, the id report, and the sensitivities. The
-    instrument is descriptive: there is no classification, no
-    selection, and no winner readout (design Part I sections 6.1
-    and 6.3). Design: docs/PAYLOADSERIALIZATION_DESIGN.md.
+    Parameters
+    ----------
+    stage : dict[str, Any]
+        Recorded stage with per-candidate ground rows and availability
+        details.
+    candidate_names : tuple[str, ...]
+        Candidate names to include in the analysis, in the caller’s order.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-candidate completion and audit counts, paired discordance, token
+        identity, causes of response differences and the descriptive
+        sensitivity checks.
+
+    See ``docs/PAYLOADSERIALIZATION_DESIGN.md``.
     """
     from . import recordnotation as _rn
 
@@ -869,28 +912,36 @@ def invisible_chars_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Invisible-chars stage (cycle 223): a generated 24-case
-    fact-recall panel, each case rendered verbatim and with
-    one frozen invisible code point (or the matched visible
-    hyphen) inserted at two frozen sites in its fact sentence,
-    per candidate.
+    """Measure response changes from frozen invisible-code-point treatments.
 
-    The cases are generated from the run seed inside the stage;
-    there is no dependence on the user's fixtures or the primary
-    run. Surgery is at the fixture level: every arm of a case is
-    a Fixture with the same id, group, and expected, so request
-    seeds are identical across arms by construction
-    (``request_seed_for`` is id-derived) and ``core.evaluate``
-    is used unchanged. The pre-generation screens (the per-case
-    invariant battery, the arm-population audit, the
-    special-token-literal audit over every arm's full message
-    content for every family, and boundary-text containment)
-    fail the whole stage closed with
-    ``invisible_chars_screen_failed``; their counts travel in
-    the payload's ``audit`` block, never silently dropped. The
-    serialised-records byte cap degrades the whole stage to
-    ``invisible_chars_record_budget_exceeded``. Design:
-    docs/INVISIBLECHARS_DESIGN.md.
+    Parameters
+    ----------
+    backend : Any
+        Backend used to encode rendered prompts and evaluate admitted cells.
+    formats : tuple[Any, ...]
+        Candidate formats, in evaluation order.
+    boundary : tuple[int, ...]
+        Default exact token-ID response boundary.
+    boundary_map : dict[str, tuple[int, ...]] or None
+        Optional candidate-specific boundary token IDs.
+    max_new_tokens : int
+        Maximum requested continuation length per generated cell.
+    max_context : int
+        Maximum rendered prompt plus requested continuation length, in
+        tokens.
+    seed : int
+        Run seed for the frozen case generator and paired request seeds.
+    cancel : Event or None
+        Shared run event used to stop optional work cooperatively.
+
+    Returns
+    -------
+    dict[str, Any]
+        Candidate observations for the original fact, the frozen insertion
+        sites and the matched visible hyphen control, with token-identity
+        measurements and completion details.
+
+    See ``docs/INVISIBLECHARS_DESIGN.md``.
     """
     from . import invisiblechars as _ic
     from .fixtures import audit_special_token_literals
@@ -1103,17 +1154,23 @@ def invisible_chars_analysis(
     stage: dict[str, Any],
     candidate_names: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Aggregate an invisible-chars stage into the stored
-    payload (cycle 223).
+    """Summarize the recorded invisible-character treatments.
 
-    Per-candidate readouts come from
-    invisiblechars.aggregate_candidate over the candidate's
-    ground records and the regenerated panel: per-arm rates
-    with the six-class decomposition, the per-arm id report
-    (the regime gate), and per treated arm the guarded
-    headline over the id-divergent paired population, with
-    its label, counts, and decomposition. The stage never
-    affects selection. Design: docs/INVISIBLECHARS_DESIGN.md.
+    Parameters
+    ----------
+    stage : dict[str, Any]
+        Recorded stage with per-candidate ground rows and availability
+        details.
+    candidate_names : tuple[str, ...]
+        Candidate names to include in the analysis, in the caller’s order.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-arm rates and completed-cell causes, token-identity evidence and
+        guarded classifications over the token-divergent paired population.
+
+    See ``docs/INVISIBLECHARS_DESIGN.md``.
     """
     from . import invisiblechars as _ic
 
@@ -1230,29 +1287,36 @@ def confusable_skeleton_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Confusable-skeleton stage (cycle 224): a generated
-    24-case fact-recall panel, each case rendered verbatim and
-    with frozen UTS #39 skeleton-equivalent Cyrillic/Greek
-    letters substituted into its fact sentence (single-site,
-    whole-word, and a same-script rarity control at the
-    single-site sites), per candidate.
+    """Measure response changes in the frozen confusable-skeleton panel.
 
-    The cases are generated from the run seed inside the stage;
-    there is no dependence on the user's fixtures or the primary
-    run. Surgery is at the fixture level: every arm of a case is
-    a Fixture with the same id, group, and expected, so request
-    seeds are identical across arms by construction
-    (``request_seed_for`` is id-derived) and ``core.evaluate``
-    is used unchanged. The pre-generation screens (the per-case
-    invariant battery, the population audit, the
-    special-token-literal audit over every arm's full message
-    content for every family, and boundary-text containment)
-    fail the whole stage closed with
-    ``confusable_skeleton_screen_failed``; their counts travel
-    in the payload's ``audit`` block, never silently dropped.
-    The serialised-records byte cap degrades the whole stage to
-    ``confusable_skeleton_record_budget_exceeded``. Design:
-    docs/CONFUSABLESKELETON_DESIGN.md.
+    Parameters
+    ----------
+    backend : Any
+        Backend used to encode rendered prompts and evaluate admitted cells.
+    formats : tuple[Any, ...]
+        Candidate formats, in evaluation order.
+    boundary : tuple[int, ...]
+        Default exact token-ID response boundary.
+    boundary_map : dict[str, tuple[int, ...]] or None
+        Optional candidate-specific boundary token IDs.
+    max_new_tokens : int
+        Maximum requested continuation length per generated cell.
+    max_context : int
+        Maximum rendered prompt plus requested continuation length, in
+        tokens.
+    seed : int
+        Run seed for the frozen case generator and paired request seeds.
+    cancel : Event or None
+        Shared run event used to stop optional work cooperatively.
+
+    Returns
+    -------
+    dict[str, Any]
+        Candidate observations for the verbatim, single-site, whole-word and
+        rarity-control arms, with token identity and measurement
+        availability.
+
+    See ``docs/CONFUSABLESKELETON_DESIGN.md``.
     """
     from . import confusableskeleton as _cs
     from .fixtures import audit_special_token_literals
@@ -1469,18 +1533,23 @@ def confusable_skeleton_analysis(
     stage: dict[str, Any],
     candidate_names: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Aggregate a confusable-skeleton stage into the stored
-    payload (cycle 224).
+    """Summarize the recorded skeleton-equivalent treatments.
 
-    Per-candidate readouts come from
-    confusableskeleton.aggregate_candidate over the candidate's
-    ground records and the regenerated panel: per-arm rates
-    with the seven-class decomposition, the per-arm id report
-    (the regime gate), the whole-word dose, and per treated
-    arm the guarded headline over the id-divergent paired
-    population, with its label, counts, and decomposition.
-    The stage never affects selection. Design:
-    docs/CONFUSABLESKELETON_DESIGN.md.
+    Parameters
+    ----------
+    stage : dict[str, Any]
+        Recorded stage with per-candidate ground rows and availability
+        details.
+    candidate_names : tuple[str, ...]
+        Candidate names to include in the analysis, in the caller’s order.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-arm rates, cause decomposition, token identity, whole-word dose
+        and guarded comparisons over the token-divergent paired cases.
+
+    See ``docs/CONFUSABLESKELETON_DESIGN.md``.
     """
     from . import confusableskeleton as _cs
 
@@ -1597,29 +1666,35 @@ def compatibility_form_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Compatibility-form stage (cycle 231): a generated
-    24-case fact-recall panel whose frozen marker sentence
-    hosts one field per compatibility class; each treated
-    arm replaces exactly its own field's plain-text reading
-    with the frozen compatibility character (117 members in
-    six classes from UnicodeData.txt 15.0.0), per candidate.
+    """Measure frozen Unicode compatibility forms in generated fact-recall cases.
 
-    The cases are generated from the run seed inside the stage;
-    there is no dependence on the user's fixtures or the primary
-    run. Surgery is at the fixture level: every arm of a case is
-    a Fixture with the same id, group, and expected, so request
-    seeds are identical across arms by construction
-    (``request_seed_for`` is id-derived) and ``core.evaluate``
-    is used unchanged. The pre-generation screens (the per-case
-    invariant battery, the population audit, the
-    special-token-literal audit over every arm's full message
-    content for every family, and boundary-text containment)
-    fail the whole stage closed with
-    ``compatibility_form_screen_failed``; their counts travel
-    in the payload's ``audit`` block, never silently dropped.
-    The serialised-records byte cap degrades the whole stage to
-    ``compatibility_form_record_budget_exceeded``. Design:
-    docs/COMPATIBILITYFORM_DESIGN.md.
+    Parameters
+    ----------
+    backend : Any
+        Backend used to encode rendered prompts and evaluate admitted cells.
+    formats : tuple[Any, ...]
+        Candidate formats, in evaluation order.
+    boundary : tuple[int, ...]
+        Default exact token-ID response boundary.
+    boundary_map : dict[str, tuple[int, ...]] or None
+        Optional candidate-specific boundary token IDs.
+    max_new_tokens : int
+        Maximum requested continuation length per generated cell.
+    max_context : int
+        Maximum rendered prompt plus requested continuation length, in
+        tokens.
+    seed : int
+        Run seed for the frozen case generator and paired request seeds.
+    cancel : Event or None
+        Shared run event used to stop optional work cooperatively.
+
+    Returns
+    -------
+    dict[str, Any]
+        Candidate pairs for each compatibility class and its plain-text
+        reading, with full-render token identity and availability details.
+
+    See ``docs/COMPATIBILITYFORM_DESIGN.md``.
     """
     from . import compatibilityform as _cf
     from .fixtures import audit_special_token_literals
@@ -1838,18 +1913,24 @@ def compatibility_form_analysis(
     stage: dict[str, Any],
     candidate_names: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Aggregate a compatibility-form stage into the stored
-    payload (cycle 231).
+    """Derive the compatibility-form comparisons from stored observations.
 
-    Per-candidate readouts come from
-    compatibilityform.aggregate_candidate over the candidate's
-    ground records and the regenerated panel: per-arm rates
-    with the six-class decomposition, the per-arm id report
-    (the regime gate), the per-arm dose deltas, and per treated
-    arm the guarded headline over the id-divergent paired
-    population, with its label, counts, divergent-domain size
-    M, and decomposition. The stage never affects selection.
-    Design: docs/COMPATIBILITYFORM_DESIGN.md.
+    Parameters
+    ----------
+    stage : dict[str, Any]
+        Recorded stage with per-candidate ground rows and availability
+        details.
+    candidate_names : tuple[str, ...]
+        Candidate names to include in the analysis, in the caller’s order.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-arm rates, cause categories, dose deltas, token identity, and
+        guarded classifications with the size and counts of the token-
+        divergent paired population.
+
+    See ``docs/COMPATIBILITYFORM_DESIGN.md``.
     """
     from . import compatibilityform as _cf
 
@@ -1966,30 +2047,36 @@ def enumeration_convention_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Enumeration-convention stage (cycle 233): a generated
-    24-case fact-recall panel whose frozen list gives each
-    position a nine-item enumeration under one of six marker
-    systems (arabic control, upper/lower alpha, Roman,
-    parenthesised wrapper, bullet); the count is never stated
-    anywhere in the content, so the answer can only be found
-    by enumerating the list, per candidate.
+    """Measure different list marker conventions on the same ordered facts.
 
-    The cases are generated from the run seed inside the stage;
-    there is no dependence on the user's fixtures or the primary
-    run. Surgery is at the fixture level: every arm of a case is
-    a Fixture with the same id, group, and expected, so request
-    seeds are identical across arms by construction
-    (``request_seed_for`` is id-derived) and ``core.evaluate``
-    is used unchanged. The pre-generation screens (the per-case
-    invariant battery, the panel-global value distinctness, the
-    special-token-literal audit over every arm's full message
-    content for every family, and boundary-text containment)
-    fail the whole stage closed with
-    ``enumeration_convention_screen_failed``; their counts
-    travel in the payload's ``audit`` block, never silently
-    dropped. The serialised-records byte cap degrades the whole
-    stage to ``enumeration_convention_record_budget_exceeded``.
-    Design: docs/ENUMERATION_DESIGN.md.
+    Parameters
+    ----------
+    backend : Any
+        Backend used to encode rendered prompts and evaluate admitted cells.
+    formats : tuple[Any, ...]
+        Candidate formats, in evaluation order.
+    boundary : tuple[int, ...]
+        Default exact token-ID response boundary.
+    boundary_map : dict[str, tuple[int, ...]] or None
+        Optional candidate-specific boundary token IDs.
+    max_new_tokens : int
+        Maximum requested continuation length per generated cell.
+    max_context : int
+        Maximum rendered prompt plus requested continuation length, in
+        tokens.
+    seed : int
+        Run seed for the frozen case generator and paired request seeds.
+    cancel : Event or None
+        Shared run event used to stop optional work cooperatively.
+
+    Returns
+    -------
+    dict[str, Any]
+        Candidate cells for the six marker systems. Only the markers change
+        across arms. The question identifies a fact by its topic and
+        requests that fact’s inspection code.
+
+    See ``docs/ENUMERATION_DESIGN.md``.
     """
     from . import enumerationconvention as _ec
     from .fixtures import audit_special_token_literals
@@ -2205,19 +2292,24 @@ def enumeration_convention_analysis(
     stage: dict[str, Any],
     candidate_names: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Aggregate an enumeration-convention stage into the stored
-    payload (cycle 233).
+    """Summarize recorded enumeration marker measurements.
 
-    Per-candidate readouts come from
-    enumerationconvention.aggregate_candidate over the
-    candidate's ground records and the regenerated panel:
-    per-arm rates with the six-class decomposition, the per-arm
-    id report (the regime gate), the per-position length join
-    (amendment A5), and per treated arm the guarded headline
-    over the id-divergent paired population, with its label,
-    counts, divergent-domain size M, and decomposition. The
-    stage never affects selection. Design:
-    docs/ENUMERATION_DESIGN.md.
+    Parameters
+    ----------
+    stage : dict[str, Any]
+        Recorded stage with per-candidate ground rows and availability
+        details.
+    candidate_names : tuple[str, ...]
+        Candidate names to include in the analysis, in the caller’s order.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-arm rates and causes, token-identity evidence, position and
+        length summaries, and guarded results over the paired token-
+        divergent domain.
+
+    See ``docs/ENUMERATION_DESIGN.md``.
     """
     from . import enumerationconvention as _ec
 
@@ -2334,29 +2426,36 @@ def typographic_emphasis_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Typographic-emphasis stage (cycle 237): a generated
-    24-case fact-recall panel whose fact sentence's topic
-    span is rendered verbatim (control) or under one
-    typographic treatment (bold, italic, monospace, caps),
-    with a bold-detection positive-control panel and a
-    both-sites PC-B arm, per candidate.
+    """Measure changes in answers under frozen typographic emphasis treatments.
 
-    The cases are generated from the run seed inside the stage;
-    there is no dependence on the user's fixtures or the primary
-    run. Surgery is at the fixture level: every arm of a case is
-    a Fixture with the same id, group, and expected, so request
-    seeds are identical across arms by construction
-    (``request_seed_for`` is id-derived) and ``core.evaluate``
-    is used unchanged. The pre-generation screens (the per-case
-    invariant battery, the panel-global value distinctness, the
-    special-token-literal audit over every arm's full message
-    content for every family, and boundary-text containment)
-    fail the whole stage closed with
-    ``typographic_emphasis_screen_failed``; their counts
-    travel in the payload's ``audit`` block, never silently
-    dropped. The serialised-records byte cap degrades the whole
-    stage to ``typographic_emphasis_record_budget_exceeded``.
-    Design: docs/TYPOGRAPHIC_EMPHASIS_DESIGN.md.
+    Parameters
+    ----------
+    backend : Any
+        Backend used to encode rendered prompts and evaluate admitted cells.
+    formats : tuple[Any, ...]
+        Candidate formats, in evaluation order.
+    boundary : tuple[int, ...]
+        Default exact token-ID response boundary.
+    boundary_map : dict[str, tuple[int, ...]] or None
+        Optional candidate-specific boundary token IDs.
+    max_new_tokens : int
+        Maximum requested continuation length per generated cell.
+    max_context : int
+        Maximum rendered prompt plus requested continuation length, in
+        tokens.
+    seed : int
+        Run seed for the frozen case generator and paired request seeds.
+    cancel : Event or None
+        Shared run event used to stop optional work cooperatively.
+
+    Returns
+    -------
+    dict[str, Any]
+        Candidate cells for the original and emphasized topic, the bold-
+        detection positive control, and the treatment of both topic
+        occurrences. Paired cases share request seeds.
+
+    See ``docs/TYPOGRAPHIC_EMPHASIS_DESIGN.md``.
     """
     from . import typographicemphasis as _te
     from .fixtures import audit_special_token_literals
@@ -2571,21 +2670,24 @@ def typographic_emphasis_analysis(
     stage: dict[str, Any],
     candidate_names: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Aggregate a typographic-emphasis stage into the stored
-    payload (cycle 237).
+    """Summarize the measured emphasis arms and positive controls.
 
-    Per-candidate readouts come from
-    typographicemphasis.aggregate_candidate over the
-    candidate's ground records and the regenerated panel:
-    per-arm rates with the completed-cell decomposition,
-    the per-arm dose deltas, the per-arm id report (the
-    regime gate), the positive-control block with its
-    gate verdict, and per treated arm the combined
-    guarded headline over the id-divergent paired
-    population, with its label, counts, divergent-domain
-    size M, certification companions, and the gates that
-    blocked a certificate. The stage never affects
-    selection. Design: docs/TYPOGRAPHIC_EMPHASIS_DESIGN.md.
+    Parameters
+    ----------
+    stage : dict[str, Any]
+        Recorded stage with per-candidate ground rows and availability
+        details.
+    candidate_names : tuple[str, ...]
+        Candidate names to include in the analysis, in the caller’s order.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-arm rates, causes, dose and token identity, followed by guarded
+        contrast outcomes with paired denominators, equivalence conditions
+        and positive-control results.
+
+    See ``docs/TYPOGRAPHIC_EMPHASIS_DESIGN.md``.
     """
     from . import typographicemphasis as _te
 

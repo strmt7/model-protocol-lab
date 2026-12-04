@@ -1156,8 +1156,8 @@ def _logprob_section(result: dict[str, Any]) -> str:
     Renders ``result["logprob_diagnostic"]`` (built by
     ``experiments.logprob_diagnostic`` when ``run --logprob-diagnostic`` is
     set): per-candidate total/mean logprob over the expected answers, one
-    plain-language reading per candidate separating "weights don't know"
-    from "greedy derailed", and per-fixture scores in <details>. Returns ""
+    plain-language summary of the observed likelihood bands for each
+    candidate, and per-fixture scores in <details>. Returns ""
     when the key is missing, so runs without the flag render exactly as
     before (the sample-report golden test). Every model/fixture-derived
     string is escaped; numbers, statuses and reason codes are fixed-shape.
@@ -1174,9 +1174,10 @@ def _logprob_section(result: dict[str, Any]) -> str:
         lo = thresholds.get("unknown_mean_logprob_below")
         if type(hi) in (int, float) and type(lo) in (int, float):
             band_note = (
-                f" Declared bands: mean \u2265 {hi} nats/token reads as "
-                f"greedy derailment, mean < {lo} as missing knowledge; "
-                "between the bands the diagnostic withholds judgment."
+                f" Among scored native failures, the high band starts at {hi} nats "
+                f"per answer token and the low band is below {lo}. Scores between "
+                "the bands remain unclassified. The bands describe likelihood "
+                "under the recorded prompt."
             )
     intro = (
         "<p>After search, each candidate's <em>expected answer</em> was "
@@ -1407,30 +1408,29 @@ def _decisive_section(result: dict[str, Any]) -> str:
 
 
 def selection_margin(result: dict[str, Any]) -> dict[str, Any] | None:
-    """Fragility of the selection decision, measured in fixture flips.
+    """Measure how many fixture verdicts separate the search outcome from a change.
 
-    Pure function of the recorded search outcomes: no model calls, and it
-    never alters the decision -- it only measures how close the recorded
-    outcomes were to a different one.
+    Parameters
+    ----------
+    result : dict[str, Any]
+        Recorded search candidates, fixture outcomes and selection decision.
+        Failed, incomplete and missing outcomes count as missed fixtures.
 
-    - unique winner (``selected_candidate`` set): the minimum, over
-      runners-up, of their failing search-fixture counts; flipping that
-      many of the closest runner-up's failing fixtures to pass would tie
-      the selection. ``direction`` is ``"to_tie"``.
-    - ``no_candidate``: the minimum, over all candidates, of their failing
-      counts; flipping that many of the closest candidate's failing
-      fixtures to pass would select it. ``direction`` is ``"to_winner"``.
-    - ``ambiguous``: ``(# all-pass candidates - 1)``; demoting that many of
-      the tied candidates -- one flipped fixture each -- would leave a
-      unique winner. ``direction`` is ``"to_unique"``; ``runner_up`` is
-      null (no single candidate carries the margin) and
-      ``decisive_fixtures`` are the fixtures every tied candidate passed.
-    - ``failed`` / ``cancelled`` (or anything uncomputable): None, so the
-      key stays absent from ``results.json``.
+    Returns
+    -------
+    dict[str, Any] or None
+        Direction, fixture count, nearest candidate when applicable, and sorted
+        decisive fixture identifiers. For a winner, count the misses that would
+        bring the closest runner-up into a tie. For ``no_candidate``, count the
+        misses the closest candidate must turn into passes. For ``ambiguous``,
+        count the tied candidates that must lose one pass to leave a sole winner.
+        A lone winner has a ``None`` count. Failed, cancelled and uncomputable
+        results return ``None``. Candidate names break equal distances.
 
-    A "failing" fixture is one the candidate did not pass: completed
-    without passing, or incomplete/missing. Runner-up ties break to the
-    lexicographically smallest candidate name; fixture lists are sorted.
+    Raises
+    ------
+    ValueError
+        The input is outside the result dictionary contract.
     """
     if type(result) is not dict:
         raise ValueError("result must be a dict")
@@ -1570,32 +1570,27 @@ ribbon colors: a gray span reads as "no unique leader" at a glance.
 
 
 def margin_trajectory(frontier: dict[str, Any]) -> list[tuple[int, str | None, int]]:
-    """Per-budget selection margin over the token-budget sweep.
+    """Measure the leading candidate and margin across token budgets.
 
-    Pure post-hoc derivation from a recorded ``budget_frontier``: at every
-    token budget where any candidate's pass count changes, the pass counts
-    of all candidates (from their recorded ``pass_steps``), the unique
-    leader (the candidate with the strictly highest pass count), and the
-    margin -- the leader's count minus the highest count among the
-    remaining candidates. When the lead is tied, or a lone candidate has
-    no competition, the margin is 0; the leader is None for a tied lead.
+    Parameters
+    ----------
+    frontier : dict[str, Any]
+        Recorded ``budget_frontier`` with the sweep maximum and each candidate's
+        sorted pass-count steps.
 
-    Returns change points ``[(budget, leader, margin), ...]`` sorted by
-    budget with consecutive duplicates collapsed, so the margin is
-    constant between adjacent change points and on [last, max_new_tokens].
-    The margin answers "how decisive was the field at each budget?",
-    complementing :func:`selection_margin` (a single native-budget scalar)
-    and the decision ribbon (which outcome, not by how much). Malformed
-    input yields [] -- never raises, never guesses.
+    Returns
+    -------
+    list[tuple[int, str or None, int]]
+        Budget, unique leader and lead in passed fixtures at each change, sorted
+        by budget. The value holds until the next change or the sweep maximum.
+        A tied lead has no leader and a zero margin. A lone candidate has a zero
+        margin. Unusable frontier data yields an empty list.
 
-    Complexity is O((E + B) log (E + C)) for E recorded step points, B
-    distinct change budgets, and C candidates: the per-budget sweep
-    recomputes every candidate's count at every change budget (O(B*C)),
-    which a hostile foreign payload turns quadratic -- C candidates with
-    one distinct point each pass the total-point cap with B = C (wave-2
-    finding C1). The sweep below merges the per-candidate sorted change
-    lists into one event stream and tracks the leader incrementally with
-    a lazily-deleted heap, applying each recorded step point exactly once.
+    Notes
+    -----
+    The event sweep maintains the leading counts incrementally. For E recorded
+    step points, B distinct budget boundaries and C candidates, work is
+    O((E + B) log(E + C)).
     """
     # Family functions, resolved lazily at call time:
     # the module graph stays acyclic (families import
@@ -1687,23 +1682,26 @@ def margin_trajectory(frontier: dict[str, Any]) -> list[tuple[int, str | None, i
 
 
 def token_overhead(result: dict[str, Any]) -> dict[str, Any]:
-    """Per-candidate token counts from the recorded observations.
+    """Summarize recorded prompt and retained-output token counts.
 
-    Prompt tokens per candidate per fixture are the recorded encoded-input
-    lengths: ``evaluate`` stores the backend's exact encoding of the
-    rendered prompt, and the backend contract requires encoding the
-    complete rendered prompt with no implicit BOS/EOS insertion -- so
-    ``len(input_ids)`` is exactly
-    ``len(tokenizer.encode(rendered_prompt, add_special_tokens=False))``
-    with the run's own checkpoint tokenizer. Zero new model calls. Output
-    counts are the recorded retained-output lengths. Means are over
-    completed observations only; candidates with none get null stats.
-    ``cheapest_candidate`` is the smallest mean prompt count
-    (lexicographically-smallest name breaks ties);
-    ``winner_tax_vs_cheapest_pct`` is the selected winner's mean prompt
-    count relative to the cheapest, in percent -- 0.0 when the winner is
-    the cheapest -- or null when there is no selected winner or no usable
-    counts.
+    Parameters
+    ----------
+    result : dict[str, Any]
+        Search candidates with recorded input and output token IDs. Only completed
+        observations carrying both ID sequences contribute.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-candidate mean and maximum prompt lengths, mean retained-output
+        length, cheapest candidate by mean prompt length, and winner overhead
+        relative to that candidate, in percent. Candidate names break equal
+        costs. Missing counts and undefined comparisons use ``None``.
+
+    Raises
+    ------
+    ValueError
+        The input is outside the result dictionary contract.
     """
     if type(result) is not dict:
         raise ValueError("result must be a dict")
@@ -1765,14 +1763,22 @@ def token_overhead(result: dict[str, Any]) -> dict[str, Any]:
 
 
 def attach_diagnostics(result: dict[str, Any]) -> dict[str, Any]:
-    """Return a copy of ``result`` with derived selection margin and token overhead.
+    """Attach replayable selection margin and token overhead.
 
-    Both fields use the stored search observations and become top-level report keys.
+    Parameters
+    ----------
+    result : dict[str, Any]
+        Experiment output with recorded search outcomes and token observations.
+
+    Returns
+    -------
+    dict[str, Any]
+        Shallow copy with both derived top-level diagnostic fields.
 
     Raises
     ------
     ValueError
-        ``result`` is outside the experiment dict contract.
+        The input is outside the result dictionary contract.
     """
     if type(result) is not dict:
         raise ValueError("result must be a dict")
@@ -2540,10 +2546,18 @@ def _template_firewall_section(result: dict[str, Any]) -> str:
 
 
 def render_html(result: dict[str, Any]) -> str:
-    """Render ``result`` as self-contained HTML with escaped report content.
+    """Render a self-contained HTML report with escaped report content.
 
-    Pass the enriched result from ``attach_diagnostics``. The output contains
-    its stylesheet and navigation controls for offline viewing.
+    Parameters
+    ----------
+    result : dict[str, Any]
+        Experiment output enriched with diagnostics, as returned by
+        :func:`attach_diagnostics`.
+
+    Returns
+    -------
+    str
+        Complete HTML document with embedded styles and offline navigation.
     """
     # Family functions, resolved lazily at call time:
     # the module graph stays acyclic (families import
@@ -3093,34 +3107,31 @@ def prepare_report_dir(
     _allow_empty_existing: bool = False,
     _allow_progress_journal: bool = False,
 ) -> Path:
-    """Create a fresh report directory with owner-only permissions.
+    """Create or reclaim the report output directory.
 
-    Creates ``directory`` (and any missing parents) with mode 0o700 so the
-    report is readable only by the invoking user regardless of the process
-    umask. Raises FileExistsError if the leaf already exists, unless
-    ``_allow_empty_existing`` is set and the leaf is an empty directory
-    (used by ``cli.run``, which claims the output dir before the expensive
-    experiment). With ``_allow_progress_journal`` the leaf may instead
-    hold the run's own ``progress.jsonl`` journal (a regular,
-    non-symlink file written by ``cli.run`` before ``save_report`` is
-    called) — the journal is part of the report bundle, not foreign
-    content. The journal may be accompanied by the run's own
-    crash-window leftovers (``_JOURNAL_CLAIM_NAMES``: the ``.part``
-    staging files and an orphan ``report.html`` from a save that a
-    hard crash interrupted before its ``results.json`` commit
-    point); those are admitted and removed, so a ``--resume``
-    re-save stages onto a clean leaf instead of refusing the
-    directory its own previous save left behind (BH12-2). Anything
-    else beside the journal — a foreign name, a ``results.json``,
-    a non-regular or symlinked entry — still refuses.
-    A symlinked leaf always raises FileExistsError -- even with
-    ``_allow_empty_existing`` -- so report files are never written through a
-    link into an attacker-chosen directory. Symlinked path components are
-    never chmodded through: the
-    permission tightening applies only to real directories created (or
-    claimed) for this report. Callers that create the directory ahead of expensive work
-    should remove it again if the work fails before ``save_report``
-    completes, to preserve the fresh-directory guarantee for retries.
+    Parameters
+    ----------
+    directory : str or Path
+        Intended report directory. The helper creates missing parents.
+    _allow_empty_existing : bool, default False
+        Admit an existing empty directory already reserved for this run.
+    _allow_progress_journal : bool, default False
+        Admit the run's journal with the known interrupted-write files when
+        existing directories are permitted. Preserve the journal and remove
+        the interrupted-write files before saving.
+
+    Returns
+    -------
+    Path
+        Report directory path. Newly created directories and the claimed leaf
+        receive owner-only permission bits on POSIX.
+
+    Raises
+    ------
+    FileExistsError
+        The leaf is a symlink or fails the existing-directory admission rules.
+    OSError
+        Creating or preparing the directory fails.
     """
     target = Path(directory)
     # Collect the chain we are about to create so every component — not just
@@ -3363,18 +3374,18 @@ def save_report(
 
     Parameters
     ----------
-    result
+    result : dict[str, Any]
         Experiment dict with the supported report schema and sections. The
         writer adds derived diagnostics to a copy.
-    directory
+    directory : str or Path
         Destination for ``results.json`` and ``report.html``. The default
         contract expects a fresh directory.
-    include_evidence
+    include_evidence : bool, default False
         Include raw observations in the JSON export when true. The default
         projects the result to its public view.
-    _allow_empty_existing
+    _allow_empty_existing : bool, default False
         Internal option for an empty directory already claimed by the CLI.
-    _allow_progress_journal
+    _allow_progress_journal : bool, default False
         Internal option to admit a claimed directory with its recovery journal.
 
     Returns

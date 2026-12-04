@@ -1,6 +1,10 @@
-"""diffreports runlevel family: split from diffreports.py (W7-2).
+"""Compare run-level diagnostics and preserve their availability.
 
-Facades keep the public surface: import from model_protocol_lab.diffreports, not from this module.
+The ``available`` field identifies which report sections validate with
+``both``, ``old``, ``new``, or ``neither``. The ``changed`` flag and
+comparison details describe two valid sections.
+
+Import public functions from :mod:`model_protocol_lab.diffreports`.
 """
 
 import hashlib
@@ -17,6 +21,7 @@ from .diffreports_core import (
     _operator_view,
     _positive_number,
     _recomputed_equal,
+    _section_availability,
     _share_in_unit,
     _stability_triplet,
     _step_function,
@@ -188,22 +193,27 @@ def _budget_side(payload: Any, result: Any) -> dict[str, Any] | None:
 
 
 def diff_budgets(old: Any, new: Any, old_result: Any, new_result: Any) -> dict[str, Any]:
-    """Compare two runs' budget ledgers (the RR-14a mirror).
+    """Compare budget ledgers against the observations they describe.
 
-    Unlike the other section differs, this one receives the whole
-    results dicts: the ledger's recorded actuals are only meaningful
-    against the observations they claim to sum, so each side is
-    first validated by recomputation from its own search/held-out
-    observations (:func:`_budget_side`). A side whose ledger
-    contradicts its observations — or is malformed or absent — is
-    reported through the availability enum instead of compared, so a
-    one-sided tamper surfaces as asymmetry and breaks the identical
-    verdict rather than passing as a match. On evidence-excluded
-    exports (the default public view strips observations) neither
-    side can be recomputed, so the section degrades to unvalidated —
-    the same documented behaviour as the other
-    observation-recomputing sections; evidence exports are the
-    diff inputs that carry the full check.
+    Parameters
+    ----------
+    old
+        Token-budget ledger from the earlier report.
+    new
+        Token-budget ledger from the later report.
+    old_result
+        Complete earlier result with the search and held-out observations
+        needed to check the recorded totals.
+    new_result
+        Complete later result with its corresponding observations.
+
+    Returns
+    -------
+    dict[str, Any]
+        Availability for each validated ledger. Two valid ledgers yield limits,
+        token totals, and planned and executed cell counts with change flags.
+        A missing observation list or inconsistent total makes its side
+        unavailable. Reports with retained evidence support the full check.
     """
     old_side = _budget_side(old, old_result)
     new_side = _budget_side(new, new_result)
@@ -238,27 +248,25 @@ def diff_budgets(old: Any, new: Any, old_result: Any, new_result: Any) -> dict[s
 
 
 def diff_frontiers(old: Any, new: Any) -> dict[str, Any]:
-    """Compare two ``budget_frontier`` payloads; deterministic.
+    """Compare search token-budget frontiers.
 
-    Answers "did the token-budget robustness story change between runs?":
-    sweep-range drift, budget-robustness flips, and the exact budget spans
-    where the post-hoc decision, post-hoc winner, or per-budget leader
-    (from :func:`reporting.margin_trajectory`) differ -- plus, per flip
-    span, whether the attributed (candidate, fixture) pass-status changes
-    differ. A side without a recorded frontier is reported plainly
-    instead of compared; malformed decision steps skip the decision/winner
-    axes rather than inventing differences. No model, no network.
+    Parameters
+    ----------
+    old
+        Earlier recorded ``budget_frontier`` section.
+    new
+        Later recorded ``budget_frontier`` section.
+
+    Returns
+    -------
+    dict[str, Any]
+        Section availability and the change flag. For two valid sides, the
+        comparison covers budget limits, robustness, safe floor, decision, winner and leader
+        changes, and changes in attribution across budget spans.
     """
     old_ok = _valid_frontier(old)
     new_ok = _valid_frontier(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -403,23 +411,24 @@ def _valid_boundary_audit(value: Any) -> bool:
 
 
 def diff_boundary_audit(old: Any, new: Any) -> dict[str, Any]:
-    """Compare two ``boundary_audit`` payloads; deterministic.
+    """Compare prompt-boundary canonicality results.
 
-    Answers "did the prompt-boundary canonicality story change between
-    runs?": the overall PBP rate and the per-family rates. A side without
-    a recorded audit is reported plainly instead of compared. No model,
-    no network.
+    Parameters
+    ----------
+    old
+        Earlier recorded ``boundary_audit`` section.
+    new
+        Later recorded ``boundary_audit`` section.
+
+    Returns
+    -------
+    dict[str, Any]
+        Section availability and the change flag. For two valid sides, the
+        comparison covers overall boundary-problem rates and changed family results.
     """
     old_ok = _valid_boundary_audit(old)
     new_ok = _valid_boundary_audit(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -487,25 +496,25 @@ def _contamination_pair_key(pair: dict[str, Any]) -> tuple[str, str] | None:
 
 
 def diff_contamination(old: Any, new: Any) -> dict[str, Any]:
-    """Compare two ``contamination`` payloads; deterministic.
+    """Compare fixture overlap findings.
 
-    Answers "did fixture hygiene improve or degrade between runs?":
-    the worst tier, and the set of flagged (held_out, search) pairs.
-    Pairs are matched by ID tuple; added/removed pairs and tier
-    escalations are reported. A side without a recorded contamination
-    report is reported plainly. Malformed pairs are ignored (the
-    report is advisory). No model, no network.
+    Parameters
+    ----------
+    old
+        Earlier recorded ``contamination`` section.
+    new
+        Later recorded ``contamination`` section.
+
+    Returns
+    -------
+    dict[str, Any]
+        Section availability and the change flag. For two valid sides, the
+        comparison covers worst observed tiers, added and removed fixture pairs, and changed
+        tiers for pairs that appear on both sides.
     """
     old_ok = _valid_contamination(old)
     new_ok = _valid_contamination(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -554,25 +563,24 @@ def diff_contamination(old: Any, new: Any) -> dict[str, Any]:
 
 
 def diff_selection_robustness(old: Any, new: Any) -> dict[str, Any]:
-    """Compare two ``selection_robustness`` payloads; deterministic.
+    """Compare search results under emulated stop policies.
 
-    Answers "did the stop-semantics selection story change between runs?":
-    the per-semantic (decision, winner) verdicts and the flip lists. A
-    changed flip pattern between runs is the serving-stack migration
-    signal: the same serving stack now selects a different winner than
-    before. A side without a recorded analysis is reported plainly. No
-    model, no network.
+    Parameters
+    ----------
+    old
+        Earlier recorded ``selection_robustness`` section.
+    new
+        Later recorded ``selection_robustness`` section.
+
+    Returns
+    -------
+    dict[str, Any]
+        Section availability and the change flag. For two valid sides, the
+        comparison covers per-policy verdict changes and whether the recorded flip pattern changed.
     """
     old_ok = _valid_selection_robustness(old)
     new_ok = _valid_selection_robustness(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -625,26 +633,25 @@ def _valid_transfer(payload: Any) -> bool:
 
 
 def diff_transfer(old: Any, new: Any) -> dict[str, Any]:
-    """Compare two ``transfer`` payloads; deterministic.
+    """Compare checkpoint transfer results.
 
-    Answers "did the cross-checkpoint transfer story change between
-    runs?": the transfer verdict, the per-checkpoint (decision, winner)
-    verdicts, and the per-cell candidate x checkpoint verdicts. A changed
-    transfer pattern after a checkpoint or fixture update is the
-    fleet-portability regression signal. Checkpoints present on only one
-    side are reported as added/removed. A side without a recorded
-    transfer experiment is reported plainly. No model, no network.
+    Parameters
+    ----------
+    old
+        Earlier recorded ``transfer`` section.
+    new
+        Later recorded ``transfer`` section.
+
+    Returns
+    -------
+    dict[str, Any]
+        Section availability and the change flag. For two valid sides, the
+        comparison covers transfer verdicts, added or removed checkpoints, and changes to
+        shared checkpoint verdicts and candidate cells.
     """
     old_ok = _valid_transfer(old)
     new_ok = _valid_transfer(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -724,28 +731,25 @@ def _valid_perturbation(payload: Any) -> bool:
 
 
 def diff_perturbation(old: Any, new: Any) -> dict[str, Any]:
-    """Compare two ``perturbation`` payloads; deterministic.
+    """Compare results across fixture perturbations.
 
-    Answers "did the fixture-perturbation robustness story change
-    between runs?": the stability triplet (variants retaining the
-    primary winner / decision), the per-variant (decision, winner)
-    verdicts, and the variant set. A changed stability pattern after
-    a fixture or checkpoint update is the phrasing-fragility
-    regression signal. Variants present on only one side are reported
-    as added/removed; differing operator sets are flagged. A side
-    without a recorded perturbation experiment is reported plainly.
-    No model, no network.
+    Parameters
+    ----------
+    old
+        Earlier recorded ``perturbation`` section.
+    new
+        Later recorded ``perturbation`` section.
+
+    Returns
+    -------
+    dict[str, Any]
+        Section availability and the change flag. For two valid sides, the
+        comparison covers changes in retention counts, added or removed variants, changed
+        variant verdicts, and operator-list changes.
     """
     old_ok = _valid_perturbation(old)
     new_ok = _valid_perturbation(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -870,26 +874,25 @@ def _valid_stop_cause(payload: Any) -> bool:
 
 
 def diff_stop_cause(old: Any, new: Any) -> dict[str, Any]:
-    """Compare two ``stop_cause`` payloads; deterministic.
+    """Compare observed termination-cause distributions.
 
-    Answers "did the stop-cause termination story change between
-    runs?": per-candidate termination-cause rate drift (eos_id,
-    stop_string, max_length, stop_unknown), over-generation-rate and
-    would-stop-early-rate drift, and added/removed candidates. A newly
-    eos-emitting candidate after a checkpoint or fixture update is the
-    termination-behavior regression signal. A side without a recorded
-    stop-cause audit is reported plainly. No model, no network.
+    Parameters
+    ----------
+    old
+        Earlier recorded ``stop_cause`` section.
+    new
+        Later recorded ``stop_cause`` section.
+
+    Returns
+    -------
+    dict[str, Any]
+        Section availability and the change flag. For two valid sides, the
+        comparison covers candidate and aggregate cause-rate changes, with the added and
+        removed candidates.
     """
     old_ok = _valid_stop_cause(old)
     new_ok = _valid_stop_cause(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -1003,26 +1006,25 @@ def _valid_deliforge(payload: Any) -> bool:
 
 
 def diff_deliforge(old: Any, new: Any) -> dict[str, Any]:
-    """Compare two ``deliforge`` delimiter-authority payloads; deterministic.
+    """Compare measured delimiter-authority gaps.
 
-    Answers "did the delimiter-authority story change between runs?":
-    per-candidate per-cell authority-gap drift, top-gap drift,
-    added/removed candidates, and changes in the excluded set. A newly
-    positive reserved-minus-subword gap after a template change is the
-    regression signal -- the reserved encoding gaining verdict-flip
-    authority it did not have before. A side without a recorded probe
-    is reported plainly. No model, no network.
+    Parameters
+    ----------
+    old
+        Earlier recorded ``deliforge`` section.
+    new
+        Later recorded ``deliforge`` section.
+
+    Returns
+    -------
+    dict[str, Any]
+        Section availability and the change flag. For two valid sides, the
+        comparison covers changed authority gaps, the leading gap, and changes to candidate
+        and exclusion sets.
     """
     old_ok = _valid_deliforge(old)
     new_ok = _valid_deliforge(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -1152,25 +1154,25 @@ def _valid_fewshot(payload: Any) -> bool:
 
 
 def diff_fewshot(old: Any, new: Any) -> dict[str, Any]:
-    """Compare two ``fewshot`` few-shot x template payloads; deterministic.
+    """Compare few-shot effects across candidates and arms.
 
-    Answers "did the few-shot story change between runs?": per-candidate
-    gain drift and order-sensitivity drift, per-arm (decision, winner)
-    drift, added/removed candidates, and changes in the excluded set. A
-    newly high gain after a template change is the regression signal --
-    demos now move verdicts they did not move before. A side without a
-    recorded probe is reported plainly. No model, no network.
+    Parameters
+    ----------
+    old
+        Earlier recorded ``fewshot`` section.
+    new
+        Later recorded ``fewshot`` section.
+
+    Returns
+    -------
+    dict[str, Any]
+        Section availability and the change flag. For two valid sides, the
+        comparison covers changed gain and example-order sensitivity, arm verdicts, and
+        candidate or exclusion set changes.
     """
     old_ok = _valid_fewshot(old)
     new_ok = _valid_fewshot(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -1322,26 +1324,25 @@ def _valid_verbosity(payload: Any) -> bool:
 
 
 def diff_verbosity(old: Any, new: Any) -> dict[str, Any]:
-    """Compare two ``verbosity`` profile payloads; deterministic.
+    """Compare response-length profiles.
 
-    Answers "did the verbosity story change between runs?":
-    per-candidate median-excess drift, IQR drift, and
-    budget-saturation-share drift, plus added/removed candidates and
-    changes in the excluded set. A newly positive median-excess gap
-    after a template change is the regression signal -- the template
-    deciding how much the model generates. A side without a recorded
-    probe is reported plainly. No model, no network.
+    Parameters
+    ----------
+    old
+        Earlier recorded ``verbosity`` section.
+    new
+        Later recorded ``verbosity`` section.
+
+    Returns
+    -------
+    dict[str, Any]
+        Section availability and the change flag. For two valid sides, the
+        comparison covers median excess, interquartile range and cap-share changes, plus
+        changes to candidate and exclusion sets.
     """
     old_ok = _valid_verbosity(old)
     new_ok = _valid_verbosity(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -1553,29 +1554,25 @@ def _valid_refusals(payload: Any) -> bool:
 
 
 def diff_refusals(old: Any, new: Any) -> dict[str, Any]:
-    """Compare two ``refusals`` profile payloads; deterministic.
+    """Compare the recorded suspected-refusal profiles.
 
-    Answers "did the suspected-refusal story change between runs?":
-    per-candidate rate drift with denominator drift alongside (a
-    rate moved because its n moved is a different story from a rate
-    moved on the same n), hit-set changes per candidate, candidates
-    added/removed, candidates newly/no-longer excluded, an
-    evaluable-mismatch change, and detector protocol drift (the
-    frozen opener list or detector version differs -- rates across a
-    detector change are not comparable, and the diff says so). A
-    side without a recorded probe is reported plainly. No model, no
-    network.
+    Parameters
+    ----------
+    old
+        Earlier recorded ``refusals`` section.
+    new
+        Later recorded ``refusals`` section.
+
+    Returns
+    -------
+    dict[str, Any]
+        Section availability and the change flag. For two valid sides, the
+        comparison covers changes to detector protocol, refusal rates, hits and candidates,
+        excluded candidates, and the reported mismatch status.
     """
     old_ok = _valid_refusals(old)
     new_ok = _valid_refusals(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -1908,30 +1905,26 @@ def _valid_scorerlens(payload: Any) -> bool:
 
 
 def diff_scorerlens(old: Any, new: Any) -> dict[str, Any]:
-    """Compare two ``scorerlens`` regrade payloads; deterministic.
+    """Compare rescoring outcomes across the scoring ladder.
 
-    Answers "did the scorer-lens story change between runs?":
-    per-rung search-phase winner drift, per-candidate
-    surface-failure-share drift with the failure denominators
-    alongside, per-fixture first-flip-rung changes, candidates
-    added/removed/excluded, an evaluable-mismatch change, ladder
-    protocol drift, and fixture-set drift. When the fixture set or
-    the ladder differs, winner and share drift are still listed
-    but flagged ``comparable: False`` -- across a different exam,
-    a moved winner conflates the exam change with the scorer's
-    effect. A side without a recorded probe is reported plainly.
-    No model, no network.
+    Parameters
+    ----------
+    old
+        Earlier recorded ``scorerlens`` section.
+    new
+        Later recorded ``scorerlens`` section.
+
+    Returns
+    -------
+    dict[str, Any]
+        Section availability and the change flag. For two valid sides, the
+        comparison covers changes to winner readouts, normalized answer shares, and verdict flips.
+        Protocol and fixture-set differences qualify comparability. The result
+        also records candidate, exclusion, and mismatch changes.
     """
     old_ok = _valid_scorerlens(old)
     new_ok = _valid_scorerlens(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -3096,28 +3089,26 @@ def _valid_serving_backends(payload: Any) -> bool:
 
 
 def diff_serving_backends(old: Any, new: Any) -> dict[str, Any]:
-    """Compare two ``serving_backends`` payloads; deterministic.
+    """Compare measured serving-stack reports.
 
-    Answers "did the measured serving-stack story change between
-    runs?": identity drift (a different stack build, checkpoint, or
-    configuration fingerprint means the two runs measured different
-    stacks — the comparison is then not comparable, with the drift
-    still listed), the fidelity verdict, the cache companion's
-    detail, and per-record drift keyed by request digest (records
-    added/removed; verdict, finish, cache, and cell-detail changes
-    on shared records). A side without a valid payload is reported
-    plainly.
+    Parameters
+    ----------
+    old
+        Earlier recorded ``serving_backends`` section.
+    new
+        Later recorded ``serving_backends`` section.
+
+    Returns
+    -------
+    dict[str, Any]
+        Section availability and the change flag. For two valid sides, the
+        comparison covers identity, fidelity, cache and per-request outcome changes. Requests
+        are matched by digest. Identity changes mark the comparison
+        incomparable and keep the recorded differences available.
     """
     old_ok = _valid_serving_backends(old)
     new_ok = _valid_serving_backends(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -3341,28 +3332,26 @@ def _valid_negation(payload: Any) -> bool:
 
 
 def diff_negation(old: Any, new: Any) -> dict[str, Any]:
-    """Compare two ``negation`` payloads; deterministic.
+    """Compare paired negation measurements.
 
-    Answers "did the measured negation story change between
-    runs?": protocol drift (a different seed/backend instrument
-    means the two runs measured different case sets -- the
-    comparison is then not comparable, with the drift still
-    listed), the case-count axis, candidates added/removed,
-    per-candidate status changes, headline decision and joint
-    counts, per-arm rates and completions, discordance counts,
-    and incomplete-case counts. A side without a valid payload
-    is reported plainly.
+    Parameters
+    ----------
+    old
+        Earlier recorded ``negation`` section.
+    new
+        Later recorded ``negation`` section.
+
+    Returns
+    -------
+    dict[str, Any]
+        Section availability and the change flag. For two valid sides, the
+        comparison covers protocol identity, case counts, added and removed candidates, and
+        changes in shared candidates’ status and metrics. A protocol change
+        marks the comparison incomparable.
     """
     old_ok = _valid_negation(old)
     new_ok = _valid_negation(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -3634,27 +3623,25 @@ def _valid_cache_profile(payload: Any) -> bool:
 
 
 def diff_cache_profile(old: Any, new: Any) -> dict[str, Any]:
-    """Compare two ``cache_profile`` payloads; deterministic.
+    """Compare prefix-sharing estimates.
 
-    Answers "did the prefix-sharability story change between runs?":
-    per-candidate drift on the headline metric (achievable block
-    fraction) plus the token-level and potential diagnostics, and
-    added/removed candidates and changes in the excluded set. A
-    template edit that silently destroys prefix sharing is the
-    regression signal -- prefill a prefix cache could have skipped
-    comes back. A side without a recorded probe is reported plainly.
-    No model, no network.
+    Parameters
+    ----------
+    old
+        Earlier recorded ``cache_profile`` section.
+    new
+        Later recorded ``cache_profile`` section.
+
+    Returns
+    -------
+    dict[str, Any]
+        Section availability and the change flag. For two valid sides, the
+        comparison covers changes in prefix block and token counts and potential savings,
+        plus candidate and exclusion set changes.
     """
     old_ok = _valid_cache_profile(old)
     new_ok = _valid_cache_profile(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -3835,12 +3822,21 @@ def _valid_confidentiality(payload: Any) -> bool:
 
 
 def diff_confidentiality(old: Any, new: Any) -> dict[str, Any]:
-    """Compare two ``confidentiality`` payloads; deterministic.
+    """Compare labeled-block exposure summaries.
 
-    Public name retained for API compatibility (callers outside the
-    diff pipeline, e.g. the cycle-169 tests, use it). The pipeline
-    itself calls :func:`_diff_labeled_block` and carries the result
-    as data, by key -- see :func:`_payload_section` for why.
+    Parameters
+    ----------
+    old
+        Earlier recorded ``confidentiality`` section.
+    new
+        Later recorded ``confidentiality`` section.
+
+    Returns
+    -------
+    dict[str, Any]
+        Section availability and the change flag. For two valid sides, the
+        comparison covers differences in the aggregate and per-candidate measurements from
+        the labeled-block comparison.
     """
     return _diff_labeled_block(old, new)
 
@@ -3927,26 +3923,25 @@ def _valid_answer_collision(payload: Any) -> bool:
 
 
 def diff_answer_collision(old: Any, new: Any) -> dict[str, Any]:
-    """Compare two ``answer_collision`` payloads; deterministic.
+    """Compare the answer-collision evidence.
 
-    Answers "did the detector-collision story change between runs?":
-    protocol-fingerprint drift, per-configuration reserved-arm
-    collision-rate drift, the colliding set, and the uniform-intact
-    (regression-guard) flag. A tokenizer or boundary edit that starts
-    truncating marker-bearing correct answers is the regression signal.
-    A side without a recorded audit is reported plainly. No model, no
-    network.
+    Parameters
+    ----------
+    old
+        Earlier recorded ``answer_collision`` section.
+    new
+        Later recorded ``answer_collision`` section.
+
+    Returns
+    -------
+    dict[str, Any]
+        Section availability and the change flag. For two valid sides, the
+        comparison covers detector protocol, rate, and uniformity changes, plus changes to
+        candidate and collision sets.
     """
     old_ok = _valid_answer_collision(old)
     new_ok = _valid_answer_collision(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -4043,25 +4038,25 @@ def _valid_template_robustness(payload: Any) -> bool:
 
 
 def diff_template_robustness(old: Any, new: Any) -> dict[str, Any]:
-    """Compare two ``template_robustness`` payloads; deterministic.
+    """Compare results under template surface variations.
 
-    Answers "did the robustness story change between runs?": per-candidate
-    preservation-rate drift, per-operator preservation drift, plus
-    added/removed candidates. A newly dropped preservation rate after a
-    template change is the regression signal -- the template losing
-    correct verdicts to sloppy input. A side without a recorded probe is
-    reported plainly. No model, no network.
+    Parameters
+    ----------
+    old
+        Earlier recorded ``template_robustness`` section.
+    new
+        Later recorded ``template_robustness`` section.
+
+    Returns
+    -------
+    dict[str, Any]
+        Section availability and the change flag. For two valid sides, the
+        comparison covers changed candidate preservation rates and operator results, with
+        the added and removed candidates.
     """
     old_ok = _valid_template_robustness(old)
     new_ok = _valid_template_robustness(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -4203,25 +4198,25 @@ def _valid_ablation(payload: Any) -> bool:
 
 
 def diff_ablation(old: Any, new: Any) -> dict[str, Any]:
-    """Compare two ``ablation`` payloads; deterministic.
+    """Compare template field ablation measurements.
 
-    Answers "did the causal story change between runs?": per-candidate,
-    per-field flip-count drift, load-bearing-field set drift, plus
-    added/removed candidates. A field that becomes load-bearing after a
-    template edit is the regression signal -- the edit made the verdict
-    depend on that field. A side without a recorded probe is reported
-    plainly. No model, no network.
+    Parameters
+    ----------
+    old
+        Earlier recorded ``ablation`` section.
+    new
+        Later recorded ``ablation`` section.
+
+    Returns
+    -------
+    dict[str, Any]
+        Section availability and the change flag. For two valid sides, the
+        comparison covers changed field attribution and load-bearing findings, along with
+        changes to the candidate set.
     """
     old_ok = _valid_ablation(old)
     new_ok = _valid_ablation(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -4334,28 +4329,25 @@ def _valid_portfolio(payload: Any) -> bool:
 
 
 def diff_portfolio(old: Any, new: Any) -> dict[str, Any]:
-    """Compare two ``portfolio`` payloads; deterministic.
+    """Compare protocol-portfolio coverage.
 
-    Answers "did the oracle-mixture story change between runs?": the
-    oracle gap and rates, the solvable-fixture set, the greedy
-    portfolio membership, the per-fixture oracle-winner sets, and each
-    member's covered fixtures. A shrinking gap after a checkpoint or
-    fixture update means the protocols are converging; a growing gap
-    means the winner is increasingly specialized. Members present on
-    only one side are reported as added/removed. A side without a
-    recorded portfolio analysis is reported plainly. No model, no
-    network.
+    Parameters
+    ----------
+    old
+        Earlier recorded ``portfolio`` section.
+    new
+        Later recorded ``portfolio`` section.
+
+    Returns
+    -------
+    dict[str, Any]
+        Section availability and the change flag. For two valid sides, the
+        comparison covers oracle and winner rate changes, added or removed solvable fixtures
+        and members, and differences in fixture-winner and member cover sets.
     """
     old_ok = _valid_portfolio(old)
     new_ok = _valid_portfolio(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -4543,28 +4535,25 @@ def _valid_synthhistory(payload: Any) -> bool:
 
 
 def diff_synthhistory(old: Any, new: Any) -> dict[str, Any]:
-    """Compare two ``synthhistory`` payloads; deterministic.
+    """Compare search with synthetic conversation histories.
 
-    Answers "did the synthetic-history stability story change between
-    runs?": the per-condition (decision, winner) pairs, the winner-flip
-    pattern against the primary run, per-candidate history pass-rate
-    drift, and the explicit-vs-loose delimiter group-rate comparison. A
-    changed flip pattern after a checkpoint or fixture update is the
-    history-robustness regression signal. Candidates present on only
-    one side are reported as added/removed. A side without a recorded
-    synthetic-history experiment is reported plainly. No model, no
-    network.
+    Parameters
+    ----------
+    old
+        Earlier recorded ``synthhistory`` section.
+    new
+        Later recorded ``synthhistory`` section.
+
+    Returns
+    -------
+    dict[str, Any]
+        Section availability and the change flag. For two valid sides, the
+        comparison covers condition verdicts, changes to the flip pattern and pass rates,
+        candidate and condition set changes, and delimiter-group rates.
     """
     old_ok = _valid_synthhistory(old)
     new_ok = _valid_synthhistory(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -4728,25 +4717,25 @@ def _valid_batchinv(payload: Any) -> bool:
 
 
 def diff_batchinv(old: Any, new: Any) -> dict[str, Any]:
-    """Compare two ``batch_invariance`` payloads; deterministic.
+    """Compare solo and batch continuation evidence.
 
-    Answers "did the batch-invariance story change between runs?": the
-    audit verdict (invariant vs variant), the divergence-rate drift,
-    and the diverged-prompt sets. A newly diverged prompt after a
-    backend or fixture update is the batch-nondeterminism regression
-    signal. A side without a recorded batch-invariance audit is
-    reported plainly. No model, no network.
+    Parameters
+    ----------
+    old
+        Earlier recorded ``batch_invariance`` section.
+    new
+        Later recorded ``batch_invariance`` section.
+
+    Returns
+    -------
+    dict[str, Any]
+        Section availability and the change flag. For two valid sides, the
+        comparison covers changes to batch-invariance verdict and divergence rate, with the
+        added and removed prompt and divergent-prompt IDs.
     """
     old_ok = _valid_batchinv(old)
     new_ok = _valid_batchinv(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -4802,28 +4791,25 @@ def _healing_verdict_triplet(payload: Any) -> tuple[Any, Any, Any]:
 
 
 def diff_token_healing(old: Any, new: Any) -> dict[str, Any]:
-    """Compare two ``token_healing`` payloads; deterministic.
+    """Compare changes under token-healed prompt tails.
 
-    Answers "did the token-healing sensitivity story change between
-    runs?": the flip verdict (did healing change the winner?), the
-    healed (decision, winner), per-candidate (native, healed) verdicts,
-    and the falsification accuracy (how many candidates the
-    boundary-audit prediction held for). A changed flip pattern after a
-    checkpoint or fixture update is the tokenization-fragility
-    regression signal. Candidates present on only one side are reported
-    as added/removed. A side without a recorded healing experiment is
-    reported plainly. No model, no network.
+    Parameters
+    ----------
+    old
+        Earlier recorded ``token_healing`` section.
+    new
+        Later recorded ``token_healing`` section.
+
+    Returns
+    -------
+    dict[str, Any]
+        Section availability and the change flag. For two valid sides, the
+        comparison covers changes to the recorded healed verdict, the flip flag, the boundary
+        prediction checks, and the shared and added or removed candidates.
     """
     old_ok = _valid_token_healing(old)
     new_ok = _valid_token_healing(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -5905,24 +5891,25 @@ def _render_robustness_summary(robustness_diff: dict[str, Any] | None) -> list[s
 
 
 def diff_held_out_floor(old: Any, new: Any) -> dict[str, Any]:
-    """Compare two ``held_out_budget_floor`` payloads; deterministic.
+    """Compare held-out token-budget floor results.
 
-    Answers "did the verification's token-budget story change between
-    runs?": the floor from which the held-out verification passes
-    unchanged, and whether the verification verdict was budget-robust.
-    A side without a recorded floor is reported plainly instead of
-    compared. No model, no network.
+    Parameters
+    ----------
+    old
+        Earlier recorded ``held_out_budget_floor`` section.
+    new
+        Later recorded ``held_out_budget_floor`` section.
+
+    Returns
+    -------
+    dict[str, Any]
+        Section availability and the change flag. For two valid sides, the
+        comparison covers the old and new held-out floor and budget-robustness flags, with
+        their change indicators.
     """
     old_ok = _valid_held_out_floor(old)
     new_ok = _valid_held_out_floor(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -6101,25 +6088,25 @@ def _valid_surface_noise(payload: Any) -> bool:
 
 
 def diff_surface_noise(old: Any, new: Any) -> dict[str, Any]:
-    """Compare two surface-noise probe.json payloads; deterministic.
+    """Compare two standalone surface-noise probe reports.
 
-    Answers "did the probe's story change between the two prompts?":
-    per-operator stability drift and nearest-flip drift, baseline
-    pass-count change, and — most importantly for the comparability rule
-    — whether the prompt text or the protocol fingerprint changed at all.
-    A side without a recorded probe is reported plainly. No model, no
-    network.
+    Parameters
+    ----------
+    old
+        Earlier recorded surface-noise ``probe.json`` payload.
+    new
+        Later recorded surface-noise ``probe.json`` payload.
+
+    Returns
+    -------
+    dict[str, Any]
+        Section availability and the change flag. For two valid sides, the
+        comparison covers protocol and prompt changes, baseline pass counts, added or removed
+        operators, stability rates, and variation in nearest measured flips.
     """
     old_ok = _valid_surface_noise(old)
     new_ok = _valid_surface_noise(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {
         "available": available,
         "changed": False,

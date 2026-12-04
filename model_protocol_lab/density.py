@@ -340,6 +340,18 @@ def kind_at(case_index: int, position: int) -> str:
     """The frozen kind of one position (1-based) of one case:
     the kind cycle rotated by the case index, so each position
     carries each kind exactly CASE_COUNT / 4 times.
+
+    Parameters
+    ----------
+    case_index
+        Zero-based case index.
+    position
+        One-based constraint position.
+
+    Returns
+    -------
+    str
+        The constraint kind in the rotated cycle.
     """
     return KINDS[(position - 1 + case_index) % len(KINDS)]
 
@@ -554,6 +566,18 @@ def _block_text(lines: list[str]) -> str:
 def arm_block_words(case: dict[str, Any], arm: str) -> int:
     """The normalized-word count of one arm's instruction
     block (the sham construction's length measure).
+
+    Parameters
+    ----------
+    case
+        Generated case with its task and constraint data.
+    arm
+        Frozen arm name.
+
+    Returns
+    -------
+    int
+        The normalized-word count of the rendered instruction block.
     """
     return len(normalize_words(_arm_block(case, arm)))
 
@@ -600,7 +624,18 @@ def arm_content(case: dict[str, Any], arm: str) -> str:
 
 
 def canonical_generated_rows(seed: int) -> list[list[Any]]:
-    """The canonical generated set the ground digest binds."""
+    """The canonical generated set the ground digest binds.
+
+    Parameters
+    ----------
+    seed
+        Seed for the deterministic case panel.
+
+    Returns
+    -------
+    list[list[Any]]
+        Ordered rows that bind the generated panel.
+    """
     rows: list[list[Any]] = []
     for case in generate_cases(seed):
         rows.append(
@@ -669,6 +704,18 @@ def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
     """The frozen instrument description a payload is checked
     against: arms, case material, rule digests, floors,
     budgets, and the seed/backend pair.
+
+    Parameters
+    ----------
+    seed
+        Seed for the deterministic case panel.
+    backend_fingerprint
+        Backend identity recorded with the measurement.
+
+    Returns
+    -------
+    dict[str, Any]
+        The JSON-compatible protocol including the panel and scoring rules.
     """
     return {
         "version": PROTOCOL_VERSION,
@@ -693,7 +740,20 @@ def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
 
 
 def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
-    """SHA-256 over the canonical protocol object."""
+    """SHA-256 over the canonical protocol object.
+
+    Parameters
+    ----------
+    seed
+        Seed for the deterministic case panel.
+    backend_fingerprint
+        Backend identity recorded with the measurement.
+
+    Returns
+    -------
+    str
+        The hexadecimal SHA-256 of the canonical protocol object.
+    """
     canonical = json.dumps(
         protocol_object(seed, backend_fingerprint),
         sort_keys=True,
@@ -714,6 +774,16 @@ def normalize_words(text: str) -> list[str]:
     character is a separator, so emphasis, brackets, and
     punctuation never hide a word, and a punctuation-only
     answer has no words.
+
+    Parameters
+    ----------
+    text
+        Text to normalize and split.
+
+    Returns
+    -------
+    list[str]
+        The case-folded words in source order, preserving duplicates.
     """
     words: list[str] = []
     current: list[str] = []
@@ -738,6 +808,16 @@ def word_hashes(text: str) -> list[str]:
 def commitment_digest(hashes: list[str]) -> str:
     """SHA-256 of the commitment's canonical encoding (the
     compact-JSON hash list, frozen in the checking rule).
+
+    Parameters
+    ----------
+    hashes
+        Word digests in normalized answer order, preserving duplicates.
+
+    Returns
+    -------
+    str
+        The hexadecimal SHA-256 of the canonical commitment.
     """
     canonical = json.dumps(list(hashes), separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -762,6 +842,19 @@ def satisfied(constraint: dict[str, Any], hashes: list[str]) -> bool:
     (The zero-word exclusion for count constraints is an
     aggregation rule, applied by the caller -- a zero-word
     record's count verdict is vacuous, not false.)
+
+    Parameters
+    ----------
+    constraint
+        Constraint kind and its limit or target word.
+    hashes
+        Word digests in normalized answer order.
+
+    Returns
+    -------
+    bool
+        Whether the commitment satisfies the constraint. Unknown kinds raise
+        ``ValueError``.
     """
     kind = str(constraint["kind"])
     if kind == "count":
@@ -779,6 +872,18 @@ def satisfied(constraint: dict[str, Any], hashes: list[str]) -> bool:
 def task_present(case: dict[str, Any], hashes: list[str]) -> bool:
     """Whether the answer's commitment contains the case's
     expected task word (the base task's measurable trace).
+
+    Parameters
+    ----------
+    case
+        Generated case containing the expected word digest.
+    hashes
+        Word digests committed for the answer.
+
+    Returns
+    -------
+    bool
+        Whether the expected word digest occurs in the answer.
     """
     return str(case["expected_word_digest"]) in hashes
 

@@ -923,6 +923,13 @@ reproducible from the repository root in a fresh virtual environment.
   surveyed harnesses; it is this lab's own discipline, not an industry
   standard.
 
+## Measurement and reference checks (2026-12-04)
+
+- `python -m pytest --collect-only -q -p no:cacheprovider` collected
+  **10,713 tests** with the hashed `dev-hf` lock. Focused controls cover
+  matched comparison populations, incomplete selection, and exact stop
+  replay. The synthetic sample retains its recorded result and HTML bytes.
+
 ## MCP transport checks (2026-12-04)
 
 - `python -m pytest --collect-only -q -p no:cacheprovider` collected

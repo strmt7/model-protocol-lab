@@ -1,21 +1,12 @@
-"""Sealed result bundles (``model-protocol-lab pack`` / ``verify --bundle``).
+"""Create and verify sealed report bundles offline.
 
-Seals a report directory into one hash-bound ZIP bundle so an auditor can
-later check that the files are unchanged since packing, offline, and then
-re-derive the experiment's decision from the sealed ``results.json`` via
-:func:`model_protocol_lab.verify.verify_results` as an independent second
-layer.
+The ZIP manifest identifies each member by path, length and SHA-256.
+Verification checks the seal and re-derives supported conclusions from
+``results.json``. Compare the manifest digest with an independently
+obtained value to establish integrity since packing. Origin and freshness
+require separate evidence.
 
-The seal is hash-based and unsigned. It proves bit-integrity since
-packing **only when the bundle digest is compared against a digest
-obtained through an independent channel** (the hex ``pack`` prints, or
-``verify --bundle --expect-digest``). It does not authenticate origin,
-does not prove the experiment was run, and carries no freshness or
-rollback protection. The full format contract lives in
-``docs/SEALED_BUNDLE_DESIGN.md``.
-
-No model is loaded and no network is used; packing and verification are
-deterministic.
+See ``docs/SEALED_BUNDLE_DESIGN.md`` for the format and check outcomes.
 """
 
 from __future__ import annotations
@@ -201,21 +192,53 @@ def _reject_manifest_nonfinite_float(text: str) -> float:
 
 
 def build_manifest(files: list[dict[str, Any]], context: dict[str, str]) -> dict[str, Any]:
-    """Assemble the manifest dict (pure; canonicalisation happens at
-    serialisation time in :func:`manifest_bytes`).
+    """Assemble the manifest fields for a sealed report.
+
+    Parameters
+    ----------
+    files : list[dict[str, Any]]
+        Recorded archive paths, file roles, SHA-256 digests and byte
+        lengths.
+    context : dict[str, str]
+        Backend identity, catalog digest and package version.
+
+    Returns
+    -------
+    dict[str, Any]
+        Versioned manifest ready for canonical serialization.
     """
     return {"context": context, "files": files, "format": FORMAT_ID}
 
 
 def manifest_bytes(manifest: dict[str, Any]) -> bytes:
-    """Serialise the manifest as canonical JSON (the exact bytes the
-    bundle digest is computed over).
+    """Serialize the manifest as canonical JSON.
+
+    Parameters
+    ----------
+    manifest : dict[str, Any]
+        Whole versioned manifest to serialize.
+
+    Returns
+    -------
+    bytes
+        Canonical UTF-8 bytes used to compute the bundle digest.
     """
     return _canonical_json_bytes(manifest)
 
 
 def bundle_digest(manifest_data: bytes) -> str:
-    """The bundle digest: SHA-256 of the exact stored manifest bytes."""
+    """Hash the manifest bytes stored in the bundle.
+
+    Parameters
+    ----------
+    manifest_data : bytes
+        Serialized manifest member as stored in the archive.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest written to the archive comment.
+    """
     return _sha256_hex(manifest_data)
 
 
@@ -229,8 +252,20 @@ def _zip_info(name: str) -> zipfile.ZipInfo:
 
 
 def build_bundle_bytes(manifest_data: bytes, files: list[tuple[str, bytes]]) -> bytes:
-    """Serialise a bundle (pure): entries sorted by name, every ZipInfo
-    normalised, the manifest digest in the archive comment.
+    """Serialize the manifest and file members into one ZIP archive.
+
+    Parameters
+    ----------
+    manifest_data : bytes
+        Canonical manifest member.
+    files : list[tuple[str, bytes]]
+        Accepted member names and file contents.
+
+    Returns
+    -------
+    bytes
+        ZIP bytes with normalized metadata, sorted names and the manifest
+        digest in the archive comment.
     """
     entries = [(MANIFEST_NAME, manifest_data), *files]
     entries.sort(key=lambda item: item[0])
@@ -339,12 +374,29 @@ def _read_regular_file(path: Path, *, too_large_code: str, cap: int) -> bytes:
 def collect_pack_files(
     report_dir: Path, includes: list[Path], *, report_pair_only: bool = False
 ) -> tuple[list[tuple[str, bytes]], dict[str, Any]]:
-    """Read every file to seal (single-read, fail-closed) and parse the
-    report's ``results.json`` through the shared bounded reader.
+    """Read the selected report contents and parse the recorded result.
 
-    Returns ``(entries, results_data)`` where entries are
-    ``(arcname, bytes)`` pairs sorted by arcname. Raises ``ValueError``
-    with a fixed code on any problem — nothing is silently skipped.
+    Parameters
+    ----------
+    report_dir : Path
+        Local report directory containing the result.
+    includes : list[Path]
+        Optional extra files placed beneath ``inputs/``.
+    report_pair_only : bool, default False
+        Admit only ``results.json`` and ``report.html``. Use an empty
+        include list.
+
+    Returns
+    -------
+    tuple[list[tuple[str, bytes]], dict[str, Any]]
+        Sorted archive member names and exact bytes, followed by the parsed
+        result object.
+
+    Raises
+    ------
+    ValueError
+        A required file is missing, input fails admission, the selection
+        conflicts, or the result is unreadable.
     """
     from .diffreports import parse_results_bytes
 
@@ -422,8 +474,29 @@ def _role_for(arcname: str) -> str:
 def pack_bundle(
     report_dir: Path, includes: list[Path], *, report_pair_only: bool = False
 ) -> tuple[bytes, dict[str, Any], str]:
-    """Build the bundle bytes for a report directory (pure given the
-    directory contents): returns ``(bundle_bytes, manifest, digest)``.
+    """Build a sealed report archive in memory.
+
+    Parameters
+    ----------
+    report_dir : Path
+        Local directory containing the report files.
+    includes : list[Path]
+        Extra input files placed beneath ``inputs/``.
+    report_pair_only : bool, default False
+        Restrict the archive to the report pair and require an empty
+        include list.
+
+    Returns
+    -------
+    tuple[bytes, dict[str, Any], str]
+        ZIP bytes, the manifest object and its hexadecimal digest for
+        independent comparison.
+
+    Raises
+    ------
+    ValueError
+        Input is inadmissible or missing, the pair stamp fails, or the
+        archive exceeds its bounds.
     """
     entries, results_data = collect_pack_files(
         report_dir, includes, report_pair_only=report_pair_only
@@ -476,15 +549,22 @@ def pack_bundle(
 
 
 def load_bundle_bytes(path: Path) -> bytes:
-    """Read a bundle file with ``load_results``' single-fd discipline.
+    """Read an admitted local bundle file through one descriptor.
 
-    Raises ``ValueError`` with a fixed ``bundle_*`` code; a FIFO cannot
-    block the read, and the size cap is enforced from ``fstat`` before
-    any bytes are read. Symlinks are refused by :func:`_refuse_symlink`
-    (``O_NOFOLLOW`` alone does not exist on Windows), matching
-    :func:`_read_regular_file` in this module: before cycle
-    202 the two readers disagreed, and a symlinked bundle was followed
-    here while a symlinked pack entry was refused there.
+    Parameters
+    ----------
+    path : Path
+        Path to the regular, bounded ZIP file.
+
+    Returns
+    -------
+    bytes
+        Archive bytes read up to the configured ZIP size ceiling.
+
+    Raises
+    ------
+    ValueError
+        The path is missing, inadmissible, unreadable or too large.
     """
     if not path.exists():
         raise ValueError("bundle_path_missing")
@@ -659,14 +739,27 @@ def _read_entry(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> tuple[bytes,
 
 
 def verify_bundle_bytes(data: bytes, expect_digest: str | None = None) -> dict[str, Any]:
-    """Verify a bundle's seal and replay its ``results.json``.
+    """Check the bundle seal and replay the recorded result.
 
-    Returns the report dict ``{"verdict", "checks", "bundle_digest",
-    "context"}`` mirroring :func:`verify_results`. Container-level
-    problems (not a strict format-1 container at all) and a sealed
-    ``results.json`` that the bounded reader rejects raise
-    ``ValueError`` with a fixed code — the caller maps those to the
-    unreadable exit class, matching plain ``verify``.
+    Parameters
+    ----------
+    data : bytes
+        Exact bytes of the ZIP archive.
+    expect_digest : str or None, default None
+        Optional independently obtained hexadecimal manifest digest to
+        compare.
+
+    Returns
+    -------
+    dict[str, Any]
+        Verdict, per-check statuses, bundle digest when available, and
+        recorded context. Seal or evidence check failures appear in this
+        report.
+
+    Raises
+    ------
+    ValueError
+        The container or bounded result payload is unreadable.
     """
     from .diffreports import parse_results_bytes
     from .verify import verify_results
@@ -881,7 +974,19 @@ def verify_bundle_bytes(data: bytes, expect_digest: str | None = None) -> dict[s
 
 
 def build_pack_parser(sub: Any) -> None:
-    """Register the ``pack`` subcommand (called from cli.build_parser)."""
+    """Register the bundle creation command.
+
+    Parameters
+    ----------
+    sub : Any
+        Argparse subcommand registry.
+
+    Returns
+    -------
+    None
+        Adds the ``pack`` parser and its input, selection and output
+        arguments.
+    """
     pack_cmd = sub.add_parser(
         "pack",
         help="Seal a report directory into a hash-bound bundle: " + MONDAY_MORNING_USE,
@@ -925,11 +1030,21 @@ def _default_output(report_dir: Path) -> Path:
 
 
 def run_pack(args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
-    """Implement ``model-protocol-lab pack``; returns the process exit code.
+    """Create a sealed report bundle from parsed command arguments.
 
-    JSON goes to stdout, the human-readable summary to stderr. Exit 0 on
-    success, 1 for any input/usage/output failure. The bundle digest is
-    printed prominently: it is the out-of-band channel the seal needs.
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Report directory, output path and include or pair-only selection.
+    _parser : argparse.ArgumentParser
+        Calling CLI parser accepted by the command dispatcher.
+
+    Returns
+    -------
+    int
+        Zero on success, or one for input, usage or output failure. Writes
+        the JSON summary to stdout and the digest and diagnostics to
+        stderr.
     """
     report_dir = Path(args.report_dir)
     includes = [Path(p) for p in (args.include or [])]
@@ -1027,9 +1142,19 @@ def _render_bundle_summary(report: dict[str, Any], label: str) -> str:
 
 
 def run_verify_bundle(args: argparse.Namespace) -> int:
-    """Implement ``model-protocol-lab verify --bundle``; exit codes mirror
-    ``run_verify``: 0 when seal and replay pass, 2 when either fails, 1
-    for unreadable input.
+    """Verify the given ZIP bundle and publish its check results.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Bundle path, optional expected digest and optional JUnit output
+        path.
+
+    Returns
+    -------
+    int
+        Zero when seal and replay pass, two when a recorded check fails, or
+        one for unreadable input or an output error.
     """
     try:
         data = load_bundle_bytes(Path(args.bundle))

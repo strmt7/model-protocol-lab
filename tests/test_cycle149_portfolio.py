@@ -418,6 +418,24 @@ class PortfolioAnalysisTests(unittest.TestCase):
         self.assertEqual(analysis["excluded_candidates"], ["alpha"])
         self.assertEqual(analysis["n_candidates"], 1)
 
+    def test_ineligible_search_does_not_count_unmeasured_fixtures(self):
+        """Decline a portfolio when the only candidate's search is incomplete."""
+        cases = (_case("f1"), _case("f2"))
+        entry = _entry(
+            "alpha",
+            [_obs("alpha", "f1", True, True), _obs("alpha", "f2", False, False)],
+        )
+        entry["summary"] = {"aggregate_eligible": False}
+        result = _result([entry], decision="failed")
+        self.assertEqual(
+            portfolio_analysis(result, cases),
+            {
+                "available": False,
+                "detail": "no_usable_candidates",
+                "excluded_candidates": ["alpha"],
+            },
+        )
+
     def test_all_misaligned_is_unavailable(self):
         """Test all misaligned is unavailable."""
         cases = (_case("f1"),)

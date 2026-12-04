@@ -345,6 +345,26 @@ class TestDetector(unittest.TestCase):
         """Test whitespace collapsed before detection."""
         self.assertTrue(repetition.detect_pre_repeated("the  cat\nsat the cat sat"))
 
+        # The frozen whole-target check ignores an odd center character.
+        self.assertTrue(repetition.detect_pre_repeated("abcXabc"))
+
+        # Compare a long input with the independent direct definition. These
+        # repeats lie inside each half, straddle the split, or end at it.
+        content = "".join(chr(0x10000 + index) for index in range(256))
+        for start in (0, 32, 110, 119, 127, 160, 239):
+            for width in (7, 8, 13):
+                unit = content[start : start + width]
+                repeated = content[:start] + unit + content[start:]
+                exact = any(
+                    repeated[index : index + period]
+                    == repeated[index + period : index + 2 * period]
+                    for period in range(8, len(repeated) // 2 + 1)
+                    for index in range(len(repeated) - 2 * period + 1)
+                )
+                with self.subTest(start=start, width=width):
+                    self.assertEqual(exact, width >= 8)
+                    self.assertEqual(repetition.detect_pre_repeated(repeated), exact)
+
 
 class TestPureHelpers(unittest.TestCase):
     """Test pure helpers."""
@@ -434,6 +454,21 @@ class TestPureHelpers(unittest.TestCase):
         self.assertEqual(repetition.filler_text(0, 0), "")
         self.assertEqual(repetition.filler_text(2, 3), unit * 2 + unit[:3])
         self.assertEqual(repetition.filler_text(0, 5), unit[:5])
+
+    def test_filler_search_order_matches_full_ranking(self):
+        """Retain the full ordering contract while computing only the requested prefix."""
+        width = len(repetition.FILLER_UNIT)
+        for estimate, delta in ((0, 8), (1, 32), (12, 41), (-3, 17)):
+            with self.subTest(estimate=estimate, delta=delta):
+                max_reps = max(2, delta // max(1, estimate) + 3)
+                full = sorted(
+                    (abs(reps * estimate + round(estimate * cut / width) - delta), reps, cut)
+                    for reps in range(max_reps + 1)
+                    for cut in range(width + 1)
+                    if reps or cut
+                )
+                expected = [(reps, cut) for _, reps, cut in full[: repetition.SIZING_SEARCH_BUDGET]]
+                self.assertEqual(repetition.filler_search_order(estimate, delta), expected)
 
     def test_filler_search_order_deterministic_capped(self):
         """Test filler search order deterministic capped."""
@@ -1530,7 +1565,7 @@ class TestRepetitionMutationGates(unittest.TestCase):
         )
 
     def test_gate_detector_space_separator(self):
-        """Test gate detector space separator."""
+        """Kill a detector that retains the middle separator in the second half."""
 
         def scenario(mod: Any) -> None:
             """Scenario."""
@@ -1538,8 +1573,8 @@ class TestRepetitionMutationGates(unittest.TestCase):
 
         self._run_gate(
             "detector_sep",
-            '    for sep in ("", " "):',
-            '    for sep in ("",):',
+            "    if half and normalized[:half] == normalized[length - half :]:",
+            "    if half and normalized[:half] == normalized[half:]:",
             scenario,
         )
 

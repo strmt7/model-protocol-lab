@@ -12590,3 +12590,38 @@ turns. Anthropic's 2024 study gives evidence that prior conversation can
 influence later behavior, with a different task and fixture design.
 [Batch invariance](https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/) ·
 [Prior conversation study](https://www.anthropic.com/research/many-shot-jailbreaking)
+
+## 2026-12-04 Interpreting the needle-depth curves
+
+Lost in the Middle compares retrieval positions under defined input tasks.
+NoLiMa changes the matching demand and LongBench v2 covers a broader set
+of long-context tasks. Chroma's context-rot report varies distractors and
+haystack structure, and qualifies its results on needle-haystack similarity
+by the two topics it tested. Those settings motivate separate controls for
+realistic retrieval. The lab's synthetic filler establishes only the curves
+for its tested inputs and checkpoint.
+[Lost in the Middle](https://aclanthology.org/2024.tacl-1.9/) ·
+[NoLiMa](https://arxiv.org/abs/2502.05167) ·
+[LongBench v2](https://arxiv.org/abs/2412.15204) ·
+[Chroma Context Rot](https://www.trychroma.com/research/context-rot)
+
+A six-case control obtained the same pass rate at every depth while three
+fixtures failed at the first position and three first failed at the next.
+An equal aggregate curve can therefore contain individual flips. The
+needle guide describes only differences on the observed population and
+keeps the absent-needle rate as a separate readout.
+[Needle design](NEEDLE_DESIGN.md)
+
+## 2026-12-04 Interpreting teacher-forced likelihood
+
+The EleutherAI harness defines a log-likelihood request separately from
+generation. HELM's language-modeling adapter requests prompt tokens for
+likelihood scoring. Transformers describes causal language modeling as
+next-token prediction given the preceding sequence. The lab's diagnostic
+similarly scores the provided answer tokens after a recorded prompt.
+Its thresholds classify observed fixture scores, and the candidate label
+summarizes the bands represented among its native failures. The report
+cannot infer a failure's cause from the score alone.
+[EleutherAI model guide](https://github.com/EleutherAI/lm-evaluation-harness/blob/main/docs/model_guide.md) ·
+[HELM language-modeling adapter](https://github.com/stanford-crfm/helm/blob/main/src/helm/benchmark/adaptation/adapters/language_modeling_adapter.py) ·
+[Transformers 5.22.1 causal language modeling](https://huggingface.co/docs/transformers/v5.22.1/en/tasks/language_modeling)

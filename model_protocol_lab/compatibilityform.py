@@ -495,7 +495,18 @@ def digest_text(text: str) -> str:
 
 
 def digest_ids(ids: Any) -> str:
-    """SHA-256 hex digest of a render id sequence."""
+    """Hash a rendered token sequence.
+
+    Parameters
+    ----------
+    ids : Any
+        Rendered token IDs in input order.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of comma-separated ASCII token IDs.
+    """
     return hashlib.sha256(",".join(str(int(i)) for i in ids).encode("ascii")).hexdigest()
 
 
@@ -563,21 +574,53 @@ def generate_case(seed: int, index: int, value: str | None = None) -> dict[str, 
 
 
 def fact_sentence(case: dict[str, Any]) -> str:
-    """The frozen fact template."""
+    """Render the frozen inspection-code fact.
+
+    Parameters
+    ----------
+    case : dict[str, Any]
+        Generated case with the original topic and expected answer.
+
+    Returns
+    -------
+    str
+        Fact sentence containing the generated topic and expected code.
+    """
     return f"The {case['topic']} inspection code is {case['value']}."
 
 
 def question_text(case: dict[str, Any]) -> str:
-    """The frozen question template."""
+    """Render the fixed question about the case’s topic.
+
+    Parameters
+    ----------
+    case : dict[str, Any]
+        Generated case with the original topic and expected answer.
+
+    Returns
+    -------
+    str
+        Question requesting the inspection code for the given topic.
+    """
     return f"What is the {case['topic']} inspection code?"
 
 
 def marker_fields(case: dict[str, Any], arm: str) -> list[str]:
-    """The six marker fields for ``arm``, positionally.
+    """Produce the six compatibility marker fields in protocol order.
 
-    Every field is its reading; the treated arm's own
-    field is its frozen character instead (the
-    superscript field is ``x`` + form in both shapes).
+    Parameters
+    ----------
+    case : dict[str, Any]
+        Generated case with the original topic and expected answer.
+    arm : str
+        Protocol arm identifying the treatment or control.
+
+    Returns
+    -------
+    list[str]
+        Plain readings with the chosen treatment applied to its
+        corresponding field. The superscript field preserves its fixed
+        leading character.
     """
     members = case["members"]
     fields: list[str] = []
@@ -593,7 +636,21 @@ def marker_fields(case: dict[str, Any], arm: str) -> list[str]:
 
 
 def marker_sentence(case: dict[str, Any], arm: str = "control") -> str:
-    """The frozen marker sentence for ``arm``."""
+    """Render the compatibility marker sentence for the arm.
+
+    Parameters
+    ----------
+    case : dict[str, Any]
+        Generated case with the original topic and expected answer.
+    arm : str
+        Protocol arm identifying the treatment or control.
+
+    Returns
+    -------
+    str
+        Complete sentence containing the marker fields in their protocol
+        order.
+    """
     fields = marker_fields(case, arm)
     named = {f"f{position}": field for position, field in enumerate(fields)}
     return MARKER_TEMPLATE.format(**named)
@@ -708,11 +765,24 @@ def _validate_case(case: dict[str, Any]) -> bool:
 
 
 def decompose_cell(cell: dict[str, Any], expected: str, expected_digest: str, arm: str) -> str:
-    """The ordered decision list of design section 5.
+    """Classify the completed response by the frozen precedence rules.
 
-    Exactly one class per completed cell; class 4 tests
-    the answer against the arm's own frozen class table
-    (the control arm's table is the empty set, A3).
+    Parameters
+    ----------
+    cell : dict[str, Any]
+        Recorded result for one completed candidate and fixture cell.
+    expected : str
+        Original expected answer for the fixture.
+    expected_digest : str
+        SHA-256 hexadecimal digest of the original expected answer.
+    arm : str
+        Protocol arm identifying the treatment or control.
+
+    Returns
+    -------
+    str
+        First matching class, from pass and boundary-only through wrong
+        value, class-specific echo, form-only and non-answer.
     """
     if cell.get("verdict") is True:
         return "pass"
@@ -734,7 +804,22 @@ def decompose_cell(cell: dict[str, Any], expected: str, expected_digest: str, ar
 
 
 def decompose_pair(control_cell: dict[str, Any], arm_cell: dict[str, Any]) -> str:
-    """The sibling total pair partition (design section 5)."""
+    """Classify the observable difference in a completed pair.
+
+    Parameters
+    ----------
+    control_cell : dict[str, Any]
+        Recorded baseline answer digest and boundary flag.
+    arm_cell : dict[str, Any]
+        Recorded treated answer digest and boundary flag.
+
+    Returns
+    -------
+    str
+        ``boundary_only`` for equal answer digests, ``exact_only`` for
+        different digests with both boundaries present, or ``mixed``
+        otherwise.
+    """
     if control_cell.get("answer_digest") == arm_cell.get("answer_digest"):
         return "boundary_only"
     if control_cell.get("boundary_found") and arm_cell.get("boundary_found"):
@@ -743,8 +828,23 @@ def decompose_pair(control_cell: dict[str, Any], arm_cell: dict[str, Any]) -> st
 
 
 def classify_headline(control_passes: int, wrong_values: int, n_incomplete: int) -> str:
-    """The guarded label: a total function of D, J, and
-    the domain incomplete count k (design section 6).
+    """Apply the completion guard to the paired compatibility-form counts.
+
+    Parameters
+    ----------
+    control_passes : int
+        Control passes in the completed token-divergent pairs.
+    wrong_values : int
+        Of those control passes, treated responses with a wrong code.
+    n_incomplete : int
+        Incomplete pairs in the token-divergent population.
+
+    Returns
+    -------
+    str
+        Recorded classification for insufficient evidence, asymmetric
+        discordance, no observed discordance, or a result below the
+        threshold.
     """
     if n_incomplete > MAX_INCOMPLETE:
         return "insufficient"
@@ -899,7 +999,21 @@ def ground_sha256(seed: int) -> str:
 
 
 def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
-    """The protocol block carried by every payload."""
+    """Build the frozen compatibility-form protocol record.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed that generates the frozen case panel.
+    backend_fingerprint : str
+        Recorded identity of the inference backend.
+
+    Returns
+    -------
+    dict[str, Any]
+        Arm definitions, character classes, thresholds, generated-case and
+        material digests, resource bounds and run identities.
+    """
     return {
         "version": PROTOCOL_VERSION,
         "arm_keys": list(ARM_KEYS),
@@ -924,8 +1038,20 @@ def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
 
 
 def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
-    """Digest of the protocol block (fingerprint field
-    excluded, as in the siblings).
+    """Hash the canonical compatibility-form protocol record.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed that generates the frozen case panel.
+    backend_fingerprint : str
+        Recorded identity of the inference backend.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of compact protocol JSON with sorted
+        keys.
     """
     protocol = protocol_object(seed, backend_fingerprint)
     canonical = json.dumps(protocol, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
@@ -978,10 +1104,20 @@ def _rate(numerator: int, denominator: int) -> float | None:
 def aggregate_candidate(
     records: list[dict[str, Any]], cases: list[dict[str, Any]]
 ) -> dict[str, Any]:
-    """Per-arm rates and decompositions, the id report,
-    the per-arm dose deltas, and the guarded headlines
-    (with each arm's divergent-domain size M, A1) for one
-    candidate's ground records.
+    """Summarize one candidate’s compatibility-form observations.
+
+    Parameters
+    ----------
+    records : list[dict[str, Any]]
+        Candidate ground rows with cells and completion detail.
+    cases : list[dict[str, Any]]
+        Frozen case definitions for the recorded fixture identities.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-arm rates and causes, token-identity evidence, measured dose and
+        guarded paired classifications with their denominators.
     """
     expected_by_fixture = {str(case["fixture_id"]): str(case["expected"]) for case in cases}
     arms: dict[str, Any] = {}

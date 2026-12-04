@@ -677,11 +677,14 @@ class DiagnosticCase:
         self.assertIsInstance(text, str)
         self.assertTrue(text)
         if kind == "greedy_derailed":
-            self.assertIn("derail", text.lower())
+            self.assertIn("high likelihood band", text)
+            self.assertIn("scored native failures", text)
         elif kind == "weights_dont_know":
-            self.assertIn("likelihood", text.lower())
+            self.assertIn("low likelihood band", text)
+            self.assertIn("scored native failures", text)
         elif kind == "mixed":
-            self.assertIn("Mixed causes", text)
+            self.assertIn("Mixed likelihood bands", text)
+            self.assertIn("scored native failures", text)
         elif kind == "indeterminate":
             self.assertIn("-2.0", text)
             self.assertIn("-5.0", text)
@@ -1056,6 +1059,9 @@ class InterpretationBoundaryTests(unittest.TestCase):
         self.assertEqual(actual["kind"], _oracle_interpret_kind(fixture_scores))
         self.assertIsInstance(actual["text"], str)
         self.assertTrue(actual["text"])
+        if expected_kind == "mixed":
+            self.assertIn("1 fixture in the high band", actual["text"])
+            self.assertIn("1 fixture in the low band", actual["text"])
 
     def test_boundary_means(self):
         """Test boundary means."""

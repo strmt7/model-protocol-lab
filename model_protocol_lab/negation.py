@@ -172,6 +172,16 @@ def digest_text(text: str) -> str:
 def digest_ids(ids: tuple[int, ...]) -> str:
     """SHA-256 hex digest of a render id sequence, so records
     carry the sequence's identity without its contents.
+
+    Parameters
+    ----------
+    ids
+        Prompt token IDs in execution order.
+
+    Returns
+    -------
+    str
+        The hexadecimal SHA-256 of the canonical ID sequence.
     """
     canonical = ",".join(str(i) for i in ids)
     return hashlib.sha256(canonical.encode("ascii")).hexdigest()
@@ -192,6 +202,18 @@ def expected_label(arm: str, larger_first: bool) -> str:
     Direct, negated, and negated_alt all denote the larger
     operand (negated by the pair-closed complement rule, valid
     only given a != b); flipped denotes the smaller operand.
+
+    Parameters
+    ----------
+    arm
+        Frozen treatment arm.
+    larger_first
+        Whether the first operand is larger.
+
+    Returns
+    -------
+    str
+        The required ASCII position label for the arm.
     """
     if arm not in ARM_KEYS:
         raise ValueError("unknown negation arm")
@@ -206,6 +228,20 @@ def arm_content(arm: str, first: int, second: int) -> str:
     the plain-form operands appended one per line, in
     presentation order. Only the instruction sentence changes
     across the arms of one case.
+
+    Parameters
+    ----------
+    arm
+        Frozen treatment arm.
+    first
+        Integer printed as the first operand.
+    second
+        Integer printed as the second operand.
+
+    Returns
+    -------
+    str
+        The complete user-turn text including the operands in order.
     """
     if arm not in INSTRUCTIONS:
         raise ValueError("unknown negation arm")
@@ -266,6 +302,16 @@ def canonical_generated_rows(seed: int) -> list[list[Any]]:
     including every arm's content digest and expected label,
     so the ground digest binds the treatment, not just the
     case skeleton.
+
+    Parameters
+    ----------
+    seed
+        Seed for the deterministic case panel.
+
+    Returns
+    -------
+    list[list[Any]]
+        Ordered rows that bind the panel, content digests, and expected labels.
     """
     rows: list[list[Any]] = []
     for case in cases_for(seed):
@@ -287,6 +333,16 @@ def ground_sha256(seed: int) -> str:
     """Digest of the canonical generated set: two runs share
     an instrument only when this matches, because the
     generated set is the treatment.
+
+    Parameters
+    ----------
+    seed
+        Seed for the deterministic case panel.
+
+    Returns
+    -------
+    str
+        The hexadecimal SHA-256 of the canonical panel rows.
     """
     canonical = json.dumps(canonical_generated_rows(seed), separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -310,6 +366,18 @@ def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
     """The frozen instrument description a payload is checked
     against: arms, case material, floors, budgets, and the
     seed/backend pair that generated the set.
+
+    Parameters
+    ----------
+    seed
+        Seed for the deterministic case panel.
+    backend_fingerprint
+        Backend identity recorded with the measurement.
+
+    Returns
+    -------
+    dict[str, Any]
+        The JSON-compatible protocol, including the panel and rules.
     """
     return {
         "version": PROTOCOL_VERSION,
@@ -331,7 +399,20 @@ def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
 
 
 def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
-    """SHA-256 over the canonical protocol object."""
+    """SHA-256 over the canonical protocol object.
+
+    Parameters
+    ----------
+    seed
+        Seed for the deterministic case panel.
+    backend_fingerprint
+        Backend identity recorded with the measurement.
+
+    Returns
+    -------
+    str
+        The hexadecimal SHA-256 of the canonical protocol object.
+    """
     canonical = json.dumps(
         protocol_object(seed, backend_fingerprint),
         sort_keys=True,
@@ -388,6 +469,19 @@ def classify_negation(direct_passes: int, joint: int) -> str:
     ``below_threshold`` (an observed null at this panel size,
     not proof of invariance). The floors gate this label
     only, never a reported count or rate.
+
+    Parameters
+    ----------
+    direct_passes
+        Number of comparable cases that passed the direct arm.
+    joint
+        Number of those cases with the wrong label on the primary negated arm and a
+        passing flipped control.
+
+    Returns
+    -------
+    str
+        The guarded section label described above.
     """
     if direct_passes < MIN_DIRECT_PASSES:
         return "insufficient"

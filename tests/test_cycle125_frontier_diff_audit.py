@@ -319,19 +319,16 @@ class TestMutationGate(unittest.TestCase):
             "            and spans[-1][1] == budget - 2",
         ),
         # Availability misreported: one-sided frontier claims "both".
-        # W7-4: the anchor is extended with the frontier-specific
-        # _valid_frontier line so it occurs exactly once in
-        # diffreports_runlevel (the bare availability ladder recurs
-        # in every section differ); the replacement flips only the
-        # frontier site's line, the same site the pre-W7-4
-        # first-occurrence replace hit.
+        # Anchor the frontier call site. Change only the reported value
+        # so the control still returns normally for a one-sided frontier.
         (
             "    new_ok = _valid_frontier(new)\n"
-            '    if old_ok and new_ok:\n        available = "both"\n'
-            '    elif old_ok:\n        available = "old"',
+            "    available = _section_availability(old_ok, new_ok)\n"
+            '    result: dict[str, Any] = {"available": available, "changed": False}',
             "    new_ok = _valid_frontier(new)\n"
-            '    if old_ok and new_ok:\n        available = "both"\n'
-            '    elif old_ok:\n        available = "both"',
+            "    available = _section_availability(old_ok, new_ok)\n"
+            '    reported = "both" if available == "old" else available\n'
+            '    result: dict[str, Any] = {"available": reported, "changed": False}',
         ),
     ]
 

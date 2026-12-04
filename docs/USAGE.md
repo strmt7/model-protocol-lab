@@ -300,36 +300,62 @@ stop diagnostics when the raw tokenizer has no EOS role. For a journal
 started before this readback, a matching legacy configuration digest
 resumes with that journal's EOS setting.
 
-The report pair itself is published as a unit. `results.json` and `report.html` are first written to staging files and fsynced, then renamed into place — HTML first, JSON last — and the JSON carries a `report_pair` stamp: the SHA-256 of the exact HTML bytes beside it, marked complete. The final `results.json` is the pair's commit point, so a crash mid-save can leave an orphaned HTML or staging files, but never a pair a consumer could mistake for complete. Every reader that loads a report through the shared loader (`diff-reports`, `verify`) verifies a present stamp against the sibling HTML before trusting the document and refuses a mismatch with `report_pair_incomplete` — the check binds documents presented as a pair (a report directory, or a file named `results.json`); a lone JSON under any other name is loaded as data, its stamp describing a pair it is no longer part of. `pack` likewise refuses to seal a stamped-but-incomplete pair, and bundle verification reports the pair as its own `report_pair` check. Reports saved before the stamp existed carry none and load exactly as they always have — absence is not incompleteness. Monday-morning use: the half-written report a dead host leaves behind is visibly an orphan, not a result someone almost publishes.
+With `--mutate`, candidate formats vary the BOS marker and assistant opening,
+including the presence or whitespace of a prefix. Some families also provide
+thinking- or effort-mode variants. Search freezes one candidate only when it
+passes every search fixture. Held-out fixtures confirm that result.
+[Command reference](reference/index.md)
 
-With `--mutate`, the bounded candidate set adds BOS and assistant-prefix variants. The prefix mutations explore the same space as assistant-prefill controls in chat APIs (HF's `add_generation_prompt` / `continue_final_message`, vLLM's guided prefill): `prefix-newline` and `prefix-trim` vary how the assistant turn is opened, `toggle-bos` and `no-bos` vary BOS placement; several families additionally yield generation-prompt variants for thinking-mode control (the empty-`<think>`-block prefill convention, and reasoning-effort branches): `kolibri/thinking-off`, `nemotron35/thinking-off`, `ling/thinking-off`, `qwen38/thinking-off` (enable_thinking=false), `nanbeige42/thinking-off`, `laguna/thinking-on` (S-2.1 thinking-enabled generation prompt), `k2horizon/effort-medium` / `k2horizon/effort-low` (reasoning_effort branches), `hy4/no-think` (reasoning_effort='no_think'), `minimax3/thinking-disabled` / `minimax3/thinking-enabled` (thinking_mode branches). Search does not modify weights. A unique candidate passing all search cases is frozen before held-out evaluation. Ties cause abstention; the held-out set is not used to break them.
-
-Ctrl+C and SIGTERM share one cancellation lifetime for the whole `run` command. The first signal sets a cooperative cancel event: the experiment stops at the next cell boundary, every later stage — the diagnosis sections, transfer, the instrument probes — sees the same event and records its cancelled shape instead of starting work (a cancelled diagnosis section performs no tokenizer load; a cancelled transfer constructs no checkpoint backends, and its cells persist as unattempted), and the report pair is still saved in full before the command exits 130. A signal that arrives before generation starts produces a cancelled report with zero completed cells. If a signal first arrives after the core experiment finishes, the report preserves its completed verdict and the command still exits 130. A second signal during the drain is the hard exit: the default disposition is restored and the signal re-raised, so the process dies by the signal instead of draining. Model loading and an individual in-flight backend operation are not guaranteed to be promptly interruptible; the drain begins at the next cooperative check.
+After the `run` command installs its signal handlers, Ctrl+C and SIGTERM
+set the same cancellation event. At the next cooperative check, inference
+stops and later diagnostics can record cancellation. If the report saves
+successfully, the command returns 130. A core decision completed before
+cancellation remains in the report. A second signal during the drain restores
+the signal's default disposition and ends the process immediately.
 
 ## 6. Read the outputs
 
-- `results.json`: structured decision, summaries, candidate formats and fingerprint. Each observation carries `boundary_text_match` (see §4).
-- `report.html`: offline static comparison -- decision banner (with selection margin, see §8.7), section table of contents, run configuration, candidate table with per-candidate boundary IDs, per-fixture outcome grid, decisive fixtures, token overhead, template conformance, backend divergence, stop matrix, token-budget frontier with per-candidate pass curves, a deterministic inline-SVG frontier chart with a decision ribbon coloring every budget span by post-hoc outcome, a selection-margin trajectory chart with the safe-budget-floor dashed line, a per-candidate sparkline table, per-flip-span attribution lines, a prompt-boundary canonicality section, a chat-marker isolation matrix (see §8.11), a template-firewall verdict block (see §8.12), a selection-robustness matrix under stop semantics (see §8.13), a cross-checkpoint transfer matrix (see §8.14), a fixture-perturbation robustness section (see §8.15), a token-healing sensitivity section (see §8.16), an instruction-hierarchy adherence section (see §8.17), an assistant-prefill sensitivity section (see §8.18), a protocol-portfolio section (see §8.19), a synthetic-history selection
-stability section (see §8.20), a batch-invariance audit section (see §8.21), a position-sensitivity section (see §8.22), a stop-cause termination audit section (see §8.23), a whitespace-canonicalization section (see §8.24), a structured-output adherence section (see §8.25), a delimiter-authority section (see §8.26), a few-shot x template section (see §8.27), a fake-turn history-tampering section (see §8.28), a prompt-only tool-call adherence section (see §8.29), a response-verbosity profile (see §8.30), a template surface-noise robustness section (see §8.31), a template field-ablation section (see §8.32), a prefix-cache sharability profile (see §8.33), a labeled-block confidentiality section (see §8.34), an answer-collision audit section (see §8.35), a suspected-refusal profile (see §8.36), a scorer-lens regrade (see §8.37), a candidate aliasing audit section (see §8.38), a prompt-repetition section (see §8.39), a distractor-dilution section (see §8.40), sensitivity sweep, log-likelihood diagnostic (see §8.9) and held-out cards (including the held-out verification-floor callout). A section renders only when the run recorded its stage; a run without that stage omits the section rather than rendering an empty one. Column heading buttons sort rows with a keyboard or pointer. The evidence remains readable with scripting disabled.
+A fresh run claims a new output directory. Resume uses the interrupted run's
+existing directory. A run that saves its report prints a JSON summary with the
+`decision`, `selected_candidate`, and paths to both report files.
 
-A byte-deterministic example is committed at `examples/sample-report/report.html` (produced from `examples/fixtures.json` by `examples/make_sample_report.py`, which regenerates the directory rather than appending to it) -- open it to see most of the sections above with no model required. The sample's scripted run does not record every stage, so the template-conformance, backend-divergence, stop-matrix, sensitivity-sweep, log-likelihood, token-healing, template-robustness, field-ablation, scorer-lens, candidate-aliasing, prompt-repetition, distractor-dilution, leading-claim, numeric-surface-form and date-line sections are absent from the sample even though real runs render them.
+| File | What it contains |
+| --- | --- |
+| `results.json` | Run configuration, backend fingerprint, decision, candidate and fixture summaries, plus recorded diagnostics. Use `--include-evidence` to retain observations with prompts, raw token IDs, and generated answers. |
+| `report.html` | Self-contained decision and evidence tables. Recorded stages appear in the contents as they become available. Column headers support keyboard and pointer sorting. The evidence remains readable with scripts disabled. |
+| `progress.jsonl` | Run identity and saved observations for recovery, including raw evidence. The journal remains sensitive when the JSON report is redacted. |
 
-Open the HTML file in a browser. It loads no fonts or other remote assets. The only script is a small inline table sorter; the content is unchanged with scripting disabled. Raw evidence is never embedded in this HTML view. Add `--include-evidence` only when you deliberately want raw observations in JSON and understand that token IDs can reveal private prompts.
+The committed example uses a scripted backend and builds from the example
+fixtures. It demonstrates report sections that can be inspected without a
+checkpoint. Reproducing its exact bytes uses the pinned Jinja2
+environment from the development lock, including the static template
+scan. When Jinja2 is missing, the firewall denies the sample template
+with a `scan_unavailable` finding.
+[Sample HTML](https://github.com/strmt7/model-protocol-lab/blob/main/examples/sample-report/report.html) ·
+[Sample generator](https://github.com/strmt7/model-protocol-lab/blob/main/examples/make_sample_report.py) ·
+[Diagnostic reference](#8-experiment-diagnostics)
 
-Output requires a new directory and will not overwrite an existing one. Inspect a partial directory after any write failure. Do not assume that a file's existence proves a complete run.
+### Report completion and verification
 
-Exit status: 0 for compatibility on the supplied fixture set; 2 for completed negative or ambiguous decisions; 130 for cancellation; 1 for recorded evaluator failure or caught initialization, loading or filesystem errors. Argument-parser errors also return 2. Inspect the decision field rather than interpreting exit 2 alone.
+The writer stages and syncs both files, then renames HTML first and JSON last.
+The JSON's `report_pair` stamp contains the SHA-256 of the complete HTML.
+When you supply a report directory or a file named `results.json`,
+`diff-reports` and `verify` check a present stamp against the sibling HTML.
+A missing or mismatched sibling returns `report_pair_incomplete`. A JSON file
+under another name can be read independently. Older reports without the stamp
+remain readable. When a stamp is present, `pack` also requires a matching
+HTML sibling. Bundle verification includes a `report_pair` check.
+[Sealing a result](#131-sealing-a-result-pack-verify-bundle)
 
-Exit codes for every subcommand (the table is the contract; a
-failure path always exits non-zero with a fixed-vocabulary message
-on stderr, never a traceback):
+Exit codes for every subcommand are listed below. An argparse usage error
+returns 2 before the command produces a report.
 
 | Subcommand | 0 | Non-zero |
 | --- | --- | --- |
 | `catalog` | listed the catalog | — (no failure code; misuse is an argparse error, 2) |
 | `inspect` | fixture file valid | 1 invalid fixture file |
 | `doctor` | verdict `ok` | 2 any other verdict; 1 when no report could be produced |
-| `run` | decision `compatible_on_fixture_set` | 2 negative or ambiguous decision; 130 cancellation; 1 recorded evaluator failure or caught initialization, loading, or filesystem error |
+| `run` | decision `compatible_on_fixture_set` | 2 saved `failed`, negative, or ambiguous decision; 130 cancellation; 1 rejected input or an initialization, loading, or filesystem error |
 | `fixtures build` | fixture file written | 1 invalid authoring source or output collision |
 | `fixtures fuzz` | report `ok` | 1 otherwise |
 | `diff-reports` | comparison written, even when it finds differences | 1 input load failure; with `--gate`: 2 when the gate verdict is `regression` or `unavailable` |
@@ -340,25 +366,18 @@ on stderr, never a traceback):
 | `surface-noise diff`, `surface-noise protocol` | completed | 1 invalid input |
 | `verify` | verdict `ok` | 2 any other verdict; 1 unreadable or invalid input (including a bundle `ValueError` and a determinism backend that cannot initialize) |
 | `pack` | bundle written | 1 fixed-vocabulary failure (unreadable entry, unwritable output, or similar) |
+| `template export`, `template verify` | runtime, tokenizer and exact prompt checks passed; export writes the contract | 1 rejected input, runtime failure, or output failure |
 
-The `run` code 2 is deliberately shared: a negative or ambiguous
-decision and an argparse usage error both return 2, which is why
-the decision field — not the exit code alone — is the verdict for
-`run`.
+For `run`, code 2 with a JSON summary identifies a saved experiment result.
+Inspect its `decision`, including `failed` for a recorded evaluator failure.
+A forward-position refusal in search is one such saved result. A retained-token
+preflight refusal returns 1 without a report.
 
-Output contract: machine-parseable JSON goes to stdout for
-`catalog`, `inspect`, `doctor`, `fixtures`, `run`, `verify`,
-`pack`, `diff-reports`, `diff-backends`, `exec-backends`, and
-`surface-noise`;
-human-readable summaries, warnings, and progress notes go to
-stderr, so stdout stays parseable when stderr is discarded.
-`--junit PATH` on `diff-reports` and `verify` additionally
-writes a JUnit XML report of the same comparison or checks to
-PATH (see §12 and §13). A
-long `run` prints nothing until it finishes — there is no
-progress heartbeat and no `--verbose` flag; that silence is the
-documented behavior, not a missing feature. Scripts should read
-the JSON on stdout and the exit code, not scrape stderr.
+JSON reports and summaries go to stdout. Diagnostic text goes to stderr,
+so stdout stays parseable when a command emits JSON. A long `run` emits its
+summary after the result files save. Use `--junit PATH` with `diff-reports`
+or `verify` to write the checks as JUnit XML.
+[Exit-code meanings](#15-exit-codes-and-output-formats)
 
 `results.json` carries `"schema_version": 1`. Validators reject
 any other value as `unsupported_schema_version`. Additive
@@ -609,34 +628,29 @@ substantially in control-token overhead.
 python -m model_protocol_lab run ... --logprob-diagnostic
 ```
 
-Opt-in because it costs one extra forward pass per candidate x fixture.
-After search completes, each candidate's *expected answer* is teacher-forced
-through the checkpoint after the recorded prompt
-(`model_protocol_lab/scoring.py`: one forward pass over
-`prompt_ids + encode(expected)`; prompt positions masked, answer tokens
-gathered with the causal shift). `results.json` carries `logprob_diagnostic`
-and the HTML report renders a "Log-likelihood diagnostic" section with
-per-candidate total/mean logprob (nats, per scored token) plus a
-plain-language reading that separates the two failure attributions:
+The diagnostic requests up to one additional forward pass per candidate
+and recorded fixture. It scores the expected answer after that fixture's
+recorded prompt. The scorer masks prompt positions and aligns each answer
+token with the previous position's logits. `results.json` and the HTML report
+record the total and mean log-likelihood in nats.
 
-- **Greedy derailed**: the weights assign the expected answer *high*
-  teacher-forced likelihood, yet greedy generation did not reproduce it --
-  a decoding/search problem, not missing knowledge.
-- **Weights don't know**: even teacher-forced, the weights assign the
-  expected answer *low* likelihood under this candidate's framing.
+The candidate interpretation uses only native failures with usable scores.
+The recorded bands apply to each fixture's mean over its answer tokens:
 
-The reading bands are declared heuristics recorded in the payload
-(`thresholds`): mean >= -2.0 nats/token reads as derailment, mean < -5.0 as
-missing knowledge; between the bands the diagnostic withholds judgment.
-When the alignment check refuses a fixture (e.g. a token straddling the
-prompt/answer boundary) the score is `unavailable` with a fixed reason --
-reported, never guessed. Diagnostic only: it never changes the selection
-rule or the pass criterion.
+- A mean of at least −2 nats per token counts in the high band.
+- A mean below −5 nats per token counts in the low band.
+- Scores between the bands leave that fixture unclassified.
 
-Related work: this is the lab's own DEVELOPMENT_PLAN.md §9.3-§9.5 design,
-corroborated by lm-eval's `loglikelihood` request type and the HELM
-adapter's token-probability measurements, which likewise score a fixed
-target string by teacher forcing rather than by sampling.
+The report uses the existing `greedy_derailed` label when at least one
+scored failure is in the high band and none is in the low band.
+`weights_dont_know` means at least one scored failure was in the low band
+and none was in the high band. Both bands present yields `mixed`.
+These labels summarize expected-answer likelihood under the measured
+prompt. Diagnosing the cause of a failure requires additional evidence.
+
+Alignment or forward-pass failures make the affected fixture unavailable.
+The diagnostic leaves the selection rule and pass criterion unchanged.
+[Research notes](RESEARCH_LOG.md#2026-12-04-interpreting-teacher-forced-likelihood)
 
 ### 8.10 Prompt-boundary canonicality (`boundary_audit`)
 
@@ -710,30 +724,19 @@ platform supports it.
 
 ### 8.13 Selection robustness under stop semantics (`selection_robustness`)
 
-The stop matrix (§8.2) re-measures only the *winner* under emulated stop
-semantics; the selection rule itself is only ever applied to native
-generations. A user deploying on vLLM has no answer to "would a different
-protocol have won under my serving stack's stop semantics?" Every `run`
-now answers it post-hoc (`experiments.selection_robustness`, pure:
-tokenizer-only, no model calls): for every search candidate it builds the
-stop matrix, re-derives per-candidate pass/fail under each semantic
-(exact answer + boundary on the truncated output), and re-applies the
-conservative selection rule per semantic.
+The stop-policy comparison reuses recorded search continuations. It
+emulates `native`, `hf_stop_string`, `vllm_holdback`, and `eos_appended`,
+checks each candidate for an exact answer and response boundary, then
+applies the primary search selection rule. It uses the tokenizer and
+makes no generation calls.
 
-`results.json` carries `selection_robustness` with the per-semantic
-verdicts (`native`, `hf_stop_string`, `vllm_holdback`, `eos_appended`),
-the per-candidate pass matrix, and `flips` -- the semantics whose
-(decision, winner) differs from native's, e.g. `vllm_holdback: ambiguous
--> selected(chatml)`. A semantic whose emulation cannot run for every
-candidate (e.g. an unknown EOS id) is reported as `unavailable`, never
-as a phantom `no_candidate`: "unknown" must not masquerade as a
-verdict. The report renders a "Selection robustness under stop
-semantics" section with the verdicts, the candidate x semantic matrix,
-and flip callouts. `diff-reports` compares the per-semantic verdicts
-and the flip pattern between runs (`selection_robustness_changed` and
-`selection_robustness_asymmetric`, both feeding `identical`) -- the
-serving-stack migration signal: the same stack selecting a different
-winner than before.
+`selection_robustness` records the per-policy decision, winner and
+candidate pass flags. A policy with missing evidence for an included
+candidate is unavailable. Incomplete search candidates are excluded.
+If every candidate is excluded, the section records
+`no_usable_candidates` and the excluded names. Flip records compare
+usable policies with the native search result. `diff-reports` compares
+those verdicts and flips between runs.
 
 ### 8.14 Cross-checkpoint transfer (`transfer`)
 
@@ -881,8 +884,9 @@ Use the portfolio to see how much search-fixture coverage the selected
 protocol leaves on the table. Every run derives it from stored search
 observations. A candidate passes a fixture when both `exact_match` and
 `boundary_found` are true. Recorded IDs must match the enclosing candidate
-and ordered fixture. A mismatch excludes that candidate from the coverage
-calculation. Older verdict-only observations use fixture order.
+and ordered fixture. Identifier mismatches and incomplete searches exclude
+that candidate. Older verdict-only observations use fixture order. If no
+eligible candidate remains, the portfolio is unavailable.
 
 `results.json` lists the passing candidates per fixture and reports the
 fraction of all search fixtures passed by any candidate. It compares
@@ -932,149 +936,62 @@ divergence rate, and diverged prompts across runs.
 
 ### 8.22 Position sensitivity (`position`)
 
-Option-order bias is studied by prompt *text*; the lab varies the
-*chat template* as the independent variable. arXiv:2507.13949
-("Exploiting Primacy Effect To Improve Large Language Models", Jul
-2025) shows fine-tuned LLMs pick the first listed option far more often
-than chance in MCQA; corroborated by arXiv:2512.02665 (primacy effect
-in multi-document summarization). A "robust template" claim is hollow
-if the template makes the model blind to anything not listed first.
-`model-protocol-lab run --position` re-runs every search candidate on
-synthetic multiple-choice fixtures whose correct option is permuted
-between the first, middle, and last positions (seeded distractor
-order) and re-applies the selection rule per condition.
+`model-protocol-lab run --position` repeats search on synthetic
+multiple-choice fixtures. It places the correct option first, in the
+middle, or last while using a seeded distractor order. Each expected
+answer is the correct option's text. The standard response boundary
+check still applies when selecting a candidate.
 
-Each fixture's `expected` is the correct option's *text*, so the
-pipeline's `exact_match` grades the run unchanged; the per-candidate
-primacy index is P(correct | first) - P(correct | last), in [-1, 1]
-(frozen in advance in `position.py`, with the falsifiable claim that the
-index varies across template families rather than being constant).
-`results.json` carries `position` with the per-condition verdicts, the
-changes from primary search, the per-candidate primacy
-indexes, and the condition effect (mean index, positive/negative
-counts). The report's "Position sensitivity" section renders the
-per-condition badges, the correct-rate table, and the index table.
-`diff-reports` compares condition verdicts, flip patterns,
-per-candidate correct-rate drift, and primacy-index drift
-(`diff_position`; `position_changed` / `position_asymmetric` feed
-`identical`) -- a primacy-index shift after a template or fixture
-change is the position-bias regression signal. The stage never fails
-the run.
+The `primacy_index` is the first-position correct rate minus the
+last-position correct rate. It ranges from −1 to 1 and is unavailable
+when either condition lacks a usable measurement. The report gives
+per-condition verdicts and changes relative to primary search.
+`diff-reports` compares those outcomes, rates, and indexes.
 
 ### 8.23 Stop-cause termination audit (`stop_cause`)
 
-The lab's backend contract deliberately generates *through* EOS to the
-token cap ("Never stop at EOS or candidate boundaries"), so every
-cause below is post-hoc classification of what a stop-aware engine
-*would have* done with the recorded token ids -- the same honest
-emulation stance as cycle 137's `eos_appended` cell. The boundary
-audit (cycle 134) measures *where* a response ends; this experiment
-measures *how it would have stopped*. Termination is a learned
-behavior, not a guaranteed mechanism (arXiv:2407.20042, "When to
-Stop?"), and the serving stack conflates two distinct mechanisms into
-one finish reason (llama-cpp's `"stop"` covers both the EOS token and
-the stop-string substring match).
-`model-protocol-lab run --stop-cause` classifies every search
-candidate's recorded generations into `eos_id` (the family's
-end-of-turn token id was emitted), `stop_string` (the HF stop-string
-emulation on the candidate's boundary text fired), `max_length` (the
-cap was reached with no mechanism firing), or `stop_unknown`
-(fail-closed: neither the EOT id nor a stop text was available).
-Cause precedence follows the vLLM port notes in `backends.py`: the
-earliest-firing mechanism wins, with a same-step tie going to
-`stop_string`.
+`model-protocol-lab run --stop-cause` classifies recorded search
+continuations under an emulated stop policy. It records `eos_id` or
+`stop_string` for the first mechanism to fire, with ties resolved in
+favor of the string mechanism. A continuation that reaches its token
+cap with no observed firing records `max_length` when a mechanism is
+known. Insufficient stop evidence yields `stop_unknown`.
 
-Per candidate the report carries the termination-cause rates, the
-would-stop-early rate, and the over-generation bleed -- tokens the
-lab's non-stopping decoder emitted past the first end-of-turn token,
-which no real engine would emit. The falsifiable claim frozen in advance
-(in `stopcause.py`) is that termination-cause distributions are
-identical across template families; a family that systematically runs
-to max-length or bleeds past its own end-of-turn token while others
-terminate cleanly falsifies it -- and means the template's own stop
-tokens are leaking into measured verdicts. `results.json` carries
-`stop_cause` with the per-candidate aggregates and per-observation
-records. The report's "Stop-cause termination audit" section renders
-the cause-rate table. `diff-reports` compares per-candidate
-cause-rate drift, over-generation / would-stop-early / max-length
-rate drift, and added/removed candidates (`diff_stop_cause`;
-`stop_cause_changed` / `stop_cause_asymmetric` feed `identical`) -- a
-newly eos-emitting candidate after a checkpoint or fixture update is
-the termination-behavior regression signal. The stage runs no new
-generations and never fails the run.
+The report counts tokens generated beyond the first recorded EOS ID and
+reports termination rates for evaluable observations. The audit reuses
+the stored continuations and makes no model calls. The result describes
+the tested emulation, whose behavior can depend on runtime settings.
+`diff-reports` compares cause rates, tokens beyond EOS, and candidate sets.
+[vLLM sampling configuration](https://docs.vllm.ai/en/stable/api/vllm/sampling_params/)
 
 ### 8.24 Whitespace canonicalization (`ws_canonical`)
 
-Whitespace at template boundaries has caused real production bugs: a
-training template ending in a lone space token, a serving template with
-a trailing space changing the first generated token, an evaluator
-disagreeing on leading-space outputs (aicassindra, "Tokenization, in
-depth"), and adversarial tokenization degrading LLMs on purpose-built
-cases (arXiv:2405.17067, "Tokenization Matters!").
-`model-protocol-lab run --ws-scan` audits this per template family:
-every search candidate's rendered prompts are re-encoded under 8
-whitespace mutations of the render string (`trailing_space`,
-`double_trailing_space`, `trailing_newline`, `trailing_tab`,
-`leading_space`, `leading_newline`, `strip_trailing_space`,
-`collapse_double_space`), the id sequences are compared exactly, and
-fixtures on divergent variants are re-run through the normal
-`core.evaluate()` pipeline via an encode-time backend wrapper
-(`WsScanBackend`, mirroring `PrefillBackend`) to measure verdict flips.
+`model-protocol-lab run --ws-scan` reruns the search fixtures for each
+candidate under eight whitespace mutations. It changes the rendered
+prompt text before encoding. The audit compares both the resulting
+input IDs and the exact-answer-and-boundary verdicts with primary
+search, including variants whose input IDs match.
 
-The falsifiable claim frozen in advance (in `wscanonical.py`) is that
-whitespace variants of the same rendering tokenize to identical id
-sequences and produce identical task verdicts. A mutation that diverges
-in ids *and* flips a verdict makes the candidate whitespace-fragile;
-a mutation that diverges in ids without flipping is reported as
-divergent-but-stable (the per-mutation table marks `=` / `D` / `F`
-cells). A flipped verdict on *identical* ids is recorded separately as
-a backend-determinism anomaly -- it cannot be whitespace fragility, and
-counting it as such would be dishonest. `results.json` carries
-`ws_canonical` with the per-candidate per-mutation records and the
-`whitespace_robust` verdict. The report's "Whitespace
-canonicalization" section renders the id-divergence / verdict-flip rate
-matrix. `diff-reports` compares per-candidate per-mutation rate drift,
-robust-verdict flips, fragile-candidate set changes, and added/removed
-candidates or mutations (`diff_ws_canonical`;
-`ws_canonical_changed` / `ws_canonical_asymmetric` feed `identical`) --
-a newly fragile candidate after a template or tokenizer change is the
-regression signal. Roughly 9x search compute; the stage never fails the
-run.
+The report distinguishes ID changes with and without a verdict change.
+If identical input IDs give different verdicts, the report records a
+backend determinism anomaly. Missing comparisons can leave a
+candidate's `whitespace_robust` verdict unavailable. `diff-reports`
+compares the per-mutation rates and candidate verdicts across runs.
 
 ### 8.25 Structured-output adherence (`structured`)
 
-Prompt-only JSON-mode adherence: the lab cannot constrain a decoder, so
-the honest baseline measures what the template + prompt actually elicit.
-`model-protocol-lab run --structured` probes each search candidate with
-9 synthetic fixtures across 3 shapes (extraction, classification,
-routing), each carrying a flat hand-rolled JSON schema (no runtime
-dependencies) and a fixture-identity marker `(ref: structured/<id>)` so
-scripted backends can key policy per fixture. Each decoded response is
-classified independently of the strict `exact_match` verdict:
-`parse_ok` / `parse_failed` / `not_text`, then `schema_ok` /
-`schema_failed` / `schema_invalid` against the schema (a hand-rolled
-validator -- string/integer/number/boolean/null fields, enum, finite
-minimum/maximum bounds -- with a 200-case seeded brute-force oracle
-differential in the test suite). Non-finite floats (`NaN`, `±Infinity`)
-are not JSON numbers (RFC 8259 §6) and can never satisfy a `number`
-field, even though `json.loads` parses them as a Python extension.
-Per-candidate aggregation reports
-parse/schema/adherent rates with the invariant `adherent_rate <=
-parse_rate`; `not_text` responses are fail-closed exclusions.
+`model-protocol-lab run --structured` measures how often each format
+produces schema-valid JSON on nine synthetic extraction, classification,
+and routing fixtures. It scores JSON parsing and schema adherence
+separately. The supported schemas use flat typed fields, enumerated
+values, and finite numeric bounds. Non-finite values fail the number
+check. The probe uses ordinary greedy generation.
+[JSON number syntax](https://datatracker.ietf.org/doc/html/rfc8259#section-6)
 
-The falsifiable claim frozen in advance (in `structured.py`) is that the
-template change produces a measurably positive adherence gap
-(max-minus-min adherent rate across candidates) rather than ~0.
-`results.json` carries `structured` with per-candidate cells,
-`weakest_candidates`, `adherence_gap`, and the `uniform`
-null-hypothesis flag. The report's "Structured-output adherence"
-section renders the rate table. `diff-reports` compares per-candidate
-rate drift, gap drift, weakest-set changes, and added/removed
-candidates (`diff_structured`; `structured_changed` /
-`structured_asymmetric` feed `identical`) -- a newly non-adherent
-candidate after a template change is the regression signal. The stage
-runs no new generations beyond its own fixtures and never fails the
-run.
+The report gives parsing and adherence rates, excluded candidates, and
+the gap between the highest and lowest measured adherence rates. The
+`uniform` field says whether the measured rates tie. `diff-reports`
+compares rates, weakest candidates, and gap across runs.
 
 ### 8.26 Delimiter authority (`deliforge`)
 
@@ -1246,41 +1163,18 @@ fails the run.
 
 ### 8.30 Response verbosity profile (`verbosity`)
 
-Do some chat templates make the model yap more than others?
-`model-protocol-lab run --verbosity` measures, per template family,
-the distribution of *excess generated tokens* on brevity-ideal
-fixtures -- prompts with short stable expected answers (a pinned
-rule: stripped, single-line, at most 32 characters). Excess =
-generated tokens minus the exact tokenization of the expected
-answer, clamped at zero; per family the report shows median, P25/P75,
-IQR, mean, and max excess. The measurement is purely post-hoc over
-the main run's observations -- zero extra model calls -- which is
-exactly the point: arXiv:2601.00624 ("Do Chatbot LLMs Talk Too Much?
-The YapBench Benchmark") finds an order-of-magnitude spread in median
-excess length across 76 *models* on fixed prompts, but nobody varies
-the *chat template* as the independent variable for verbosity. The
-lab already records exact generated token counts, so the template
-becomes the IV for free. The falsifiable claim frozen in advance (in
-`verbosity.py`) is a max-minus-min median-excess gap of ~0 uniform
-across families; a measurably positive gap means the template, not
-the model or the prompt, decides how much gets generated -- with
-direct inference-cost consequences. Two honesty pins: (1) verbosity
-is a cost/behavior profile, never a quality judgment -- the report
-states explicitly that shorter is not better; (2) the per-candidate
-budget-saturation share marks generations that hit the token budget,
-whose measured lengths are *lower bounds* on true verbosity --
-unconfounding this experiment from the cycle-155 stop-cause audit
-(over-generation vs max-length termination are otherwise confounded
-channels). `results.json` carries `verbosity` with per-candidate
-distributions, most/least verbose behavior labels, the median gap,
-and the capped-candidate list. `diff-reports` compares
-per-candidate median-excess, IQR, and capped-share drift,
-added/removed candidates, and excluded-set changes
-(`diff_verbosity`; `verbosity_changed` / `verbosity_asymmetric` feed
-`identical`). Monday-morning use: a developer budgeting inference
-spend checks which template families systematically over-generate on
-short-answer tasks before choosing a serving template. The stage
-never fails the run.
+`model-protocol-lab run --verbosity` compares generated token counts
+on search fixtures with short, single-line expected answers. For each
+completed observation, excess is the nonnegative difference between
+the generated token count and the tokenized expected answer length.
+The analysis uses stored output IDs and tokenizes the expected answers.
+
+The report shows the distribution of excess tokens among evaluable
+observations and the share of generations that reached the token cap.
+Capped generations provide a lower bound on how long those responses
+might have been. Interpret length as a cost and behavior measure.
+`diff-reports` compares medians, spread, and cap saturation across runs.
+[Related model-level measurement](https://arxiv.org/abs/2601.00624)
 
 ### 8.31 Template surface-noise robustness (`template_robustness`)
 
@@ -2149,12 +2043,11 @@ below six; the curves print at any size because they
 are counts with their denominator attached. Per-cell
 selection readouts re-apply the conservative rule over
 each cell's completed set, with the flip baseline
-recomputed on the same set. Two scope limits are part
-of the readout: the filler is topically dissimilar
-prose (similar distractors hurt more in the published
-work, so these curves are a lower bound on position
-effects under realistic retrieval bulk), and each cell
-is one greedy generation. The 4096 dose needs
+recomputed on the same set. Each cell uses one greedy generation
+with topically dissimilar filler. Equal aggregate rates can include
+individual fixture flips. The absent-arm rate uses its own observed
+cases. Similar distractors and retrieved inputs need a separate control.
+The 4096 dose needs
 `--max-context` above 4096 plus the needle, question,
 and generation budget; under the default 2048 cap every
 4096 cell is reported `arm_context_exceeded`, never
@@ -4333,7 +4226,7 @@ compare against it. Re-checking re-hashes every sealed file, fails on
 any mismatch, and then runs the section-13 replay on the sealed
 `results.json` as a second, independent layer. The report pair is
 checked as its own layer too: `pack` refuses a directory whose
-stamped `results.json` (see §5) does not match its `report.html`,
+stamped `results.json` does not match its `report.html`,
 and `verify --bundle` reports a `report_pair` check — passed,
 failed with `report_pair_incomplete`, or unavailable with
 `legacy_unstamped` for bundles sealed from pre-stamp reports.
@@ -4349,9 +4242,10 @@ bit-integrity since packing only when the digest comes through an
 independent channel. It does not prove who packed the bundle, that the
 experiment really ran, or that the bundle is the newest one. The format
 contract, caps, and check list live in
-`docs/SEALED_BUNDLE_DESIGN.md`. Exit codes mirror `verify` (0 ok,
-2 checks failed, 1 unreadable); scripts should branch on the JSON
-report, not the exit code alone.
+`docs/SEALED_BUNDLE_DESIGN.md`. For `verify --bundle`, a passing
+verdict exits 0, failed checks exit 2, and invalid input exits 1.
+`pack` exits 0 after writing the bundle or 1 on failure.
+[Report completion and verification](#report-completion-and-verification)
 
 ### 13.2 Determinism self-audit (`verify --determinism`)
 
@@ -4404,43 +4298,55 @@ exit code alone.
 
 ## 14. Surface-noise self-consistency probe (`surface-noise`)
 
-Monday-morning use: you rewrote a prompt over the weekend — the probe
-tells you whether a typo, case change, or whitespace shuffle would flip
-its answers, before you ship it.
-
-The probe perturbs the *prompt text only* (never the fixtures) with a
-frozen set of surface-noise operators — typo, case flip, unicode
-variant, whitespace modes, punctuation strip — and re-scores the prompt
-on your fixtures with your backend. It reports a **per-operator
-stability vector** (never a single score) plus the nearest observed flip
-per operator: the smallest token-edit distance at which the verdict
-vector changed.
+Measure how frozen text variations change fixture verdicts for one prompt.
+The probe varies only the prompt span. Operators cover typo, case,
+Unicode, whitespace, and punctuation. Each operator reports stability
+and its nearest measured flip. The distance is the token insertion and
+deletion count divided by the two sequences' combined length. The
+smallest observed flip distance is an upper bound on the minimum over
+all possible variations. Compare runs under the same fixtures, backend,
+and protocol fingerprint.
+[Measurement design](SURFACE_NOISE_PROBE_DESIGN.md)
 
 ```sh
 python -m model_protocol_lab surface-noise probe \
     --prompt prompt.txt --fixtures fixtures.json --boundary-ids 7 \
-    --output probe-out/
+    --backend selftest --output probe-out/
 python -m model_protocol_lab surface-noise diff probe-out/probe.json probe-out2/probe.json
 python -m model_protocol_lab surface-noise protocol
 ```
 
-`probe` writes `probe.json` and a self-contained `dashboard.html`
-(inline SVG stability bars, minimal-flip counterfactuals, the static
-lint panel) into a new output directory. `diff` compares two probe runs
-— the improve-then-re-probe loop. `protocol` prints the frozen
-instrument descriptor so you can inspect what the probe does before
-trusting it. `--backend selftest` exercises the whole loop without a
-checkpoint; `--backend local-hf --model PATH` scores against a real
-checkpoint.
+`probe` uses the fixture file's search split and creates a new directory
+with `probe.json` and `dashboard.html`. The default `--backend selftest`
+uses a deterministic marker to exercise the pipeline. Use
+`--backend local-hf --model PATH` for a checkpoint and set its actual
+`--boundary-ids`. `diff` compares two saved JSON outputs. `protocol`
+prints the descriptor without evaluating fixtures.
 
-Read the scope statement on the dashboard first — it is the first thing
-on the page. The probe measures stability of task success under a frozen
-set of surface-form perturbations, nothing more: the reported "nearest
-observed flip" is an **upper bound** over the searched subset (it errs
-toward false confidence, never a guarantee), and scores are comparable
-only under identical fixtures, backend, and protocol fingerprint. It
-says nothing about semantic paraphrase, prompt injection, hierarchy
-attacks, or tool-call adherence under noise.
+### Python callable contracts
+
+| Call | Inputs | Return or failure |
+| --- | --- | --- |
+| `freeze_surface_noise_protocol` | Nonempty backend fingerprint and a nonempty tuple of uniquely identified fixtures. | Descriptor with the frozen operators, search plan, source hashes, and fixture digest. Invalid inputs raise `ValueError`. |
+| `verify_protocol` | A saved descriptor, backend fingerprint, and optional live fixtures. | The verified descriptor. A protocol, dependency, backend, or supplied fixture mismatch raises `ValueError`. |
+| `evaluate_prompt` | Prompt, fixtures, backend, response boundary IDs, generation cap, run seed, and optional cancellation event. | One `pass`, `fail`, or `abstain` per fixture in input order. Invalid measurement inputs raise `ValueError`. |
+| `probe_surface_noise` | The evaluator inputs plus a frozen protocol for this backend and fixture set. | Protocol-bound per-operator metrics and nearest flips on success, or a `cancelled` or `unavailable` status. Invalid inputs or protocol mismatches raise `ValueError`. |
+| `token_edit_distance`, `token_edit_rate` | Two tuples of token IDs. | Exact minimum inserts and deletes, or their normalized rate. Empty pairs have rate zero. A non-tuple raises `ValueError`. |
+| `static_lint`, `hardening_notes` | Prompt text for lint or a probe report with operator results for notes. | Advisory checks, weakest measured operator, and observed flips. |
+| `run_surface_noise_controls` | Response boundary IDs, optional held-out controls, generation cap, and run seed. | Synthetic discrimination result and per-control mean stability. |
+| `render_probe_input` | Instruction text and one fixture. | Instruction span followed by the fixture's role and content lines. |
+| `template_renderer_hash` | A format carrying its name, markers, turn ends, and flags. | Hex SHA-256 over the renderer fields used to bind a comparison. |
+| `freeze_template_robustness_protocol` | Backend fingerprint and the template measurement's fixture tuple. | Descriptor binding operators, search plan, source hashes, backend, and fixtures. Invalid input raises `ValueError`. |
+| `verify_template_robustness_protocol` | Saved template descriptor, backend fingerprint, and optional live fixtures. | Verified descriptor. A failed protocol, dependency, backend, or supplied fixture check raises `ValueError`. |
+| `probe_template_robustness` | Renderer, template name, fixtures, backend, frozen protocol, boundary IDs, generation cap, run seed, and cancellation event. | Verdict preservation over mutually evaluable variants, or a `cancelled` or `unavailable` status. Invalid input or a protocol mismatch raises `ValueError`. |
+| `SelfTestBackend.encode`, `SelfTestBackend.decode` | Text or a tuple of code point IDs. | One ID per character, or text reconstructed from those IDs. |
+| `SelfTestBackend.generate` | Prompt IDs, generation cap, seed accepted for interface compatibility, and optional cancellation event. | Synthetic marker-driven generation at the requested cap, or an empty cancelled generation. |
+| `build_surface_noise_parser`, `run_surface_noise` | Parser registry, or parsed arguments and the parser context. | Registers the subcommand, or runs it and returns its CLI [exit code](#15-exit-codes-and-output-formats). |
+
+Both surface-noise and template-robustness protocols bind the exact
+`surfacenoise.py` bytes. A source-only text edit changes the scorer hash.
+Use matching package sources when repeating a saved protocol.
+[Template-robustness design](TEMPLATE_ROBUSTNESS_DESIGN.md)
 
 ### MCP client configuration
 
@@ -4499,36 +4405,20 @@ cancellation can return the tool's cancelled status.
 
 ## 15. Exit codes and output formats
 
-The per-command contract lives in §6's exit-code table (each
-subcommand's `--help` restates its own row); this section states
-what the codes mean. The split that matters: a command that
-produced a report answers with the report's verdict (0 or 2); a
-command that could not produce one fails operationally (1);
-cancellation is always 130. One documented exception:
-`diff-reports` answers 0 whenever its comparison was written,
-even when the comparison finds differences — a diff is an
-answer, not a verdict. With `--gate` it joins the verdict
-discipline instead: 2 when the gate verdict is `regression`
-or `unavailable` (see §12).
+The per-command contract lives in §6. Use the report or summary verdict
+alongside the exit status. `diff-reports` answers 0 whenever its comparison was written.
+With `--gate`, a regression or unavailable verdict returns 2.
+[Read the outputs](#6-read-the-outputs)
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Success, or a report whose verdict/decision is positive |
-| 1 | Operational failure: the command could not complete and no report was produced |
-| 2 | Negative verdict: a report was produced and its verdict/decision is negative; also argparse usage errors |
-| 3 | `surface-noise probe` only: the baseline was unavailable, so no score was produced |
-| 130 | Cancelled or interrupted (128 + SIGINT), including a cancelled `surface-noise probe` |
+| 0 | Command success, passing verdict, or a comparison written. |
+| 1 | Operational or input failure. |
+| 2 | Negative, ambiguous, or failed report verdict, or an argument usage error. |
+| 3 | `surface-noise probe` could not measure the baseline. |
+| 130 | Cancelled or interrupted. |
 
-The MCP server is not a shell command, but its own arguments
-follow the same discipline: `--help` and `--version` exit 0, an
-unknown argument exits 2.
-
-Output contract: machine-readable output (JSON reports, verdicts,
-diffs, descriptors) goes to stdout; human summaries, progress and
-error lines go to stderr. A command's JSON on stdout stays
-parseable in both success and verdict-failure cases — scripts
-should branch on the exit code and the report's verdict field, not
-on stderr text.
+The MCP server's `--help` and `--version` exit 0. Unknown arguments exit 2.
 
 ## 16. Export and verify a Transformers template
 

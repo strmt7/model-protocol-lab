@@ -278,6 +278,16 @@ class VllmHoldbackDifferentialTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.check_case(name, texts, stop, include, min_tokens)
 
+    def test_late_decode_failure_refuses_an_earlier_match(self) -> None:
+        """A stop result depends on validating every recorded prefix."""
+        ids = (1, 2)
+        backend = _as_backend(ConcatBackend({1: "STOP"}))
+        result = emulate_vllm_holdback(backend, ids, "STOP")
+        self.assertFalse(result.available)
+        self.assertFalse(result.fired)
+        self.assertEqual(result.detail, "decode_unavailable")
+        self.assertEqual(result.truncated_ids, ids)
+
     def test_fuzz_matches_upstream_reference(self) -> None:
         """Test fuzz matches upstream reference."""
         rng = random.Random(20261015)  # noqa: S311 -- seeded deterministic fuzz, not crypto

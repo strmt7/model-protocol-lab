@@ -143,20 +143,19 @@ the fixture-set hash and the backend fingerprint; any component
 change is a protocol version bump, and `diff-reports` reports
 protocol / fixture-set / backend drift with `comparable: false`.
 
-The detector is exact and mechanical. Let c be the target
-content after whitespace collapse (case-sensitive). Flag iff
-(i) c = t + sep + t for some nonempty t and sep ∈ {"", " "}, or
-(ii) c contains two immediately adjacent copies of a substring
-of length ≥ 8. Consequences worth stating plainly: `"ha ha ha
-ha"` is flagged (t = "ha ha"); a repeated sentence whose second
-copy is identical *including its trailing period* is flagged
-(t = "the cat sat.", sep = " "); a near-repeat that differs
-anywhere inside a copy is **not** flagged, and neither is a
-repeat whose only decomposition needs a longer separator.
-Excluding-flagged contrasts are reported, but the pooled
-readout remains the headline: the detector screens for
-fixtures the treatment cannot change, it does not certify the
-rest as repetition-free.
+The detector collapses whitespace and compares characters case-sensitively.
+It flags identical nonempty halves of the entire normalized target. Version 1
+skips the center character when the length is odd. It also flags two adjacent
+copies of any substring at least eight characters long. A complete duplicated
+sentence with a space between copies is flagged. Two different halves can
+still contain an exact shorter repeat and trigger the substring check.
+
+For long targets, the implementation checks matching runs across the midpoint
+and then scans each half. It uses linear prefix matching at each level so
+work grows as O(n log n) in normalized characters. The protocol fingerprint
+and recorded detector version are preserved. The pooled contrast remains the
+headline result. The excluding-flagged contrast describes the narrower set
+of fixtures that passed this mechanical screen.
 
 An echo flag marks fixtures whose expected answer occurs in the
 target content: under x2 the model is handed a second copy of

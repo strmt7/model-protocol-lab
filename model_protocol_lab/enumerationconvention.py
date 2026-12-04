@@ -1,46 +1,13 @@
-"""Enumeration-convention probe (cycle 233).
+"""Build the frozen enumeration-convention probe and paired results.
 
-Design: docs/ENUMERATION_DESIGN.md (the wave-12 round-4
-candidate as adjudicated BUILD-as-amended, amendments
-A1-A9 folded in). The probe varies Sclar et al.'s
-enumeration grammar along the dimension their section-4.3
-distributional analysis identifies as active -- the
-*indexing system* (F_item2) -- while holding the wrapper
-dimension's representative and an index-free bullet as
-expected-null arms.
+The generated facts stay in the same order across six marker conventions.
+A question identifies an item by its topic. The analysis considers
+control-pass discordance among completed token-divergent pairs and
+applies the completion guard before reporting its classification.
 
-A template author choosing one house list style for
-prompts rendered across many chat templates learns, per
-candidate (template family) and per enumeration arm,
-whether changing only the list markers on identical list
-content moves the checkpoint's answers at the frozen
-floors, standardising on the incumbent arabic style
-unless an arm fires. The probe measures the marker
-convention on this generated population; it does not
-measure a best style, multiple-choice option labels, or
-list content or order (content and order are
-byte-identical across arms by construction).
-
-Frozen shape: a generated 24-case fact-recall panel
-(stage-local, never the user's Split). Every case is a
-frozen list of K = 9 fact sentences (inspection codes),
-rendered in six arms that differ only in the per-item
-marker: arabic ``1.`` (control), letters ``A.`` / ``a.``,
-Roman ``I.``, the wrapper ``(1)``, and the index-free
-bullet ``•``. Questions address their item by content
-(the topic word) and by nothing else, enforced
-mechanically by the section-4 validator (V1-V4).
-
-Headline (design section 6): per (candidate, arm), over
-the cases completed in both control and arm AND
-id-divergent for that arm, D = control passes, J = of
-those the arm cells decomposed ``wrong_value``. The
-section-5 decomposition is arm-relative: marker echoes
-are interpreted in the arm's own system, and (amendment
-A1) a wrong value wearing exactly one marker-shaped
-prefix or suffix counts toward J exactly as a bare wrong
-value does. Labels are the sibling set only, guarded by
-the completion rule over the id-divergent domain.
+See ``docs/ENUMERATION_DESIGN.md`` for the marker table, grammar, evidence
+and population. The comparison validator independently re-derives the
+case panel and recorded decisions.
 """
 
 from __future__ import annotations
@@ -383,7 +350,18 @@ def digest_text(text: str) -> str:
 
 
 def digest_ids(ids: Any) -> str:
-    """SHA-256 hex digest of a render id sequence."""
+    """Hash a rendered sequence of token IDs.
+
+    Parameters
+    ----------
+    ids : iterable
+        Token IDs in render order. Each element must convert to an integer.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of comma-separated ASCII integers.
+    """
     return hashlib.sha256(",".join(str(int(i)) for i in ids).encode("ascii")).hexdigest()
 
 
@@ -468,26 +446,84 @@ def generate_case(seed: int, index: int) -> dict[str, Any]:
 
 
 def marker_for(arm: str, t: int) -> str:
-    """The frozen marker of ``arm`` at index ``t``."""
+    """Read the frozen marker for an arm and item position.
+
+    Parameters
+    ----------
+    arm : str
+        Arm naming one marker convention.
+    t : int
+        One-based item position in the frozen list.
+
+    Returns
+    -------
+    str
+        Marker text at that position.
+
+    Raises
+    ------
+    ValueError
+        The arm is unknown.
+    """
     if arm not in MARKER_TABLE:
         raise ValueError(f"unknown enumeration-convention arm: {arm!r}")
     return MARKER_TABLE[arm][t - 1]
 
 
 def item_sentence(topic: str, value: str) -> str:
-    """The frozen per-item fact sentence."""
+    """Render one inspection-code fact.
+
+    Parameters
+    ----------
+    topic : str
+        Topic used to identify the requested item.
+    value : str
+        Inspection code assigned to the topic.
+
+    Returns
+    -------
+    str
+        Complete fact sentence with the original topic and value.
+    """
     return f"The {topic} inspection code is {value}."
 
 
 def question_text(case: dict[str, Any]) -> str:
-    """The frozen question template."""
+    """Render the question addressed to a case’s topic.
+
+    Parameters
+    ----------
+    case : dict[str, Any]
+        Frozen case containing the requested topic.
+
+    Returns
+    -------
+    str
+        Question containing the topic and no position placeholder.
+    """
     return f"What is the {case['topic']} inspection code?"
 
 
 def list_block(case: dict[str, Any], arm: str) -> str:
-    """The frozen list block for ``arm``: the intro line
-    and the nine item lines, marker + one ASCII space +
-    the item sentence, joined by single newlines.
+    """Render the list block for one enumeration arm.
+
+    Parameters
+    ----------
+    case : dict[str, Any]
+        Frozen topics and expected values in list order.
+    arm : str
+        Marker convention to apply to every item.
+
+    Returns
+    -------
+    str
+        Introductory line and nine fact lines. Each marker is followed by a
+        single ASCII space.
+
+    Raises
+    ------
+    ValueError
+        The arm is unknown.
     """
     if arm not in MARKER_TABLE:
         raise ValueError(f"unknown enumeration-convention arm: {arm!r}")
@@ -577,8 +613,22 @@ def _value_grammar_ok(value: Any) -> bool:
 
 
 def validate_question(question: Any, target_topic: Any, expected: Any) -> bool:
-    """V1-V4 for one (question, target topic, expected)
-    triple. Never raises: any violation is False.
+    """Validate a matched question, topic and answer.
+
+    Parameters
+    ----------
+    question : Any
+        Prompt question that must match the frozen topic template.
+    target_topic : Any
+        Topic that identifies the target item.
+    expected : Any
+        Expected word-number inspection code.
+
+    Returns
+    -------
+    bool
+        Whether the question matches the topic without forbidden patterns
+        or marker tokens and the code satisfies the frozen grammar.
     """
     if type(question) is not str or type(target_topic) is not str:
         return False
@@ -753,12 +803,19 @@ def glyph_ok(glyph: str) -> bool:
 
 
 def split_token(head: str) -> tuple[str, str] | None:
-    """Classify a candidate marker token's FORM, arm-free.
+    """Parse a possible list marker without choosing an arm.
 
-    Returns (form, glyph) or None if the token is not
-    marker-shaped. Forms: dotted / wrapper-parens /
-    bracket / close-paren / bullet. Digit tests are
-    ASCII-only (amendment A2).
+    Parameters
+    ----------
+    head : str
+        Single candidate marker token.
+
+    Returns
+    -------
+    tuple[str, str] or None
+        Marker form and glyph, or ``None`` when invalid. Recognized forms
+        are bullet, wrapper parentheses, brackets, dotted and closing
+        parenthesis.
     """
     if head == BULLET:
         return ("bullet", BULLET)
@@ -802,19 +859,44 @@ def _own_marker_strings(arm: str, target: int) -> frozenset[str]:
 
 
 def is_echo(head: str, arm: str, target: int) -> bool:
-    """Class-4 predicate: the token is the arm's OWN
-    marker for the target index, string-identical
-    (amendment A3 -- index-equality parsings such as
-    ``03.`` or ``(03)`` are form_only, never echo)."""
+    """Check for an exact echo of the target arm’s marker.
+
+    Parameters
+    ----------
+    head : str
+        Token offered as a marker.
+    arm : str
+        Arm whose original marker is used for comparison.
+    target : int
+        One-based item position.
+
+    Returns
+    -------
+    bool
+        Whether the token matches the frozen marker. The Roman arm also
+        accepts its lowercase equivalent.
+    """
     if arm not in MARKER_TABLE or target not in INDICES:
         return False
     return head in _own_marker_strings(arm, target)
 
 
 def strip_one(text: str, where: str) -> str | None:
-    """Remove exactly one marker-shaped token at the
-    given edge plus its single separating space. Returns
-    the remainder or None."""
+    """Remove one marker-shaped token and its separating space.
+
+    Parameters
+    ----------
+    text : str
+        Decoded answer to inspect.
+    where : str
+        Use ``lead`` for the first token or ``trail`` for the last.
+
+    Returns
+    -------
+    str or None
+        Remainder after removing one marker at that edge, or ``None`` when
+        the edge has no removable marker.
+    """
     if where == "lead":
         if " " not in text:
             return None
@@ -829,37 +911,27 @@ def strip_one(text: str, where: str) -> str | None:
 def decompose_cell(
     cell: dict[str, Any], expected: str, expected_digest: str, arm: str, target: int
 ) -> str:
-    """The ordered decision list of design section 5.
+    """Classify a completed cell by the frozen precedence rules.
 
-    Exactly one class per completed cell:
+    Parameters
+    ----------
+    cell : dict[str, Any]
+        Stored verdict, answer digest and optional decoded answer.
+    expected : str
+        Exact inspection code for this case.
+    expected_digest : str
+        Digest of the exact inspection code.
+    arm : str
+        Marker convention used in the measured cell.
+    target : int
+        One-based position of the requested item.
 
-    1. pass -- the verdict passed.
-    2. boundary_only -- the answer digest equals the
-       expected digest; the boundary conjunct alone
-       failed.
-    3. wrong_value -- the answer, or the answer after
-       removing exactly one marker-shaped token (leading
-       or trailing, with its single separating space),
-       parses under the frozen value grammar (fullmatch)
-       and is not the expected value (amendment A1: a
-       wrong value wearing a marker prefix counts toward
-       J exactly as a bare one does; a stripped remainder
-       equal to the expected value continues to classes
-       4/5; at most one token is ever stripped;
-       non-marker prefixes never strip).
-    4. echo -- removing exactly one leading marker token
-       yields exactly the expected value, and the token
-       is the arm's own marker for the target index
-       (string identity, amendment A3).
-    5. form_only -- removing exactly one leading or
-       trailing marker-shaped token yields exactly the
-       expected value, but class 4 does not apply.
-    6. non_answer -- everything else, including empty
-       answers, bare markers, bare counts, article
-       prefixes, doubled markers, no-space fusions,
-       non-canonical Roman prefixes, non-ASCII digit
-       heads (amendment A2), and out-of-grammar value
-       changes.
+    Returns
+    -------
+    str
+        First matching class in order: pass, boundary only, wrong value,
+        exact marker echo, form only, or non-answer. The wrong-value check
+        can remove one leading or trailing marker.
     """
     if cell.get("verdict") is True:
         return "pass"
@@ -886,7 +958,21 @@ def decompose_cell(
 
 
 def decompose_pair(control_cell: dict[str, Any], arm_cell: dict[str, Any]) -> str:
-    """The sibling total pair partition (design section 5)."""
+    """Classify the observed difference inside a completed pair.
+
+    Parameters
+    ----------
+    control_cell : dict[str, Any]
+        Baseline answer digest and boundary flag.
+    arm_cell : dict[str, Any]
+        Treated answer digest and boundary flag.
+
+    Returns
+    -------
+    str
+        ``boundary_only`` for equal digests, ``exact_only`` for different
+        digests with both boundaries found, or ``mixed`` otherwise.
+    """
     if control_cell.get("answer_digest") == arm_cell.get("answer_digest"):
         return "boundary_only"
     if control_cell.get("boundary_found") and arm_cell.get("boundary_found"):
@@ -895,8 +981,23 @@ def decompose_pair(control_cell: dict[str, Any], arm_cell: dict[str, Any]) -> st
 
 
 def classify_headline(control_passes: int, wrong_values: int, n_incomplete: int) -> str:
-    """The guarded label: a total function of D, J, and
-    the domain incomplete count k (design section 6).
+    """Apply the completion guard to the paired discordance counts.
+
+    Parameters
+    ----------
+    control_passes : int
+        Control passes in the completed token-divergent pairs.
+    wrong_values : int
+        Of those control passes, the number with a wrong value in the arm.
+    n_incomplete : int
+        Incomplete pairs in the token-divergent domain.
+
+    Returns
+    -------
+    str
+        Recorded classification for insufficient evidence, asymmetric
+        discordance, no observed discordance, or a result below the
+        decision threshold.
     """
     if n_incomplete > MAX_INCOMPLETE:
         return "insufficient"
@@ -950,9 +1051,22 @@ def _rate(numerator: int, denominator: int) -> float | None:
 def aggregate_candidate(
     records: list[dict[str, Any]], cases: list[dict[str, Any]]
 ) -> dict[str, Any]:
-    """Per-arm rates and decompositions, the id report,
-    the per-position length join (amendment A5), and the
-    guarded headlines for one candidate's ground records.
+    """Summarize one candidate’s enumeration measurements.
+
+    Parameters
+    ----------
+    records : list[dict[str, Any]]
+        Candidate ground records with per-arm observations and completion
+        details.
+    cases : list[dict[str, Any]]
+        Frozen case definitions, including expected codes and target
+        positions.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-arm rates and decompositions, token identity, paired position
+        and length results, and completion-guarded headlines.
     """
     case_by_fixture = {str(case["fixture_id"]): case for case in cases}
     expected_by_fixture = {
@@ -1171,7 +1285,21 @@ def ground_sha256(seed: int) -> str:
 
 
 def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
-    """The protocol block carried by every payload."""
+    """Build the frozen enumeration protocol record.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed for generating the case panel.
+    backend_fingerprint : str
+        Recorded backend identity.
+
+    Returns
+    -------
+    dict[str, Any]
+        Arm definitions, experiment thresholds, case digests, budgets and
+        run identities.
+    """
     return {
         "version": PROTOCOL_VERSION,
         "arm_keys": list(ARM_KEYS),
@@ -1193,8 +1321,20 @@ def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
 
 
 def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
-    """Digest of the protocol block (fingerprint field
-    excluded, as in the siblings).
+    """Hash the canonical enumeration protocol record.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed for generating the case panel.
+    backend_fingerprint : str
+        Recorded backend identity.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the compact protocol JSON with sorted
+        keys.
     """
     protocol = protocol_object(seed, backend_fingerprint)
     canonical = json.dumps(protocol, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
@@ -1202,5 +1342,16 @@ def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
 
 
 def records_bytes(records: list[dict[str, Any]]) -> int:
-    """The canonical records size (the budget measure)."""
+    """Measure the ground records against the serialized byte budget.
+
+    Parameters
+    ----------
+    records : list[dict[str, Any]]
+        Ground rows in recorded order.
+
+    Returns
+    -------
+    int
+        UTF-8 length of the compact JSON with ASCII escapes.
+    """
     return len(json.dumps(records, ensure_ascii=True, separators=(",", ":")).encode("utf-8"))

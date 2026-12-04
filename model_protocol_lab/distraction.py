@@ -101,7 +101,22 @@ _MARKER = "\x00mpldst\x00"
 
 
 def cell_condition(kind: str, level: int, placement: str) -> str:
-    """The payload key for one treated condition."""
+    """The payload key for one treated condition.
+
+    Parameters
+    ----------
+    kind
+        Filler kind.
+    level
+        Target number of added tokens.
+    placement
+        Insertion side, ``before`` or ``after``.
+
+    Returns
+    -------
+    str
+        The stable condition key used in the report.
+    """
     return f"{kind}_{level}_{placement}"
 
 
@@ -313,7 +328,20 @@ def nearmiss_sentences(planted: str) -> tuple[str, ...]:
 
 
 def planted_occurrences(span: str, planted: str) -> int:
-    """Occurrences of the plant in a constructed span (recount)."""
+    """Occurrences of the plant in a constructed span (recount).
+
+    Parameters
+    ----------
+    span
+        Constructed filler text.
+    planted
+        Planted string to count.
+
+    Returns
+    -------
+    int
+        The number of nonoverlapping exact matches, or zero for an empty plant.
+    """
     if not planted:
         return 0
     return span.count(planted)
@@ -329,6 +357,21 @@ def span_screened(span: str, expected: str, boundary_texts: Sequence[str]) -> bo
     would carry the terminator). Screening is per constructed
     span, never per corpus: a collision word sitting at corpus
     position 900 does not contaminate a 64-token span.
+
+    Parameters
+    ----------
+    span
+        Constructed filler text.
+    expected
+        Expected fixture answer.
+    boundary_texts
+        Decoded boundary strings to check verbatim.
+
+    Returns
+    -------
+    bool
+        Whether the answer can be copied from the span or the span contains a nonempty
+        boundary string.
     """
     folded = span.casefold()
     answer = expected.strip().casefold()
@@ -359,7 +402,23 @@ def suffix_cuts_plant(suffix: str, rest: str, planted: str) -> bool:
 
 
 def span_text(sentences: Sequence[str], whole: int, suffix_chars: int) -> str:
-    """The span of ``whole`` sentences plus a truncated suffix."""
+    """The span of ``whole`` sentences plus a truncated suffix.
+
+    Parameters
+    ----------
+    sentences
+        Filler sentences in their original order.
+    whole
+        Number of initial sentences to include completely.
+    suffix_chars
+        Number of initial characters to take from the next sentence.
+
+    Returns
+    -------
+    str
+        The joined span in corpus order. Raises ``ValueError`` for a count outside the
+        available text.
+    """
     if whole < 0 or whole > len(sentences):
         raise ValueError("whole out of range")
     text = "".join(sentences[:whole])
@@ -376,16 +435,24 @@ def span_text(sentences: Sequence[str], whole: int, suffix_chars: int) -> str:
 def span_candidates(
     sentences: Sequence[str], *, target: int, chars_per_token: float
 ) -> list[tuple[int, int, int]]:
-    """Deterministic probe order for the sizing search.
+    """Order candidate spans by their estimated token distance from the target.
 
-    Returns ``(whole, suffix_chars, span_chars)`` triples ordered
-    by closeness of the estimated dose to ``target`` (span
-    characters scaled by the run's measured chars-per-token),
-    ties broken by the triple itself, so every run probes in the
-    same order. The stage probes at most SIZING_ENCODE_BUDGET of
-    these per cell and takes the first whose *rendered* delta
-    is exact — the estimate only orders the search, it never
-    decides it.
+    Parameters
+    ----------
+    sentences
+        Filler text split into consecutive sentences.
+    target
+        Desired number of added tokens.
+    chars_per_token
+        Measured ratio used to estimate span tokens. A nonpositive ratio
+        uses the raw character count as the estimate.
+
+    Returns
+    -------
+    list[tuple[int, int, int]]
+        Candidate spans as whole sentences, suffix characters, and total
+        characters. Equal distances retain the order of those triples.
+        The caller checks rendered token counts to decide which span fits.
     """
     triples: list[tuple[int, int, int]] = []
     prefix_chars = 0
@@ -398,11 +465,12 @@ def span_candidates(
             for suffix in range(1, len(sentence) + 1):
                 triples.append((whole, suffix, prefix_chars + suffix))
 
-    def _closeness(triple: tuple[int, int, int]) -> tuple[float, int, int, int]:
-        """Return the closeness."""
+    def _closeness(triple: tuple[int, int, int]) -> float:
+        """Measure the triple's estimated token distance from the target."""
         estimate = triple[2] / chars_per_token if chars_per_token > 0 else float(triple[2])
-        return (abs(estimate - target), triple[0], triple[1], triple[2])
+        return abs(estimate - target)
 
+    # Generation order already matches the tie-break. Stable sort only needs distance.
     triples.sort(key=_closeness)
     return triples
 
@@ -414,6 +482,21 @@ def build_cell_fixture(fixture: Fixture, span: str, placement: str) -> Fixture:
     ``span + JOINER + content`` (before) or ``content + JOINER
     + span`` (after). The fixture keeps its original id, so the
     per-fixture seed is identical across conditions.
+
+    Parameters
+    ----------
+    fixture
+        Original fixture whose target will receive filler.
+    span
+        Filler to insert verbatim.
+    placement
+        Insertion side, ``before`` or ``after``.
+
+    Returns
+    -------
+    Fixture
+        A new fixture with the original ID, expected answer, and group. An unknown
+        placement raises ``ValueError``.
     """
     index = target_index(fixture)
     content = fixture.messages[index].content
@@ -497,6 +580,29 @@ def classify_cell_construction(
     joiner+span (after). Any merge at either seam breaks the
     last check and yields text_level with the inserted region's
     boundary ids as the seam evidence.
+
+    Parameters
+    ----------
+    fmt
+        Format used to render both prompts.
+    fixture
+        Original fixture before insertion.
+    span
+        Filler text already accepted at the target token dose.
+    placement
+        Insertion side, ``before`` or ``after``.
+    native_ids
+        Token IDs of the original prompt.
+    arm_ids
+        Token IDs of the treated prompt.
+    encode
+        Tokenizer callback used for the marker and standalone inserts.
+
+    Returns
+    -------
+    tuple[str, list[int]]
+        The construction label and seam IDs. The IDs are the first and last inserted
+        tokens when a differing region can be isolated, or an empty list otherwise.
     """
     native = _marker_region(fmt, fixture, encode)
     if native is None:
@@ -543,7 +649,21 @@ def classify_cell_construction(
 
 
 def protocol_object(fixture_ids: Sequence[str], backend_fingerprint: str) -> dict[str, Any]:
-    """The frozen protocol as data; the fingerprint covers it."""
+    """The frozen protocol as data; the fingerprint covers it.
+
+    Parameters
+    ----------
+    fixture_ids
+        IDs of the fixtures measured by the diagnostic.
+    backend_fingerprint
+        Backend identity recorded with the measurement.
+
+    Returns
+    -------
+    dict[str, Any]
+        The JSON-compatible description of the fixed diagnostic and measured fixture
+        set.
+    """
     return {
         "version": PROTOCOL_VERSION,
         "joiner": JOINER,
@@ -564,7 +684,20 @@ def protocol_object(fixture_ids: Sequence[str], backend_fingerprint: str) -> dic
 
 
 def protocol_fingerprint(fixture_ids: Sequence[str], backend_fingerprint: str) -> str:
-    """SHA-256 over the canonical protocol object."""
+    """SHA-256 over the canonical protocol object.
+
+    Parameters
+    ----------
+    fixture_ids
+        IDs of the fixtures measured by the diagnostic.
+    backend_fingerprint
+        Backend identity recorded with the measurement.
+
+    Returns
+    -------
+    str
+        The hexadecimal SHA-256 of the canonical protocol object.
+    """
     canonical = json.dumps(
         protocol_object(fixture_ids, backend_fingerprint),
         sort_keys=True,

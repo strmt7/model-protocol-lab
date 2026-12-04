@@ -1,71 +1,13 @@
-"""Numeric surface-form probe protocol: generation, forms, aggregation.
+"""Build paired numeric surface-form measurements and readouts.
 
-Why this exists: production prompts carry figures -- invoices,
-metrics, tables pasted as text -- and the operator choosing how
-to write those figures (``1234567`` vs ``1,234,567`` vs
-``1.234567e6``) currently chooses blind. Reddy et al. 2026
-(arXiv:2601.15251) show the written form moves arithmetic
-accuracy on API models under vendor renderings, including when
-the answer must come back in the operands' format; Yang et al.
-2025 (NUPA, arXiv:2411.03766) cross representations including
-scientific notation with add/compare/digit tasks but never vary
-grouping separators or the chat template. This probe varies the
-*rendering*: one checkpoint, hand-rendered candidate templates,
-generated integer fixtures whose values are drawn once and
-written in four surface forms, so the form contrast is measured
-per candidate with everything else held fixed. The design doc
-(docs/NUMFORM_DESIGN.md) states the scope and the settlements
-below; the uniqueness pass is logged in docs/RESEARCH_LOG.md.
+Render one generated set into four forms for copying, adding and comparing.
+Reuse fixture identities to pair request seeds. Parse recorded answers with
+bounded integer arithmetic. The readouts track exact-string and boundary
+passes, correct values and wrong values across matched completed cases.
 
-Definitions that carry the design (red-team cross-checked,
-cycle 186):
-
-* Renderers are total functions of the integer value alone,
-  never of an operand string -- that is what makes the expected
-  answer unique (a sum is re-rendered from its value, so
-  regrouping and scientific renormalisation have exactly one
-  right string). Decimal appears nowhere: its default context
-  rounds at 28 significant digits, its parser accepts
-  underscores, whitespace, NaN and non-ASCII digits, and its
-  string forms are not these forms (all executed pre-build).
-  Arithmetic is Python ``int``; parsing is a frozen ASCII
-  grammar with digit/exponent caps enforced before conversion,
-  because the parser consumes model output and an answer like
-  ``1e999999999`` must classify as a failure, never allocate.
-* The design is paired: one value set per task, rendered into
-  every form, all arms sharing one fixture id so
-  ``core.request_seed_for`` pairs their request seeds. The
-  headline is a paired discordant contrast per form pair over
-  the values completed in both forms -- marginal-rate
-  subtraction was disproved as an acquittal rule in cycle 185
-  and is not repeated here.
-* A pass is value-and-form-and-boundary, and the payload says
-  which conjunct failed: every cell decomposes into exact pass,
-  right value in the wrong form, or wrong value. Without the
-  decomposition a low rate in one form cannot distinguish
-  "computes fine, won't emit the form" from "cannot compute",
-  and those worlds demand opposite operator actions.
-* Generated values are not user data, so records store the
-  expected side's canonical integers in the clear, and the
-  diff validator regenerates the whole set from the seed and
-  recomputes every expected-side fact from it. The answer
-  side: a record stores the answer text verbatim beside
-  the value the stage parsed from it, and the cell stores
-  the text's digest; the validator binds the digest to the
-  text and re-parses the text under its own mirrored
-  grammars (cycle 190 -- before that, the decomposition
-  rested on a stage-attested parse the validator could
-  not re-derive, and a forged stored value validated).
-  (A hash over a value of at most 12 digits would be
-  invertible by enumeration anyway, so digest-only
-  expected-side storage would buy no privacy either.)
-* The tokenizer grouping label is measured from the attached
-  tokenizer by a frozen count-based probe battery, never
-  inferred from a family name (Llama 3 onward groups digits by
-  three; the single-digit Llama is Llama 2). One run attaches
-  one backend, so the label takes one value per run: it is a
-  run-level descriptor and a cross-run diff variable, never a
-  within-run correlation.
+See ``docs/NUMFORM_DESIGN.md`` for the rendered grammars, generator, evidence
+schema and paired contrast rules. The comparison validator independently
+recomputes the generated set and expected values.
 """
 
 from __future__ import annotations
@@ -181,8 +123,17 @@ _SCI_RE = re.compile(r"([0-9]+)(?:\.([0-9]+))?[eE]\+?([0-9]{1,3})")
 
 
 def digest_text(text: str) -> str:
-    """The one digest used for answer identity in this probe:
-    SHA-256 of the UTF-8 encoding, hex-encoded.
+    """Hash recorded text for a numeric cell.
+
+    Parameters
+    ----------
+    text : str
+        Text to encode as UTF-8.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest.
     """
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -238,18 +189,21 @@ def render_form(value: int, form: str) -> str:
 
 
 def parse_value(text: str) -> int | None:
-    """Parse a string under the numform grammars to an int.
+    """Parse the value of a supported numeric surface form.
 
-    Accepts exactly: plain digit strings (leading zeros parse),
-    strict 3-3-3 comma grouping, strict 3-3-3 U+202F grouping,
-    and scientific notation (capital E and a signed exponent
-    parse -- costume differences belong to the value class, not
-    to failure). Anything else -- wrong-width grouping, decimal
-    points outside scientific notation, signs, underscores,
-    non-ASCII digits, a scientific value that is not an integer
-    -- returns None. Digit and exponent caps are checked before
-    any conversion, so a model answer like ``1e999999999``
-    classifies as a failure instead of allocating a huge int.
+    Parameters
+    ----------
+    text : str
+        Decoded text using ASCII digits, strict comma or narrow-space
+        grouping, or scientific notation with a bounded exponent.
+
+    Returns
+    -------
+    int or None
+        Nonnegative integer value. Returns ``None`` for unsupported syntax,
+        out-of-limit input, or a noninteger result. Leading zeros and
+        accepted scientific spellings can preserve the value while changing
+        its form.
     """
     if type(text) is not str or not text:
         return None
@@ -294,12 +248,21 @@ def parse_value(text: str) -> int | None:
 
 
 def carry_class(a: int, b: int) -> str:
-    """Classify an addition pair by its carry pattern.
+    """Classify carries when adding two nonnegative operands.
 
-    Positions run from the units digit up; a position's
-    carry-out feeds the next position's carry-in. ``none``: no
-    position carries. ``full_chain``: every position up to the
-    wider operand's length carries. ``some``: anything between.
+    Parameters
+    ----------
+    a : int
+        First operand as an integer.
+    b : int
+        Second operand as an integer.
+
+    Returns
+    -------
+    str
+        ``none`` when no position carries, ``full_chain`` when each
+        position of the wider operand carries, or ``some`` for a partial
+        chain.
     """
     digits_a = str(a)
     digits_b = str(b)
@@ -320,16 +283,21 @@ def carry_class(a: int, b: int) -> str:
 
 
 def margin_class(a: int, b: int) -> str:
-    """Classify a compare pair by where the values first differ.
+    """Classify where two nonnegative operands differ.
 
-    ``different_length``: digit lengths differ (decidable by
-    length alone). Otherwise the first differing digit from
-    the left: the last position is ``same_length_last_digit``,
-    a position in the leading half is ``same_length_early``,
-    anything else is ``same_length_middle`` -- a real class the
-    classifier reports honestly, but one the generator never
-    emits (its pairs are constructed into the three named
-    classes), so a record carrying it fails validation.
+    Parameters
+    ----------
+    a : int
+        First operand as an integer.
+    b : int
+        Second operand as an integer.
+
+    Returns
+    -------
+    str
+        Different length, first differing digit in the leading half,
+        middle, or last position, or equal. The generator uses the length,
+        leading and last-position classes.
     """
     digits_a = str(a)
     digits_b = str(b)
@@ -629,9 +597,18 @@ def prompt_text(entry: dict[str, Any], form: str) -> str:
 
 
 def build_fixtures(seed: int) -> dict[tuple[str, str], tuple[Fixture, ...]]:
-    """All fixtures for a run, keyed by (task, form). Fixture
-    ids are the value ids -- identical across forms, so request
-    seeds pair the arms of one value.
+    """Render the frozen operands into paired numeric fixtures.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed that generates the value set for every task.
+
+    Returns
+    -------
+    dict[tuple[str, str], tuple[Fixture, ...]]
+        Fixtures keyed by task and form. Corresponding values share a
+        fixture identifier across forms.
     """
     value_set = generate_value_set(seed)
     fixtures: dict[tuple[str, str], tuple[Fixture, ...]] = {}
@@ -650,11 +627,18 @@ def build_fixtures(seed: int) -> dict[tuple[str, str], tuple[Fixture, ...]]:
 
 
 def canonical_generated_rows(seed: int) -> list[list[Any]]:
-    """The canonical generated set the protocol fingerprint
-    binds: per entry, the task, value id, operand values, and
-    the expected answer in every form. A payload whose
-    generator drifted is a different instrument, and diff says
-    so instead of comparing across instruments.
+    """Build the canonical generated rows bound by the protocol.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed for the frozen operand draws.
+
+    Returns
+    -------
+    list[list[Any]]
+        Ordered task, value ID, operand integers, expected integer and
+        expected strings in all forms.
     """
     value_set = generate_value_set(seed)
     rows: list[list[Any]] = []
@@ -673,19 +657,37 @@ def canonical_generated_rows(seed: int) -> list[list[Any]]:
 
 
 def generator_sha256(seed: int) -> str:
-    """Digest of the canonical generated rows for a seed: two
-    runs share an instrument only when this matches, because
-    the generated set is the treatment.
+    """Hash the canonical generated value set.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed used to draw the operands.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the ordered rows in compact JSON.
     """
     canonical = json.dumps(canonical_generated_rows(seed), separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
-    """The frozen instrument description a payload is checked
-    against: tasks, forms, bands, floors, budgets, renderer
-    and generator rules, prompt templates with their digest,
-    and the seed/backend pair that generated the set.
+    """Build the recorded numeric surface-form protocol.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed for the generated values.
+    backend_fingerprint : str
+        Recorded identity of the inference backend.
+
+    Returns
+    -------
+    dict[str, Any]
+        Tasks, forms, bands, thresholds, renderer and generator rules,
+        digests, bounds and run identities.
     """
     return {
         "version": PROTOCOL_VERSION,
@@ -711,8 +713,20 @@ def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
 
 
 def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
-    """SHA-256 over the canonical protocol object, so any
-    drift in a frozen scalar is a different fingerprint.
+    """Hash the canonical numeric protocol record.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed for the generated values.
+    backend_fingerprint : str
+        Recorded identity of the inference backend.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of compact protocol JSON with sorted
+        keys.
     """
     canonical = json.dumps(
         protocol_object(seed, backend_fingerprint),
@@ -790,15 +804,23 @@ def measure_grouping(
     encode: Callable[[str], Sequence[int]],
     value_set: dict[str, list[dict[str, Any]]],
 ) -> dict[str, Any]:
-    """Measure the grouping evidence and the per-form operand
-    token table with the attached backend's encoder.
+    """Measure tokenizer grouping and operand lengths across forms.
 
-    Evidence and table are measured facts; the classification
-    is a summary that can be ``unknown`` without invalidating
-    the counts. An encoder that raises yields empty evidence
-    and ``unknown`` -- the per-form rates never depend on the
-    label, so a tokenizer the battery cannot read must not
-    take the probe down with it.
+    Parameters
+    ----------
+    encode : callable
+        Tokenizer callback accepting text and returning the sequence of
+        token IDs.
+    value_set : dict[str, list[dict[str, Any]]]
+        Frozen operand records grouped by task.
+
+    Returns
+    -------
+    dict[str, Any]
+        Grouping classification and its token-count evidence, operand means
+        per form, and paired shifts against plain text. Failed evidence
+        reads yield ``unknown`` and failed table reads leave the affected
+        statistics undefined.
     """
     evidence: dict[str, int] = {}
     try:
@@ -859,13 +881,24 @@ def measure_grouping(
 
 
 def cell_decomposition(record: dict[str, Any]) -> str:
-    """The decomposition class of one completed cell.
+    """Explain the verdict of one completed numeric cell.
 
-    Copy/add: exact pass, right value in the wrong form, or
-    wrong value. Compare: exact pass, the other label, or a
-    non-label answer -- groundable from digests alone because
-    the label set has two known strings. Callers must only
-    invoke this on completed cells (cell present).
+    Parameters
+    ----------
+    record : dict[str, Any]
+        Completed observation with task, expected answer or value, recorded
+        answer and verdict.
+
+    Returns
+    -------
+    str
+        Exact pass, opposite or missing comparison label, correct value
+        with a failed exact-string or boundary check, or wrong value.
+
+    Raises
+    ------
+    ValueError
+        The record has no completed cell.
     """
     cell = record["cell"]
     if cell is None:
@@ -935,15 +968,23 @@ def aggregate_records(records: list[dict[str, Any]], task: str, form: str) -> di
 
 
 def classify_contrast(n_paired: int, n_a_only: int, n_b_only: int) -> str:
-    """The total classification of one paired form contrast.
+    """Classify discordant paired completion counts.
 
-    A function of the discordant counts alone (the cycle-185
-    settlement): below the paired floor the contrast is
-    ``insufficient``; no discordants is ``no_difference_observed``;
-    a one-sided discordance at or above the discordant floor is
-    an advantage for the side whose passes they are; symmetric
-    discordance is ``mixed_discordance``; anything else is
-    ``below_threshold``.
+    Parameters
+    ----------
+    n_paired : int
+        Number of fixture values completed in both forms.
+    n_a_only : int
+        Pairs that passed only in the first form.
+    n_b_only : int
+        Pairs that passed only in the second form.
+
+    Returns
+    -------
+    str
+        Insufficient below the paired floor. Once it is met, the rules
+        distinguish no observed change, advantage, mixed discordance above
+        the discordance floor, and below-threshold counts.
     """
     if n_paired < MIN_PAIRED_EVALUABLE:
         return "insufficient"
@@ -961,8 +1002,25 @@ def classify_contrast(n_paired: int, n_a_only: int, n_b_only: int) -> str:
 def paired_contrast(
     records: list[dict[str, Any]], task: str, form_a: str, form_b: str
 ) -> dict[str, Any]:
-    """The paired contrast between two forms for one candidate
-    and task, over the values completed in both forms.
+    """Compare two numeric forms on the same completed values.
+
+    Parameters
+    ----------
+    records : list[dict[str, Any]]
+        One candidate’s ground rows, including task, form, value identity
+        and completion.
+    task : str
+        Task used to select the paired rows.
+    form_a : str
+        First form in the comparison.
+    form_b : str
+        Second form in the comparison.
+
+    Returns
+    -------
+    dict[str, Any]
+        Paired count, both-pass and both-fail counts, discordances, exact
+        McNemar p-value, and the recorded contrast classification.
     """
     by_value: dict[str, dict[str, Any]] = {}
     for record in records:
@@ -1016,8 +1074,17 @@ def form_pairs() -> tuple[tuple[str, str], ...]:
 
 
 def records_bytes(records_by_candidate: dict[str, list[dict[str, Any]]]) -> int:
-    """Canonical JSON size of the ground records, the quantity
-    the payload byte cap is enforced against.
+    """Measure the byte size used for the numeric record cap.
+
+    Parameters
+    ----------
+    records_by_candidate : dict[str, list[dict[str, Any]]]
+        Ordered ground records keyed by candidate.
+
+    Returns
+    -------
+    int
+        UTF-8 byte length of compact JSON with ASCII escapes.
     """
     return len(
         json.dumps(records_by_candidate, separators=(",", ":"), ensure_ascii=True).encode("utf-8")

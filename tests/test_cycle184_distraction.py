@@ -431,6 +431,10 @@ class TestPureHelpers(unittest.TestCase):
         self.assertEqual(first, second)
         estimates = [abs(chars / 4.0 - 64) for _w, _s, chars in first[:50]]
         self.assertEqual(estimates, sorted(estimates))
+        self.assertEqual(
+            distraction.span_candidates(("ab", "c"), target=2, chars_per_token=1.0),
+            [(0, 2, 2), (1, 0, 2), (0, 1, 1), (1, 1, 3), (2, 0, 3), (0, 0, 0)],
+        )
 
     def test_suffix_cuts_plant(self):
         """Test suffix cuts plant."""

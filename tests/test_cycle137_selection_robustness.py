@@ -217,6 +217,31 @@ class SelectionRobustnessRobustTest(unittest.TestCase):
         # alpha still wins everywhere; no crash from the bad candidate.
         self.assertEqual(out["per_semantic"]["native"], {"decision": "selected", "winner": "alpha"})
 
+    def test_all_candidates_excluded_is_unavailable(self):
+        """Preserve the excluded candidate when the verdict is unavailable."""
+        result = {"search": [_entry("alpha", [("f1", (1, 7))])]}
+        self.assertEqual(
+            _analyze(result),
+            {
+                "available": False,
+                "detail": "no_usable_candidates",
+                "excluded_candidates": ["alpha"],
+            },
+        )
+
+    def test_candidate_with_ineligible_search_is_excluded(self):
+        """Decline stop comparison when a planned search failed partway."""
+        entry = _entry("alpha", [("f1", (1, 7)), ("f2", (2, 7))])
+        entry["summary"] = {"aggregate_eligible": False}
+        self.assertEqual(
+            _analyze({"search": [entry]}),
+            {
+                "available": False,
+                "detail": "no_usable_candidates",
+                "excluded_candidates": ["alpha"],
+            },
+        )
+
     def test_unknown_eos_id_marks_semantic_unavailable(self):
         """Test unknown eos id marks semantic unavailable."""
         # Without an EOS id the eos_appended emulation cannot run: the

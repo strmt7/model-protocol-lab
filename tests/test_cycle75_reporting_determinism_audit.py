@@ -960,9 +960,10 @@ def check_logprob_section(mod, tc):
     """Check logprob section."""
     html = mod.render_html(_result_full())
     tc.assertIn(
-        "Declared bands: mean \u2265 -0.5 nats/token reads as greedy derailment, "
-        "mean < -3.0 as missing knowledge; between the bands the diagnostic "
-        "withholds judgment.",
+        "Among scored native failures, the high band starts at -0.5 nats "
+        "per answer token and the low band is below -3.0. Scores between "
+        "the bands remain unclassified. The bands describe likelihood "
+        "under the recorded prompt.",
         html,
     )
     tc.assertIn('<th scope="row" data-sort="alpha">alpha</th><td data-sort="4">4/3</td>', html)

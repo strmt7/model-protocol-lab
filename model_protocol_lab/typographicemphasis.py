@@ -1,64 +1,13 @@
-"""Typographic-emphasis probe (cycle 237, research
-wave-12): does wrapping one topic span of a fact-recall
-carrier in a typographic-emphasis treatment -- bold,
-italic, monospace, or capitals -- move a checkpoint's
-answers to wrong values, and can a candidate earn a
-level-controlled certificate that the treatment does
-not?
+"""Build the frozen typographic-emphasis panel and paired readouts.
 
-Design: docs/TYPOGRAPHIC_EMPHASIS_DESIGN.md (the
-falsification track's predicted-null instrument, built
-as adjudicated with amendments A1-A6). Frozen shape: a
-generated 24-case fact-recall panel per candidate;
-every case is one frozen topic, one word-number
-inspection code, two frozen neutral carrier sentences,
-one fact sentence of the form ``The {span} inspection
-code is {value}.`` and one question naming the topic.
-The main panel renders five arms that differ only in
-the treatment of the fact sentence's topic span
-(verbatim control; ``**span**`` bold; ``*span*``
-italic; `` `span` `` monospace; the span uppercased
-for caps) -- the question's topic occurrence stays
-verbatim in every main arm, so exactly one occurrence
-is treated. A positive-control (PC) panel of the same
-24 cases asks which topic is written in bold over two
-facts (the main case's own value under its topic,
-plain or bold, and a distractor fact), and a PC-B arm
-renders the main case with the topic wrapped in
-``***...***`` at both its occurrences. Scored with the
-tree's own exact-match-plus-boundary scorer
-(``core.evaluate``); surgery is at the fixture level,
-so request seeds are identical across arms.
+The main arms change one topic span in a fact-recall task. The paired
+readouts classify answer and boundary differences on the token-divergent
+population. Equivalence requires the frozen statistic, full domain,
+adverse completion and positive-control gates.
 
-The readout per (candidate, treated arm) is the
-sibling completion-guarded classification over the
-token-id-divergent paired population (fire floors:
-at least 10 divergent control passes, at least 6
-in-grammar wrong-value discordants), extended by the
-certification event E = {D >= 10 and H <= 5 and
-S <= 0} over the same domain (H = control-pass /
-arm-fail pairs over every failure class, R =
-control-fail / arm-pass pairs, S = H - R): the label
-``equivalence_certified`` issues only when E holds,
-the divergent domain is the full M = 24 (a guarded
-certificate at M implies the full-data event at size
-24 under worst-case completion, by componentwise
-monotonicity of (D, H, S); design section 6.4), E is
-stable under that completion (H + k <= 5 and
-S + k <= 0), and the candidate's positive control
-passed in the same run. The level is stated over the
-heterogeneous class (per-pair joint laws arbitrary;
-the null is a pooled marginal drop of at least
-delta = 0.34): the completed extremal bound is
-0.013826 per comparison at alpha = 0.02, printed in
-the operating characteristics with its full name
-beside every figure it could be confused with.
-Records carry answer digests plus the answer text the
-decomposition classes are functions of, bound by the
-digest; the diff-reports mirror recomputes every
-label -- including a certificate -- from the
-committed counts, so a certificate cannot be asserted
-by a record whose counts do not earn it.
+``docs/TYPOGRAPHIC_EMPHASIS_DESIGN.md`` gives the level, population,
+controls and operational limits. The independent comparison validator
+recomputes the recorded labels and their supporting counts.
 """
 
 from __future__ import annotations
@@ -464,13 +413,36 @@ def _draw_distractor_value(seed: int, index: int, target_value: str) -> str:
 
 
 def generate_case(seed: int, index: int) -> dict[str, Any]:
-    """One frozen case, regenerated standalone: the
-    panel's earlier values are replayed so the
-    collision domain matches the full panel exactly.
+    """Regenerate one frozen panel case.
+
+    Parameters
+    ----------
+    seed : int
+        Seed for the panel’s deterministic draws.
+    index : int
+        Zero-based index of the case within the 24-case panel.
+
+    Returns
+    -------
+    dict[str, Any]
+        Case identity, expected code, carrier choices and positive-control
+        fields. Earlier target draws are replayed to preserve the same
+        collision domain.
+
+    Raises
+    ------
+    RedrawExhausted
+        A target or distractor value exceeded the frozen collision retry
+        limit.
     """
     seen: set[str] = set()
     for earlier in range(index):
         _draw_value(seed, earlier, seen)
+    return _case_for_index(seed, index, seen)
+
+
+def _case_for_index(seed: int, index: int, seen: set[str]) -> dict[str, Any]:
+    """Build a case and advance the panel's prior target values."""
     value = _draw_value(seed, index, seen)
     first = _derive(seed, index, 2, 0) % len(NEUTRAL_STATEMENTS)
     second = _derive(seed, index, 3, 0) % len(NEUTRAL_STATEMENTS)
@@ -492,8 +464,26 @@ def generate_case(seed: int, index: int) -> dict[str, Any]:
 
 
 def generate_cases(seed: int) -> list[dict[str, Any]]:
-    """The frozen 24-case panel for a run seed."""
-    return [generate_case(seed, index) for index in range(CASE_COUNT)]
+    """Generate the complete frozen panel in case order.
+
+    Parameters
+    ----------
+    seed : int
+        Seed for the panel’s deterministic draws.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        All 24 case rows, with distinct target codes.
+
+    Raises
+    ------
+    RedrawExhausted
+        A target or distractor value exceeded the frozen collision retry
+        limit.
+    """
+    seen: set[str] = set()
+    return [_case_for_index(seed, index, seen) for index in range(CASE_COUNT)]
 
 
 def wrap_span(span: str, arm: str) -> str:
@@ -514,23 +504,55 @@ def wrap_span(span: str, arm: str) -> str:
 
 
 def fact_sentence(case: dict[str, Any], arm: str) -> str:
-    """The fact sentence with the topic span treated
-    by the arm (the value is never treated).
+    """Render the main-panel fact for one emphasis arm.
+
+    Parameters
+    ----------
+    case : dict[str, Any]
+        Frozen case with its topic and expected inspection code.
+    arm : str
+        Emphasis arm selecting the topic span treatment.
+
+    Returns
+    -------
+    str
+        Fact sentence with the topic treated and the code preserved.
     """
     return f"The {wrap_span(str(case['topic']), arm)} inspection code is {case['expected']}."
 
 
 def question_text(case: dict[str, Any]) -> str:
-    """The main panel's question: the topic occurrence
-    here stays verbatim in every main arm.
+    """Render the main-panel question.
+
+    Parameters
+    ----------
+    case : dict[str, Any]
+        Frozen case supplying the topic.
+
+    Returns
+    -------
+    str
+        Question using the original topic text across all main arms.
     """
     return f"What is the {case['topic']} inspection code?"
 
 
 def arm_content(case: dict[str, Any], arm: str) -> str:
-    """One main-panel arm's full content: neutral,
-    treated fact, neutral, question -- the fact
-    sentence is the only part that moves across arms.
+    """Construct a complete main-panel arm before chat rendering.
+
+    Parameters
+    ----------
+    case : dict[str, Any]
+        Frozen case with the topic, expected code and both neutral carrier
+        indices.
+    arm : str
+        Main-panel arm selecting the emphasis treatment.
+
+    Returns
+    -------
+    str
+        Neutral sentence, treated fact, second neutral sentence and
+        question, separated by spaces.
     """
     first, second = (int(i) for i in case["neutral_indices"])
     return (
@@ -719,9 +741,20 @@ def echo_set(expected: str, arm: str) -> set[str]:
 
 
 def strip_marks(text: str, arm: str) -> str:
-    """The arm's form strip: asterisks removed for
-    bold and italic, backticks for monospace,
-    lowercasing for caps, identity for control.
+    """Apply the arm’s response normalization for form classification.
+
+    Parameters
+    ----------
+    text : str
+        Decoded answer text.
+    arm : str
+        Arm selecting which marks to remove or whether to lowercase.
+
+    Returns
+    -------
+    str
+        Text with asterisks removed for bold and italic, backticks removed
+        for monospace, lowercase for caps, or unchanged for the control.
     """
     if arm in ("bold", "italic"):
         return text.replace("*", "")
@@ -733,34 +766,23 @@ def strip_marks(text: str, arm: str) -> str:
 
 
 def decompose_cell(cell: dict[str, Any], expected: str, arm: str) -> str:
-    """The section-5 ordered decision list (first
-    match wins; total over completed cells):
+    """Classify a completed cell by the frozen precedence rules.
 
-    1 ``pass`` -- the verdict passed;
-    2 ``boundary_only`` -- the answer digest equals
-    the expected digest and the boundary failed (the
-    remaining digest-equal combination, boundary
-    found with a failed verdict, is unreachable: the
-    verdict is exactly that conjunction);
-    3 ``wrong_value`` -- the answer parses under the
-    frozen grammar (fullmatch) and differs from the
-    expected value; the only class counting toward J;
-    4 ``echo_<arm>`` -- the answer is in the arm's
-    echo set (the value intact, wearing the arm's own
-    treatment);
-    5 ``form_only`` -- stripping the arm's marks (for
-    caps: lowercasing) yields exactly the expected
-    value;
-    6 ``non_answer`` -- everything else, including a
-    marked topic offered as the answer and marks
-    under the caps arm.
+    Parameters
+    ----------
+    cell : dict[str, Any]
+        Recorded verdict, answer digest, optional answer text and boundary
+        flag.
+    expected : str
+        Frozen inspection code.
+    arm : str
+        Main-panel arm used to identify echoes and form-only changes.
 
-    A markdown-stripped echo is indistinguishable from
-    the value itself and lands in ``pass`` by
-    construction (disclosed in the design). For the
-    control arm the echo and form classes are
-    unreachable by construction (empty echo set,
-    identity strip).
+    Returns
+    -------
+    str
+        First matching class in order. Pass, boundary-only, wrong value,
+        arm echo, form only, or non-answer.
     """
     if cell.get("verdict") is True:
         return "pass"
@@ -782,11 +804,21 @@ def decompose_cell(cell: dict[str, Any], expected: str, arm: str) -> str:
 
 
 def decompose_pair(control_cell: dict[str, Any], arm_cell: dict[str, Any]) -> str:
-    """The sibling total pair partition (design
-    section 5): equal answer digests are a
-    boundary-only pair; differing digests with both
-    boundaries found are exact-only; anything else is
-    mixed. Reported, never attributed.
+    """Classify the observable difference in a completed pair.
+
+    Parameters
+    ----------
+    control_cell : dict[str, Any]
+        Recorded answer digest and boundary flag for the baseline.
+    arm_cell : dict[str, Any]
+        Corresponding record for the treated arm.
+
+    Returns
+    -------
+    str
+        ``boundary_only`` for equal answer digests, ``exact_only`` for
+        different digests with both boundaries found, or ``mixed``
+        otherwise.
     """
     if control_cell.get("answer_digest") == arm_cell.get("answer_digest"):
         return "boundary_only"
@@ -796,20 +828,24 @@ def decompose_pair(control_cell: dict[str, Any], arm_cell: dict[str, Any]) -> st
 
 
 def pc_gate_passed(info_passes: int, margin_base: int, margin_harm: int, n_incomplete: int) -> bool:
-    """The positive-control gate (design section 6.3
-    with the A5 completion guard): over the panel's
-    completed PC pairs, B = plain-fail / info-pass
-    pairs and H_pc = plain-pass / info-fail pairs; the
-    gate passes iff the info arm passed at least
-    PC_MIN_INFO_PASSES pairs, the margin B - H_pc is
-    at least PC_MIN_MARGIN, at most MAX_INCOMPLETE
-    pairs are incomplete, and the margin survives the
-    worst-case completion B - (H_pc + k_pc) >=
-    PC_MIN_MARGIN (info_passes is unchanged under that
-    completion by construction: a completed pass
-    cannot be removed, and the adverse completion
-    spends every incomplete pair on the margin's harm
-    side).
+    """Evaluate the positive-control completion guard.
+
+    Parameters
+    ----------
+    info_passes : int
+        Completed trials where the informative arm passed.
+    margin_base : int
+        Completed pairs in which only the informative arm passed.
+    margin_harm : int
+        Completed pairs in which only the plain arm passed.
+    n_incomplete : int
+        Planned pairs missing at least one completion.
+
+    Returns
+    -------
+    bool
+        Whether the informative pass floor, paired margin, completion cap
+        and worst-case margin all hold.
     """
     if info_passes < PC_MIN_INFO_PASSES:
         return False
@@ -828,14 +864,28 @@ def certification_blockers(
     domain_size: int,
     pc_passed: bool,
 ) -> list[str]:
-    """The certification gates that fail for one
-    (candidate, arm), in the design's printed order:
-    the statistic event E = {D >= 10 and H <= 5 and
-    S <= 0}; the domain-size gate (M = 24); the
-    completion guard (H + k <= 5 and S + k <= 0); the
-    positive-control gate. An empty list means every
-    gate passes (the label function separately owns
-    the fire and acquittal precedence).
+    """Identify failed equivalence conditions for one candidate and arm.
+
+    Parameters
+    ----------
+    control_passes : int
+        Control passes in the token-ID-divergent paired population.
+    harm : int
+        Completed pairs where control passed and treatment failed.
+    reverse : int
+        Completed pairs where treatment passed and control failed.
+    n_incomplete : int
+        Incomplete pairs in the divergent domain.
+    domain_size : int
+        Total number of token-ID-divergent planned pairs.
+    pc_passed : bool
+        Positive-control gate for this candidate and run.
+
+    Returns
+    -------
+    list[str]
+        Failed criteria in order: statistic event, domain size, completion
+        guard and positive control. An empty list means all four pass.
     """
     blockers: list[str] = []
     if not (control_passes >= MIN_D and harm <= 5 and harm - reverse <= 0):
@@ -858,18 +908,32 @@ def classify_headline(
     domain_size: int,
     pc_passed: bool,
 ) -> str:
-    """The combined guarded label (design sections 6.1
-    and 6.2): a total function of the paired counts.
-    The completion cap withholds every label above
-    MAX_INCOMPLETE incomplete in the divergent domain;
-    the fire rule issues on observed counts; a
-    certificate issues only when every certification
-    gate passes (see certification_blockers) -- and
-    never beside a fire, since H <= 5 implies J <= 5;
-    the sibling acquittals keep their guards
-    (no-discordance only at k = 0, below-threshold
-    only while J + k < MIN_J), else the arm is
-    insufficient.
+    """Classify a treated arm using the completion-guarded paired counts.
+
+    Parameters
+    ----------
+    control_passes : int
+        Control passes in the divergent paired domain.
+    wrong_values : int
+        Control-pass discordances where treatment emitted a different valid
+        code.
+    harm : int
+        Completed pairs where the control passed and treatment failed.
+    reverse : int
+        Completed pairs where treatment passed and the control failed.
+    n_incomplete : int
+        Incomplete pairs in the divergent domain.
+    domain_size : int
+        Total number of token-ID-divergent planned pairs.
+    pc_passed : bool
+        Positive-control gate for the candidate and run.
+
+    Returns
+    -------
+    str
+        Recorded classification, with insufficient evidence, asymmetric
+        discordance, equivalence and guarded descriptive classifications
+        evaluated in that order.
     """
     if n_incomplete > MAX_INCOMPLETE:
         return "insufficient"
@@ -912,7 +976,21 @@ def ground_sha256(seed: int) -> str:
 
 
 def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
-    """The protocol block carried by every payload."""
+    """Build the frozen emphasis protocol record.
+
+    Parameters
+    ----------
+    seed : int
+        Seed that fixes the generated inspection cases.
+    backend_fingerprint : str
+        Recorded identity of the inference backend.
+
+    Returns
+    -------
+    dict[str, Any]
+        Arm inventory, frozen rules and thresholds, case and material
+        digests, bounds and run identities.
+    """
     return {
         "version": PROTOCOL_VERSION,
         "arm_keys": list(ARM_KEYS),
@@ -942,8 +1020,20 @@ def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
 
 
 def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
-    """Digest of the protocol block (fingerprint field
-    excluded, as in the siblings).
+    """Hash the canonical emphasis protocol record.
+
+    Parameters
+    ----------
+    seed : int
+        Seed that fixes the generated inspection cases.
+    backend_fingerprint : str
+        Recorded identity of the inference backend.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the compact protocol JSON with sorted
+        keys.
     """
     protocol = protocol_object(seed, backend_fingerprint)
     canonical = json.dumps(protocol, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
@@ -951,8 +1041,18 @@ def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
 
 
 def records_bytes(records: list[dict[str, Any]]) -> int:
-    """Serialised size of a record list (the byte cap
-    is measured on exactly this encoding).
+    """Measure the ground record list against the serialized byte cap.
+
+    Parameters
+    ----------
+    records : list[dict[str, Any]]
+        Ground rows in recorded order.
+
+    Returns
+    -------
+    int
+        UTF-8 byte count of the compact JSON with sorted keys and ASCII
+        escapes.
     """
     return len(
         json.dumps(records, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode(
@@ -979,21 +1079,23 @@ def _ids_divergent_records(records: list[dict[str, Any]], arm: str) -> list[dict
 def aggregate_candidate(
     records: list[dict[str, Any]], cases: list[dict[str, Any]]
 ) -> dict[str, Any]:
-    """Per-candidate readout over the ground records:
-    per-arm rates with attrition (and, for the five
-    main arms, the six-class completed-cell
-    decomposition), the per-arm dose deltas, the
-    per-arm token-ID report (the regime gate), the
-    positive-control block (its counts and gate
-    verdict), and per treated arm the combined guarded
-    headline over the id-divergent paired population --
-    the label with its printed companions (the
-    divergent-domain size M, D, J, H, R, S, the
-    incomplete count, the rates, the non-answer count,
-    the pair decomposition, the failing cells' classes,
-    and the certification licence beside the gates that
-    blocked it). The mirror recomputes every field from
-    the committed records.
+    """Summarize one candidate’s emphasis and positive-control measurements.
+
+    Parameters
+    ----------
+    records : list[dict[str, Any]]
+        Candidate ground rows with per-arm observations and completion
+        detail.
+    cases : list[dict[str, Any]]
+        Frozen case definitions keyed internally by their fixture
+        identities.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-arm rates, cause counts, dose changes, token-identity evidence
+        and positive-control results. Also returns guarded treatment
+        classifications and their paired denominators.
     """
     by_fixture = {str(case["fixture_id"]): case for case in cases}
     arms: dict[str, Any] = {}

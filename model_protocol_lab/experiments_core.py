@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from hashlib import sha256
 from threading import Event
-from typing import Any, cast
+from typing import Any, TypeVar, cast
 
 from .backends import (
     StopOutcome,
@@ -65,6 +65,18 @@ def classify_observation(obs: dict[str, Any], eos_id: int | None) -> str | None:
     first). ``cancelled`` observations group with ``backend-error``: the
     cancellation is operational, not a measurement, and the run decision
     already records "cancelled" separately.
+
+    Parameters
+    ----------
+    obs
+        Stored observation from a search candidate.
+    eos_id
+        EOS token ID, or ``None`` to omit EOS classification.
+
+    Returns
+    -------
+    str | None
+        A failure-taxonomy code, or ``None`` for a passing observation.
     """
     if type(obs) is not dict:
         raise ValueError("observation must be a dict")
@@ -100,6 +112,19 @@ def failure_taxonomy(result: dict[str, Any], eos_id: int | None) -> dict[str, An
     list propagates ``ValueError`` from ``classify_observation``; held-out
     observations that are not dicts are silently skipped instead (the
     held-out stage only counts dicts that did not pass).
+
+    Parameters
+    ----------
+    result
+        Run result with search and optional held-out observations.
+    eos_id
+        EOS token ID, or ``None`` to omit EOS classification.
+
+    Returns
+    -------
+    dict[str, Any]
+        The category vocabulary and per-candidate counts, plus held-out divergence
+        counts when available.
     """
     if type(result) is not dict:
         raise ValueError("result must be a dict")
@@ -302,6 +327,12 @@ def stop_matrix(
     return rows
 
 
+def _search_entry_ineligible(entry: dict[str, Any]) -> bool:
+    """Read the explicit aggregate-ineligible flag on a stored search ``entry``."""
+    summary = entry.get("summary")
+    return type(summary) is dict and summary.get("aggregate_eligible") is False
+
+
 def native_search_outcomes(
     search_entries: list[dict[str, Any]] | tuple[dict[str, Any], ...],
     candidates: tuple[str, ...],
@@ -335,12 +366,11 @@ def native_search_outcomes(
     outcomes: dict[str, dict[str, Any]] = {}
     for cand in candidates:
         cand_entry = by_name.get(cand)
-        observations = cand_entry.get("observations") if type(cand_entry) is dict else None
-        summary = cand_entry.get("summary") if type(cand_entry) is dict else None
-        if type(observations) is not list or not observations:
+        if cand_entry is None or _search_entry_ineligible(cand_entry):
             outcomes[cand] = {"passed": None, "per_fixture": {}}
             continue
-        if type(summary) is dict and summary.get("aggregate_eligible") is False:
+        observations = cand_entry.get("observations")
+        if type(observations) is not list or not observations:
             outcomes[cand] = {"passed": None, "per_fixture": {}}
             continue
         per_fixture: dict[str, bool] = {}
@@ -510,14 +540,9 @@ def _plural_fixtures(count: int) -> str:
 def _interpret_logprob_candidate(fixture_scores: list[dict[str, Any]]) -> dict[str, str]:
     """Plain-language reading of one candidate's diagnostic (§9.3-§9.5).
 
-    Only natively-failed fixtures with an ``ok`` score classify: the
-    question is why a failure happened, and only a scored likelihood can
-    answer it. Mean logprob >= ``LOGPROB_DERAILED_MEAN_THRESHOLD``
-    nats/token reads as "greedy derailed" (the weights assign the expected
-    answer high likelihood, yet greedy generation diverged); mean <
-    ``LOGPROB_UNKNOWN_MEAN_THRESHOLD`` reads as "weights don't know";
-    between the bands the diagnostic withholds judgment rather than
-    guessing.
+    Classify native failures with a usable score by their per-fixture
+    mean log-likelihood. Preserve the existing machine-readable label
+    for each band pattern and describe the observed scores in the text.
     """
     failures = [s for s in fixture_scores if not s["native_pass"]]
     scored = [s for s in failures if s["status"] == "ok" and type(s["mean_logprob"]) is float]
@@ -549,43 +574,35 @@ def _interpret_logprob_candidate(fixture_scores: list[dict[str, Any]]) -> dict[s
         return {
             "kind": "greedy_derailed",
             "text": (
-                "Likely greedy derailment: the weights assign the expected "
-                f"answer high teacher-forced likelihood (mean {mean_text} "
-                f"nats/token over {_plural_fixtures(len(scored))} failing), "
-                "yet greedy generation did not reproduce it. The failure "
-                "looks like a decoding/search problem, not missing knowledge."
+                f"{_plural_fixtures(len(highs))} in the high likelihood band "
+                f"among {_plural_fixtures(len(scored))} with scored native failures. "
+                f"Combined mean: {mean_text} nats per scored answer token."
             ),
         }
     if lows and not highs:
         return {
             "kind": "weights_dont_know",
             "text": (
-                "Likely missing knowledge: even teacher-forced, the weights "
-                f"assign the expected answer low likelihood (mean {mean_text} "
-                f"nats/token over {_plural_fixtures(len(scored))} failing). "
-                "This candidate's framing does not make the expected answer "
-                "probable under the checkpoint."
+                f"{_plural_fixtures(len(lows))} in the low likelihood band "
+                f"among {_plural_fixtures(len(scored))} with scored native failures. "
+                f"Combined mean: {mean_text} nats per scored answer token."
             ),
         }
     if highs and lows:
         return {
             "kind": "mixed",
             "text": (
-                f"Mixed causes: {_plural_fixtures(len(highs))} failing score "
-                "in the high band (greedy-derailment pattern) while "
-                f"{_plural_fixtures(len(lows))} score in the low band "
-                "(missing-knowledge pattern). The failures have more than "
-                "one cause."
+                f"Mixed likelihood bands: {_plural_fixtures(len(highs))} "
+                f"in the high band and {_plural_fixtures(len(lows))} in the low band "
+                f"among {_plural_fixtures(len(scored))} with scored native failures."
             ),
         }
     return {
         "kind": "indeterminate",
         "text": (
-            "Indeterminate: the failing fixtures' mean likelihoods fall "
-            "between the declared bands (below "
-            f"{LOGPROB_DERAILED_MEAN_THRESHOLD:.1f} yet at or above "
-            f"{LOGPROB_UNKNOWN_MEAN_THRESHOLD:.1f} nats/token), so the "
-            "diagnostic withholds judgment."
+            "The scored native failures all fall between the two bands "
+            f"(below {LOGPROB_DERAILED_MEAN_THRESHOLD:.1f} and at least "
+            f"{LOGPROB_UNKNOWN_MEAN_THRESHOLD:.1f} nats per answer token)."
         ),
     }
 
@@ -649,10 +666,11 @@ def logprob_diagnostic(
     For every search candidate and every search fixture, the fixture's
     *expected answer* is teacher-forced through ``backend`` after the
     recorded prompt: ``score_target_logprobs(backend, prompt_ids,
-    encode(expected))``. This separates "the weights don't know the answer"
-    (low likelihood even when forced) from "greedy derailed" (high
-    likelihood, yet the recorded greedy generation diverged) -- the
-    DEVELOPMENT_PLAN.md §9.3-§9.5 design.
+    encode(expected))``. The expected-answer score and the greedy output measure different
+    behaviors under the same prompt. The score describes the supplied
+    answer tokens under teacher forcing, so it does not independently
+    establish what the checkpoint knows. See the teacher-forced
+    diagnostic in docs/USAGE.md.
 
     Diagnostic only: the input ``result`` is never mutated and the selection
     rule is untouched; the caller stores the returned dict under
@@ -669,6 +687,23 @@ def logprob_diagnostic(
     payload reports ``available: False`` with the fixed ``detail``
     ``"cancelled"``. Candidates fully scored before the cancel are kept;
     the in-progress candidate is dropped, never partially aggregated.
+
+    Parameters
+    ----------
+    backend
+        Adapter that supplies teacher-forced forward logits.
+    result
+        Run result holding the native search observations.
+    fixtures
+        Fixtures used to look up expected answers by ID.
+    cancel
+        Optional cooperative cancellation event.
+
+    Returns
+    -------
+    dict[str, Any]
+        A diagnostic payload with per-fixture scores and candidate summaries, or a
+        reason measurement is unavailable.
     """
     if type(result) is not dict or type(result.get("search")) is not list:
         raise ValueError("result must be a run_experiment result dict")
@@ -757,7 +792,7 @@ def prompt_sensitivity_sweep(
     eos_id: int | None = None,
     native: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Re-run search with the prompt truncated mid-token at each depth.
+    """Re-run search after removing a different number of UTF-8 bytes.
 
     For ``drop_bytes`` in 1..``max_drop_bytes``, every prompt is truncated
     by that many trailing bytes and re-encoded (see
@@ -777,6 +812,37 @@ def prompt_sensitivity_sweep(
     observations. With no supplied result, the sweep measures its own
     baseline. The configuration digest binds any supplied result to the
     sweep inputs.
+
+    Parameters
+    ----------
+    backend
+        Adapter used to render, encode, and generate the paired runs.
+    formats
+        Candidate formats in evaluation order.
+    split
+        Search and held-out fixtures shared by every depth.
+    boundary
+        Default response-boundary token IDs.
+    boundary_map
+        Optional per-format response-boundary override.
+    max_drop_bytes
+        Maximum number of trailing UTF-8 bytes removed, from 1 through 8.
+    max_new_tokens
+        Generation token cap per fixture.
+    seed
+        Run seed shared by the baseline and every depth.
+    cancel
+        Optional cooperative cancellation event.
+    eos_id
+        Optional EOS ID used by the run diagnostics.
+    native
+        Optional baseline from the same measurement configuration.
+
+    Returns
+    -------
+    dict[str, Any]
+        The baseline decision, decisions at each byte depth, and changed depths that
+        were comparable.
     """
     if type(max_drop_bytes) is not int or not 1 <= max_drop_bytes <= 8:
         raise ValueError("max_drop_bytes must be an integer between 1 and 8")
@@ -962,6 +1028,37 @@ def prompt_token_depth_sweep(
     measured on a real checkpoint tokenizer. The payload's
     ``suffix_token_counts`` annotation is the mechanism for that
     measurement; no real-checkpoint count is claimed here.
+
+    Parameters
+    ----------
+    backend
+        Adapter used to render, encode, and generate the paired runs.
+    formats
+        Candidate formats in evaluation order.
+    split
+        Search and held-out fixtures shared by every depth.
+    boundary
+        Default response-boundary token IDs.
+    boundary_map
+        Optional per-format response-boundary override.
+    max_drop_tokens
+        Maximum number of trailing token IDs removed, from 1 through 8.
+    max_new_tokens
+        Generation token cap per fixture.
+    seed
+        Run seed shared by the baseline and every depth.
+    cancel
+        Optional cooperative cancellation event.
+    eos_id
+        Optional EOS ID used by the run diagnostics.
+    native
+        Optional baseline from the same measurement configuration.
+
+    Returns
+    -------
+    dict[str, Any]
+        The baseline decision, each depth and its admission status, measured flips, and
+        observed suffix token counts.
     """
     if type(max_drop_tokens) is not int or not 1 <= max_drop_tokens <= 8:
         raise ValueError("max_drop_tokens must be an integer between 1 and 8")
@@ -1055,6 +1152,16 @@ def candidate_fingerprint(fmt: Format) -> str:
     formats that render identically but carry different names therefore get
     different fingerprints. The behavioral fields are otherwise normalized
     exactly like the dedup key.
+
+    Parameters
+    ----------
+    fmt
+        Candidate format including its name, markers, and flags.
+
+    Returns
+    -------
+    str
+        A stable ``sha256:`` digest of the normalized format data.
     """
     payload = asdict(fmt)
     if not payload["bos"]:
@@ -1141,15 +1248,24 @@ def _search_decision(decision: str) -> str:
     return decision
 
 
-def _select_winner(winners: list[Format], cancelled: bool) -> tuple[str, Format | None]:
-    """Pure search-phase selection decision.
+_Candidate = TypeVar("_Candidate", Format, str)
 
-    The conservative rule: exactly one candidate passing every search
-    fixture wins; ties and failures abstain; a cancelled run reports
-    "cancelled". Kept pure (no backend, no I/O) so the decision table is
-    exhaustively testable -- see
-    tests/test_cycle120_selection_rule_properties.py. Returns the
-    decision string and the selected candidate (None on abstention).
+
+def _select_winner(winners: list[_Candidate], cancelled: bool) -> tuple[str, _Candidate | None]:
+    """Apply the shared search selection rule to passing candidates.
+
+    Parameters
+    ----------
+    winners
+        Candidate formats or names that passed every evaluated fixture.
+    cancelled
+        Whether cancellation interrupted this search.
+
+    Returns
+    -------
+    tuple[str, _Candidate | None]
+        A decision and its sole candidate, or None for cancellation,
+        no passes, or a tie. The returned candidate is the input value.
     """
     if cancelled:
         return "cancelled", None
@@ -1823,29 +1939,37 @@ def stop_stage(
     backend: Any = None,
     token_bytes: Any = None,
 ) -> dict[str, Any]:
-    """Audit stop-cause termination distributions (pure post-hoc).
+    """Classify recorded search continuations under an emulated stop policy.
 
-    Answers "how would each generation have terminated under a
-    stop-aware engine?": for every search candidate and every search
-    fixture, the recorded generation is classified post-hoc with
-    :mod:`stopcause` into ``eos_id`` (the family's end-of-turn token
-    id was emitted), ``stop_string`` (the HF stop-string emulation on
-    the candidate's boundary text fired), ``max_length`` (the cap was
-    reached with no mechanism firing), or ``stop_unknown``
-    (fail-closed: neither the EOT id nor a stop text was available).
+    Parameters
+    ----------
+    result
+        Recorded run containing candidate search observations.
+    cases
+        Nonempty tuple of search fixtures in recorded order.
+    boundary
+        Default nonempty response boundary as token IDs.
+    boundary_map
+        Optional candidate-specific boundary IDs.
+    eos_id
+        Nonnegative EOS token ID, or None when EOS cannot be evaluated.
+    backend
+        Tokenizer used to decode the boundary and evaluate stop strings over tokens.
+    token_bytes
+        Optional token-to-bytes callback for byte-aware stop-string emulation.
 
-    Cause precedence follows the vLLM port notes in ``backends.py``:
-    the earliest-firing mechanism wins, with a same-step tie going to
-    ``stop_string``. ``over_generated`` counts the tokens the lab's
-    non-stopping decoder emitted past the first EOT token -- output no
-    real engine would emit. No new generations are run: the audit
-    reuses the stored search observations, so it is exact and free.
+    Returns
+    -------
+    dict[str, Any]
+        Per-candidate termination records and aggregate rates, including tokens
+        after the first EOS ID. Reports the earliest observable stop and gives a
+        string match precedence on a tie. Unusable results carry a detail code.
+        This check uses stored generations and performs tokenizer work only.
 
-    Returns ``{"available": True, "per_candidate": ..., "overall":
-    ...}``. Never raises on malformed entries: returns
-    ``{"available": False}`` with a ``detail`` code. Raises
-    ``ValueError`` on a None backend or invalid ``cases`` /
-    ``boundary`` / ``eos_id`` (caller-contract violations, not data).
+    Raises
+    ------
+    ValueError
+        The backend is missing or the fixture, boundary or EOS inputs are invalid.
     """
     from .stopcause import (
         aggregate_cause_records,
@@ -1984,6 +2108,19 @@ def native_search_input_ids(
     with the exact token ids the native run sent, or None when the
     candidate has no usable observations. Never raises on malformed
     entries: they degrade to None.
+
+    Parameters
+    ----------
+    search_entries
+        Search candidate entries from an in-memory or serialized run.
+    candidates
+        Candidate names to include in the result.
+
+    Returns
+    -------
+    dict[str, dict[str, list[int]] | None]
+        One mapping of fixture IDs to prompt IDs per candidate, or ``None`` for a
+        candidate without a usable observation set.
     """
     by_name: dict[str, dict[str, Any]] = {}
     entries = list(search_entries) if type(search_entries) in (list, tuple) else []
@@ -2046,30 +2183,41 @@ def ws_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Re-evaluate every candidate under whitespace mutations of the render.
+    """Rerun search after applying each supported whitespace mutation.
 
-    For each whitespace mutation (see :mod:`wscanonical`), every search
-    candidate is re-evaluated with ``core.evaluate()`` on the search
-    fixtures through a :class:`WsScanBackend` that applies the mutation
-    to the rendered prompt text at encode time. Greedy, exact. The
-    mutation is text-level (applied *before* encoding), so the audited
-    id sequence is exactly what the tokenizer produces for the mutated
-    string.
+    Parameters
+    ----------
+    backend
+        Tokenizer and greedy generation backend.
+    formats
+        Nonempty tuple of search candidate formats.
+    cases
+        Nonempty tuple of the search fixtures to re-evaluate.
+    mutations
+        Nonempty tuple of supported render-text whitespace mutations.
+    boundary
+        Default nonempty response boundary as token IDs.
+    boundary_map
+        Optional candidate-specific boundary IDs.
+    max_new_tokens
+        Per-fixture generation limit from 1 through 4096 tokens.
+    seed
+        Unsigned 64-bit seed passed to evaluation.
+    cancel
+        Optional cooperative cancellation event passed to evaluation.
 
-    Each candidate x mutation cell records per-fixture verdicts
-    (exact answer and explicit boundary) and the variant input id
-    lists; a cell degrades to None on any backend/evaluation failure --
-    fail-closed, never a phantom "robust". ``pass`` is the conservative
-    per-cell verdict: every fixture exact-matched with its boundary
-    found (mirrors the position stage's all-pass rule), so
-    :func:`ws_canonicalization` can compare verdicts against the native
-    run.
+    Returns
+    -------
+    dict[str, Any]
+        Candidate results by mutation, including the recorded input IDs and
+        per-fixture verdicts. Failed or incomplete evaluations yield None for
+        their candidate and mutation.
 
-    Returns ``{"mutations": [...], "per_mutation": {mutation:
-    {"per_candidate": {name: {"n", "n_completed", "pass", "verdicts",
-    "input_ids"} | None}}}}``. Raises ``ValueError`` on caller-contract
-    violations (None backend, bad formats/cases/mutations/boundary),
-    never on backend data.
+    Raises
+    ------
+    ValueError
+        The backend is missing or a fixture, mutation, boundary, or generation
+        setting fails validation.
     """
     if backend is None:
         raise ValueError("backend must not be None")

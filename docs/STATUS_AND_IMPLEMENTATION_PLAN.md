@@ -12,6 +12,13 @@ decision. [Product design](explanation/architecture.md) · [Usage](USAGE.md)
 The 0.2.0 release decision remains with the repository owner. An exact
 candidate needs the complete release-policy result, an executable
 artifact rehearsal, and current analyzer evidence. RR-05 is parked.
+
+The `5cd2fc5` checkpoint has a fully verified CodeQL archive with zero
+open alerts. The combined findings guard failed because DeepSource was
+unconfigured.
+[CodeQL workflow](https://github.com/strmt7/model-protocol-lab/actions/runs/47253891852) ·
+[Findings guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47253891880)
+
 On the `763bb96` checkpoint, GitHub's CodeQL job succeeded and the
 verified findings-guard archive recorded zero open CodeQL alerts. The
 findings guard failed because DeepSource was unconfigured.
@@ -47,6 +54,20 @@ modes. The artifact hashes bind the physical distributions.
 [Artifact rehearsal](STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)
 
 ## Latest verified checkpoint
+
+The `5cd2fc5` MCP transport checkpoint ran 10,702 local unittest
+cases with five skips and 95.44% coverage. Its installed
+wheel reproduced the legacy and request-scoped wire controls,
+queued-cancellation behavior, the abandoned-registration cleanup, and
+unread-output shutdown on Python 3.11, 3.12, and 3.13.
+All ten hosted product jobs passed. The Windows base layer collected
+10,082 cases and completed all eight chunks with the path-alias correction.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/5cd2fc58b1dee7c9d41be172962cfb4ca1b2ce8d) ·
+[Linux CI](https://github.com/strmt7/model-protocol-lab/actions/runs/47253891825) ·
+[Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47253891820) ·
+[Cross-platform smoke](https://github.com/strmt7/model-protocol-lab/actions/runs/47253891874)
+
+### Installed package and pre-flight checkpoint
 
 The `fb041ba` installation and pre-flight checkpoint passed 10,697
 local unittest executions with five skips and 95.47% coverage. All
@@ -369,8 +390,9 @@ The inventory flagged 639 public-named callables whose prose omitted at
 least one argument name. After the contract passes for execution, serving,
 reports, fixture authoring, contamination checks, template probes, MCP
 handlers, and experiment diagnostics, all 1,039 public-named callables
-have a docstring. The inventory flags 555 for argument review based on
-missing names. Review each contract against its source and tests.
+have a docstring. The current inventory flags 123 for argument review
+based on missing names, down from 555 at the diagnostic attribution
+checkpoint. Review each contract against its source and tests.
 
 Run the source inventory from a checkout to locate documentation gaps.
 It emits package locations and parameter names for review. The report is
@@ -399,6 +421,29 @@ gates for the resulting tree.
 [Contributor conventions](https://github.com/strmt7/model-protocol-lab/blob/main/CONTRIBUTING.md#documentation-obligations) ·
 [Public architecture](explanation/architecture.md) · [Command reference](reference/index.md)
 
+The reference pass documents the report writer, matched depth curves,
+comparators, and instrument callables. It checks the difference between a
+returned unavailable status and a raised error. The needle guide keeps the
+absent-arm baseline separate from the measured depth curves. A six-case
+control had a flat curve and individual fixture flips.
+
+A paired checkpoint run recorded six candidate-fixture observations. It
+matched the decisions, prompt and output evidence, and score payloads
+after accounting for the updated explanations. The two HTML checksums
+each matched their own JSON report stamp.
+
+The repetition scan matched 28,028 generated and structural controls.
+Its paired GPT-2 replay matched all 62 measured repetition and date-line
+cells, plus exact report and journal bytes. The long-text detector and
+filler-order timings are scoped CPU microbenchmarks. The measured model
+outcomes and forward receipts are separate controls.
+
+The vLLM stop replay retained the exact outcomes and decode calls for
+8,500 synthetic controls and 48 cases over actual tiny GPT-2 outputs.
+Replay now keeps decoded lengths and one matched text. The synthetic
+4,096-token control reduced traced peak allocations from 33.9 MB to
+0.21 MB. The control still validates prefixes after the first match.
+
 #### Callable review order
 
 Use the current inventory to choose a pass, then read the definitions and
@@ -407,10 +452,9 @@ remaining groups in this snapshot. Recompute them after each pass.
 
 | Sequence | Remaining inputs to review | Implementation and acceptance |
 | --- | --- | --- |
-| 1. Report comparisons | `diffreports_runlevel.py` (26), `diffreports_probes.py` (14) | Document section schemas and the `old`/`new` availability states. Check legacy and missing data, equal reports, and protocol mismatches. Confirm exact `diff-reports` JSON and gate exits. |
-| 2. Probe orchestration | `experiments_probes.py` (20), `experiments_forms.py` (17), `experiments_text.py` (15) | Document fixture provenance, arm order, response boundaries, context and generation limits, cancellation, ground records, and withheld decisions. Preserve raw measured cells in paired controls. |
-| 3. Protocol and renderer utilities | `surfacenoise.py` (19), `historyframe.py` (17), `dateline.py` (16) | Document deterministic inputs, normalized outputs, structural checks, and byte and token identity. Run each module's focused fixtures and seal representative report pairs. |
-| 4. Remaining package and contributor tooling | Re-inventory after each of the first three sequences. | Apply the same signature and result conventions. Follow live CLI help and MCP schemas, then verify installation and docs from the checked tree. |
+| 1. Surface-noise API | `surfacenoise.py` (19 lexical targets) | The usage guide documents these contracts while preserving the source-byte protocol identity. A planned identity migration needs an explicit historical replay control. |
+| 2. Remaining package callables | Re-inventory after each review group. | Capture concrete parameters, return values, unavailable statuses, and exceptions. Check deterministic payloads and recorded fingerprints where a function participates in a protocol. |
+| 3. Contributor tooling | Release and observation scripts. | Use live CLI help and MCP schemas, then verify installation and documentation from the exact tree. |
 
 Review code changes and text-only changes independently. For docstring-only
 edits, compare Python syntax trees after removing docstrings and check that

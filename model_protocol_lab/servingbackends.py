@@ -210,10 +210,18 @@ def sha256_hex(data: bytes) -> str:
 
 
 def canonical_json(payload: Any) -> str:
-    """The one canonical JSON form digests and fingerprints bind.
+    """Serialize data in the canonical form used for fingerprints.
 
-    Sorted keys, compact separators, ASCII-escaped: two runs that
-    mean the same configuration produce the same bytes.
+    Parameters
+    ----------
+    payload : Any
+        JSON-serializable value whose canonical representation will be
+        hashed.
+
+    Returns
+    -------
+    str
+        Compact JSON with sorted keys and ASCII escapes.
     """
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
@@ -254,20 +262,18 @@ def tier_a_sampler_params(seed: int) -> dict[str, Any]:
 
 
 def tier_a_sampling_params_vllm(seed: int) -> dict[str, Any]:
-    """The Tier-A deterministic sampler tuple for the vLLM arm.
+    """Build the recorded deterministic vLLM Tier-A sampler settings.
 
-    The post-normalization canonical values (R3 cycle-2 readiness
-    V-4): vLLM accepts ``top_k=-1`` but normalizes it to ``0``, and
-    the record carries the value the engine itself reports back.
-    ``repetition_penalty`` is this stack's name for the llama tuple's
-    ``repeat_penalty`` (pinned at the same neutral 1.0). The tuple
-    pins the whole submitted surface because the library defaults
-    are the trap: an unpinned request inherits temperature 1.0 and
-    ``max_tokens`` 16 from ``SamplingParams`` defaults (R3 cycle-2
-    P-4), so Tier-A leaves nothing unpinned. ``skip_special_tokens``
-    is the primary arm's pinned value; the paired no-special arm a
-    record's ``returned_text_digest_no_special`` comes from runs
-    with it False and is not the recorded configuration.
+    Parameters
+    ----------
+    seed : int
+        Request seed recorded in the pinned vLLM sampling settings.
+
+    Returns
+    -------
+    dict[str, Any]
+        Pinned settings in their engine-normalized form, including the
+        request seed, limits and special-token policy.
     """
     _checked_seed(seed)
     return {
@@ -402,13 +408,24 @@ class _GgufReader:
 
 
 def read_gguf_declared_tokens(path: Path) -> dict[str, Any]:
-    """Declared BOS/EOS token ids from a GGUF file's metadata (A11).
+    """Read the token identity declared in a GGUF checkpoint.
 
-    Returns ``{"eos_token_ids": [...], "bos_token_id": int | None,
-    "file_type": int | None}``. Raises
-    ``ValueError("stack_checkpoint_unavailable")`` for a missing,
-    unreadable, or malformed file: EOS attribution binds the
-    *declared* ids, so an unreadable declaration fails closed.
+    Parameters
+    ----------
+    path : Path
+        Path to the local GGUF file whose declared token metadata will be
+        read.
+
+    Returns
+    -------
+    dict[str, Any]
+        Declared EOS identifiers, optional BOS identifier, and optional
+        encoded file type.
+
+    Raises
+    ------
+    ValueError
+        The path is absent, unreadable, or has invalid GGUF metadata.
     """
     try:
         with path.open("rb") as handle:
@@ -920,7 +937,18 @@ class LlamacppHttpBackend:
         return text
 
     def decode_ids(self, ids: tuple[int, ...]) -> str:
-        """Detokenize with the injected tokenizer (the predictor's view)."""
+        """Decode IDs using the verified serving tokenizer.
+
+        Parameters
+        ----------
+        ids : tuple[int, ...]
+            Token IDs in output order.
+
+        Returns
+        -------
+        str
+            Decoded text used by the independent stop predictor.
+        """
         return self._tok_decode(ids)
 
     # -- HTTP plumbing --
@@ -2294,32 +2322,35 @@ def predict_stop_outcome(
     stop_token_ids: tuple[int, ...] = (),
     stop_model: str = "generic",
 ) -> dict[str, Any]:
-    """Predict the stop outcome of a returned stream.
+    """Predict the stop disposition from a recorded output stream.
 
-    Two stop models, selected by the producing stack (the driver
-    passes its identity's stack; direct callers get the generic
-    scan, which is the shipped llama semantics):
+    Parameters
+    ----------
+    decode : Callable[[tuple[int, ...]], str]
+        Tokenizer callback decoding output prefixes with the producing
+        backend’s token semantics.
+    returned_ids : tuple[int, ...]
+        Raw output IDs recorded by the producing stack.
+    stop_texts : tuple[str, ...]
+        Ordered nonempty stop strings configured for the request.
+    eos_id : int | None
+        Declared end-of-sequence ID when one is available.
+    ignore_eos : bool
+        Whether the request ignores the configured end-of-sequence token.
+    min_tokens : int
+        Minimum generated-token threshold of the vLLM policy.
+    stop_token_ids : tuple[int, ...]
+        Additional explicit token-ID stops of the vLLM policy.
+    stop_model : str
+        Producing policy, ``generic`` for the llama.cpp model or ``vllm``
+        for the vLLM replay.
 
-    * ``generic`` — decode prefixes in order; a stop text completes
-      at the first step whose decoded prefix contains it; the EOS
-      fires at its first position (unless ``ignore_eos``);
-      ``min_tokens`` and ``stop_token_ids`` do not exist in this
-      model and are ignored.
-    * ``vllm`` — the executed 0.33.0 semantics (R3 cycle-2 + W6
-      PF-2/PF-3/PF-4): stop texts follow the detokenizer port
-      (:func:`_vllm_stop_text_steps`); stop token ids and the EOS
-      are gated by ``min_tokens`` in the sampler itself — a gated
-      token is masked out of the stream, so a candidate exists only
-      at a step beyond the floor.
-
-    Returns the predicted firing step (1-based position of the
-    completing token, or None), the predicted winner, the per-stop
-    completion steps, the tie flag, and the disposition basis
-    digests (local detokenization of the full stream, and of the
-    stream truncated at the winning stop's firing occurrence —
-    the first occurrence under the generic model, whose firing
-    completion is the first; the port's truncation under the
-    vLLM model).
+    Returns
+    -------
+    dict[str, Any]
+        First predicted stop, firing step and associated text or token
+        attribution when available. Policy-specific gating and priority
+        determine which stop wins.
     """
     # Stop texts are strings (S4-2): the same invalid_stop_texts code
     # the CLI validator (diffbackends._checked_stop_texts) raises. A
@@ -2555,13 +2586,31 @@ def build_execution_record(
     fixture: str,
     cache_position: str,
 ) -> dict[str, Any]:
-    """Assemble one §6.3 execution record from its three sources.
+    """Bind the serving request, observation and predicted stop into one record.
 
-    Ids and digests only: the prompt ids in full (they are the
-    measurement), every text as a SHA-256 digest, the stop winner as
-    an index/id. ``request_digest`` binds the request configuration
-    to the prompt digest, so a record cannot be re-pointed at a
-    different prompt without changing its digest.
+    Parameters
+    ----------
+    request : StackRequest
+        Exact planned prompt IDs, sampling configuration and stop policy.
+    observation : StackObservation
+        Recorded status, raw output IDs, response text and available
+        counters.
+    prediction : Mapping[str, Any]
+        Stop outcome independently derived from the recorded IDs.
+    identity : StackIdentity
+        Verified stack, checkpoint and request-policy identity.
+    candidate : str
+        Candidate or probe identifier attached to the record.
+    fixture : str
+        Fixture identifier attached to the record.
+    cache_position : str
+        Standalone or named cache-sequence position.
+
+    Returns
+    -------
+    dict[str, Any]
+        Ground record carrying prompt and output IDs where available, text
+        digests, verified backend identity, counters and stop attribution.
     """
     verdict, divergence_class, divergence_detail, cell_detail = _fidelity_verdict(
         request=request,
@@ -2750,7 +2799,40 @@ def execute_cell(
     cancel: threading.Event | None = None,
     _reserve_execution: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
-    """Execute one request and assemble its record (predictor included)."""
+    """Admit one serving request and assemble its ground record.
+
+    Parameters
+    ----------
+    backend : ExecutionBackend
+        Initialized serving adapter with its observed identity.
+    request : StackRequest
+        Exact planned prompt IDs, sampling configuration and stop policy.
+    decode : Callable[[tuple[int, ...]], str]
+        Tokenizer callback decoding output prefixes with the producing
+        backend’s token semantics.
+    candidate : str
+        Candidate or probe identifier attached to the record.
+    fixture : str
+        Fixture identifier attached to the record.
+    cache_position : str
+        Standalone or named cache-sequence position.
+    cancel : threading.Event | None
+        Shared event checked before and after a synchronous execution.
+    _reserve_execution : Callable[[], None] | None
+        Optional admission callback that reserves one unit of the execution
+        budget.
+
+    Returns
+    -------
+    dict[str, Any]
+        Measured request, recorded outcome and stop prediction derived from
+        its returned IDs when available.
+
+    Raises
+    ------
+    ExecutionCancelled
+        Cancellation was observed before admission or after execution.
+    """
     identity = backend.identity
     if identity is None:
         raise ValueError("stack_identity_unavailable")
@@ -2814,21 +2896,45 @@ def run_cache_sequence(
     cancel: threading.Event | None = None,
     _reserve_execution: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
-    """The measured cache companion protocol (§5.4), in order.
+    """Measure the ordered cold, repeat, shared-prefix and divergent cache arms.
 
-    Identity re-read at the start (A8(i)); reset; the four arms
-    (cold, warm repeat, shared prefix, divergent control); reset
-    again; identity re-read at the end. The end reset and re-read
-    are the sequence's teardown and run on every exit from the arm
-    loop, including aborts (RTI-05). The contamination quantum and
-    the recorded position shape are per-stack: llama judges reuse
-    by ``cache_n`` above one quantum and records
-    ``{cache_n, tokens_cached, tokens_evaluated}``; vLLM judges by
-    ``tokens_cached`` reaching one full block (the block size read
-    back at G2) and records ``{tokens_cached,
-    cache_creation_tokens}``. On a stack whose reset is unavailable
-    (the llama fallback posture) all four cells are recorded
-    ``capability_absent`` and no arm executes.
+    Parameters
+    ----------
+    backend : ExecutionBackend
+        Initialized serving adapter with its observed identity.
+    cold_ids : tuple[int, ...]
+        Exact prompt IDs used for the cold arm and warm repeat.
+    shared_ids : tuple[int, ...]
+        Exact prompt IDs for the shared-prefix arm.
+    divergent_ids : tuple[int, ...]
+        Exact prompt IDs for the divergent control.
+    seed : int
+        Deterministic run seed or the derived seed for one request.
+    decode : Callable[[tuple[int, ...]], str]
+        Tokenizer callback decoding output prefixes with the producing
+        backend’s token semantics.
+    candidate : str
+        Candidate or probe identifier attached to the record.
+    on_record : Callable[[dict[str, Any]], None] | None
+        Optional callback receiving each cache record as soon as it is
+        available.
+    cancel : threading.Event | None
+        Shared event checked before and after a synchronous execution.
+    _reserve_execution : Callable[[], None] | None
+        Optional admission callback that reserves one unit of the execution
+        budget.
+
+    Returns
+    -------
+    dict[str, Any]
+        Ground records, cache-reset and stack-identity observations, and the
+        stack-specific isolation result. Teardown attempts a final reset and
+        identity read after the arm loop, including aborts.
+
+    Raises
+    ------
+    ValueError
+        The stack identity is unavailable.
     """
     from .core import request_seed_for
 
@@ -3078,11 +3184,18 @@ def _reject_artifact_constant(value: str) -> Any:
 
 
 def load_records_artifact(path: Path) -> dict[str, Any]:
-    """Read an exec-backends artifact, finalized or interrupted.
+    """Load a finalized or interrupted serving execution artifact.
 
-    Returns ``{"finalized", "complete", "header", "records",
-    "missing"}`` where ``missing`` carries the planned cells an
-    interrupted run never executed, each with its cause.
+    Parameters
+    ----------
+    path : Path
+        Path to the bounded serving execution artifact.
+
+    Returns
+    -------
+    dict[str, Any]
+        Finalization and completeness flags, header, available records, and
+        planned cells omitted from an interrupted run.
     """
     # Bounded, strict reading (RTI-04): the read is capped at the
     # sink's own budget plus its envelope allowance, the bytes must
@@ -3254,13 +3367,44 @@ def run_stage(
     on_record: Callable[[dict[str, Any]], bool] | None = None,
     cancel: threading.Event | None = None,
 ) -> dict[str, Any]:
-    """Run one exec-backends stage: standalone cells, fidelity mode,
-    and the cache sequence, in that order, under the run budgets.
+    """Execute standalone, fidelity and cache cells under the serving budgets.
 
-    ``on_record`` is the incremental sink (A8(iv)): it is called as
-    each record completes and returns False when the artifact byte
-    budget is spent, after which every remaining planned cell is
-    recorded as a budget-exceeded omission and execution stops.
+    Parameters
+    ----------
+    backend : ExecutionBackend
+        Initialized serving adapter with its observed identity.
+    plan_cells : list[dict[str, Any]]
+        Ordered standalone requests and their candidate and fixture
+        identities.
+    fidelity_input : dict[str, Any] | None
+        Optional recorded baseline and evidence for the fidelity comparison.
+    cache_prompts : dict[str, tuple[int, ...]] | None
+        Optional prompt IDs for the cold, shared-prefix and divergent cache
+        arms.
+    seed : int
+        Deterministic run seed or the derived seed for one request.
+    decode : Callable[[tuple[int, ...]], str]
+        Tokenizer callback decoding output prefixes with the producing
+        backend’s token semantics.
+    capabilities : StackCapabilities
+        Observed execution modes and stack capability decisions for this
+        run.
+    on_record : Callable[[dict[str, Any]], bool] | None
+        Optional sink that returns false when its artifact byte budget is
+        spent. Remaining requests are marked as omitted.
+    cancel : threading.Event | None
+        Shared event checked before and after a synchronous execution.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-cell observations, fidelity and cache summaries, and omission
+        reasons for work the budgets or cancellation left unavailable.
+
+    Raises
+    ------
+    ValueError
+        The backend lacks the observed identity needed to bind the records.
     """
     identity = backend.identity
     if identity is None:
@@ -3551,16 +3695,21 @@ def _validate_stack_args(args: Any, parser: argparse.ArgumentParser) -> str:
 
 
 def run_exec_backends(args: Any, parser: argparse.ArgumentParser) -> int:
-    """Run the ``exec-backends`` subcommand; return the exit code.
+    """Run the serving measurement command and emit a local artifact.
 
-    Exit codes (stated identically in the subcommand's help epilog
-    and in docs/USAGE.md): 0 when a report was produced (the
-    artifact is the output, whatever it finds — including a stage
-    that failed closed at a probe gate); 2 for invalid input
-    (endpoint refusal, unparsable arguments, an unusable results
-    file); 1 when no report could be produced (the tokenizer or
-    checkpoint could not be loaded, the artifact could not be
-    written, or the run was interrupted before finalization).
+    Parameters
+    ----------
+    args : Any
+        Parsed exec-backends arguments selecting stack, model, input and
+        output.
+    parser : argparse.ArgumentParser
+        Argparse parser used to report invalid input and usage.
+
+    Returns
+    -------
+    int
+        Zero when the report is produced, two for invalid input, or one when
+        execution or artifact writing prevents a report.
     """
     import sys
 

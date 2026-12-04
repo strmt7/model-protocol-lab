@@ -312,9 +312,18 @@ def form_content(case: dict[str, Any], arm: str) -> str:
 
 
 def canonical_generated_rows(seed: int) -> list[list[Any]]:
-    """The canonical generated set the ground digest binds,
-    including both arms' content digests so the ground digest
-    binds the treatment, not just the case skeleton.
+    """Build the canonical rows that define the generated case digest.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed that generates the frozen fact-recall cases.
+
+    Returns
+    -------
+    list[list[Any]]
+        Ordered case identities and treatment details, including the digest
+        of each arm’s content.
     """
     rows: list[list[Any]] = []
     for case in generate_cases(seed):
@@ -332,9 +341,17 @@ def canonical_generated_rows(seed: int) -> list[list[Any]]:
 
 
 def ground_sha256(seed: int) -> str:
-    """Digest of the canonical generated set: two runs share
-    an instrument only when this matches, because the generated
-    set is the treatment.
+    """Hash the frozen generated case and treatment rows.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed that generates the frozen fact-recall cases.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the compact canonical case array.
     """
     canonical = json.dumps(canonical_generated_rows(seed), separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -355,9 +372,20 @@ def case_material_sha256() -> str:
 
 
 def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
-    """The frozen instrument description a payload is checked
-    against: arms, case material, floors, budgets, and the
-    seed/backend pair that generated the set.
+    """Build the canonical-form protocol record.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed that generates the frozen fact-recall cases.
+    backend_fingerprint : str
+        Recorded identity of the inference backend.
+
+    Returns
+    -------
+    dict[str, Any]
+        Arm inventory, generated-case and material digests, thresholds,
+        limits and run identities.
     """
     return {
         "version": PROTOCOL_VERSION,
@@ -377,7 +405,20 @@ def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
 
 
 def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
-    """SHA-256 over the canonical protocol object."""
+    """Hash the canonical form protocol record.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed that generates the frozen fact-recall cases.
+    backend_fingerprint : str
+        Recorded identity of the inference backend.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the sorted, compact protocol JSON.
+    """
     canonical = json.dumps(
         protocol_object(seed, backend_fingerprint),
         sort_keys=True,
@@ -456,13 +497,23 @@ def classify_canonical_form(
     nfc_only: int,
     nfd_only: int,
 ) -> str:
-    """The headline classification (total function).
+    """Classify the paired NFC and NFD discordance counts.
 
-    Decision list, first match wins (docs/CANONICALFORM_DESIGN.md).
-    The floors gate this label only. A single discordant case at
-    a sufficient population is ``below_threshold``: observed, but
-    below the floor -- NOT falsified. That is the transplant
-    that keeps one noisy case from closing the question.
+    Parameters
+    ----------
+    n_paired : int
+        Number of measured fixture pairs in the comparison population.
+    nfc_only : int
+        Number of pairs in which only the NFC arm passed.
+    nfd_only : int
+        Number of pairs in which only the NFD arm passed.
+
+    Returns
+    -------
+    str
+        Insufficient population, no observed discordance, balanced or
+        asymmetric discordance meeting the floor, or below-threshold
+        discordance.
     """
     d = nfc_only + nfd_only
     if n_paired < MIN_PAIRED_EVALUABLE:
@@ -477,10 +528,17 @@ def classify_canonical_form(
 
 
 def invariance_falsified(classification: str) -> bool:
-    """The pre-registered falsification boolean, direction
-    stated explicitly: True means the INVARIANCE claim fell
-    (discordance at or above the floor), not that an effect was
-    confirmed absent.
+    """Check whether the recorded classification contradicts the invariance claim.
+
+    Parameters
+    ----------
+    classification : str
+        Recorded label from the paired canonical-form comparison.
+
+    Returns
+    -------
+    bool
+        Whether the recorded label meets the instrument’s discordance floor.
     """
     return classification in ("discordant_balanced", "discordant_asymmetric")
 
@@ -565,9 +623,18 @@ def aggregate_candidate(records: list[dict[str, Any]]) -> dict[str, Any]:
 def shared_fixtures(
     records_by_candidate: dict[str, list[dict[str, Any]]],
 ) -> frozenset[str]:
-    """Fixture ids recorded for every candidate: the conditions
-    population. There is no closed-book screen in this probe, so
-    unlike placement the shared set is not screened by union.
+    """Find fixture identifiers recorded for every candidate.
+
+    Parameters
+    ----------
+    records_by_candidate : dict[str, list[dict[str, Any]]]
+        Ground rows keyed by the measured candidate.
+
+    Returns
+    -------
+    frozenset[str]
+        Intersection of recorded fixture identifiers, or an empty set when
+        no candidate supplies an eligible intersection.
     """
     populations: list[frozenset[str]] = []
     for records in records_by_candidate.values():
@@ -615,14 +682,21 @@ def arm_selection(
     records_by_candidate: dict[str, list[dict[str, Any]]],
     arm: str,
 ) -> dict[str, Any]:
-    """Per-arm selection readout over the shared population,
-    with the flip against the NFC baseline recomputed on the
-    same restricted completed set (comparing against the
-    full-set baseline would mix set differences into the flip).
-    Withheld when the restricted completed sets differ across
-    candidates or are empty; the baseline arm's own flip is
-    False when not withheld, and a flip is None when either
-    side is withheld.
+    """Compute one canonical form’s selection on the shared completed population.
+
+    Parameters
+    ----------
+    records_by_candidate : dict[str, list[dict[str, Any]]]
+        Ground rows keyed by the measured candidate.
+    arm : str
+        Protocol arm whose recorded selection is requested.
+
+    Returns
+    -------
+    dict[str, Any]
+        Selection, winner, withholding detail and comparison against NFC on
+        the same case set. Empty or unequal completed sets yield an
+        unavailable comparison.
     """
     shared = shared_fixtures(records_by_candidate)
     own = _selection_over(records_by_candidate, arm, shared)
@@ -655,13 +729,18 @@ def arm_selection(
 
 
 def winner_headline(conditions: dict[str, Any]) -> dict[str, Any]:
-    """The winner half of the claim as a total function of the
-    two arms' selections. Selection-vs-abstention is NEVER a
-    winner change: exactly one side selecting vacates the winner
-    half to ``winner_abstention_asymmetric``. ``winner_changed``
-    is True only for a genuine winner change, False for a
-    decided non-change, and None when either selection was
-    withheld (the comparison is then undefined, not stable).
+    """Compare the winners of the two canonical-form arms.
+
+    Parameters
+    ----------
+    conditions : dict[str, Any]
+        Recorded NFC and NFD selection entries.
+
+    Returns
+    -------
+    dict[str, Any]
+        Winner change, decided non-change or unavailable comparison, with
+        asymmetric abstention identified as its own outcome.
     """
     nfc = conditions.get("nfc") if isinstance(conditions, dict) else None
     nfd = conditions.get("nfd") if isinstance(conditions, dict) else None

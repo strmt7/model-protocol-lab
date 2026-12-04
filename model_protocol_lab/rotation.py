@@ -450,7 +450,18 @@ def arm_content(case: dict[str, Any], arm: str) -> str:
 
 
 def canonical_generated_rows(seed: int) -> list[list[Any]]:
-    """The canonical generated set the ground digest binds."""
+    """The canonical generated set the ground digest binds.
+
+    Parameters
+    ----------
+    seed
+        Seed for the deterministic case panel.
+
+    Returns
+    -------
+    list[list[Any]]
+        Ordered rows that bind the generated panel.
+    """
     return [
         [
             case["fixture_id"],
@@ -498,6 +509,18 @@ def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
     """The frozen instrument description a payload is checked
     against: arms, case material, rule digests, floors,
     budgets, and the seed/backend pair.
+
+    Parameters
+    ----------
+    seed
+        Seed for the deterministic case panel.
+    backend_fingerprint
+        Backend identity recorded with the measurement.
+
+    Returns
+    -------
+    dict[str, Any]
+        The JSON-compatible protocol, including the panel, rules, and backend identity.
     """
     return {
         "version": PROTOCOL_VERSION,
@@ -521,7 +544,20 @@ def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
 
 
 def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
-    """SHA-256 over the canonical protocol object."""
+    """SHA-256 over the canonical protocol object.
+
+    Parameters
+    ----------
+    seed
+        Seed for the deterministic case panel.
+    backend_fingerprint
+        Backend identity recorded with the measurement.
+
+    Returns
+    -------
+    str
+        The hexadecimal SHA-256 of the canonical protocol object.
+    """
     canonical = json.dumps(
         protocol_object(seed, backend_fingerprint),
         sort_keys=True,
@@ -590,6 +626,16 @@ def boundary_screened(record: dict[str, Any]) -> bool:
 def live_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Records that enter rotation populations: neither
     closed-book-screened nor boundary-screened.
+
+    Parameters
+    ----------
+    records
+        Recorded fixtures for one candidate.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        A list of eligible original records in their input order.
     """
     return [r for r in records if not screened(r) and not boundary_screened(r)]
 
@@ -620,6 +666,28 @@ def classify_rotation(
     control set whose asked-slot multiset matches the
     rotations', so a pure slot effect ties the two sides for
     every case and can never reach step 6 alone.
+
+    Parameters
+    ----------
+    n_headline
+        Case count in the complete, construction-verified rotation population.
+    n_flip_any
+        Headline cases with mixed verdicts across rotation arms.
+    n_all_pass
+        Headline cases that passed every rotation arm.
+    n_all_fail
+        Headline cases that failed every rotation arm.
+    n_mirror_paired
+        Headline cases also eligible for the matched mirror contrast.
+    n_flips_paired
+        Cases with a rotation verdict flip in that matched population.
+    n_flips_mirror
+        Cases with a mirror verdict flip in that matched population.
+
+    Returns
+    -------
+    str
+        The first applicable guarded headline label.
     """
     if n_headline < MIN_HEADLINE_POPULATION:
         return "insufficient"
@@ -641,6 +709,18 @@ def invariance_falsified(n_headline: int, n_flip_any: int) -> bool:
     control does not acquit invariance -- it answers the
     separate cyclic-specificity question the classification
     reports.
+
+    Parameters
+    ----------
+    n_headline
+        Number of cases in the headline population.
+    n_flip_any
+        Number of headline cases with a rotation verdict flip.
+
+    Returns
+    -------
+    bool
+        Whether the headline population meets its floor and contains a flip.
     """
     return n_headline >= MIN_HEADLINE_POPULATION and n_flip_any >= 1
 
@@ -845,6 +925,16 @@ def shared_live_fixtures(
     boundary-screened for any candidate, is not a clean shared
     measurement, so the shared readout screens by union while
     the per-candidate blocks screen per candidate.
+
+    Parameters
+    ----------
+    records_by_candidate
+        Candidate names mapped to their fixture records.
+
+    Returns
+    -------
+    frozenset[str]
+        The shared fixture ID set, empty when there is no shared population.
     """
     populations: list[frozenset[str]] = []
     for records in records_by_candidate.values():
@@ -905,6 +995,18 @@ def arm_selection(
     flip is None when either side is withheld. The flip
     compares against the rot_0 selection recomputed on the
     same restricted completed set.
+
+    Parameters
+    ----------
+    records_by_candidate
+        Candidate names mapped to their fixture records.
+    arm
+        Rotation or mirror arm to compare with the native rotation arm.
+
+    Returns
+    -------
+    dict[str, Any]
+        The selection, decision-change indicator, and any reason for withholding.
     """
     shared = shared_live_fixtures(records_by_candidate)
     by_fixture: dict[str, dict[str, dict[str, Any]]] = {

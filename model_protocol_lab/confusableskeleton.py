@@ -674,8 +674,17 @@ def digest_text(text: str) -> str:
 
 
 def digest_ids(ids: tuple[int, ...]) -> str:
-    """SHA-256 hex digest of a render id sequence, so records
-    carry the sequence's identity without its contents.
+    """Hash the full rendered token sequence.
+
+    Parameters
+    ----------
+    ids : tuple[int, ...]
+        Full rendered token sequence in order.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of comma-separated token IDs.
     """
     canonical = ",".join(str(i) for i in ids)
     return hashlib.sha256(canonical.encode("ascii")).hexdigest()
@@ -790,8 +799,21 @@ def treated_word(word: str, arm: str) -> str:
 
 
 def treated_fact(case: dict[str, Any], arm: str) -> str:
-    """The fact sentence with the arm's treatment applied to
-    the topic and to the value's word part.
+    """Render the fact sentence for the chosen frozen treatment.
+
+    Parameters
+    ----------
+    case : dict[str, Any]
+        Original generated case, including its fact, topic and expected
+        answer.
+    arm : str
+        Frozen protocol arm used to construct or classify the case.
+
+    Returns
+    -------
+    str
+        Fact sentence with the treatment applied as defined by the case and
+        arm.
     """
     word, _, number = str(case["value"]).partition("-")
     treated_topic = treated_word(str(case["topic"]), arm)
@@ -800,10 +822,21 @@ def treated_fact(case: dict[str, Any], arm: str) -> str:
 
 
 def arm_content(case: dict[str, Any], arm: str) -> str:
-    """The full user-message content of one arm:
-    ``{neutral1} {fact} {neutral2} {question}``, with the
-    arm's substitution applied in the fact sentence for a
-    treated arm.
+    """Compose one confusable-skeleton measurement arm.
+
+    Parameters
+    ----------
+    case : dict[str, Any]
+        Original generated case, including its fact, topic and expected
+        answer.
+    arm : str
+        Frozen protocol arm used to construct or classify the case.
+
+    Returns
+    -------
+    str
+        Full user message with its two neutral sentences, measured fact and
+        unchanged question.
     """
     first, second = (int(i) for i in case["neutral_indices"])
     fact = fact_sentence(case) if arm == "control" else treated_fact(case, arm)
@@ -1076,11 +1109,20 @@ def ground_sha256(seed: int) -> str:
 
 
 def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
-    """The frozen instrument description a payload is checked
-    against: arms, population, floors, budgets, the
-    case-material and ground digests, the table pin, the
-    population audit, and the seed / backend identity that
-    generated the records.
+    """Build the frozen confusable-skeleton instrument record.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed used by the frozen case generator.
+    backend_fingerprint : str
+        Recorded identity of the inference backend.
+
+    Returns
+    -------
+    dict[str, Any]
+        Arms, population, thresholds, budgets, character-table pin, case and
+        material digests, and run identities.
     """
     return {
         "version": PROTOCOL_VERSION,
@@ -1105,7 +1147,20 @@ def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
 
 
 def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
-    """SHA-256 over the canonical protocol object."""
+    """Hash the canonical instrument protocol record.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed used by the frozen case generator.
+    backend_fingerprint : str
+        Recorded identity of the inference backend.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the sorted, compact protocol JSON.
+    """
     canonical = json.dumps(
         protocol_object(seed, backend_fingerprint),
         sort_keys=True,
@@ -1116,9 +1171,17 @@ def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
 
 
 def records_bytes(records_by_candidate: dict[str, list[dict[str, Any]]]) -> int:
-    """Canonical JSON size of the ground records, the quantity
-    the payload byte cap is enforced against (the numform
-    pattern).
+    """Measure the ground records against the serialized budget.
+
+    Parameters
+    ----------
+    records_by_candidate : dict[str, list[dict[str, Any]]]
+        Ground rows keyed by candidate.
+
+    Returns
+    -------
+    int
+        UTF-8 byte count of the canonical compact JSON with ASCII escapes.
     """
     return len(
         json.dumps(records_by_candidate, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
@@ -1212,24 +1275,24 @@ def validate_case(case: dict[str, Any], seed: int) -> bool:
 
 
 def decompose_cell(cell: dict[str, Any], expected: str, expected_digest: str, arm: str) -> str:
-    """The decomposition class of one completed cell (design
-    section 5): an ordered decision list -- ``pass`` (the
-    verdict passed); then ``boundary_only`` (the answer digest
-    equals the expected digest; the boundary event alone
-    failed); then ``wrong_value`` (the answer parses under
-    the frozen value grammar with its word in WORDS and its
-    number in [1000, 9999], and is not the expected value);
-    then the arm's echo class (``echo_confusable`` on the
-    confusable arms: the answer is the expected value with
-    that arm's own treatment applied to the value word;
-    ``echo_control`` on the rarity arm, analogously); then
-    ``form_only`` (confusable arms: mapping every frozen-table
-    character in the answer back to its Latin letter yields
-    exactly the expected value, and the answer is not the
-    expected value -- the frozen-table scope of amendment
-    A8(iv); rarity arm: the position-aware predicate of
-    amendment A3); else ``non_answer``. For the control arm
-    the echo and form classes are empty by construction.
+    """Classify one completed response under the frozen cause precedence.
+
+    Parameters
+    ----------
+    cell : dict[str, Any]
+        Recorded evidence from one completed cell.
+    expected : str
+        Exact expected answer for the original case.
+    expected_digest : str
+        Recorded SHA-256 hexadecimal digest of the expected answer.
+    arm : str
+        Frozen protocol arm used to construct or classify the case.
+
+    Returns
+    -------
+    str
+        First applicable outcome among pass, boundary-only, wrong value, arm
+        echo, form-related changes and non-answer.
     """
     if cell.get("verdict") is True:
         return "pass"
@@ -1299,13 +1362,21 @@ def _rarity_echo_or_form(text: str, expected: str, arm: str) -> str | None:
 
 
 def decompose_pair(control_cell: dict[str, Any], arm_cell: dict[str, Any]) -> str:
-    """The decomposition class of one discordant pair (the
-    sibling construction, which is total): verdicts differ
-    and answer digests are equal -> ``boundary_only``;
-    verdicts differ, digests differ, and both cells found
-    their boundary -> ``exact_only``; verdicts differ
-    otherwise -> ``mixed`` (reported, never attributed).
-    Callers invoke this only on discordant pairs.
+    """Classify the observable difference in one discordant pair.
+
+    Parameters
+    ----------
+    control_cell : dict[str, Any]
+        Completed control response and boundary observation.
+    arm_cell : dict[str, Any]
+        Completed treated response and boundary observation.
+
+    Returns
+    -------
+    str
+        ``boundary_only`` for equal answer digests, ``exact_only`` for
+        differing digests and both boundaries present, or ``mixed``
+        otherwise.
     """
     if control_cell.get("answer_digest") == arm_cell.get("answer_digest"):
         return "boundary_only"
@@ -1315,22 +1386,23 @@ def decompose_pair(control_cell: dict[str, Any], arm_cell: dict[str, Any]) -> st
 
 
 def classify_headline(control_passes: int, wrong_values: int, n_incomplete: int) -> str:
-    """The frozen headline label (design section 6), a total
-    function of (D, J, n_incomplete):
+    """Classify the paired counts using the frozen completion guard.
 
-    - the paired-population floor withholds every label when
-      incomplete cases in the domain exceed MAX_INCOMPLETE;
-    - D < MIN_D -> ``insufficient``;
-    - J >= MIN_J -> ``discordant_asymmetric`` (the fire,
-      issued on the observed counts; incompletion present
-      does not by itself withhold a fire);
-    - J = 0 -> ``no_discordance_observed`` only at
-      n_incomplete = 0 (any incomplete case completes to
-      J >= 1 under the worst-case completion, changing the
-      label), else ``insufficient``;
-    - 0 < J < MIN_J -> ``below_threshold`` only while
-      J + n_incomplete < MIN_J (stability under the worst-case
-      completion), else ``insufficient``.
+    Parameters
+    ----------
+    control_passes : int
+        Control passes in the token-divergent paired domain.
+    wrong_values : int
+        Paired responses where control passed and the treated arm returned a
+        wrong valid value.
+    n_incomplete : int
+        Incomplete cases in the token-divergent domain.
+
+    Returns
+    -------
+    str
+        Recorded outcome for insufficient evidence, asymmetric discordance,
+        no observed discordance, or below-threshold counts.
     """
     if n_incomplete > MAX_INCOMPLETE:
         return "insufficient"

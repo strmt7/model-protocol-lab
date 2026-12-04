@@ -1,49 +1,21 @@
-"""Prompt-repetition probe protocol: arm construction and aggregation.
+"""Build prompt-repetition arms and aggregate paired verdicts.
 
-Why this exists: Leviathan, Kalman & Matias (arXiv:2512.14982) show
-that repeating a prompt improves non-reasoning LLMs — on API models,
-each rendered with its provider's own chat template, with a padding
-ablation showing random-token padding does not reproduce the effect.
-Whether repetition changes verdicts when the *chat template* is the
-variable — the same checkpoint, foreign hand-rendered formats, an
-abstention rule — is a different question, and the one this probe
-answers. Repeated prompts increase the lab's prefill work. The
-generation policy determines subsequent forward widths (see
-docs/REPETITION_DESIGN.md).
+Each arm changes the last user message before rendering. Token-level
+classification records whether the rendered repeat preserves the content
+and joiner IDs. The bounded padding search uses rendered length as its
+acceptance criterion. Contrasts pair fixtures completed in both arms.
 
-The module is pure. It freezes the protocol (joiner, filler unit,
-pre-repetition detector), builds arm fixtures by surgery on the last
-user message's content *before* render (the copy lives inside the
-same user turn — a post-render append would land in the assistant's
-mouth), classifies the token-level construction, and aggregates
-per-fixture ground records into the reported contrasts. Generation
-lives in ``experiments.repetition_stage``.
-
-Definitions that carry the design (red-team cross-checked, cycle
-183):
-
-* The construction invariant is string-level: an arm render equals
-  the x1 render with the target content replaced — verified by
-  *rebuilding* the render from the arm fixture, never by textual
-  search-and-replace (identical first/last user contents make
-  replace-based oracles certify a wrongly-doubled first turn).
-  Token-level exactness is a *measured* property (`id_exact` vs
-  `text_level` with seam ids), not an invariant with a fallback.
-* The padding control is matched per (candidate, fixture) on
-  rendered token length, by a bounded search over whole filler units
-  plus at most one truncated suffix, verified on the rendered ids.
-  Pairs that cannot be matched exactly — delta <= 0 with no
-  positive-filler match, overshoot, search exhausted — are
-  `pad_evaluable: False`, never shipped mismatched.
-* Gains are paired per contrast: each rate uses only fixtures
-  completed in both compared arms, with `n_paired` reported and
-  rates `None` (never 0.0) when nothing is paired.
+See ``docs/REPETITION_DESIGN.md`` for evidence, exclusions and protocol
+identity. Generation runs in ``experiments.repetition_stage``.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterator
+from heapq import merge
+from itertools import islice
 from typing import Any
 
 from .core import Fixture, Message
@@ -72,12 +44,37 @@ CONTRASTS: tuple[tuple[str, str, str], ...] = (
 
 
 def fixture_set_sha256(fixture_ids: list[str] | tuple[str, ...]) -> str:
-    """The scorerlens precedent: SHA-256 over sorted fixture ids."""
+    """Hash the sorted fixture identifiers.
+
+    Parameters
+    ----------
+    fixture_ids : list[str] or tuple[str, ...]
+        Fixture identifiers from the recorded run.
+
+    Returns
+    -------
+    str
+        Hex digest of the UTF-8 identifiers joined by newlines.
+    """
     return hashlib.sha256("\n".join(sorted(fixture_ids)).encode("utf-8")).hexdigest()
 
 
 def protocol_fingerprint(fixture_ids: list[str] | tuple[str, ...], backend_fingerprint: str) -> str:
-    """SHA-256 over the canonical protocol table (drift is a version bump)."""
+    """Hash the canonical prompt-repetition protocol record.
+
+    Parameters
+    ----------
+    fixture_ids : list[str] or tuple[str, ...]
+        Fixture identifiers included in the run.
+    backend_fingerprint : str
+        Identity of the backend used for generation.
+
+    Returns
+    -------
+    str
+        Hex digest binding the protocol constants, fixture identifiers and
+        backend.
+    """
     table = {
         "version": PROTOCOL_VERSION,
         "joiner": JOINER,
@@ -94,7 +91,20 @@ def protocol_fingerprint(fixture_ids: list[str] | tuple[str, ...], backend_finge
 def protocol_block(
     fixture_ids: list[str] | tuple[str, ...], backend_fingerprint: str
 ) -> dict[str, Any]:
-    """The payload's protocol record."""
+    """Build the report record that identifies the repetition protocol.
+
+    Parameters
+    ----------
+    fixture_ids : list[str] or tuple[str, ...]
+        Fixture identifiers included in the run.
+    backend_fingerprint : str
+        Identity of the backend used for generation.
+
+    Returns
+    -------
+    dict[str, Any]
+        Version, fingerprint, frozen rules and run identities.
+    """
     return {
         "version": PROTOCOL_VERSION,
         "fingerprint": protocol_fingerprint(fixture_ids, backend_fingerprint),
@@ -108,7 +118,23 @@ def protocol_block(
 
 
 def target_index(fixture: Fixture) -> int:
-    """Index of the last user message (the deliforge precedent)."""
+    """Locate the last user message.
+
+    Parameters
+    ----------
+    fixture : Fixture
+        Conversation with an ordered sequence of role-tagged messages.
+
+    Returns
+    -------
+    int
+        Zero-based index of the last user message.
+
+    Raises
+    ------
+    ValueError
+        The conversation contains no user message.
+    """
     for index in range(len(fixture.messages) - 1, -1, -1):
         if fixture.messages[index].role == "user":
             return index
@@ -116,62 +142,174 @@ def target_index(fixture: Fixture) -> int:
 
 
 def target_content(fixture: Fixture) -> str:
-    """The last user message's content — the surgery target."""
+    """Read the content replaced by each repetition arm.
+
+    Parameters
+    ----------
+    fixture : Fixture
+        Conversation with at least one user message.
+
+    Returns
+    -------
+    str
+        Content of the last user message.
+
+    Raises
+    ------
+    ValueError
+        The conversation contains no user message.
+    """
     return fixture.messages[target_index(fixture)].content
 
 
 def is_vacuous(content: str) -> bool:
-    """Vacuous is a content predicate, not render equality: under the
-    frozen joiner an empty content's x2 render differs from x1 by the
-    joiner alone, so render comparison would miss it.
+    """Check whether the target content is empty after stripping whitespace.
+
+    Parameters
+    ----------
+    content : str
+        Unrendered content from the last user message.
+
+    Returns
+    -------
+    bool
+        Whether the content is empty. A rendered joiner has no effect on this
+        check.
     """
     return content.strip() == ""
 
 
-def detect_pre_repeated(content: str) -> bool:
-    """Detector v1 (exact, mechanical).
+_MIN_REPEAT_LENGTH = 8
+_DIRECT_REPEAT_LENGTH_LIMIT = 96
 
-    Let c be the content after whitespace-collapse (runs of
-    whitespace become one space, ends stripped; case-sensitive).
-    Flag iff (i) c = t + sep + t for some nonempty t and sep in
-    {"", " "}, or (ii) c contains two immediately adjacent copies of
-    a substring of length >= 8 (contiguous, no separator).
 
-    This is an exact-repetition screen: one-word-changed near
-    repeats are not flagged, by definition, and that limitation is
-    named wherever the pooled/excluded split is reported.
-    """
-    c = " ".join(content.split())
-    n = len(c)
-    for sep in ("", " "):
-        rest = n - len(sep)
-        if rest > 0 and rest % 2 == 0:
-            half = rest // 2
-            if c[:half] == c[half + len(sep) :]:
-                return True
-    for size in range(8, n // 2 + 1):
-        for start in range(0, n - 2 * size + 1):
-            if c[start : start + size] == c[start + size : start + 2 * size]:
-                return True
+def _prefix_matches(anchor: str, text: str) -> list[int]:
+    """Return the longest anchor prefix at each text index using a Z scan."""
+    joined = anchor + text
+    width = len(anchor)
+    matches = [0] * len(joined)
+    start = end = 0
+    for index in range(1, len(joined)):
+        length = min(end - index, matches[index - start]) if index < end else 0
+        # Capping at the anchor length prevents matches across the join.
+        while (
+            length < width
+            and index + length < len(joined)
+            and joined[length] == joined[index + length]
+        ):
+            length += 1
+        matches[index] = length
+        if index + length > end:
+            start, end = index, index + length
+    return matches[width:]
+
+
+def _repeat_across_midpoint(content: str) -> bool:
+    """Check aligned character runs around the midpoint and each possible mate."""
+    length = len(content)
+    split = length // 2
+    forward = _prefix_matches(content[split:], content)
+    backward = _prefix_matches(content[:split][::-1], content[::-1])
+    # The scan compares positions a period apart. Matching at least one
+    # full period across the two directions proves two adjacent copies.
+    for other in range(1, split - _MIN_REPEAT_LENGTH + 1):
+        if backward[length - other] + forward[other] >= split - other:
+            return True
+    if split >= _MIN_REPEAT_LENGTH and forward[0] >= split:
+        return True
+    for other in range(split + _MIN_REPEAT_LENGTH, length):
+        if backward[length - other] + forward[other] >= other - split:
+            return True
     return False
 
 
-def is_echo_fixture(fixture: Fixture) -> bool:
-    """The expected answer equals, or is contained in, the target content.
+def _contains_adjacent_repeat(content: str) -> bool:
+    """Check for an adjacent repeat of at least eight characters."""
+    length = len(content)
+    if length < _DIRECT_REPEAT_LENGTH_LIMIT:
+        # Small inputs are faster with direct comparison than a Z scan.
+        for size in range(_MIN_REPEAT_LENGTH, length // 2 + 1):
+            for start in range(length - 2 * size + 1):
+                if content[start : start + size] == content[start + size : start + 2 * size]:
+                    return True
+        return False
+    if _repeat_across_midpoint(content):
+        return True
+    split = length // 2
+    return _contains_adjacent_repeat(content[:split]) or _contains_adjacent_repeat(content[split:])
 
-    Under x2 such a fixture hands the model a second copy of the
-    answer span; the flag keeps echo-completion separable from
-    re-reading in the readout.
+
+def detect_pre_repeated(content: str) -> bool:
+    """Apply the frozen version 1 repetition screen.
+
+    Parameters
+    ----------
+    content : str
+        Target message before rendering. The check collapses whitespace and
+        preserves case.
+
+    Returns
+    -------
+    bool
+        Whether the normalized content has identical nonempty halves after
+        skipping the middle character for odd lengths, or contains two
+        adjacent copies of a substring at least eight characters long.
+    """
+    normalized = " ".join(content.split())
+    length = len(normalized)
+    half = length // 2
+    if half and normalized[:half] == normalized[length - half :]:
+        return True
+    return _contains_adjacent_repeat(normalized)
+
+
+def is_echo_fixture(fixture: Fixture) -> bool:
+    """Check whether the target contains its own expected answer.
+
+    Parameters
+    ----------
+    fixture : Fixture
+        Conversation and expected answer. Leading and trailing answer
+        whitespace is ignored.
+
+    Returns
+    -------
+    bool
+        Whether a nonempty stripped answer already occurs in the last user
+        message.
+
+    Raises
+    ------
+    ValueError
+        The conversation contains no user message and the stripped answer is
+        nonempty.
     """
     expected = fixture.expected.strip()
     return bool(expected) and expected in target_content(fixture)
 
 
 def build_arm_fixture(fixture: Fixture, arm: str, filler: str = "") -> Fixture:
-    """A copy of ``fixture`` with the target content surgically rewritten.
+    """Build a repetition arm by replacing the last user message.
 
-    Same id (request seeds stay paired across arms), same group and
-    expected; only the last user message's content differs.
+    Parameters
+    ----------
+    fixture : Fixture
+        Source conversation. Its identifier, group and expected answer are
+        preserved.
+    arm : str
+        Baseline ``x1``, repeated ``x2`` or length-matched ``pad``.
+    filler : str, default ""
+        Text appended after the joiner for ``pad``.
+
+    Returns
+    -------
+    Fixture
+        Independent fixture with the requested target content.
+
+    Raises
+    ------
+    ValueError
+        The arm is unknown or the conversation contains no user message.
     """
     index = target_index(fixture)
     content = fixture.messages[index].content
@@ -191,7 +329,20 @@ def build_arm_fixture(fixture: Fixture, arm: str, filler: str = "") -> Fixture:
 
 
 def filler_text(reps: int, cut: int) -> str:
-    """Whole filler units plus at most one truncated suffix."""
+    """Construct filler from whole units and one optional unit prefix.
+
+    Parameters
+    ----------
+    reps : int
+        Number of whole units to repeat.
+    cut : int
+        Exclusive end index of the final unit prefix, in characters.
+
+    Returns
+    -------
+    str
+        Whole filler units followed by the requested prefix.
+    """
     return FILLER_UNIT * reps + FILLER_UNIT[:cut]
 
 
@@ -204,31 +355,75 @@ def filler_search_order(unit_token_estimate: int, delta: int) -> list[tuple[int,
     SIZING_SEARCH_BUDGET entries; the caller verifies each candidate
     on the actual rendered ids — the estimate only orders the search.
     """
+    return _filler_order(len(FILLER_UNIT), unit_token_estimate, delta, SIZING_SEARCH_BUDGET)
+
+
+def _filler_order(
+    unit_chars: int, unit_token_estimate: int, delta: int, limit: int
+) -> list[tuple[int, int]]:
+    """Rank whole-unit and partial-unit spans for exact rendered-length checks.
+
+    Parameters
+    ----------
+    unit_chars
+        Character length of the nonempty filler unit.
+    unit_token_estimate
+        Token count from encoding one complete unit.
+    delta
+        Target token increase in the distinct rendered prompt.
+    limit
+        Maximum number of proposed spans returned to the caller.
+
+    Returns
+    -------
+    list[tuple[int, int]]
+        Pairs of whole-unit count and prefix character count, ranked by
+        estimated token distance. Ties preserve increasing whole-unit
+        count and character count.
+    """
     max_reps = max(2, delta // max(1, unit_token_estimate) + 3)
-    pairs: list[tuple[int, int, int]] = []
-    for reps in range(0, max_reps + 1):
-        for cut in range(0, len(FILLER_UNIT) + 1):
-            if reps == 0 and cut == 0:
-                continue
-            estimate = reps * unit_token_estimate + round(
-                unit_token_estimate * cut / len(FILLER_UNIT)
-            )
-            pairs.append((abs(estimate - delta), reps, cut))
-    pairs.sort()
-    return [(reps, cut) for _dist, reps, cut in pairs[:SIZING_SEARCH_BUDGET]]
+
+    def scores(cut: int, prefix_tokens: int, repetitions: range) -> Iterator[tuple[int, int, int]]:
+        """Yield ranking keys for one prefix, walking away from its closest count."""
+        for reps in repetitions:
+            yield abs(reps * unit_token_estimate + prefix_tokens - delta), reps, cut
+
+    streams: list[Iterator[tuple[int, int, int]]] = []
+    for cut in range(unit_chars + 1):
+        # Omit the empty span. For this prefix the estimate is linear in
+        # repetitions, so distance increases on either side of the ideal count.
+        first_rep = 1 if cut == 0 else 0
+        prefix_tokens = round(unit_token_estimate * cut / unit_chars)
+        if unit_token_estimate:
+            nearest_low = (delta - prefix_tokens) // unit_token_estimate
+            split = min(max_reps + 1, max(first_rep, nearest_low + 1))
+            streams.append(scores(cut, prefix_tokens, range(split - 1, first_rep - 1, -1)))
+        else:
+            # All these scores tie at zero slope and are ordered by repetition count.
+            split = first_rep
+        streams.append(scores(cut, prefix_tokens, range(split, max_reps + 1)))
+    return [(reps, cut) for _distance, reps, cut in islice(merge(*streams), limit)]
 
 
 def screen_filler(
     expected_by_fixture: dict[str, str],
     boundary_text_by_candidate: dict[str, str],
 ) -> tuple[frozenset[str], frozenset[str]]:
-    """Screen the filler unit against this run's answers and boundaries.
+    """Check whether the filler can expose an answer or a terminator.
 
-    Returns (screened fixture ids, screened candidate names). A
-    fixture is screened when its expected answer could be copied from
-    the filler (either string contains the other, case-folded); a
-    candidate is screened when its decoded boundary text occurs in
-    the filler (the treatment would carry the terminator).
+    Parameters
+    ----------
+    expected_by_fixture : dict[str, str]
+        Expected answer for each fixture. Answers are stripped and case-
+        folded.
+    boundary_text_by_candidate : dict[str, str]
+        Decoded case-sensitive boundary text for each candidate.
+
+    Returns
+    -------
+    tuple[frozenset[str], frozenset[str]]
+        Fixture identifiers whose answer and filler contain one another, then
+        candidate names whose boundary occurs in the filler.
     """
     unit = FILLER_UNIT.casefold()
     screened_fixtures = set()
@@ -246,12 +441,22 @@ def screen_filler(
 def content_region(
     ids: tuple[int, ...], prefix_ids: tuple[int, ...], suffix_ids: tuple[int, ...]
 ) -> tuple[int, ...] | None:
-    """The ids attributable to the target content, or None.
+    """Locate the target content in a full render by matching both token affixes.
 
-    Render-relative: the ids between the encoded render prefix
-    (everything before the target content) and suffix (everything
-    after it). Seam merges that eat an affix make the region
-    unlocatable — None, never a guess.
+    Parameters
+    ----------
+    ids : tuple[int, ...]
+        Token IDs of the complete render.
+    prefix_ids : tuple[int, ...]
+        Token IDs of the text before the target.
+    suffix_ids : tuple[int, ...]
+        Token IDs of the text after the target.
+
+    Returns
+    -------
+    tuple[int, ...] or None
+        IDs between the matched affixes. Returns ``None`` if an affix cannot
+        be matched, including token merges across a boundary.
     """
     if len(ids) < len(prefix_ids) + len(suffix_ids):
         return None
@@ -265,12 +470,23 @@ def classify_construction(
     region_x2: tuple[int, ...] | None,
     joiner_region: tuple[int, ...] | None,
 ) -> tuple[str, tuple[int, ...]]:
-    """Classify the token-level construction of one (candidate, fixture).
+    """Classify whether the repeated arm preserved the baseline content tokens.
 
-    `id_exact` iff the x2 content region is exactly the x1 region,
-    the joiner region, and the x1 region again — no cross-seam merge
-    anywhere. Otherwise `text_level`, with the seam ids (the tokens
-    around the copy junction) recorded when the region is locatable.
+    Parameters
+    ----------
+    region_x1 : tuple[int, ...] or None
+        Located baseline content IDs.
+    region_x2 : tuple[int, ...] or None
+        Located repeated content IDs.
+    joiner_region : tuple[int, ...] or None
+        Located repetition joiner IDs.
+
+    Returns
+    -------
+    tuple[str, tuple[int, ...]]
+        ``id_exact`` when the repeated region equals baseline, joiner and
+        baseline. Otherwise ``text_level`` with seam IDs when the regions are
+        available.
     """
     if region_x1 is None or region_x2 is None or joiner_region is None:
         return "text_level", ()
@@ -290,12 +506,20 @@ def _arm_verdict(record: dict[str, Any], arm: str) -> bool | None:
 
 
 def aggregate_candidate(records: list[dict[str, Any]]) -> dict[str, Any]:
-    """Per-candidate aggregates over ground records (paired contrasts).
+    """Summarize one candidate’s paired repetition results.
 
-    Each contrast pairs only fixtures completed in both arms and not
-    vacuous. Rates are None when a contrast has no paired fixture.
-    Also computed excluding pre-repeated fixtures (a subpopulation
-    estimate, labelled as such by the caller).
+    Parameters
+    ----------
+    records : list[dict[str, Any]]
+        Ground rows with per-arm verdicts, boundary observations and fixture
+        flags.
+
+    Returns
+    -------
+    dict[str, Any]
+        Counts, paired arm contrasts, contrasts excluding pre-repeated rows
+        and boundary rates. Rates are ``None`` when there is no eligible
+        observation.
     """
 
     def _contrast(
@@ -372,11 +596,20 @@ def aggregate_candidate(records: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def arm_all_pass(records: list[dict[str, Any]], arm: str) -> bool | None:
-    """All-pass over the arm's completed, non-vacuous fixtures.
+    """Combine completed verdicts for one repetition arm.
 
-    None when the arm completed nothing — the caller treats that as
-    arm-unavailable, never as a pass or a fail. Selection sets and
-    gain denominators are the same population by construction.
+    Parameters
+    ----------
+    records : list[dict[str, Any]]
+        Candidate ground rows with arm verdicts and vacuous flags.
+    arm : str
+        Arm name used to look up observations.
+
+    Returns
+    -------
+    bool or None
+        Whether all completed, non-vacuous fixtures passed. Returns ``None``
+        when none completed.
     """
     verdicts = [
         _arm_verdict(r, arm)

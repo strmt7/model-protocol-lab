@@ -119,7 +119,19 @@ SCOPE = (
 
 
 def ids_digest(ids: Any) -> str:
-    """Canonical digest of a token-ID list under DIGEST_VERSION."""
+    """Hash the recorded token array.
+
+    Parameters
+    ----------
+    ids : Any
+        Recorded token IDs in order.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the ordered IDs encoded as a compact
+        JSON array.
+    """
     canonical = json.dumps(list(ids), separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -159,18 +171,26 @@ def analyze_candidate(
     eligible: bool,
     planned: Any,
 ) -> dict[str, Any]:
-    """Ground records for one candidate's recorded observations.
+    """Build aliasing evidence from one candidate’s search observations.
 
-    The join discipline is fail-closed: a duplicate fixture, an
-    observation whose ``candidate`` field disagrees with the
-    entry's name, or a completed cell with invalid recorded IDs
-    makes the whole candidate unavailable with a named detail --
-    a partial class computation in silence would manufacture the
-    evidence this audit exists to check. Digests are computed
-    only for evaluable cells; a non-evaluable cell carries
-    ``None`` digests, never a digest of the empty list (the abort
-    sentinel must not re-enter through the digest layer). Never
-    raises on data.
+    Parameters
+    ----------
+    observations : Any
+        Recorded search observations.
+    candidate_name : str
+        Candidate identity used to admit the observations.
+    boundary_token_ids : Any
+        Recorded exact response boundary IDs.
+    eligible : bool
+        Candidate eligibility in the original search.
+    planned : Any
+        Number of planned search fixtures.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-fixture render and measurement digests when evidence is usable,
+        with a candidate-level availability status and detail.
     """
     if observations is None:
         return {"available": False, "detail": "observations_missing"}
@@ -241,23 +261,34 @@ def analyze_candidate(
 
 
 def evaluable_fixtures(record: dict[str, Any]) -> frozenset[str]:
-    """The candidate's completed fixture set, from its records."""
+    """Find the candidate’s completed fixture identifiers.
+
+    Parameters
+    ----------
+    record : dict[str, Any]
+        Candidate aliasing evidence with per-fixture rows.
+
+    Returns
+    -------
+    frozenset[str]
+        Fixture identifiers carrying evaluable records.
+    """
     return frozenset(r["fixture"] for r in record["records"] if r["evaluable"])
 
 
 def primary_cohort(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The primary cohort: one completed-set group, chosen totally.
+    """Choose a cohort with one shared completed fixture set.
 
-    Cohorts are groups of available candidates with identical
-    completed fixture sets; classes exist only inside a cohort
-    (pairwise identity over differing sets is not transitive, so
-    union "classes" would not be classes). On genuine runs the
-    eligible candidates always share the full search set and at
-    most one ineligible interrupter exists, so the primary cohort
-    is the eligible set; the deterministic order below -- most
-    candidates, then most fixtures, then lexicographic -- exists
-    so foreign payloads get the same answer from the producer and
-    the validator.
+    Parameters
+    ----------
+    records : list[dict[str, Any]]
+        Available candidate records to group by fixture set.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Largest group by candidate count, then fixture count and
+        lexicographic keys.
     """
     groups: dict[frozenset[str], list[dict[str, Any]]] = {}
     for record in records:
@@ -281,13 +312,18 @@ def primary_cohort(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def class_partitions(
     members: list[dict[str, Any]],
 ) -> tuple[list[list[str]], list[list[str]]]:
-    """(render, measurement) class member lists for a cohort.
+    """Group candidates by exact render and measurement identities.
 
-    A render signature is the tuple of input digests over the
-    cohort's sorted fixture set; a measurement signature adds the
-    candidate's own boundary tuple. Member lists are sorted, and
-    the class lists are sorted by first member, so the producer
-    and the validator derive identical structures.
+    Parameters
+    ----------
+    members : list[dict[str, Any]]
+        Available candidate records sharing the completed fixture set.
+
+    Returns
+    -------
+    tuple[list[list[str]], list[list[str]]]
+        Sorted render classes followed by sorted measurement classes.
+        Measurement identity also binds boundary IDs.
     """
     fixtures = sorted(evaluable_fixtures(members[0])) if members else []
     render_groups: dict[tuple[Any, ...], list[str]] = {}
@@ -310,16 +346,18 @@ def class_partitions(
 def redundant_counts(
     members: list[dict[str, Any]],
 ) -> tuple[int, int]:
-    """(measurement, render) redundant completed observations.
+    """Count repeated measurements and renders within the cohort.
 
-    One formula per notion, per fixture: candidates completed on
-    the fixture minus distinct measurement (resp. render) tuples
-    on it, summed over the cohort's fixtures. Each redundant
-    observation is counted once; pair-matrix quantities are never
-    summed into either number (pairs overlap by construction).
-    These observations are redundant as prompt evaluations -- and
-    they are also the replicates the A2' cross-check consumes,
-    which is why the payload calls them redundant, never wasted.
+    Parameters
+    ----------
+    members : list[dict[str, Any]]
+        Available candidate records sharing the completed fixture set.
+
+    Returns
+    -------
+    tuple[int, int]
+        Measurement redundancy followed by render redundancy, summed over
+        fixtures.
     """
     if not members:
         return 0, 0
@@ -347,14 +385,20 @@ def suspect_cells(
     members: list[dict[str, Any]],
     measurement_classes: list[list[str]],
 ) -> list[dict[str, Any]]:
-    """A2' violations: per (measurement class, fixture) suspect cells.
+    """Identify inconsistent observations within a measurement class.
 
-    A cell is suspect when class members recorded different output
-    digests (kind ``output``), different outcome fields (kind
-    ``outcome``), or both, on the same fixture. Outcome-suspect
-    cells are the ones that bear on selection; a post-boundary-only
-    output divergence is reported but does not by itself impeach
-    the aliasing explanation of a tie (see the flag assembly).
+    Parameters
+    ----------
+    members : list[dict[str, Any]]
+        Available candidate records sharing the completed fixture set.
+    measurement_classes : list[list[str]]
+        Exact measurement classes of the supplied cohort.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Class and fixture records with differences in outputs or outcome
+        fields.
     """
     by_name = {str(r.get("candidate")): r for r in members}
     fixtures = sorted(evaluable_fixtures(members[0])) if members else []
@@ -400,15 +444,17 @@ def suspect_cells(
 
 
 def pair_matrix(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Per-pair render coincidence over completed-set intersections.
+    """Compare render identity over each pair’s completed fixtures.
 
-    Pairwise data, not classes: a pair entry reports how many of
-    the fixtures both candidates completed they coincided on,
-    with the denominator explicit. Entries over differing
-    completed sets are legitimate here (the intersection is the
-    denominator), which is exactly why the matrix must never be
-    clustered into "partial classes" -- connected components of a
-    coincidence graph are not equivalence classes.
+    Parameters
+    ----------
+    records : list[dict[str, Any]]
+        Available candidates carrying per-fixture render digests.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Pairwise coincidence counts and intersection denominators.
     """
     available = [r for r in records if r.get("available") is True]
     pairs: list[dict[str, Any]] = []

@@ -15,6 +15,7 @@ from .diffreports_core import (
     _recomputed_equal,
     _reject_constant,
     _reject_nonfinite_float,
+    _section_availability,
 )
 
 
@@ -76,17 +77,23 @@ def diff_ws_canonical(old: Any, new: Any) -> dict[str, Any]:
     candidate after a template or tokenizer change is the regression
     signal. A side without a recorded whitespace scan is reported
     plainly. No model, no network.
+
+    Parameters
+    ----------
+    old
+        Diagnostic section from the baseline report, or an absent value.
+    new
+        Corresponding section from the proposed report, or an absent value.
+
+    Returns
+    -------
+    dict[str, Any]
+        A dictionary containing availability and a change flag. With two valid sections,
+        it also contains the differences and comparison details described above.
     """
     old_ok = _valid_ws_canonical(old)
     new_ok = _valid_ws_canonical(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -923,17 +930,23 @@ def diff_canonicalform(old: Any, new: Any) -> dict[str, Any]:
     not comparable, with the drift still listed -- the generated
     set is the treatment, so a changed generator is protocol
     drift). A side without a valid payload is reported plainly.
+
+    Parameters
+    ----------
+    old
+        Diagnostic section from the baseline report, or an absent value.
+    new
+        Corresponding section from the proposed report, or an absent value.
+
+    Returns
+    -------
+    dict[str, Any]
+        A dictionary containing availability and a change flag. With two valid sections,
+        it also contains the differences and comparison details described above.
     """
     old_ok = _valid_canonicalform(old)
     new_ok = _valid_canonicalform(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -1955,17 +1968,23 @@ def diff_record_notation(old: Any, new: Any) -> dict[str, Any]:
     descriptive: there is no decision whose drift could be
     reported. A side without a valid payload is reported
     plainly.
+
+    Parameters
+    ----------
+    old
+        Diagnostic section from the baseline report, or an absent value.
+    new
+        Corresponding section from the proposed report, or an absent value.
+
+    Returns
+    -------
+    dict[str, Any]
+        A dictionary containing availability and a change flag. With two valid sections,
+        it also contains the differences and comparison details described above.
     """
     old_ok = _valid_record_notation(old)
     new_ok = _valid_record_notation(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -3045,17 +3064,23 @@ def diff_invisible_chars(old: Any, new: Any) -> dict[str, Any]:
     the generated panel is the treatment, so a changed
     generator is protocol drift). A side without a valid
     payload is reported plainly.
+
+    Parameters
+    ----------
+    old
+        Diagnostic section from the baseline report, or an absent value.
+    new
+        Corresponding section from the proposed report, or an absent value.
+
+    Returns
+    -------
+    dict[str, Any]
+        A dictionary containing availability and a change flag. With two valid sections,
+        it also contains the differences and comparison details described above.
     """
     old_ok = _valid_invisible_chars(old)
     new_ok = _valid_invisible_chars(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -4401,17 +4426,23 @@ def diff_confusable_skeleton(old: Any, new: Any) -> dict[str, Any]:
     -- the generated panel is the treatment, so a changed
     generator is protocol drift). A side without a valid
     payload is reported plainly.
+
+    Parameters
+    ----------
+    old
+        Diagnostic section from the baseline report, or an absent value.
+    new
+        Corresponding section from the proposed report, or an absent value.
+
+    Returns
+    -------
+    dict[str, Any]
+        A dictionary containing availability and a change flag. With two valid sections,
+        it also contains the differences and comparison details described above.
     """
     old_ok = _valid_confusable_skeleton(old)
     new_ok = _valid_confusable_skeleton(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -5784,17 +5815,23 @@ def diff_compatibility_form(old: Any, new: Any) -> dict[str, Any]:
     -- the generated panel is the treatment, so a changed
     generator is protocol drift). A side without a valid
     payload is reported plainly.
+
+    Parameters
+    ----------
+    old
+        Diagnostic section from the baseline report, or an absent value.
+    new
+        Corresponding section from the proposed report, or an absent value.
+
+    Returns
+    -------
+    dict[str, Any]
+        A dictionary containing availability and a change flag. With two valid sections,
+        it also contains the differences and comparison details described above.
     """
     old_ok = _valid_compatibility_form(old)
     new_ok = _valid_compatibility_form(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -7113,17 +7150,23 @@ def diff_enumeration_convention(old: Any, new: Any) -> dict[str, Any]:
     the drift still listed -- the generated panel is the
     treatment, so a changed generator is protocol drift). A
     side without a valid payload is reported plainly.
+
+    Parameters
+    ----------
+    old
+        Diagnostic section from the baseline report, or an absent value.
+    new
+        Corresponding section from the proposed report, or an absent value.
+
+    Returns
+    -------
+    dict[str, Any]
+        A dictionary containing availability and a change flag. With two valid sections,
+        it also contains the differences and comparison details described above.
     """
     old_ok = _valid_enumeration_convention(old)
     new_ok = _valid_enumeration_convention(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
@@ -8437,17 +8480,23 @@ def diff_typographic_emphasis(old: Any, new: Any) -> dict[str, Any]:
     -- the generated panel is the treatment, so a changed
     generator is protocol drift). A side without a valid
     payload is reported plainly.
+
+    Parameters
+    ----------
+    old
+        Diagnostic section from the baseline report, or an absent value.
+    new
+        Corresponding section from the proposed report, or an absent value.
+
+    Returns
+    -------
+    dict[str, Any]
+        A dictionary containing availability and a change flag. With two valid sections,
+        it also contains the differences and comparison details described above.
     """
     old_ok = _valid_typographic_emphasis(old)
     new_ok = _valid_typographic_emphasis(new)
-    if old_ok and new_ok:
-        available = "both"
-    elif old_ok:
-        available = "old"
-    elif new_ok:
-        available = "new"
-    else:
-        available = "neither"
+    available = _section_availability(old_ok, new_ok)
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result

@@ -153,13 +153,20 @@ def _exclusion(case: Fixture) -> str | None:
 
 
 def build_choice_sets(cases: Sequence[Fixture]) -> list[dict[str, Any]]:
-    """The per-fixture choice construction block (pure, deterministic).
+    """Build the deterministic choice set for each search fixture.
 
-    One entry per search fixture, in split order: exclusion
-    reason if any, the realised choices (true first, then donors
-    in ascending fixture-id order), the distinct-choice count,
-    and whether the set is complete (true + K_DONORS distinct
-    donor classes). Shortfall is recorded, never repaired.
+    Parameters
+    ----------
+    cases : Sequence[Fixture]
+        Original search fixtures from which target and donor answers are
+        selected.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Rows in search order with the true choice first, eligible donor
+        choices, distinct-choice count and an exclusion or shortfall reason
+        when applicable.
     """
     excluded = {case.id: _exclusion(case) for case in cases}
     group_expecteds: dict[str, list[str]] = {}
@@ -234,7 +241,19 @@ def donor_map_sha256(block: Sequence[dict[str, Any]]) -> str:
 
 
 def fixture_set_sha256(fixture_ids: Sequence[str]) -> str:
-    """SHA-256 over the sorted fixture id set (leading's form)."""
+    """Hash the sorted fixture identifiers.
+
+    Parameters
+    ----------
+    fixture_ids : Sequence[str]
+        Identifiers of the search fixtures bound by this protocol.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of newline-joined UTF-8 fixture
+        identifiers.
+    """
     return hashlib.sha256("\n".join(sorted(fixture_ids)).encode("utf-8")).hexdigest()
 
 
@@ -243,7 +262,23 @@ def protocol_object(
     block: Sequence[dict[str, Any]],
     backend_fingerprint: str,
 ) -> dict[str, Any]:
-    """The frozen protocol as data; the fingerprint covers it."""
+    """Build the frozen choice-scoring protocol record.
+
+    Parameters
+    ----------
+    fixture_ids : Sequence[str]
+        Identifiers of the search fixtures bound by this protocol.
+    block : Sequence[dict[str, Any]]
+        The constructed choice sets and their eligibility records.
+    backend_fingerprint : str
+        Recorded backend identity for the measured run.
+
+    Returns
+    -------
+    dict[str, Any]
+        Versioned eligibility rules, fixture and choice-set digests, scoring
+        rules and backend identity.
+    """
     return {
         "version": PROTOCOL_VERSION,
         "donor_rule": DONOR_RULE,
@@ -264,7 +299,22 @@ def protocol_fingerprint(
     block: Sequence[dict[str, Any]],
     backend_fingerprint: str,
 ) -> str:
-    """SHA-256 over the canonical protocol object."""
+    """Hash the canonical choice-scoring protocol record.
+
+    Parameters
+    ----------
+    fixture_ids : Sequence[str]
+        Identifiers of the search fixtures bound by this protocol.
+    block : Sequence[dict[str, Any]]
+        The constructed choice sets and their eligibility records.
+    backend_fingerprint : str
+        Recorded backend identity for the measured run.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the sorted, compact protocol JSON.
+    """
     canonical = json.dumps(
         protocol_object(fixture_ids, block, backend_fingerprint),
         sort_keys=True,
@@ -275,14 +325,23 @@ def protocol_fingerprint(
 
 
 def generation_verdict(status: Any, exact_match: Any, boundary_found: Any) -> str:
-    """The generation half of the discordance table, from stored facts.
+    """Classify the matched recorded generation.
 
-    ``pass`` iff a completed observation with exact match and
-    boundary found; ``fail`` iff completed without both;
-    ``missing`` otherwise. In genuine runs exact_match is
-    construction-gated on completion, so the status check costs
-    nothing there -- it exists so a foreign payload cannot
-    convert a missing measurement into a generation fail.
+    Parameters
+    ----------
+    status : Any
+        Recorded completion status.
+    exact_match : Any
+        Recorded exact-answer match flag.
+    boundary_found : Any
+        Recorded response boundary flag.
+
+    Returns
+    -------
+    str
+        ``pass`` when a completed generation matched the expected answer and
+        boundary, ``fail`` for other completed outcomes, or ``missing``
+        otherwise.
     """
     if status != "completed":
         return "missing"
@@ -290,12 +349,26 @@ def generation_verdict(status: Any, exact_match: Any, boundary_found: Any) -> st
 
 
 def ranking_values(cells: Sequence[dict[str, Any]], ranking: str) -> list[float]:
-    """One ranking's per-choice values, from the reported cell values.
+    """Read the score for every choice under the selected ranking.
 
-    The per-byte value is *defined* as the reported total over
-    the target byte length, computed here so producer and
-    validator agree bit-for-bit. Callers must have established
-    evaluability (every cell ok and finite, byte length >= 1).
+    Parameters
+    ----------
+    cells : Sequence[dict[str, Any]]
+        Evaluable choice cells with finite scores and positive target byte
+        lengths.
+    ranking : str
+        Use ``total``, ``mean``, or ``byte``.
+
+    Returns
+    -------
+    list[float]
+        Scores in choice order, using each reported total, mean, or total
+        divided by target byte length.
+
+    Raises
+    ------
+    ValueError
+        The requested ranking is unknown.
     """
     if ranking == "total":
         return [float(cell["total"]) for cell in cells]
@@ -307,11 +380,20 @@ def ranking_values(cells: Sequence[dict[str, Any]], ranking: str) -> list[float]
 
 
 def rank_verdict(values: Sequence[float]) -> str:
-    """``correct`` / ``tied`` / ``incorrect`` for the true choice (index 0).
+    """Classify the rank of the expected choice.
 
-    A tie is exact equality at the reported maximum with at
-    least one other choice; ties are never broken and never
-    counted correct.
+    Parameters
+    ----------
+    values : Sequence[float]
+        Nonempty ordered choice scores, with the expected choice at index
+        zero.
+
+    Returns
+    -------
+    str
+        ``correct`` for a unique maximum at index zero, ``tied`` when that
+        score shares the maximum, or ``incorrect`` when another score is
+        higher.
     """
     top = max(values)
     if values[0] < top:
@@ -320,14 +402,20 @@ def rank_verdict(values: Sequence[float]) -> str:
 
 
 def record_evaluable(record: dict[str, Any], fixture_entry: dict[str, Any]) -> bool:
-    """Whether a (candidate, fixture) record carries a choice verdict.
+    """Check that a fixture supports a choice-scoring verdict.
 
-    Requires a constructible set, four recorded cells, and every
-    cell exactly ``ok`` with finite reported total and mean.
-    An ``ok_empty`` cell is not ``ok``: construction excludes
-    empty choices, so one appearing anyway fails evaluability
-    and is counted under its own status, never folded into
-    alignment unavailability.
+    Parameters
+    ----------
+    record : dict[str, Any]
+        Candidate measurement with one cell per choice.
+    fixture_entry : dict[str, Any]
+        Fixture’s recorded choice-set construction outcome.
+
+    Returns
+    -------
+    bool
+        Whether the choice set is constructible and all four scores are
+        completed with valid finite values and usable lengths.
     """
     if not fixture_entry["constructible"]:
         return False
@@ -363,12 +451,21 @@ def _accuracy_block(verdicts: list[str]) -> dict[str, Any]:
 def aggregate_candidate(
     records: list[dict[str, Any]], fixtures: Sequence[dict[str, Any]]
 ) -> dict[str, Any]:
-    """Per-candidate aggregates over its ground records.
+    """Summarize the measured scoring and generation for one candidate.
 
-    Every rate carries its denominator; a rate is None only at
-    denominator zero, with a fixed detail. The discordance
-    table is the total ranking's; the other rankings report
-    accuracies and their verdict agreement with the total.
+    Parameters
+    ----------
+    records : list[dict[str, Any]]
+        Candidate ground records for completed or unavailable measurements.
+    fixtures : Sequence[dict[str, Any]]
+        Fixture choice-set blocks in their recorded order.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-ranking scores and agreement counts, paired generation
+        discordance, and per-fixture verdicts for the method comparison.
+        Empty denominators yield undefined rates.
     """
     by_id = {entry["fixture"]: entry for entry in fixtures}
     verdicts: dict[str, list[str]] = {ranking: [] for ranking in RANKINGS}
@@ -479,17 +576,27 @@ def method_comparison(
     primary_decision: Any,
     primary_winner: Any,
 ) -> dict[str, Any]:
-    """The method-level headline over the common evaluable population.
+    """Compare choice accuracy with the primary search decision.
 
-    ``aggregates`` maps candidate name to its
-    :func:`aggregate_candidate` output (its ``_verdicts`` entry
-    carries the per-fixture total verdicts). The agreement
-    value is multi-state with frozen priority: withheld (below
-    floor) -> native_abstain -> choice_tied -> agree/disagree.
-    The native outcome is mapped exactly as leading maps it:
-    ``compatible_on_fixture_set`` and ``held_out_failed`` map
-    to ``(selected, selected_candidate)``; any other decision
-    passes through with its winner.
+    Parameters
+    ----------
+    aggregates : dict[str, dict[str, Any]]
+        Per-candidate outputs from the ground-record aggregator, including
+        per-fixture verdicts.
+    candidate_names : Sequence[str]
+        Candidate names used to intersect evaluable fixtures.
+    primary_decision : Any
+        Recorded run decision projected onto search when evaluating
+        agreement.
+    primary_winner : Any
+        Search winner carried by the recorded result when available.
+
+    Returns
+    -------
+    dict[str, Any]
+        Matched population, per-candidate accuracy, highest-scoring
+        candidate or tie set, mapped search decision and the agreement
+        status.
     """
     evaluable_sets = [
         set(aggregates[name]["_verdicts"]) if name in aggregates else set()
@@ -551,11 +658,18 @@ def method_comparison(
 
 
 def discordance_summary(aggregates: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """The probe-level falsification readout over all candidates.
+    """Pool generation and choice discordance across candidates.
 
-    ``falsified`` is None when the paired population is empty:
-    zero discordance over no cells falsifies nothing, and the
-    payload says so instead of claiming the null.
+    Parameters
+    ----------
+    aggregates : dict[str, dict[str, Any]]
+        Per-candidate outputs containing the paired discordance counts.
+
+    Returns
+    -------
+    dict[str, Any]
+        Paired count, discordant count, and the falsification flag. Its
+        value is undefined for an empty paired population.
     """
     n_cells = sum(entry["discordance"]["n_paired"] for entry in aggregates.values())
     n_discordant = sum(entry["discordance"]["n_discordant"] for entry in aggregates.values())

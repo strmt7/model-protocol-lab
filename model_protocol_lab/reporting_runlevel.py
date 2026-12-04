@@ -94,22 +94,21 @@ _SAFE_FLOOR_ABSENT: Any = object()
 
 
 def safe_budget_floor(frontier: Any) -> int | None:
-    """First token budget from which the native decision never flips.
+    """Read or derive the first budget that preserves the native decision.
 
-    Derived exactly from the recorded ``flip_ranges``: the merged spans
-    over 1..max_new_tokens where the post-hoc selection decision differs
-    from native. A recorded ``safe_budget_floor`` field wins when present
-    and well-typed (an int >= 1, or None meaning "no floor in sweep");
-    otherwise the floor is derived here, so payloads recorded before the
-    field existed still get an exact answer.
+    Parameters
+    ----------
+    frontier : Any
+        Recorded token-budget frontier. A valid stored floor takes precedence.
+        For older reports, derive the floor from integer flip spans clipped to
+        the recorded sweep.
 
-    Returns 1 when nothing flips, the budget just past the last flip
-    span when that span ends before the sweep maximum, and None when a
-    flip span reaches the maximum (the decision still differs from
-    native at the top of the sweep) or the payload is unusable.
-    Defensive: spans are re-validated, clipped to the sweep, re-sorted
-    and re-merged, so hand-built payloads cannot produce a wrong floor.
-    Never raises.
+    Returns
+    -------
+    int or None
+        One when no budget flips. The budget after the final flip otherwise,
+        when it lies inside the sweep. Returns ``None`` for a stored null floor,
+        a flip at the sweep maximum or an unusable sweep.
     """
     if type(frontier) is not dict:
         return None

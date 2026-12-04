@@ -360,8 +360,17 @@ def digest_text(text: str) -> str:
 
 
 def digest_ids(ids: tuple[int, ...]) -> str:
-    """SHA-256 hex digest of a render id sequence, so records
-    carry the sequence's identity without its contents.
+    """Hash the full rendered token sequence.
+
+    Parameters
+    ----------
+    ids : tuple[int, ...]
+        Full rendered token sequence in order.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of comma-separated token IDs.
     """
     canonical = ",".join(str(i) for i in ids)
     return hashlib.sha256(canonical.encode("ascii")).hexdigest()
@@ -421,23 +430,35 @@ def generate_cases(seed: int) -> tuple[dict[str, Any], ...]:
 
 
 def render_json(table: list[dict[str, str]]) -> str:
-    """The canonical-JSON arm: the tree's canonical JSON
-    (``structured._canonical_json``'s exact parameters) applied
-    to the list of record objects in record sequence order.
-    ``sort_keys`` orders keys inside each record object; it
-    never reorders the list.
+    """Render the code records in the canonical JSON arm.
+
+    Parameters
+    ----------
+    table : list[dict[str, str]]
+        Generated record sequence and its string fields.
+
+    Returns
+    -------
+    str
+        Canonical JSON array with sorted object keys and original record
+        order.
     """
     return json.dumps(table, sort_keys=True, separators=(", ", ": "), allow_nan=False)
 
 
 def render_prose(table: list[dict[str, str]]) -> str:
-    """The prose arm: one sentence per record, fields in
-    sorted-key order -- 1 field ``The <f> is <v>.``; 2 fields
-    ``The <f1> is <v1> and the <f2> is <v2>.``; k >= 3 fields
-    comma-joined with ``, and the`` before the last. Sentences
-    join with a single space. The function is total over
-    record sequences and injective over the legal population
-    (see parse_prose).
+    """Render the code records as sentences.
+
+    Parameters
+    ----------
+    table : list[dict[str, str]]
+        Generated record sequence and its string fields.
+
+    Returns
+    -------
+    str
+        One sentence per record in original order, with sorted fields and
+        the protocol’s fixed punctuation.
     """
     sentences: list[str] = []
     for record in table:
@@ -483,9 +504,21 @@ def parse_prose(text: str) -> list[dict[str, str]]:
 
 
 def arm_content(case: dict[str, Any], arm: str) -> str:
-    """The full user-message content of one arm: the rendering,
-    a blank line, the question, a space, and the contract;
-    the closed-book arm is the question and contract only.
+    """Construct the user message for one notation arm.
+
+    Parameters
+    ----------
+    case : dict[str, Any]
+        Original generated case, including its fact, topic and expected
+        answer.
+    arm : str
+        Frozen protocol arm used to construct or classify the case.
+
+    Returns
+    -------
+    str
+        Rendered code table, question and answer contract. The closed-book
+        arm carries the question and contract.
     """
     question = QUESTION_TEMPLATE.format(key=case["key"])
     if arm == SCREEN_ARM:
@@ -582,10 +615,20 @@ def ground_sha256(seed: int) -> str:
 
 
 def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
-    """The frozen instrument description a payload is checked
-    against: arms, population, budgets, the case-material and
-    ground digests, the embedding audit, and the seed /
-    backend identity that generated the records.
+    """Build the frozen record-notation instrument record.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed used by the frozen case generator.
+    backend_fingerprint : str
+        Recorded identity of the inference backend.
+
+    Returns
+    -------
+    dict[str, Any]
+        Arms, population, resource bounds, material and case digests,
+        embedding audit and recorded run identities.
     """
     return {
         "version": PROTOCOL_VERSION,
@@ -611,7 +654,20 @@ def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
 
 
 def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
-    """SHA-256 over the canonical protocol object."""
+    """Hash the canonical instrument protocol record.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed used by the frozen case generator.
+    backend_fingerprint : str
+        Recorded identity of the inference backend.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the sorted, compact protocol JSON.
+    """
     canonical = json.dumps(
         protocol_object(seed, backend_fingerprint),
         sort_keys=True,
@@ -622,9 +678,17 @@ def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
 
 
 def records_bytes(records_by_candidate: dict[str, list[dict[str, Any]]]) -> int:
-    """Canonical JSON size of the ground records, the quantity
-    the payload byte cap is enforced against (the numform
-    pattern).
+    """Measure the ground records against the serialized budget.
+
+    Parameters
+    ----------
+    records_by_candidate : dict[str, list[dict[str, Any]]]
+        Ground rows keyed by candidate.
+
+    Returns
+    -------
+    int
+        UTF-8 byte count of the canonical compact JSON with ASCII escapes.
     """
     return len(
         json.dumps(records_by_candidate, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
@@ -697,13 +761,20 @@ def validate_case(case: dict[str, Any], seed: int) -> bool:
 
 
 def decompose_cell(cell: dict[str, Any], expected_digest: str) -> str:
-    """The decomposition class of one completed cell
-    (candidate section 4.2): ``pass`` (the verdict passed),
-    then ``boundary_only`` (the answer digest equals the
-    expected digest; the boundary event alone failed -- a
-    boundary effect, never a notation effect), else
-    ``other_failure`` (counted, and characterised only through
-    the section 4.4 diagnostics; no class word is coined).
+    """Classify a completed notation cell.
+
+    Parameters
+    ----------
+    cell : dict[str, Any]
+        Recorded evidence from one completed cell.
+    expected_digest : str
+        Recorded SHA-256 hexadecimal digest of the expected answer.
+
+    Returns
+    -------
+    str
+        ``pass`` for a passing verdict, ``boundary_only`` for matching
+        answer digest after a failed verdict, or ``other_failure``.
     """
     if cell.get("verdict") is True:
         return "pass"
@@ -714,14 +785,21 @@ def decompose_cell(cell: dict[str, Any], expected_digest: str) -> str:
 
 
 def decompose_pair(prose_cell: dict[str, Any], json_cell: dict[str, Any]) -> str:
-    """The decomposition class of one discordant pair
-    (candidate section 4.3, the negation construction, which
-    is total): verdicts differ and answer digests are equal
-    -> ``boundary_only``; verdicts differ, digests differ, and
-    both cells found their boundary -> ``exact_only``;
-    verdicts differ otherwise -> ``mixed`` (reported, never
-    attributed). Callers invoke this only on discordant
-    pairs.
+    """Classify the observable difference between the two notation arms.
+
+    Parameters
+    ----------
+    prose_cell : dict[str, Any]
+        Completed prose-arm observation.
+    json_cell : dict[str, Any]
+        Completed JSON-arm observation.
+
+    Returns
+    -------
+    str
+        ``boundary_only`` for equal answer digests, ``exact_only`` for
+        differing digests and both boundaries present, or ``mixed``
+        otherwise.
     """
     if prose_cell.get("answer_digest") == json_cell.get("answer_digest"):
         return "boundary_only"

@@ -560,63 +560,36 @@ def emulate_hf_stop_string(
     *,
     token_bytes: Callable[[int], bytes | None] | None = None,
 ) -> StopOutcome:
-    """Emulate HF transformers' ``StopStringCriteria`` over a recorded output.
+    """Replay one Transformers stop-string criterion.
 
-    Steps through the recorded output token by token, as ``generate()``
-    would, checking the overhang match after each new token against the
-    prompt plus generated token texts (the prompt supplies context for
-    overhangs off the start, exactly as HF's full-``input_ids`` check does).
-    On fire the output is truncated after the firing token, mirroring HF
-    returning the sequence that completed the stop string.
+    Parameters
+    ----------
+    backend : Backend
+        Backend supplying isolated token decoding.
+    prompt_ids : tuple[int, ...]
+        Prompt IDs that supply context for a stop spanning the prompt
+        boundary.
+    output_ids : tuple[int, ...]
+        Recorded continuation IDs in generation order.
+    stop_text : str
+        Nonempty string to match at the token boundary, allowing overhangs.
+    token_bytes : Callable[[int], bytes or None] or None
+        Optional raw token-byte mapper. An unmappable entry falls back to the
+        isolated decoded token.
 
-    With ``token_bytes`` (a per-token-id byte mapping, e.g.
-    ``LocalHFBackend.hf_stop_token_bytes``), matching runs in byte space --
-    mirroring current transformers for byte-level and byte-fallback
-    decoders, where the match table is built from raw token bytes and the
-    stop string is UTF-8-encoded. Tokens the mapping cannot represent fall
-    back to the isolated decode encoded as UTF-8 (an approximation of HF's
-    cleaned-vocab-string fallback). A per-token None means "unmappable";
-    out-of-vocabulary ids should map to empty bytes (the lab's own mapper
-    returns the ``_OOVTokenBytes`` marker so the walk kills, mirroring HF's
-    dummy-row clamp, rather than passing through). Without ``token_bytes``
-    the classic string path is used: token texts come from per-token
-    ``backend.decode``, an approximation of HF's cleaned vocab strings.
+    Returns
+    -------
+    StopOutcome
+        Availability, whether the criterion fired and the output prefix
+        through the completing token. Invalid or undecodable evidence gives
+        an unavailable outcome. The retained text is the decode of the
+        retained IDs.
 
-    HF always keeps the stop string: there is no include/exclude option
-    upstream -- ``truncated_ids`` ends with the token that completed the
-    stop string, and the returned text is exactly the decode of
-    ``truncated_ids``. This is a hard divergence from vLLM's default
-    ``include_stop_str_in_output=False``, which strips the stop string from
-    the returned text (see ``emulate_vllm_holdback``). The
-    ``StopOutcome.returned_text`` field stays None here: nothing is
-    stripped, so the kept text is simply ``backend.decode(truncated_ids)``.
-
-    Known divergences from real ``StopStringCriteria`` (all pinned by
-    tests; none reachable with supported configurations):
-
-    - Empty stop strings are rejected as ``invalid_emulation_input``
-      (``available=False``). Every repo entry point rejects them at the
-      API boundary (``diff_backends`` raises ``invalid_stop_texts``);
-      ``stop_matrix`` degrades an undecodable boundary to an unavailable
-      cell instead of failing. Upstream instead fires at step 1 for any
-      input -- a pathological edge the lab deliberately does not
-      reproduce.
-    - Multi-stop runs compose per-stop cells, each bounded to its own
-      ``len(stop)`` window (mirroring the single-stop tensor walk).
-      Upstream's joint criteria bounds by the global longest stop, so
-      with exotic empty-string vocab entries a short stop's walk can
-      reach past its own window when a longer stop is present. Real
-      tokenizers do not emit empty-string tokens.
-    - The classic string path matches on per-token ``decode`` strings
-      while upstream matches on cleaned vocab strings; the two agree
-      except on exotic spacing edge cases (e.g. WordPiece inter-token
-      spaces: stop ``"ab"`` over tokens ``["a", "b"]`` false-positives
-      here while real HF stays silent on the true ``"a b"`` text;
-      conversely upstream can fire a step early on its own cleaning
-      artifacts, where this port fires at the true position).
-    - Non-contiguous vocab ids are degenerate (real checkpoints use
-      ``0..N-1``); the byte mapper bounds by ``len(vocab)`` and treats
-      higher ids as walk-killing OOV, mirroring HF's dummy-row clamp.
+    Notes
+    -----
+    Byte matching follows the byte-level and byte-fallback path. The string
+    fallback uses isolated token text. Joint stop lists are composed by the
+    comparison caller, with each stop checked in its own window.
     """
     if (
         not _valid_token_ids(prompt_ids)
@@ -664,40 +637,34 @@ def emulate_vllm_holdback(
     include_stop_str_in_output: bool = False,
     min_tokens: int = 0,
 ) -> StopOutcome:
-    """Emulate vLLM's detokenizer stop handling over a recorded output.
+    """Replay the vLLM detokenizer rule for one stop string.
 
-    Ports ``vllm/v1/engine/detokenizer.py`` ``check_stop_strings``: after
-    each new token the decoded text is searched with the same
-    ``find(stop, 1 - new_char_count - stop_len)`` window, and the
-    earliest-completing stop string wins (one stop string here, so no
-    tie-break applies). With the default ``include_stop_str_in_output=False``
-    -- vLLM's upstream default and a hard divergence from HF, which always
-    keeps the stop string -- the returned text is truncated to the
-    stop-string start; pass ``include_stop_str_in_output=True`` to model the
-    kept variant, which returns the text through the stop string's end. The
-    completing token stays in ``truncated_ids`` either way: tokens after the
-    one completing the stop string are dropped via ``bisect_left`` over
-    per-token text offsets, which for single-token updates keeps exactly the
-    firing prefix. The exposed ``StopOutcome.returned_text`` is the text the
-    competitor would return (truncated to the stop start, or to the stop end
-    when kept). ``min_tokens`` ports vLLM's ``min_tokens`` gating (PR
-    #22014): upstream skips the stop check while ``num_output_tokens <=
-    min_tokens``. The check resumes at the first ungated step, but the find
-    window only covers the tail region where a newly completing stop could
-    begin (the negative ``find`` start counts from the end of the text), so
-    a stop fully completed during the gated period is *not* refound -- only
-    a stop completing at or after the gate (including one spanning the
-    gate boundary) fires. If the recorded output ends while still gated, no
-    check ever ran (``detail="gated_by_min_tokens"``). A step whose token
-    decodes to no new text skips the check entirely, porting upstream
-    ``check_stop_strings``' ``if not new_char_count ...: return None`` --
-    without it the window start ``1 - len(stop)`` would be 0 for
-    single-character stops and refind a stop completed during the gate,
-    which upstream never refinds. The
-    incremental text comes from ``backend.decode`` of each prefix, an
-    approximation of vLLM's ``DecodeStream``; the ``stop_buffer_length``
-    holdback only withholds streamed deltas and does not change this final
-    truncation.
+    Parameters
+    ----------
+    backend : Backend
+        Backend supplying decoded output prefixes.
+    output_ids : tuple[int, ...]
+        Recorded continuation IDs in generation order.
+    stop_text : str
+        Nonempty stop string searched at the new-text boundary.
+    include_stop_str_in_output : bool, default False
+        Retain the matched stop string in the returned text.
+    min_tokens : int, default 0
+        Skip stop checks through this many output tokens. A match can span
+        the end of the gate.
+
+    Returns
+    -------
+    StopOutcome
+        Whether the replay is available and the stop fired, the retained ID
+        prefix, and the trimmed or retained text when it fired. Invalid or
+        undecodable evidence gives an unavailable outcome.
+
+    Notes
+    -----
+    The replay decodes each prefix as an approximation of the incremental
+    detokenizer. Store decoded lengths and the first matched text. Every
+    prefix is validated before publishing the outcome.
     """
     if not _valid_token_ids(output_ids) or type(stop_text) is not str or not stop_text:
         return StopOutcome(False, False, tuple(output_ids), "invalid_emulation_input")
@@ -706,43 +673,29 @@ def emulate_vllm_holdback(
     ):
         return StopOutcome(False, False, tuple(output_ids), "invalid_emulation_input")
     stop_len = len(stop_text)
-    texts: list[str] = []
+    offsets = [0]
+    match: tuple[int, int, str] | None = None
     try:
         for step in range(1, len(output_ids) + 1):
             text = backend.decode(tuple(output_ids[:step]))
             if type(text) is not str:
                 return StopOutcome(False, False, tuple(output_ids), "decode_unavailable")
-            texts.append(text)
+            length = len(text)
+            new_char_count = length - offsets[-1]
+            offsets.append(length)
+            # Only newly appended text can complete a stop after the gate.
+            if match is not None or step <= min_tokens or not new_char_count:
+                continue
+            index = text.find(stop_text, 1 - new_char_count - stop_len)
+            if index >= 0:
+                stop_end = index + stop_len
+                returned = text[:stop_end] if include_stop_str_in_output else text[:index]
+                match = (step, stop_end, returned)
     except Exception:  # noqa: BLE001 -- emulation degrades, never fails the run
         return StopOutcome(False, False, tuple(output_ids), "decode_unavailable")
-    offsets = [0]
-    for text in texts:
-        offsets.append(len(text))
-    for step, text in enumerate(texts, start=1):
-        new_char_count = len(text) - (len(texts[step - 2]) if step > 1 else 0)
-        if not new_char_count:
-            # Port of upstream check_stop_strings' `if not new_char_count
-            # ...: return None`: a token decoding to no new text cannot
-            # complete a stop. Without this, the window start
-            # `1 - new_char_count - stop_len` is 0 for single-character
-            # stops, which would refind a stop completed during the
-            # min_tokens gate -- upstream never refinds it.
-            continue
-        # Same window as vLLM: already-searched text is excluded; a negative
-        # start searches from 0, exactly like vLLM's str.find call.
-        index = text.find(stop_text, 1 - new_char_count - stop_len)
-        if index == -1:
-            continue
-        if step <= min_tokens:
-            # vLLM skips the stop check while num_output_tokens <= min_tokens;
-            # the check simply resumes at the first ungated step. The find
-            # window (negative start counts from the end) only covers the
-            # tail region, so a stop fully completed during the gate is not
-            # refound -- only a stop completing at/after the gate fires.
-            continue
-        stop_end = index + stop_len
+    if match is not None:
+        step, stop_end, returned = match
         kept = bisect_left(offsets, stop_end, lo=1)
-        returned = text[:stop_end] if include_stop_str_in_output else text[:index]
         return StopOutcome(True, True, tuple(output_ids[:kept]), f"fired_at_step_{step}", returned)
     if min_tokens >= len(output_ids) and min_tokens > 0:
         return StopOutcome(True, False, tuple(output_ids), "gated_by_min_tokens")
@@ -756,52 +709,31 @@ def emulate_sglang_stop(
     *,
     no_stop_trim: bool = False,
 ) -> StopOutcome:
-    """Emulate SGLang's str-based stop handling over a recorded output.
+    """Replay the SGLang string stop check for one stop.
 
-    Ports ``Req._check_str_based_finish``
-    (``python/sglang/srt/managers/schedule_batch.py:1836-1847``,
-    sgl-project/sglang @ 12dc623): each new output step's decoded text is
-    searched for the stop string, and the first step whose decoded prefix
-    contains it fires. On fire, ``DetokenizerManager.trim_matched_stop``
-    (``python/sglang/srt/managers/detokenizer_manager.py:190-221``) cuts
-    the returned text at the leftmost stop-string occurrence; the default
-    ``no_stop_trim=False`` (``SamplingParams.no_stop_trim``,
-    ``sampling_params.py:153``) strips -- like vLLM's default, unlike HF,
-    which always keeps. Pass ``no_stop_trim=True`` to model the kept
-    variant, which returns the text through the stop string's end.
+    Parameters
+    ----------
+    backend : Backend
+        Backend supplying decoded output prefixes.
+    output_ids : tuple[int, ...]
+        Recorded continuation IDs in generation order.
+    stop_text : str
+        Nonempty string searched within the decoded text.
+    no_stop_trim : bool, default False
+        Retain the matched string in the returned text.
 
-    Deliberate divergences from the other engines, each pinned by the
-    research log (``docs/RESEARCH_LOG.md``, Cycle 1, SGLang section):
+    Returns
+    -------
+    StopOutcome
+        Availability, fired status and IDs through the first matching step.
+        The returned text ends before the leftmost match by default and
+        includes it when ``no_stop_trim`` is true.
 
-    - No ``min_tokens`` equivalent: upstream ``min_new_tokens`` only clips
-      the length budget (``scheduler.py:2631-2634``); the finish path never
-      consults it, so this emulation takes no ``min_tokens`` parameter --
-      vLLM gates all stops behind ``min_tokens``, SGLang gates nothing.
-    - Stop string beats EOS in the same step: ``update_finish_state``
-      (``schedule_batch.py:1913-1950``) runs the str-based check before the
-      token-based (EOS) check -- the shipped fix for
-      https://github.com/sgl-project/sglang/issues/28802. A stop past
-      ``max_new_tokens`` demotes to a length finish (not emulated: the lab
-      replays a recorded output, so there is no length budget).
-    - Multi-stop selection is first-listed, not earliest-completing: the
-      upstream check iterates ``stop_strs`` in list order (it even carries
-      ``# TODO(lmzheng): handle the case where multiple stop strs are
-      hit``) -- a hard divergence from vLLM PR #49391, whose Python side
-      selects ``min(stop_index + len(stop_str))`` with ties broken by list
-      order (pinned by ``tests/detokenizer/test_check_stop_strings.py``).
-      That selection happens across the stop list in one check, so it is
-      computed by the caller (``diffbackends``) from these per-stop cells:
-      the SGLang winner is the fired stop with the smallest firing step,
-      ties broken by list order -- exactly the research-log caveat that
-      with 1 token/step the earlier-completing stop still fires at its own
-      step and list order decides only when >=2 stops match within one
-      check.
-
-    ``truncated_ids`` keeps the ids through the firing step (the trim is
-    text-level upstream); the exposed ``StopOutcome.returned_text`` is the
-    text SGLang would return (trimmed at the stop start, or through the
-    stop end when ``no_stop_trim=True``). SGLang's ``stop_regex`` is out of
-    scope (it is not a stop string; see the USAGE.md note).
+    Notes
+    -----
+    The comparison caller handles several stop strings, ordering them by
+    firing step and then by input-list position. The serving design records
+    the pinned upstream source and the scope of EOS comparisons.
     """
     if not _valid_token_ids(output_ids) or type(stop_text) is not str or not stop_text:
         return StopOutcome(False, False, tuple(output_ids), "invalid_emulation_input")
@@ -829,10 +761,20 @@ def emulate_sglang_stop(
 
 
 def emulate_eos_stop(output_ids: tuple[int, ...], eos_id: int | None) -> StopOutcome:
-    """Emulate an EOS-terminated competitor (lm-eval appends EOS to its stop
-    sequences; vLLM and llama.cpp stop on EOS by default): truncate before
-    the first EOS token. The lab itself generates through EOS, so this cell
-    shows what changes if it had not.
+    """Replay termination at the first configured EOS token.
+
+    Parameters
+    ----------
+    output_ids : tuple[int, ...]
+        Recorded continuation IDs in generation order.
+    eos_id : int or None
+        Nonnegative configured EOS token ID. ``None`` marks missing evidence.
+
+    Returns
+    -------
+    StopOutcome
+        Availability, fired status and retained IDs before the first EOS. All
+        IDs are retained when an available replay reaches the cap.
     """
     ids = tuple(output_ids)
     if eos_id is None:
@@ -846,17 +788,32 @@ def emulate_eos_stop(output_ids: tuple[int, ...], eos_id: int | None) -> StopOut
 
 
 class TruncatedPromptBackend:
-    """Wrap a backend, truncating every encoded prompt mid-token.
+    """Drop trailing UTF-8 bytes from a rendered prompt before tokenization.
 
-    ``encode(text)`` drops ``drop_bytes`` trailing bytes (whole-UTF-8-char
-    granularity; see ``core.truncate_text_tail``) and re-encodes, so the
-    model sees a prompt truncated in the middle of its final token.
-    ``decode`` and ``generate`` pass through untouched. Used by the
-    prompt-boundary sensitivity sweep.
+    The byte cut may land inside a tokenizer token. It must end at a UTF-8
+    code-point boundary. The prompt-boundary sweep uses this wrapper.
     """
 
     def __init__(self, inner: Backend, drop_bytes: int) -> None:
-        """Wrap ``inner``, truncating the prompt by whole bytes."""
+        """Wrap a tokenizer with a UTF-8 tail truncation.
+
+        Parameters
+        ----------
+        inner : Backend
+            Backend owning encoding, decoding and generation.
+        drop_bytes : int
+            Positive number of trailing UTF-8 bytes to remove before encoding.
+
+        Returns
+        -------
+        None
+            Stores the wrapper policy and its distinct backend fingerprint.
+
+        Raises
+        ------
+        ValueError
+            The byte count is invalid or the backend fingerprint is missing.
+        """
         if type(drop_bytes) is not int or drop_bytes < 1:
             raise ValueError("drop_bytes must be a positive integer")
         inner_fingerprint = getattr(inner, "fingerprint", None)
@@ -870,20 +827,65 @@ class TruncatedPromptBackend:
         self.hf_stop_token_bytes = getattr(inner, "hf_stop_token_bytes", None)
 
     def encode(self, text: str) -> tuple[int, ...]:
-        """Encode the complete rendered prompt into raw token IDs."""
+        """Encode after dropping the configured UTF-8 tail bytes.
+
+        Parameters
+        ----------
+        text : str
+            Complete rendered prompt before byte truncation.
+
+        Returns
+        -------
+        tuple[int, ...]
+            Wrapped tokenizer IDs for the truncated prompt, provided the cut ends
+            at a code-point boundary.
+
+        Raises
+        ------
+        ValueError
+            The truncation boundary splits a UTF-8 code point.
+        """
         mutated = truncate_text_tail(text, self._drop_bytes)
         if mutated is None:
             raise ValueError("prompt_truncation_splits_codepoint")
         return self._inner.encode(mutated)
 
     def decode(self, token_ids: tuple[int, ...]) -> str:
-        """Decode token IDs without dropping special tokens."""
+        """Decode IDs using the wrapped tokenizer.
+
+        Parameters
+        ----------
+        token_ids : tuple[int, ...]
+            Token IDs in their recorded order.
+
+        Returns
+        -------
+        str
+            Decoded text from the wrapped backend, with its special-token policy.
+        """
         return self._inner.decode(token_ids)
 
     def generate(
         self, input_ids: tuple[int, ...], *, max_new_tokens: int, seed: int, cancel: Event
     ) -> Generation:
-        """Generate exactly the cap unless cancelled or failed."""
+        """Generate from the supplied prompt IDs.
+
+        Parameters
+        ----------
+        input_ids : tuple[int, ...]
+            Raw encoded prompt IDs supplied to the wrapped backend.
+        max_new_tokens : int
+            Maximum requested continuation length in tokens.
+        seed : int
+            Deterministic request seed forwarded to the wrapped backend.
+        cancel : Event
+            Request event forwarded for cooperative cancellation.
+
+        Returns
+        -------
+        Generation
+            Raw continuation and terminal status from the wrapped backend.
+        """
         return self._inner.generate(
             input_ids, max_new_tokens=max_new_tokens, seed=seed, cancel=cancel
         )
@@ -916,7 +918,27 @@ class TokenTruncatedPromptBackend:
     """
 
     def __init__(self, inner: Backend, drop_tokens: int) -> None:
-        """Wrap ``inner``, truncating the prompt by whole tokens."""
+        """Wrap a base tokenizer with trailing-token truncation.
+
+        Parameters
+        ----------
+        inner : Backend
+            Backend that encodes prompts without appended prefill IDs anywhere in
+            its wrapper chain.
+        drop_tokens : int
+            Positive number of trailing token IDs to remove.
+
+        Returns
+        -------
+        None
+            Stores the wrapper policy and its distinct backend fingerprint.
+
+        Raises
+        ------
+        ValueError
+            The count or backend fingerprint is invalid, or a wrapped backend
+            appends prefill IDs.
+        """
         if type(drop_tokens) is not int or drop_tokens < 1:
             raise ValueError("drop_tokens must be a positive integer")
         inner_fingerprint = getattr(inner, "fingerprint", None)
@@ -945,40 +967,101 @@ class TokenTruncatedPromptBackend:
         self.hf_stop_token_bytes = getattr(inner, "hf_stop_token_bytes", None)
 
     def encode(self, text: str) -> tuple[int, ...]:
-        """Encode the complete rendered prompt into raw token IDs."""
+        """Encode the rendered prompt and remove trailing token IDs.
+
+        Parameters
+        ----------
+        text : str
+            Complete rendered prompt before token truncation.
+
+        Returns
+        -------
+        tuple[int, ...]
+            Raw token IDs after dropping the configured number of trailing IDs.
+            The prompt must retain at least one ID.
+
+        Raises
+        ------
+        ValueError
+            The tokenizer output is not a tuple, or truncation would remove the
+            entire prompt.
+        """
         ids = self._inner.encode(text)
         if type(ids) is not tuple or self._drop_tokens >= len(ids):
             raise ValueError("prompt_token_truncation_beyond_length")
         return ids[: -self._drop_tokens]
 
     def decode(self, token_ids: tuple[int, ...]) -> str:
-        """Decode token IDs without dropping special tokens."""
+        """Decode IDs using the wrapped tokenizer.
+
+        Parameters
+        ----------
+        token_ids : tuple[int, ...]
+            Token IDs in their recorded order.
+
+        Returns
+        -------
+        str
+            Decoded text from the wrapped backend, with its special-token policy.
+        """
         return self._inner.decode(token_ids)
 
     def generate(
         self, input_ids: tuple[int, ...], *, max_new_tokens: int, seed: int, cancel: Event
     ) -> Generation:
-        """Generate exactly the cap unless cancelled or failed."""
+        """Generate from the supplied prompt IDs.
+
+        Parameters
+        ----------
+        input_ids : tuple[int, ...]
+            Raw encoded prompt IDs supplied to the wrapped backend.
+        max_new_tokens : int
+            Maximum requested continuation length in tokens.
+        seed : int
+            Deterministic request seed forwarded to the wrapped backend.
+        cancel : Event
+            Request event forwarded for cooperative cancellation.
+
+        Returns
+        -------
+        Generation
+            Raw continuation and terminal status from the wrapped backend.
+        """
         return self._inner.generate(
             input_ids, max_new_tokens=max_new_tokens, seed=seed, cancel=cancel
         )
 
 
 class TokenHealingBackend:
-    """Wraps a backend; applies HF-style token healing to every prompt.
+    """Request token healing before generation and count its outcomes.
 
-    ``generate`` first heals ``input_ids`` through the inner backend's
-    ``heal_input_ids`` (the lab's port of ``transformers`` token healing);
-    when healing is unavailable or fails, the native ids are used instead
-    -- fail-closed, never a phantom prompt. ``n_healed`` / ``n_fallback``
-    count healed vs native-fallback prompts so the experiment stage can
-    report how much of the healed run actually healed. The fingerprint
-    gains a ``+token-healing`` suffix so healed runs are distinguishable
-    in reports.
+    ``n_healed`` counts accepted healing results, including unchanged IDs.
+    ``n_fallback`` counts prompts sent to generation with native IDs after
+    an unavailable or invalid healing result. The backend fingerprint
+    carries the ``+token-healing`` suffix.
     """
 
     def __init__(self, inner: Backend) -> None:
-        """Wrap ``inner``, adding token healing to its generations."""
+        """Wrap a backend with a token-healing operation.
+
+        Parameters
+        ----------
+        inner : Backend
+            Backend exposing ``heal_input_ids`` as well as encode, decode and
+            generate.
+
+        Returns
+        -------
+        None
+            Creates the wrapper fingerprint and zeroed success and fallback
+            counters.
+
+        Raises
+        ------
+        ValueError
+            The backend lacks a string fingerprint or a callable healing
+            operation.
+        """
         inner_fingerprint = getattr(inner, "fingerprint", None)
         if type(inner_fingerprint) is not str:
             raise ValueError("Backend fingerprint must be a string")
@@ -993,17 +1076,58 @@ class TokenHealingBackend:
         self.n_fallback = 0
 
     def encode(self, text: str) -> tuple[int, ...]:
-        """Encode the complete rendered prompt into raw token IDs."""
+        """Encode a complete prompt with the wrapped tokenizer.
+
+        Parameters
+        ----------
+        text : str
+            Rendered prompt before any healing.
+
+        Returns
+        -------
+        tuple[int, ...]
+            Raw token IDs. Healing occurs later, during generation.
+        """
         return self._inner.encode(text)
 
     def decode(self, token_ids: tuple[int, ...]) -> str:
-        """Decode token IDs without dropping special tokens."""
+        """Decode IDs using the wrapped tokenizer.
+
+        Parameters
+        ----------
+        token_ids : tuple[int, ...]
+            Token IDs in their recorded order.
+
+        Returns
+        -------
+        str
+            Decoded text from the wrapped backend, with its special-token policy.
+        """
         return self._inner.decode(token_ids)
 
     def generate(
         self, input_ids: tuple[int, ...], *, max_new_tokens: int, seed: int, cancel: Event
     ) -> Generation:
-        """Generate exactly the cap unless cancelled or failed."""
+        """Heal prompt IDs before using the wrapped generation operation.
+
+        Parameters
+        ----------
+        input_ids : tuple[int, ...]
+            Raw encoded prompt IDs supplied to the wrapped backend.
+        max_new_tokens : int
+            Maximum requested continuation length in tokens.
+        seed : int
+            Deterministic request seed forwarded to the wrapped backend.
+        cancel : Event
+            Request event forwarded for cooperative cancellation.
+
+        Returns
+        -------
+        Generation
+            Raw continuation with the healed prompt, or the native prompt after
+            an unavailable or invalid healing result. Forward-cap exhaustion
+            returns a terminal error.
+        """
         heal = getattr(self._inner, "heal_input_ids", None)
         try:
             if not callable(heal):

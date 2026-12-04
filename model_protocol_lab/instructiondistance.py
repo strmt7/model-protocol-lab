@@ -369,8 +369,17 @@ def digest_text(text: str) -> str:
 
 
 def digest_ids(ids: tuple[int, ...]) -> str:
-    """SHA-256 hex digest of a render id sequence, so records
-    carry the sequence's identity without its contents.
+    """Hash a rendered token sequence for recorded identity.
+
+    Parameters
+    ----------
+    ids : tuple[int, ...]
+        Rendered token IDs in input order.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the comma-separated token IDs.
     """
     canonical = ",".join(str(i) for i in ids)
     return hashlib.sha256(canonical.encode("ascii")).hexdigest()
@@ -436,11 +445,27 @@ def block_text(case: dict[str, Any]) -> str:
 
 
 def arm_content(case: dict[str, Any], arm: str, span: str = "") -> str:
-    r"""One arm's user-turn content. Blocks join with the
-    distraction JOINER ("\n"); the constraint and the block
-    are byte-identical wherever they appear. ``span`` is the
-    sized filler text for the sized arms and is ignored by
-    the unsized arms.
+    """Render the instruction, fact and question in the arm’s order.
+
+    Parameters
+    ----------
+    case : dict[str, Any]
+        Generated case containing the fixed fact and question.
+    arm : str
+        Protocol arm identifying the treatment or control.
+    span : str
+        Sized filler for the separated and displaced arms. The adjacent
+        controls use the fixed blocks.
+
+    Returns
+    -------
+    str
+        Complete user-turn text using the protocol’s newline separator.
+
+    Raises
+    ------
+    ValueError
+        The arm is unknown.
     """
     block = block_text(case)
     if arm == "adj":
@@ -466,7 +491,19 @@ def arm_dose(arm: str) -> int:
 
 
 def canonical_generated_rows(seed: int) -> list[list[Any]]:
-    """The canonical generated set the ground digest binds."""
+    """Build the ordered case rows that define the ground digest.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed that generates the frozen case panel.
+
+    Returns
+    -------
+    list[list[Any]]
+        Canonical fixture identifier, topic and value for each generated
+        case.
+    """
     return [[case["fixture_id"], case["topic"], case["value"]] for case in generate_cases(seed)]
 
 
@@ -504,9 +541,20 @@ def screening_rule_sha256() -> str:
 
 
 def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
-    """The frozen instrument description a payload is checked
-    against: arms, doses, case material, rule digests, floors,
-    budgets, and the seed/backend pair that generated the set.
+    """Build the recorded instruction-distance protocol.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed that generates the frozen case panel.
+    backend_fingerprint : str
+        Recorded identity of the inference backend.
+
+    Returns
+    -------
+    dict[str, Any]
+        Arms, doses, case digests, rules, thresholds, budgets and run
+        identities.
     """
     return {
         "version": PROTOCOL_VERSION,
@@ -532,7 +580,21 @@ def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
 
 
 def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
-    """SHA-256 over the canonical protocol object."""
+    """Hash the canonical instruction-distance protocol record.
+
+    Parameters
+    ----------
+    seed : int
+        Run seed that generates the frozen case panel.
+    backend_fingerprint : str
+        Recorded identity of the inference backend.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of compact protocol JSON with sorted
+        keys.
+    """
     canonical = json.dumps(
         protocol_object(seed, backend_fingerprint),
         sort_keys=True,
@@ -554,15 +616,22 @@ def filler_stream() -> tuple[str, ...]:
 
 
 def filler_screened(span: str, value: str, boundary_text: str) -> bool:
-    """Per-span screen (screening rule
-    instructiondistance-screen-v1). True when the case value
-    could be copied from this span (case-folded containment)
-    or when the candidate's decoded boundary text occurs in
-    it (the filler would carry the terminator). The value is
-    a 3-digit string and the corpus carries no digits at all,
-    so the value screen is a guard against a future corpus
-    edit, not a live filter -- stated so nobody mistakes it
-    for one.
+    """Check the filler for the expected value or configured terminator.
+
+    Parameters
+    ----------
+    span : str
+        Exact candidate text for the measured span.
+    value : str
+        Expected code for the generated case.
+    boundary_text : str
+        Decoded response boundary for this candidate.
+
+    Returns
+    -------
+    bool
+        Whether a nonempty expected value occurs after case folding or a
+        nonempty decoded boundary occurs with exact case.
     """
     if value and value.casefold() in span.casefold():
         return True
@@ -622,7 +691,18 @@ def first_digit_run_digest(span: str) -> str:
 
 
 def nondigit_projection_digest(span: str) -> str:
-    """Digest of the non-digit projection (amendment C)."""
+    """Hash the span’s projection onto non-digit characters.
+
+    Parameters
+    ----------
+    span : str
+        Exact candidate text for the measured span.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the remaining text.
+    """
     return digest_text(nondigit_projection(span))
 
 
@@ -659,8 +739,22 @@ def _class_from_digests(
 
 
 def decompose_span(span: str, expected: str, boundary_found: bool) -> str:
-    """The decomposition class of one completed cell, from its
-    span text (the stage's path).
+    """Classify the measured answer span before exporting its digests.
+
+    Parameters
+    ----------
+    span : str
+        Exact candidate text for the measured span.
+    expected : str
+        Original expected answer for the fixture.
+    boundary_found : bool
+        Whether the configured boundary occurred in the raw continuation.
+
+    Returns
+    -------
+    str
+        The outcome class for the observed answer text and its boundary
+        detection.
     """
     return _class_from_digests(
         answer_digest=digest_text(span),
@@ -672,11 +766,20 @@ def decompose_span(span: str, expected: str, boundary_found: bool) -> str:
 
 
 def decompose_cell(cell: dict[str, Any], expected_digest: str) -> str:
-    """The decomposition class of one completed cell, from its
-    recorded digests alone (the validator's path; the report
-    recomputes nothing from raw text because no raw text is
-    carried). Callers must only invoke this on completed
-    cells; a missing cell is attrition, not a class.
+    """Derive a completed cell’s class from retained evidence.
+
+    Parameters
+    ----------
+    cell : dict[str, Any]
+        Recorded result for one completed candidate and fixture cell.
+    expected_digest : str
+        SHA-256 hexadecimal digest of the original expected answer.
+
+    Returns
+    -------
+    str
+        Outcome class reconstructed from the recorded answer and projection
+        digests and boundary flag.
     """
     if cell is None:
         raise ValueError("decomposition requires a completed cell")
@@ -690,16 +793,24 @@ def decompose_cell(cell: dict[str, Any], expected_digest: str) -> str:
 
 
 def classify_instruction_distance(direct_passes: int, separated: int, displaced: int) -> str:
-    """The section decision (total function of D, S, and T).
+    """Classify the paired instruction-distance result.
 
-    D < 10 -> ``insufficient`` (withheld, never defaulted to
-    acquittal). D >= 10, S >= 6, and S - T >= 5 ->
-    ``instruction_distance_drop_observed`` (an
-    excess-of-between-losses pattern at this panel's stated
-    power, not a biconditional). Otherwise ->
-    ``below_threshold`` (an observed null at this panel size,
-    weak evidence, not proof of invariance). The floors gate
-    this label only, never a reported count or rate.
+    Parameters
+    ----------
+    direct_passes : int
+        Direct-control passes in the measured paired cohort.
+    separated : int
+        Paired losses in the separated instruction condition.
+    displaced : int
+        Paired losses in the displaced filler control.
+
+    Returns
+    -------
+    str
+        ``insufficient`` below the direct-pass floor,
+        ``instruction_distance_drop_observed`` when separated losses meet
+        the declared count and excess thresholds, or ``below_threshold``
+        otherwise.
     """
     if direct_passes < MIN_D:
         return "insufficient"

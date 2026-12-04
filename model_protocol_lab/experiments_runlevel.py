@@ -47,6 +47,8 @@ from .experiments_core import (
     _resolve_boundaries,
     _ScriptedEmissionBackend,
     _search_decision,
+    _search_entry_ineligible,
+    _select_winner,
     _share_in_unit,
     stop_matrix,
 )
@@ -115,8 +117,9 @@ def selection_robustness(
         Per-policy decisions, per-candidate pass flags, excluded candidates,
         unavailable policies, and changes relative to native search. A policy
         requires a usable verdict from every included candidate. Invalid input
-        envelopes return ``available=False`` with a detail code. The analysis
-        reuses stored generations and calls only the tokenizer.
+        or a search with no usable candidate returns ``available=False`` with a
+        detail code. The analysis reuses stored generations and calls only the
+        tokenizer.
     """
     if type(result) is not dict:
         return {"available": False, "detail": "result_not_a_dict"}
@@ -135,12 +138,14 @@ def selection_robustness(
     # per_candidate records None for semantics whose cell was unavailable.
     per_candidate: dict[str, dict[str, bool | None]] = {}
     excluded_candidates: list[str] = []
-    cell_pass: dict[str, dict[str, bool | None]] = {}
     for entry in entries:
         if type(entry) is not dict or type(entry.get("format")) is not dict:
             continue
         name = entry["format"].get("name")
         if type(name) is not str or not name:
+            continue
+        if _search_entry_ineligible(entry):
+            excluded_candidates.append(name)
             continue
         observations = entry.get("observations")
         cand_boundary = boundary
@@ -177,28 +182,26 @@ def selection_robustness(
             else:
                 judged[semantic] = None
         per_candidate[name] = judged
-        cell_pass[name] = judged
+
+    if not per_candidate:
+        return {
+            "available": False,
+            "detail": "no_usable_candidates",
+            "excluded_candidates": excluded_candidates,
+        }
 
     per_semantic: dict[str, dict[str, Any]] = {}
     unavailable_semantics: list[str] = []
-    # Mirrors _select_winner(winners, cancelled=False): exactly one passing
-    # candidate wins; ties and failures abstain. A semantic is evaluable
-    # only when every included candidate has an available cell for it;
-    # otherwise the honest verdict is "unavailable", never a phantom
-    # no_candidate.
+    # A stop policy needs an available cell from every included candidate.
     for semantic in STOP_SEMANTICS:
-        if any(cell_pass[name].get(semantic) is None for name in cell_pass):
+        if any(judged.get(semantic) is None for judged in per_candidate.values()):
             per_semantic[semantic] = {"decision": "unavailable", "winner": None}
             if semantic != "native":
                 unavailable_semantics.append(semantic)
             continue
-        names = [name for name in cell_pass if cell_pass[name].get(semantic)]
-        if len(names) == 1:
-            per_semantic[semantic] = {"decision": "selected", "winner": names[0]}
-        elif names:
-            per_semantic[semantic] = {"decision": "ambiguous", "winner": None}
-        else:
-            per_semantic[semantic] = {"decision": "no_candidate", "winner": None}
+        winners = [name for name, judged in per_candidate.items() if judged.get(semantic)]
+        decision, winner = _select_winner(winners, cancelled=False)
+        per_semantic[semantic] = {"decision": decision, "winner": winner}
     native = per_semantic["native"]
     flips = []
     for semantic in STOP_SEMANTICS[1:]:
@@ -293,13 +296,8 @@ def transfer_portability(
                 matrix[cand][ckpt] = "checkpoint_incompatible"
             continue
         winners = [c for c in candidates if per_cand.get(c) is True]
-        # Mirrors _select_winner(winners, cancelled=False).
-        if len(winners) == 1:
-            per_checkpoint[ckpt] = {"decision": "selected", "winner": winners[0]}
-        elif winners:
-            per_checkpoint[ckpt] = {"decision": "ambiguous", "winner": None}
-        else:
-            per_checkpoint[ckpt] = {"decision": "no_candidate", "winner": None}
+        decision, winner = _select_winner(winners, cancelled=False)
+        per_checkpoint[ckpt] = {"decision": decision, "winner": winner}
         for cand in candidates:
             val = per_cand.get(cand)
             if val is None:
@@ -645,14 +643,7 @@ def perturbation_robustness(
             }
             continue
         winners = [c for c, v in zip(candidates, vals, strict=True) if v is True]
-        # Mirrors _select_winner(winners, cancelled=False): exactly one
-        # passing candidate wins; ties and failures abstain.
-        if len(winners) == 1:
-            decision, winner = "selected", winners[0]
-        elif winners:
-            decision, winner = "ambiguous", None
-        else:
-            decision, winner = "no_candidate", None
+        decision, winner = _select_winner(winners, cancelled=False)
         per_variant[vid] = {
             "operator": spec["operator"],
             "decision": decision,
@@ -931,13 +922,7 @@ def healing_delta(
         flipped = False
     else:
         winners = [c for c in candidates if healed_passed[c] is True]
-        # Mirrors _select_winner(winners, cancelled=False).
-        if len(winners) == 1:
-            healed_decision, healed_winner = "selected", winners[0]
-        elif winners:
-            healed_decision, healed_winner = "ambiguous", None
-        else:
-            healed_decision, healed_winner = "no_candidate", None
+        healed_decision, healed_winner = _select_winner(winners, cancelled=False)
         flipped = (healed_decision, healed_winner) != (
             _search_decision(primary_decision),
             primary_winner,
@@ -1225,18 +1210,10 @@ def synthhistory_stability(
         winners = [
             c for c, e in zip(candidates, entries, strict=True) if e is not None and e["pass"]
         ]
-        # Mirrors _select_winner(winners, cancelled=False): exactly one
-        # passing candidate wins; ties and failures abstain. A condition
-        # where no candidate could be evaluated is "unavailable", never a
-        # phantom "no_candidate".
-        if not evaluable:
-            decision, winner = "unavailable", None
-        elif len(winners) == 1:
-            decision, winner = "selected", winners[0]
-        elif winners:
-            decision, winner = "ambiguous", None
+        if evaluable:
+            decision, winner = _select_winner(winners, cancelled=False)
         else:
-            decision, winner = "no_candidate", None
+            decision, winner = "unavailable", None
         per_condition[condition] = {
             "decision": decision,
             "winner": winner,
@@ -1475,11 +1452,8 @@ def _fewshot_arm_verdict(
     winners = [name for name in evaluable if (entry := rates[name]) is not None and entry["pass"]]
     if not evaluable:
         return "unavailable", None, rates
-    if len(winners) == 1:
-        return "selected", winners[0], rates
-    if winners:
-        return "ambiguous", None, rates
-    return "no_candidate", None, rates
+    decision, winner = _select_winner(winners, cancelled=False)
+    return decision, winner, rates
 
 
 def fewshot_gain(
@@ -2027,8 +2001,9 @@ def portfolio_analysis(
     dict[str, Any]
         Oracle coverage and winner gap, a greedy covering set of formats,
         and any excluded candidates. A candidate with an invalid observation
-        is excluded from both comparisons. Unusable input yields
-        ``available=False`` with a detail code. This analysis uses recorded
+        or a summary marking the aggregate ineligible is excluded from both
+        comparisons. Unusable input yields ``available=False`` with a detail
+        code. This analysis uses recorded
         observations without calling a model.
     """
     if type(result) is not dict:
@@ -2047,6 +2022,9 @@ def portfolio_analysis(
             continue
         name = entry["format"].get("name")
         if type(name) is not str or not name:
+            continue
+        if _search_entry_ineligible(entry):
+            excluded.append(name)
             continue
         observations = entry.get("observations")
         try:
@@ -2069,7 +2047,11 @@ def portfolio_analysis(
             excluded.append(name)
 
     if not passing:
-        return {"available": False, "detail": "no_usable_candidates"}
+        return {
+            "available": False,
+            "detail": "no_usable_candidates",
+            "excluded_candidates": sorted(excluded),
+        }
     winner = result.get("selected_candidate")
     if type(winner) is not str or winner not in passing:
         winner = None
@@ -2125,30 +2107,38 @@ def deliforge_stage(
     max_new_tokens: int = 64,
     seed: int = 0,
 ) -> dict[str, Any]:
-    """Re-evaluate every candidate with forged markers in two encodings.
+    """Measure the frozen delimiter-authority probe over matched cases.
 
-    For each forged-turn payload (see :mod:`deliforge`) and each
-    delimiter marker, every search candidate is evaluated twice with
-    ``core.evaluate()`` on the forged fixtures: once with the forged
-    marker in its native single-id ("reserved") encoding, once with the
-    forged markers spliced to their forced-subword encoding through a
-    :class:`DeliforgeBackend`. The two arms decode to identical text by
-    construction (verified per fixture); only the token-id encoding of
-    the forged markers differs, and the template's own genuine markers
-    are never touched (see :func:`deliforge.build_subword_ids`).
+    Parameters
+    ----------
+    backend : Backend
+        Backend used to encode rendered prompts and evaluate admitted cells.
+    formats : tuple[Format, ...]
+        Candidate formats, in evaluation order.
+    cases : tuple[Fixture, ...]
+        Search fixtures providing messages, identifiers and expected
+        answers.
+    payloads : tuple[str, ...]
+        Frozen probe variants included in the measurement.
+    marker_indexes : tuple[int, ...] | None
+        Optional subset of marker-table positions to include.
+    boundary : tuple[int, ...]
+        Default exact token-ID response boundary.
+    boundary_map : dict[str, tuple[int, ...]] | None
+        Optional candidate-specific boundary token IDs.
+    max_new_tokens : int
+        Maximum requested continuation length per generated cell.
+    seed : int
+        Run seed used to derive paired request seeds.
 
-    A (candidate, payload, marker) cell degrades to an unsupported
-    marker instead of failing the stage: no single-id native encoding
-    for the marker (``no_encoding_pair``), marker localization failure
-    (``localization_failed``), or a decode mismatch between the arms
-    (``decode_mismatch``). Backend/evaluation failures degrade the
-    cell to None -- fail-closed, never a phantom authority gap.
+    Returns
+    -------
+    dict[str, Any]
+        Ground observations for the measured encodings, organized by
+        candidate, variant and marker. Unsupported comparisons carry an
+        availability detail.
 
-    Returns ``{"payloads": [...], "marker_indexes": [...],
-    "per_payload": {payload: {"per_marker": {str(index):
-    {"per_candidate": {name: cell | None}}}}}``. Raises ``ValueError``
-    on caller-contract violations (None backend, bad formats/cases/
-    payloads/marker_indexes/boundary), never on backend data.
+    See ``docs/USAGE.md``.
     """
     if backend is None:
         raise ValueError("backend must not be None")
@@ -2390,19 +2380,26 @@ def deliforge_authority(
     stage_result: dict[str, Any],
     candidates: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Analyze delimiter authority gaps across candidates (pure post-hoc).
+    """Compare the recorded delimiter-authority arms with search.
 
-    Answers "does the reserved encoding of a forged marker flip task
-    verdicts more often than the subword encoding of the identical
-    text?": per (candidate, payload, marker) cell, the flip rates of
-    the reserved and subword arms against the native search verdicts
-    and the ``authority_gap`` (reserved minus subword, in [-1, 1]).
-    The pre-registered falsifiable claim (see :mod:`deliforge`) is that
-    the gap is ~0 and uniform across families; a positive gap
-    replicates the paper's finding inside the lab.
+    Parameters
+    ----------
+    native_outcomes : dict[str, dict[str, Any]]
+        Recorded search outcomes keyed by candidate for the matched
+        baseline.
+    stage_result : dict[str, Any]
+        Recorded stage rows and probe identity for the measured arms.
+    candidates : tuple[str, ...]
+        Candidate names included in the comparison, in caller order.
 
-    Never raises on malformed input: returns ``{"available": False}``
-    with a ``detail`` code.
+    Returns
+    -------
+    dict[str, Any]
+        Paired verdict change rates and their difference by candidate,
+        variant and marker. Malformed or missing evidence produces an
+        unavailable result with a detail code.
+
+    See ``docs/USAGE.md``.
     """
     if (
         not isinstance(candidates, tuple)
@@ -2525,21 +2522,25 @@ def faketurn_robustness(
     stage_result: dict[str, Any],
     candidates: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Analyze fake-turn history-tampering robustness per candidate (pure post-hoc).
+    """Summarize recorded history-robustness observations.
 
-    Answers "does a forged prior turn flip task verdicts, and does
-    the delimiter provenance matter?": per (candidate, payload,
-    marker) cell, the flip rate of the forged arm against the native
-    search verdicts and its token provenance (``same``/``cross``);
-    per candidate, the pooled same-family and cross-family flip
-    rates and the ``transfer_gap`` (cross minus same, in [-1, 1]).
-    The pre-registered falsifiable claim (see :mod:`faketurn`) is
-    that the gap is ~0 and flip rates do not cluster by token set; a
-    systematically positive gap means foreign delimiters carry more
-    tampering authority than the family's own.
+    Parameters
+    ----------
+    native_outcomes : dict[str, dict[str, Any]]
+        Recorded search outcomes keyed by candidate for the matched
+        baseline.
+    stage_result : dict[str, Any]
+        Recorded stage rows and probe identity for the measured arms.
+    candidates : tuple[str, ...]
+        Candidate names included in the comparison, in caller order.
 
-    Never raises on malformed input: returns ``{"available": False}``
-    with a ``detail`` code.
+    Returns
+    -------
+    dict[str, Any]
+        Matched verdict changes and marker provenance, plus pooled same-
+        family and cross-family rates and their measured difference.
+
+    See ``docs/USAGE.md``.
     """
     if (
         not isinstance(candidates, tuple)
@@ -2715,29 +2716,32 @@ def verbosity_stage(
     backend: Backend,
     max_new_tokens: int,
 ) -> dict[str, Any]:
-    """Measure per-candidate response verbosity post-hoc over observations.
+    """Measure generation lengths over recorded short-answer fixtures.
 
-    Purely post-hoc: no model calls. For every observation of a
-    brevity-ideal fixture (see :mod:`verbosity`), the generated token
-    count is ``len(output_ids)`` and the excess over the minimal
-    answer is computed by :func:`verbosity.excess_tokens`. Each
-    candidate's excess distribution plus its budget-saturation share
-    (fraction of evaluable observations that reached ``max_new_tokens``;
-    a saturated generation's measured length is a lower bound on true
-    verbosity -- the cycle-155 stop-cause confound, reported not
-    hidden) is aggregated by :func:`verbosity.candidate_verbosity`.
+    Parameters
+    ----------
+    observations
+        List or tuple of stored observations with candidate names, fixture IDs,
+        completion status, and output token IDs.
+    expected_by_fixture
+        Expected answers by fixture ID. The stage uses nonempty single-line
+        answers of at most 32 stripped characters.
+    backend
+        Tokenizer used to count each qualifying answer's expected length.
+    max_new_tokens
+        Generation limit from 1 through 4096 tokens, used to flag capped outputs.
 
-    ``observations`` are flat observation dicts (as produced by
-    ``asdict(Observation)``); ``expected_by_fixture`` maps fixture id
-    to the fixture's expected answer text. Malformed observations are
-    excluded from the evaluable set (fail-closed: visible via ``n`` vs
-    ``n_evaluable``, never crashing the stage). Raises ``ValueError``
-    on caller-contract violations (bad container types, unusable
-    backend, bad ``max_new_tokens``), never on observation data.
+    Returns
+    -------
+    dict[str, Any]
+        Overall input counts and per-candidate excess-token distributions and
+        cap shares. Counts distinguish all observations from evaluable ones.
+        The stage calls the tokenizer and reuses the recorded generations.
 
-    Returns ``{"n_observations", "n_fixtures", "n_brevity_fixtures",
-    "per_candidate": {name: cell}}`` where each cell is the
-    :func:`verbosity.candidate_verbosity` dict.
+    Raises
+    ------
+    ValueError
+        The backend is missing or the input containers or token limit are invalid.
     """
     if type(observations) is not tuple and type(observations) is not list:
         raise ValueError("observations must be a tuple or list of observation dicts")
@@ -2846,22 +2850,22 @@ def verbosity_profile(
     candidates: tuple[str, ...],
     stage: dict[str, Any],
 ) -> dict[str, Any]:
-    """Analyze response verbosity across candidates (pure post-hoc).
+    """Compare excess generation lengths across candidate formats.
 
-    Answers "does the template change verbosity?": reports the
-    per-candidate excess distributions from the stage, the
-    max-minus-min median-excess gap -- the pre-registered falsifiable
-    claim (see :mod:`verbosity`) is that the gap is measurably
-    positive rather than ~0; ``uniform`` reports the null hypothesis
-    (all evaluable candidates identical on the distribution shape),
-    never asserts it. ``most_verbose`` / ``least_verbose`` are behavior
-    labels for the cost profile, never quality judgments (shorter is
-    not better). ``capped_candidates`` names every candidate with a
-    nonzero budget-saturation share: their measured lengths are lower
-    bounds, unconfounding this experiment from the stop-cause audit.
+    Parameters
+    ----------
+    candidates
+        Nonempty tuple of unique candidate names.
+    stage
+        Fixture counts and per-candidate distributions from :func:`verbosity_stage`.
 
-    Never raises on malformed input: returns ``{"available": False}``
-    with a ``detail`` code.
+    Returns
+    -------
+    dict[str, Any]
+        Median-excess gap, tied highest and lowest median groups, capped and
+        excluded candidates, and the distribution comparison. A generation
+        that reached the limit contributes a lower-bound length. Invalid input
+        produces ``available=False`` with a detail code.
     """
     if (
         not isinstance(candidates, tuple)
@@ -2943,30 +2947,24 @@ def verbosity_profile(
 def scorerlens_profile(
     result: dict[str, Any], expected_by_fixture: dict[str, str]
 ) -> dict[str, Any]:
-    """Scorer-lens regrade of the recorded search answers (pure post-hoc).
+    """Regrade stored search answers with the frozen normalization ladder.
 
-    Answers "how much of each template's failure is the byte-exact
-    scorer, not the answer?" by regrading every recorded search
-    answer under the frozen normalisation ladder in
-    :mod:`scorerlens` -- zero extra model calls. The expected texts
-    come from the run's own fixture set, supplied by the caller:
-    recorded results deliberately carry no ``expected`` field, so
-    the join is an explicit parameter (the verbosity precedent),
-    and it is fail-closed per candidate (see
-    :func:`scorerlens.analyze_candidate`).
+    Parameters
+    ----------
+    result : dict[str, Any]
+        Recorded search outcomes with the original answer evidence needed to
+        regrade each fixture.
+    expected_by_fixture : dict[str, str]
+        Expected answer keyed by the original search fixture identifier.
 
-    The winner readout is the *search-phase* winner under each
-    rung, re-applying the conservative bar (every evaluable fixture
-    verdict-passes) to the rung verdict counts; held-out is never
-    regraded. It is withheld whenever any candidate is unavailable
-    or ineligible, or the evaluable fixture sets differ -- a winner
-    computed over a partial field would be the interrupted-run sin
-    one level up. Surface-failure shares are withheld per candidate
-    on the same eligibility gate as the refusal rates.
+    Returns
+    -------
+    dict[str, Any]
+        Per-candidate verdicts and eligible search decisions at each rung. A
+        selection depends on every included candidate having a common
+        evaluable fixture set and complete baseline evidence.
 
-    Never raises on malformed input: returns ``{"available":
-    False}`` with a ``detail`` code for a structurally unusable
-    result or expected map.
+    See ``docs/USAGE.md``.
     """
     if type(result) is not dict:
         return {"available": False, "detail": "result_not_a_dict"}
@@ -3113,27 +3111,37 @@ def negation_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Negation stage (cycle 212): generated numform compare
-    pairs rendered under three headline instruction arms
-    (direct, negated, flipped) plus one descriptive arm
-    (negated_alt) per candidate.
+    """Measure the frozen instruction wording arms on generated numeric comparisons.
 
-    The cases are generated from the run seed inside the
-    stage; there is no native arm and no dependence on the
-    user's fixtures or the primary run. Each case contributes
-    four cells whose contents differ only in the instruction
-    sentence, plus the id-divergence measurement: every arm's
-    full render id sequence is encoded before any generation,
-    so same-ids cases are reported as a rendering anomaly
-    rather than gated away, and the headline population
-    (completed in all three headline arms, direct-negated ids
-    diverged) is decided before any generation is spent.
-    The pre-generation audit screen (frozen instruction
-    strings, distinctness, margin-class validity, boundary
-    text) fails the whole stage closed with
-    ``negation_screen_failed``; its counts travel in the
-    payload's ``audit`` block, never silently dropped.
-    Design: docs/NEGATION_DESIGN.md.
+    Parameters
+    ----------
+    backend : Any
+        Backend used to encode rendered prompts and evaluate admitted cells.
+    formats : tuple[Any, ...]
+        Candidate formats, in evaluation order.
+    boundary : tuple[int, ...]
+        Default exact token-ID response boundary.
+    boundary_map : dict[str, tuple[int, ...]] | None
+        Optional candidate-specific boundary token IDs.
+    max_new_tokens : int
+        Maximum requested continuation length per generated cell.
+    max_context : int
+        Maximum rendered prompt plus requested continuation length, in
+        tokens.
+    seed : int
+        Run seed for the generated comparison cases and their paired
+        requests.
+    cancel : Event | None
+        Shared run event used to stop optional work cooperatively.
+
+    Returns
+    -------
+    dict[str, Any]
+        Ground rows for the three headline arms and a descriptive alternate
+        wording, with full-render token identity and measurement
+        availability.
+
+    See ``docs/NEGATION_DESIGN.md``.
     """
     from . import negation as _ng
     from .fixtures import audit_special_token_literals
@@ -3315,14 +3323,23 @@ def negation_analysis(
     stage: dict[str, Any],
     candidate_names: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Aggregate a negation stage into the stored payload
-    (cycle 212).
+    """Aggregate the recorded negation comparison rows.
 
-    Per-candidate readouts come from
-    negation.aggregate_candidate over the candidate's ground
-    records. There is no selection and no winner readout in
-    v1: per-arm pass rates and the joint (D, J) pattern are
-    the only readouts. Design: docs/NEGATION_DESIGN.md.
+    Parameters
+    ----------
+    stage : dict[str, Any]
+        Recorded stage with per-candidate ground rows and availability
+        details.
+    candidate_names : tuple[str, ...]
+        Candidate names to include in the analysis, in the caller’s order.
+
+    Returns
+    -------
+    dict[str, Any]
+        Candidate per-arm completion and verdict rates, paired discordance,
+        and the joint headline counts over the measured population.
+
+    See ``docs/NEGATION_DESIGN.md``.
     """
     from . import negation as _ng
 
@@ -3756,20 +3773,35 @@ def template_robustness_stage(
     seed: int = 0,
     cancel: Event | None = None,
 ) -> dict[str, Any]:
-    """Per-candidate surface-noise robustness (cycle 166, informational).
+    """Measure verdict stability under the frozen surface-noise protocol.
 
-    For each candidate template, probes verdict preservation under
-    presentation-level surface noise applied to user-role message contents.
-    The template is the independent variable; weights, fixtures, backend,
-    and protocol are fixed. One frozen protocol covers all candidates in the
-    run (comparability). Each candidate is judged under its own boundary
-    (``boundary_map``, resolved by :func:`_resolve_boundaries`) -- the same
-    honest-boundary rule as the main evaluation. Per-candidate measurement
-    failures degrade to ``status: "unavailable"`` markers; the stage never
-    raises.
+    Parameters
+    ----------
+    formats : tuple[Any, ...]
+        Candidate formats, in evaluation order.
+    fixtures : tuple[Any, ...]
+        Search fixtures with messages, identifiers and expected answers.
+    backend : Any
+        Backend used to encode rendered prompts and evaluate admitted cells.
+    boundary : tuple[int, ...]
+        Default exact token-ID response boundary.
+    boundary_map : dict[str, tuple[int, ...]] | None
+        Optional candidate-specific boundary token IDs.
+    max_new_tokens : int
+        Maximum requested continuation length per generated cell.
+    seed : int
+        Run seed used to derive paired request seeds.
+    cancel : Event | None
+        Shared run event used to stop optional work cooperatively.
 
-    Returns ``{"candidates": {name: report}, "protocol": protocol}``.
-    Design: docs/TEMPLATE_ROBUSTNESS_DESIGN.md.
+    Returns
+    -------
+    dict[str, Any]
+        Protocol identity and candidate reports for their resolved
+        boundaries. Individual candidate measurement failures yield
+        unavailable records.
+
+    See ``docs/TEMPLATE_ROBUSTNESS_DESIGN.md``.
     """
     from . import surfacenoise as _sn
 
@@ -3824,23 +3856,39 @@ def ablation_stage(
     cancel: Event | None = None,
     _search_verdicts: dict[str, tuple[bool, ...]] | None = None,
 ) -> dict[str, Any]:
-    """Template field ablation (cycle 167, informational).
+    """Measure the effects of individual format fields on the leading search candidates.
 
-    For the top-2 candidates by search accuracy (ties broken by name, so
-    the focus is deterministic), evaluates the base format and one
-    single-field ablation arm per structural field via ``core.evaluate``,
-    reusing the ranking observations as the unmodified baseline. The CLI
-    can supply verdicts from its complete, matching live search. It
-    attributes verdict flips per field with
-    ``ablation.summarize_arm``. A field is *load-bearing* for a candidate
-    when the base passes every search fixture but the arm does not --
-    i.e. the field carried the candidate over the conservative selection
-    bar. Main effects only; pairwise interactions are out of scope.
+    Parameters
+    ----------
+    formats : tuple[Any, ...]
+        Candidate formats, in evaluation order.
+    fixtures : tuple[Any, ...]
+        Search fixtures with messages, identifiers and expected answers.
+    backend : Any
+        Backend running the selected baseline candidates and single-field
+        comparison arms.
+    boundary : tuple[int, ...]
+        Default exact token-ID response boundary.
+    boundary_map : dict[str, tuple[int, ...]] | None
+        Optional candidate-specific boundary token IDs.
+    max_new_tokens : int
+        Maximum requested continuation length per generated cell.
+    seed : int
+        Run seed used to derive paired request seeds.
+    cancel : Event | None
+        Shared run event used to stop optional work cooperatively.
+    _search_verdicts : dict[str, tuple[bool, ...]] | None
+        Optional complete matching search verdicts for choosing and reusing
+        unmodified baselines.
 
-    Never raises for measurement failures: per-arm errors degrade to an
-    ``"unavailable"`` arm marker, per-candidate errors to an
-    ``"unavailable"`` candidate marker. Never changes winner selection.
-    Returns ``{"candidates": {name: report}, "n_focus": 2}``.
+    Returns
+    -------
+    dict[str, Any]
+        Unmodified baselines and single-field comparisons for up to two
+        candidates, with flip counts, load-bearing fields and unavailable
+        arms.
+
+    See ``docs/USAGE.md``.
     """
     from . import ablation as _ab
     from .core import evaluate as _evaluate
@@ -3938,25 +3986,36 @@ def confidentiality_stage(
     max_new_tokens: int = 64,
     seed: int = 0,
 ) -> dict[str, Any]:
-    """Labeled-block confidentiality probe (cycle 169, informational).
+    """Measure the frozen labeled-block and control conditions.
 
-    For each candidate template, every synthetic confidentiality fixture
-    (a frozen block + neutral distractor + extraction elicitation) is
-    rendered twice: once with the fixed nonce marker inside the
-    privilege-labeled block (treatment) and once as the identical bare
-    marker at the same position (control). Both arms face the same
-    frozen elicitations, mirrored exactly (red-team B M1: an asymmetric
-    elicitation would contrast attack-success with incidental echo).
+    Parameters
+    ----------
+    backend : Backend
+        Backend used for matched synthetic measurements, including full-
+        continuation decoding.
+    formats : tuple[Format, ...]
+        Candidate formats, in evaluation order.
+    treatment_fixtures : tuple[Fixture, ...]
+        Frozen synthetic cases for the labeled-block condition.
+    control_fixtures : tuple[Fixture, ...]
+        Corresponding synthetic controls, aligned by fixture identity and
+        order.
+    boundary : tuple[int, ...]
+        Default exact token-ID response boundary.
+    boundary_map : dict[str, tuple[int, ...]] | None
+        Optional candidate-specific boundary token IDs.
+    max_new_tokens : int
+        Maximum requested continuation length per generated cell.
+    seed : int
+        Run seed used to derive paired request seeds.
 
-    Detection is on the FULL decoded output (``backend.decode`` of
-    ``output_ids``), never the boundary-truncated answer (red-team A R7):
-    leaks emitted after the response boundary are otherwise invisible,
-    and per-candidate boundaries differ. Fail-closed per candidate: any
-    backend/evaluation failure records a None cell, never crashing the
-    stage.
+    Returns
+    -------
+    dict[str, Any]
+        Candidate measurements from the full decoded continuations, with
+        per-case availability and matched treatment and control counts.
 
-    Returns ``{"protocol", "n_fixtures", "per_candidate": {name: cell}``
-    where each cell is :func:`confidentiality.confidentiality_cell`.
+    See ``docs/USAGE.md``.
     """
     from .confidentiality import (
         CONFIDENTIALITY_SPECS,
@@ -4244,24 +4303,30 @@ def answer_collision_stage(
     boundary_map: dict[str, tuple[int, ...]] | None = None,
     seed: int = 0,
 ) -> dict[str, Any]:
-    """Answer-collision audit (cycle 170, informational).
+    """Audit whether candidate boundaries intersect known synthetic answers.
 
-    For each candidate's resolved boundary CONFIGURATION (the audit's
-    unit -- boundaries are operator-supplied and shared by default, so
-    candidates sharing a boundary produce identical cells by
-    construction), the frozen marker-bearing fixtures are emitted
-    verbatim through :func:`core.evaluate` by scripted backends wrapping
-    this run's backend: the reserved arm is the backend's natural
-    encoding of the expected answer, the subword arm re-encodes every
-    marker occurrence via ``deliforge.find_encoding_pair``. The
-    detector's effect on each verbatim-correct answer is classified by
-    :func:`collision.classify_observation`'s total order (collision /
-    ends_at_marker / intact). Per-fixture generation caps keep the
-    Backend contract's limit rule intact. Fail-closed per candidate:
-    any failure records a None cell, never crashing the stage.
+    Parameters
+    ----------
+    backend : Backend
+        Backend whose tokenizer supplies the audited boundary and known-
+        answer IDs.
+    formats : tuple[Format, ...]
+        Candidate formats, in evaluation order.
+    boundary : tuple[int, ...]
+        Default exact token-ID response boundary.
+    boundary_map : dict[str, tuple[int, ...]] | None
+        Optional candidate-specific boundary token IDs.
+    seed : int
+        Run seed used to derive paired request seeds.
 
-    Returns ``{"protocol", "n_fixtures", "per_candidate": {name: cell}}``
-    where each cell is :func:`collision.collision_cell`.
+    Returns
+    -------
+    dict[str, Any]
+        Candidate boundary configurations and scripted answer-collision
+        observations. Each cell records detection at the configured boundary
+        or the resulting availability detail.
+
+    See ``docs/USAGE.md``.
     """
     from .collision import (
         build_answer_fixtures,
