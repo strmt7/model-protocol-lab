@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -112,6 +113,28 @@ class SourceAndVerdictTests(unittest.TestCase):
                     self.assertRaisesRegex(local_ci.SourceError, "inside Git metadata"),
                 ):
                     local_ci._receipt_destination(checkout, path)
+
+    def test_private_scope_diagnostics_are_bounded_and_outside_checkout(self):
+        """Retain only bounded local tails and reject source or reused paths."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            destination = local_ci._new_diagnostics_directory(ROOT, root / "diagnostics")
+            if os.name == "posix":
+                self.assertEqual(destination.stat().st_mode & 0o777, 0o700)
+            with self.assertRaisesRegex(local_ci.SourceError, "must be new"):
+                local_ci._new_diagnostics_directory(ROOT, destination)
+            with self.assertRaisesRegex(local_ci.SourceError, "outside the checkout"):
+                local_ci._new_diagnostics_directory(ROOT, ROOT / "mpl-private-diagnostics")
+            work = root / "scope"
+            invocation = work / "scope-fixture"
+            invocation.mkdir(parents=True)
+            (invocation / "sdist-run-failure.log").write_bytes(b"private fixture\n")
+            local_ci._retain_scope_diagnostics(work, destination, b"x" * 70000)
+            self.assertEqual(
+                (destination / "sdist-run-failure.log").read_bytes(), b"private fixture\n"
+            )
+            self.assertEqual((destination / "sdist-scope.stderr").stat().st_size, 65536)
+            self.assertFalse((destination / "sdist-collection-failure.log").exists())
 
     def test_child_environment_ignores_checkout_and_pycache_overrides(self):
         with patch.dict(
@@ -300,8 +323,18 @@ class LocalExecutionTests(unittest.TestCase):
             (self.work / "build-record.json").write_text(json.dumps(record), encoding="utf-8")
             lane = local_ci.Lane("artifacts", SHA)
 
-            def command(_lane, label, _args, failed=(scope_state == "failed"), **_kwargs):
-                return _process(code=int(label == "executed sdist scope" and failed))
+            diagnostic = scope_state == "failed"
+            self.runner.diagnostics_dir = self.work / "private" if diagnostic else None
+            if diagnostic:
+                self.runner.diagnostics_dir.mkdir(mode=0o700)
+
+            def command(_lane, label, args, failed=diagnostic, **kwargs):
+                if label == "executed sdist scope" and failed:
+                    self.assertEqual(
+                        Path(args[args.index("--work") + 1]), Path(kwargs["env"]["TMPDIR"])
+                    )
+                    return _process(code=1, stderr=b"private install details")
+                return _process()
 
             with (
                 self.subTest(epoch=epoch, phase=phase, commit=commit, scope=scope_state),
@@ -316,6 +349,11 @@ class LocalExecutionTests(unittest.TestCase):
                 if call.args[1] == "executed sdist scope":
                     self.assertFalse(Path(call.kwargs["env"]["TMPDIR"]).exists())
             if scope_state == "failed":
+                self.assertEqual(
+                    (self.runner.diagnostics_dir / "sdist-scope.stderr").read_bytes(),
+                    b"private install details",
+                )
+                self.assertNotIn("private install details", json.dumps(lane.receipt()))
                 self.assertEqual(
                     lane.evidence[-1],
                     {

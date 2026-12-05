@@ -13,14 +13,16 @@ The 0.2.0 release decision remains with the repository owner. An exact
 candidate needs the complete release-policy result, an executable
 artifact rehearsal, and current analyzer evidence. RR-05 is parked.
 
-The complete 0.2.0 release policy rejected `5fb052b` on one required
+The complete 0.2.0 release policy rejected `5a1cb28` on one required
 workflow, the Findings guard. Its original CodeQL archive verified
 against the exact workflow attempt, enforcement timestamps, and
 artifact digest. It recorded zero open CodeQL alerts. DeepSource was
 unconfigured. The prefix-cache, structured grading, fixture, serving journal,
 tokenizer, measurement, and MCP transport checkpoints recorded the same
 two analyzer outcomes.
-[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47447547892) ·
+[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47463944679) ·
+[Likelihood-report guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47456596990) ·
+[Teacher-forced guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47447547892) ·
 [Assistant-prefill guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47436042612) ·
 [Advisory boundary guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47423162867) ·
 [Batch cancellation guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47409745098) ·
@@ -69,6 +71,34 @@ modes. The artifact hashes bind the physical distributions.
 
 ## Latest verified checkpoint
 
+The `5a1cb28` scoring allocation checkpoint ran 10,722 unittest cases
+with five skips and covered 67,217 of 70,514 statements and branches.
+Pytest passed 10,718 cases with ten skips. Linux passed all three
+versions. Windows collected 10,099 cases and passed all eight chunks.
+Strict MkDocs resolved 7,542 internal links. Zizmor passed its workflow
+security lint.
+
+The exact installed source distribution executed 207 test modules and
+rebuilt its wheel byte for byte. The first two local artifact attempts
+failed. The retry identified a disk shortage during the sdist install.
+After consolidating byte-identical native libraries in the local tooling
+environments, the isolated rehearsal passed. The previous attempts
+remain recorded with their failure stages.
+
+The wheel reproduced the 35 exact score controls and the conversion
+allocation reduction, while 1,980 strided rounding-boundary controls
+matched on the staged source. The installed SmolLM precision and choice
+panels retained the same model inputs, likelihoods, reports and journals.
+On the Windows test host, PyTorch reported AVX2, no AVX-512 BF16 or AMX
+BF16, and an available oneDNN backend. The native bfloat16 generation
+test passed on that host.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/5a1cb2875abedbbd01fddc645c6f9da3d64fd23e) ·
+[Linux CI](https://github.com/strmt7/model-protocol-lab/actions/runs/47463944516) ·
+[Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47463944738) ·
+[Zizmor](https://github.com/strmt7/model-protocol-lab/actions/runs/47463944560)
+
+### Likelihood-report checkpoint
+
 The `be986e2` likelihood-report checkpoint ran 10,721 unittest cases
 with five skips and covered 67,216 of 70,513 statements and branches.
 Pytest passed 10,717 cases with ten skips. Strict MkDocs resolved 7,535
@@ -85,8 +115,9 @@ completed both reports and the journal with the same primary result.
 
 Windows attempt 1 collected 10,099 cases and passed seven of eight
 chunks. The fourth stopped with `STATUS_ILLEGAL_INSTRUCTION` during
-the existing GPT-2 bfloat16 generation test. The same commit was queued
-for a Windows rerun. Its first-attempt archive preserves the fatal trace.
+the existing GPT-2 bfloat16 generation test. The same commit's second
+Windows attempt passed all eight chunks with 10,099 collected cases.
+Its first-attempt archive preserves the fatal trace.
 The native job now records PyTorch CPU capabilities before the tests
 so a future failure can be compared with its runner's feature flags.
 [Commit](https://github.com/strmt7/model-protocol-lab/commit/be986e29765eeb493d79883cfcd2e40f08135367) ·
@@ -604,10 +635,11 @@ measurement covers the conversion for one CPU input shape.
    and exact score bits together. Retain the refusal checks for non-finite
    values outside the target span and the comparison of contiguous and
    strided tensors across the four tested dtypes.
-2. Measure how often the choice diagnostic decodes and re-encodes each
-   recorded prompt. Reuse a successful prompt check only with a backend
-   that guarantees deterministic tokenization during the comparison.
-   Keep every target round trip and every joined prompt-and-target check.
+2. Keep prompt reuse inside one candidate-fixture scope on the built-in
+   local backend. Check readiness under its request lock at every reuse.
+   Verify that target and joint encodings, scoring inputs and outcomes
+   match the ordinary run. The six-prompt CPU control reduced 174 codec
+   calls to 126 with all 24 scoring forwards preserved.
 3. Compare callback counts, submitted scoring positions, result reports
    and journals from both installed CPU wheels. Record the measured
    allocation and callback counts separately from process memory and
@@ -1318,7 +1350,8 @@ been verified on `main`.
 
 ```sh
 sha=$(git rev-parse HEAD)
-python tools/local_ci.py --sha "$sha" --json-out "$MPL_EVIDENCE/readiness.json"
+python tools/local_ci.py --sha "$sha" --json-out "$MPL_EVIDENCE/readiness.json" \
+  --diagnostics-dir "$MPL_EVIDENCE/sdist-private"
 ```
 
 The sdist lane installs from the archive and checks its origin in the new

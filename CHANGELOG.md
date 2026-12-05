@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (choice prompt reuse and readiness diagnostics, 2026-12-05)
+
+- Reuse a verified prompt round trip for local choice scoring while
+  retaining each target's alignment and model request.
+- Offer private bounded source-distribution failure logs in the original
+  readiness rehearsal.
+
 ### Changed (teacher-forced scoring memory, 2026-12-05)
 
 - Convert only the causal prediction rows used for the target likelihood

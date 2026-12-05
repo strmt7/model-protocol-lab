@@ -467,6 +467,18 @@ in the test environment.
 python tools/local_ci.py --sha "$(git rev-parse HEAD)" --json-out /tmp/mpl-readiness.json
 ```
 
+To retain bounded scope failure logs from the original rehearsal, supply
+a fresh diagnostics directory outside the checkout.
+
+```sh
+python tools/local_ci.py --sha "$(git rev-parse HEAD)" \
+  --json-out /tmp/mpl-readiness.json --diagnostics-dir /tmp/mpl-readiness-private
+```
+
+The diagnostics directory is private and may contain fixture or test text.
+The readiness receipt retains the fixed failure stage and reason, and the
+scratch virtual environment is cleaned up after the scope completes.
+
 The runner uses the invoking interpreter for the suite. Supply these
 environment variables when the tooling lives in separate virtual
 environments. Install `tools/requirements/pip.txt` in each one, then

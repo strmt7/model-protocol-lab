@@ -12819,3 +12819,24 @@ The scorer still refuses non-finite values in masked prompt or final rows.
 A transposed 8,192-entry vocabulary control changed the storage stride
 at conversion. Subtracting the peak produced dense rows in both paths.
 All 1,980 likelihoods tuned near float32 rounding boundaries matched.
+
+## 2026-12-05 Reuse verified prompt alignment in choice scoring
+
+The local Transformers tokenizer uses explicit raw encoding options.
+The choice diagnostic already verifies a recorded prompt before admitting
+its four choices. Reusing the verified decode and encode in the scoring
+engine avoids repeating the same prompt round trip. The cache belongs
+to the ready built-in tokenizer and one recorded prompt. The alignment
+engine still checks the target and its joint encoding with the prompt.
+[Transformers tokenizer API](https://huggingface.co/docs/transformers/v5.22.1/en/main_classes/tokenizer)
+
+The two-candidate scripted control retains every score, candidate verdict,
+and forward input. It skips 64 prompt encodes and 64 prompt decodes.
+Closing the provider causes cache reads to fail through the existing
+unavailable alignment path. Other backend implementations retain full
+alignment work for each choice.
+
+The six-prompt SmolLM CPU control reduced encodes from 114 to 90 and
+decodes from 60 to 36. All 24 scoring forward inputs and six generation
+requests matched. The results JSON, HTML report, and progress journal
+matched the preceding installed wheel byte for byte.

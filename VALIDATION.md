@@ -5,6 +5,12 @@ links the newest verified commits, hosted jobs, local artifact rehearsals,
 and remaining release gates. The dated entries below retain their original
 source and test scope.
 
+The choice alignment control compares 64 model inputs across two
+candidates and eight fixtures, retaining every choice score and verdict
+while removing 64 repeated prompt encodes and 64 repeated prompt decodes.
+The readiness diagnostics control keeps bounded private failure logs and
+preserves its public failure receipt.
+
 Causal scoring matches exact result bits and refusals in 35 paired CPU
 controls. On float32 logits with 512 prompt positions, eight target
 positions, and a 49,152-entry vocabulary, the profiled float64 conversion
@@ -46,7 +52,7 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**10,728 tests** with the hashed `dev-hf` lock.
+**10,730 tests** with the hashed `dev-hf` lock.
 
 A controlled December 3 probe reproduced false search flips when only the
 primary run's held-out label changed, including all three option-position

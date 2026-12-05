@@ -7,6 +7,7 @@ import json
 from threading import Event
 from typing import Any, cast
 
+from .backends import LocalHFBackend
 from .core import Backend, Fixture, Format, Message, _valid_token_ids, evaluate
 from .experiments_core import (
     _answer_digest,
@@ -2321,6 +2322,52 @@ def numform_analysis(
     }
 
 
+class _ChoicePromptBackend:
+    """Reuse a verified prompt round trip with the ready local tokenizer.
+
+    A scope belongs to one built-in backend and one candidate-fixture prompt.
+    The stage constructs it only after a successful prompt alignment check.
+    Cached calls still acquire the backend lock and check that it is loaded.
+    Other codec calls and model requests use the original backend.
+
+    Parameters
+    ----------
+    backend
+        Ready built-in local backend that verified the prompt round trip.
+    prompt_ids
+        Exact input IDs of the recorded candidate-fixture prompt.
+    prompt_text
+        Decoded prompt whose standalone encoding matches ``prompt_ids``.
+    """
+
+    def __init__(
+        self, backend: LocalHFBackend, prompt_ids: tuple[int, ...], prompt_text: str
+    ) -> None:
+        self._backend = backend
+        self._prompt_ids = prompt_ids
+        self._prompt_text = prompt_text
+
+    def __getattr__(self, name: str) -> Any:
+        """Expose the original backend's model and identity properties."""
+        return getattr(self._backend, name)
+
+    def encode(self, text: str) -> tuple[int, ...]:
+        """Encode text, reusing the verified standalone prompt when it matches."""
+        if text != self._prompt_text:
+            return self._backend.encode(text)
+        with self._backend._request_lock():
+            self._backend._ready()
+            return self._prompt_ids
+
+    def decode(self, token_ids: tuple[int, ...]) -> str:
+        """Decode token IDs, reusing the exact verified prompt span."""
+        if token_ids != self._prompt_ids:
+            return self._backend.decode(token_ids)
+        with self._backend._request_lock():
+            self._backend._ready()
+            return self._prompt_text
+
+
 def _choiceaudit_cell(score: TargetScore) -> dict[str, Any]:
     """One ground-record cell from an engine score (non-finite demoted).
 
@@ -2520,6 +2567,11 @@ def choiceaudit_stage(
                     prompt_check.reason if type(prompt_check.reason) is str else "forward_failed"
                 )
                 continue
+            scoring_backend = backend
+            if type(backend) is LocalHFBackend:
+                scoring_backend = _ChoicePromptBackend(
+                    backend, prompt_ids, prompt_check.prompt_text
+                )
             cells: list[dict[str, Any]] = []
             for target_ids in encoded[case.id]:
                 if stopped():
@@ -2536,7 +2588,9 @@ def choiceaudit_stage(
                         }
                     )
                     continue
-                score = score_target_logprobs(backend, prompt_ids, target_ids, cancel=cancel)
+                score = score_target_logprobs(
+                    scoring_backend, prompt_ids, target_ids, cancel=cancel
+                )
                 if stopped():
                     return unavailable("cancelled")
                 cells.append(_choiceaudit_cell(score))

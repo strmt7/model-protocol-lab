@@ -161,6 +161,12 @@ scoring rule, not a repaired score.
   per-cell reasons for target-side causes (target roundtrip,
   boundary merge, provider and context codes — including
   `context_limit_exceeded`, a first-class counted reason).
+  For the built-in local Transformers backend, the successful prompt
+  decode and standalone encoding are reused within the four choice
+  scores. Each cache read checks backend readiness under its request
+  lock. Every target round trip and joint encoding still determines
+  whether its score is valid. Other backend implementations execute
+  the complete alignment checks for each target.
 - **Non-finite demotion.** A cell whose reported total or mean is
   non-finite (reachable with status `ok`: float32 saturation of
   an extreme finite logit sum — the cycle-76 pin) is stored as

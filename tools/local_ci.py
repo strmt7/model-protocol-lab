@@ -53,6 +53,7 @@ SHA_PATTERN = re.compile(r"[0-9a-f]{40}")
 LOCK_ROOT = Path("tools/requirements")
 FULL_SUITE_TIMEOUT = 3 * 60 * 60
 OUTPUT_LIMIT = 4 * 1024 * 1024
+SDIST_DIAGNOSTIC_TAIL = 64 * 1024
 GIT_LOCAL_OVERRIDES = frozenset(
     {
         "GIT_ALTERNATE_OBJECT_DIRECTORIES",
@@ -222,6 +223,7 @@ class Runner:
     work: Path
     sha: str
     environment: dict[str, str]
+    diagnostics_dir: Path | None = None
 
     def command(
         self,
@@ -674,24 +676,32 @@ def _artifacts(runner: Runner, lane: Lane, version: str) -> None:
         return
     try:
         with tempfile.TemporaryDirectory(dir=runner.work, prefix="sdist-") as scope_work:
+            scope_path = Path(scope_work)
+            command = [
+                python,
+                "tools/sdist_scope.py",
+                "--sdist",
+                str(sdist),
+                "--source-tree",
+                ".",
+                "--phase",
+                "run",
+                "--result-json",
+                str(scope),
+            ]
+            if runner.diagnostics_dir is not None:
+                command += ["--work", str(scope_path)]
             result = runner.command(
                 lane,
                 "executed sdist scope",
-                [
-                    python,
-                    "tools/sdist_scope.py",
-                    "--sdist",
-                    str(sdist),
-                    "--source-tree",
-                    ".",
-                    "--phase",
-                    "run",
-                    "--result-json",
-                    str(scope),
-                ],
+                command,
                 timeout=FULL_SUITE_TIMEOUT,
                 env={"TMPDIR": scope_work},
             )
+            if runner.diagnostics_dir is not None and (result is None or result.returncode):
+                _retain_scope_diagnostics(
+                    scope_path, runner.diagnostics_dir, result.stderr if result is not None else b""
+                )
     except OSError:
         lane.add("sdist workspace", "fail", reason="could not prepare or clean up scope work")
         return
@@ -978,7 +988,12 @@ def _readiness_receipt(sha: str, tree: str, version: str, lanes: dict[str, Lane]
 
 
 def _run_readiness(
-    origin: Path, sha: str, tree: str, capture: Path | None, codeql_archive: Path | None = None
+    origin: Path,
+    sha: str,
+    tree: str,
+    capture: Path | None,
+    codeql_archive: Path | None = None,
+    diagnostics_dir: Path | None = None,
 ) -> dict[str, Any]:
     lanes = {key: Lane(key, sha) for key in LANES}
     with tempfile.TemporaryDirectory(prefix="mpl-local-ci-") as directory:
@@ -1000,7 +1015,7 @@ def _run_readiness(
         if source_identity(source, sha) != tree:
             raise SourceError("disposable checkout has a different source tree")
         (work / "tmp").mkdir()
-        runner = Runner(source, work, sha, _environment(source, work))
+        runner = Runner(source, work, sha, _environment(source, work), diagnostics_dir)
         version = tomllib.loads((source / "pyproject.toml").read_text(encoding="utf-8"))["project"][
             "version"
         ]
@@ -1036,6 +1051,67 @@ def _receipt_destination(source: Path, path: Path) -> Path:
         if _git(source, "--literal-pathspecs", "ls-files", "--", relative):
             raise SourceError("the receipt path is a tracked source file")
     return dest
+
+
+def _new_diagnostics_directory(source: Path, path: Path) -> Path:
+    """Create a fresh private directory outside the source and Git metadata.
+
+    Parameters
+    ----------
+    source
+        Checkout whose tracked sources and Git metadata are protected.
+    path
+        Requested destination with an existing parent directory.
+
+    Returns
+    -------
+    Path
+        Resolved newly created diagnostics directory.
+
+    Raises
+    ------
+    SourceError
+        The destination is already in use or violates the source protections.
+    OSError
+        The directory could not be created.
+    """
+    dest = _receipt_destination(source, path)
+    if dest.is_relative_to(source):
+        raise SourceError("the diagnostics directory must be outside the checkout")
+    try:
+        dest.mkdir(mode=0o700)
+    except FileExistsError as error:
+        raise SourceError("the diagnostics directory must be new") from error
+    return dest
+
+
+def _retain_scope_diagnostics(work: Path, destination: Path, stderr: bytes) -> None:
+    """Copy bounded failure tails from the owned scope before cleanup.
+
+    Parameters
+    ----------
+    work
+        Temporary workspace allocated to this source distribution test.
+    destination
+        Caller-selected private directory outside the checkout.
+    stderr
+        Captured scope command stderr, possibly empty after interruption.
+    """
+    try:
+        if stderr:
+            _write_receipt(
+                destination / "sdist-scope.stderr",
+                stderr[-SDIST_DIAGNOSTIC_TAIL:].decode("utf-8", "replace"),
+            )
+        for name in ("sdist-collection-failure.log", "sdist-run-failure.log"):
+            for path in work.glob(f"scope-*/{name}"):
+                if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
+                    continue
+                with path.open("rb") as log:
+                    data = log.read(2 * SDIST_DIAGNOSTIC_TAIL + 1024)
+                _write_receipt(destination / name, data.decode("utf-8", "replace"))
+    except OSError:
+        print("local CI could not retain the private sdist diagnostics", file=sys.stderr)
 
 
 def _write_receipt(path: Path, receipt: str) -> None:
@@ -1085,6 +1161,11 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="original ZIP from the exact Findings guard attempt, for historical CodeQL evidence",
     )
+    parser.add_argument(
+        "--diagnostics-dir",
+        type=Path,
+        help="fresh private directory outside the checkout for bounded sdist failure logs",
+    )
     args = parser.parse_args(argv)
     if not SHA_PATTERN.fullmatch(args.sha):
         parser.error("--sha must be a full lowercase 40-character commit SHA")
@@ -1098,8 +1179,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         tree = source_identity(source, args.sha)
         dest = _receipt_destination(source, args.json_out) if args.json_out is not None else None
+        diagnostics = None
+        if args.diagnostics_dir is not None:
+            if dest is not None and args.diagnostics_dir.resolve() == dest:
+                raise SourceError("the diagnostics directory and receipt file must differ")
+            diagnostics = _new_diagnostics_directory(source, args.diagnostics_dir)
         result = _run_readiness(
-            source, args.sha, tree, args.deepsource_inventory, args.codeql_archive
+            source, args.sha, tree, args.deepsource_inventory, args.codeql_archive, diagnostics
         )
         payload = json.dumps(result, indent=2, allow_nan=False) + "\n"
         if dest is not None:

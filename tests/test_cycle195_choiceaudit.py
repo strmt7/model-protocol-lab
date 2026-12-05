@@ -42,6 +42,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 import torch
@@ -888,6 +889,58 @@ def _run_stage(backend=None, *, cases=None, entries=None, cancel=None):
 
 class TestStage(unittest.TestCase):
     """Test stage."""
+
+    def test_verified_local_prompt_reuse_preserves_choice_evidence(self):
+        """Skip repeated prompt codecs and preserve score inputs and readiness checks."""
+        from model_protocol_lab import experiments_forms as forms
+
+        class Stable(_CharBackend):
+            def __init__(self):
+                super().__init__()
+                self.calls = []
+                self.lock = threading.RLock()
+                self.ready = True
+
+            def _request_lock(self):
+                return self.lock
+
+            def _ready(self):
+                if not self.ready:
+                    raise RuntimeError("local_backend_not_initialized")
+
+            def encode(self, text):
+                self.calls.append(("encode", text))
+                return super().encode(text)
+
+            def decode(self, ids):
+                self.calls.append(("decode", ids))
+                return super().decode(ids)
+
+            def forward_logits(self, input_ids):
+                self.calls.append(("forward", input_ids))
+                return super().forward_logits(input_ids)
+
+        original, optimized = Stable(), Stable()
+        baseline = _run_stage(original)
+        with patch.object(forms, "LocalHFBackend", Stable):
+            actual = _run_stage(optimized)
+        self.assertEqual(actual, baseline)
+        self.assertEqual(
+            [row for row in original.calls if row[0] == "forward"],
+            [row for row in optimized.calls if row[0] == "forward"],
+        )
+        for operation in ("encode", "decode"):
+            old_count = sum(row[0] == operation for row in original.calls)
+            new_count = sum(row[0] == operation for row in optimized.calls)
+            self.assertEqual(old_count - new_count, 64)
+        codec = forms._ChoicePromptBackend(optimized, (65,), "A")
+        self.assertEqual(codec.decode((65,)), "A")
+        self.assertEqual(codec.encode("A"), (65,))
+        optimized.ready = False
+        with self.assertRaisesRegex(RuntimeError, "local_backend_not_initialized"):
+            codec.decode((65,))
+        with self.assertRaisesRegex(RuntimeError, "local_backend_not_initialized"):
+            codec.encode("A")
 
     def test_happy_path_payload_is_valid(self):
         """Test happy path payload is valid."""
