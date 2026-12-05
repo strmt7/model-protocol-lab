@@ -17,7 +17,9 @@ part of the lab's measurement runtime or training data.
    The first index may download a local embedding
    model and take several minutes. Installation and index data stay in a
    computed user cache, outside the live checkout; `AGENT_CODE_HOME` may
-   override it with an absolute path. On the first index for a checkout,
+   override it with an absolute path. The complete lock hash, interpreter ABI and
+   native platform select the environment and index state. A lock or ABI
+   change requires a fresh verified install and index; old state is retained. On the first index for a checkout,
    the wrapper writes both settings files from its pinned in-repo
    constants; if an existing settings file differs from those constants,
    indexing refuses with a "settings changed" error — inspect the file
@@ -27,7 +29,7 @@ part of the lab's measurement runtime or training data.
 2. Run `<python> tools/cocoindex_agent_search.py search --limit 5
    "conceptual question"`. Search rejects source changes until `index`
    refreshes the code-only mirror. Successful searches record a local,
-   per-checkout receipt with the source/config digests and query hash; an
+   per-checkout receipt with the source/config digests, runtime identity and query hash; an
    installation or index marker alone does not prove search use. This receipt
    is development evidence, not a proof of complete source review. The wrapper disables usage telemetry
    and uses CPU embeddings.

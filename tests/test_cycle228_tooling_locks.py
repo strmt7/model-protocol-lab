@@ -25,6 +25,7 @@ Pins for security-audit-2 findings B-01/B-03/B-04/B-06/B-07:
 from __future__ import annotations
 
 import json
+import os
 import re
 import tempfile
 import tomllib
@@ -89,12 +90,13 @@ class TestCrawl4aiLock(unittest.TestCase):
     def test_top_level_pins_present(self) -> None:
         """Purpose: Pin the reviewed top-level packages
         Inputs: Lock entries
-        Outputs: Crawl4AI 0.9.5 and Playwright 1.64.1 entries.
+        Outputs: Crawl4AI 0.9.5 and Playwright 1.65.2 entries.
         """
         self.assertEqual(len(_entry(self.entries, "Crawl4AI")), 1)
-        self.assertIn("0.9.5", _entry(self.entries, "Crawl4AI")[0][0])
+        self.assertEqual(_entry(self.entries, "Crawl4AI")[0][0].lower(), "crawl4ai==0.9.5")
         self.assertEqual(len(_entry(self.entries, "playwright")), 1)
-        self.assertIn("1.64.1", _entry(self.entries, "playwright")[0][0])
+        self.assertEqual(_entry(self.entries, "playwright")[0][0], "playwright==1.65.2")
+        self.assertEqual(len(_entry(self.entries, "playwright")[0][1]), 9)
         # The closure is far larger than the two top-level packages.
         self.assertGreater(len(self.entries), 90)
 
@@ -132,7 +134,10 @@ class TestCocoindexLock(unittest.TestCase):
         """
         code = _entry(self.entries, "cocoindex-code")
         self.assertEqual(len(code), 1)
-        self.assertIn("0.2.42", code[0][0])
+        self.assertEqual(code[0][0], "cocoindex-code==0.2.42")
+        self.assertEqual(
+            _entry(self.entries, "sentence-transformers")[0][0], "sentence-transformers==6.3.0"
+        )
         self.assertGreater(len(self.entries), 120)
 
     def test_windows_lines(self) -> None:
@@ -148,6 +153,13 @@ class TestCocoindexLock(unittest.TestCase):
         self.assertIn('platform_system == "Windows"', colorama[0][0])
 
 
+def _stub_venv_create(directory: Path) -> None:
+    """Create only the interpreter path for tests with a stubbed child runner."""
+    python = directory / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    python.parent.mkdir(parents=True, exist_ok=True)
+    python.touch()
+
+
 class TestWrapperHashEnforcement(unittest.TestCase):
     """B-01/B-03: both wrappers install from their locks with hashes."""
 
@@ -159,12 +171,20 @@ class TestWrapperHashEnforcement(unittest.TestCase):
         calls: list[list[str]] = []
         with (
             tempfile.TemporaryDirectory() as temp,
+            patch.object(crawl_tool.venv, "EnvBuilder") as builder,
             patch.object(crawl_tool, "_run", lambda args, env, timeout=0: calls.append(args)),
         ):
+            builder.return_value.create.side_effect = _stub_venv_create
             crawl_tool.check_lock(Path(temp))
+            builder.assert_called_once_with(with_pip=True)
+            builder.return_value.create.assert_called_once()
+            created = Path(builder.return_value.create.call_args.args[0])
+            self.assertEqual(created.parent, Path(temp))
         self.assertEqual(len(calls), 1)
         argv = calls[0]
         self.assertIn("--require-hashes", argv)
+        self.assertIn("--dry-run", argv)
+        self.assertIn("--ignore-installed", argv)
         self.assertEqual(argv[-2:], ["-r", str(crawl_tool.LOCK)])
 
     def test_crawl4ai_install_enforces_hashes_and_records_revisions(self) -> None:
@@ -174,17 +194,26 @@ class TestWrapperHashEnforcement(unittest.TestCase):
             home = Path(temp)
             (home / "browsers" / "chromium-1234").mkdir(parents=True)
             (home / "browsers" / "chromium_headless_shell-1235").mkdir()
+            directory, expected_python, _identity = crawl_tool.environment_paths(home)
             with (
+                patch.object(crawl_tool.venv, "EnvBuilder") as builder,
                 patch.object(crawl_tool, "_run", lambda args, env, timeout=0: calls.append(args)),
                 patch.object(crawl_tool, "verify_versions", lambda python, env: None),
                 patch.object(
                     crawl_tool, "_pinned_chromium_revisions", return_value=("1234", "1235")
                 ),
             ):
+                builder.return_value.create.side_effect = _stub_venv_create
                 python = crawl_tool.install(home)
+                builder.assert_called_once_with(with_pip=True)
+                builder.return_value.create.assert_called_once_with(directory)
+                self.assertEqual(python, expected_python)
             receipt = json.loads(
                 (python.parent.parent / "install-receipt.json").read_text(encoding="utf-8")
             )
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[1][-2:], ["pip", "check"])
+        self.assertEqual(calls[2][-3:], ["playwright", "install", "chromium"])
         self.assertIn("--require-hashes", calls[0])
         self.assertEqual(calls[0][-2:], ["-r", str(crawl_tool.LOCK)])
         self.assertEqual(receipt["chromium_revision"], "1234")

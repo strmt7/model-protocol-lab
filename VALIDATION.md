@@ -5,6 +5,24 @@ links the newest verified commits, hosted jobs, local artifact rehearsals,
 and remaining release gates. The dated entries below retain their original
 source and test scope.
 
+The isolated development-tool update retains the exact scientific
+runtime and protocol sources. The corrected locks and actual
+installation receipts cover the audited tool environments,
+the 95-package browser closure (Chromium revision 1255), and the
+124-package code-search closure. The latter's installation and
+index state are scoped to the complete lock and native interpreter
+identity; successful search receipts require bounded valid results
+from the indexed source set. The actual scoped fixture replay
+verified installation reuse and three indexed files. The updated
+documentation toolchain preserves all 70 rendered article signatures,
+including 86 literal code blocks. These are development-tool
+qualification results, not model or GPU support claims.
+Two simulated Crawl4AI lock-runner tests now stub virtual-environment
+creation as well as the package runner, asserting the exact interpreter
+path and subprocess arguments. Their measured combined runtime fell
+from 3.881 seconds to 0.006 seconds on the qualification host. Actual
+installation and browser qualification remain separate executed checks.
+
 The documentation and CLI declaration refactor clarifies 230 callable
 contracts across 56 modules without changing their executable syntax
 trees. The parser-only layer preserves all 66 original definitions
@@ -88,7 +106,7 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**10,735 tests** with the hashed `dev-hf` lock.
+**10,745 tests** with the hashed `dev-hf` lock.
 
 A controlled December 3 probe reproduced false search flips when only the
 primary run's held-out label changed, including all three option-position

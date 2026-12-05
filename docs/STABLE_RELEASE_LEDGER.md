@@ -457,6 +457,25 @@ W0's census, as their verification cells state.
 
 ## 3. Local release rehearsal
 
+### Exact callable-contract and CLI declaration checkpoint (2026-12-05)
+
+The verified `04d5b2a` checkpoint binds wheel SHA-256
+`fbeaf241c1845403a8b6a2315852551ae3aa188dc96cd6f1e1debca924269f14`
+and sdist SHA-256
+`cd5a662361102e87c3f2ee97f2015ece10c23a057cbbe3658b4383a30f9d37ce`
+to its exact commit, manifest and SBOM. All 207 declared source-distribution
+modules ran; the wheel rebuilt byte for byte. Exact installed normal and
+interrupted CPU precision/choice replays and direct generation matched
+previous verified evidence. All local checks and ten hosted product jobs
+passed. Windows collected 10,105 cases and passed eight chunks on attempt 1. The original independent Pytest run reported one timeout in an existing one-second 5,000-token template-diff test. Three focused replays and the exact full rerun passed without a source change; the original failure is retained and its cause is not established.
+
+The original CodeQL archive recorded zero open alerts; DeepSource remains
+unconfigured and the exact release policy rejected the Findings guard.
+The separate native dependency advisory remains unresolved.
+[Exact checkpoint](https://github.com/strmt7/model-protocol-lab/commit/04d5b2a506f9bc0721573302d8b38756e193c82c) ·
+[Findings guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47521189202) ·
+[Detailed status](STATUS_AND_IMPLEMENTATION_PLAN.md#latest-verified-checkpoint)
+
 ### Exact cache-interface and hash-lock checkpoint (2026-12-05)
 
 The verified `f1d382d` checkpoint binds wheel SHA-256

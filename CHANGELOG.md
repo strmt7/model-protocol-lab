@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (isolated development-tool qualification, 2026-12-05)
+
+- Refresh the audited development-tool and documentation hash locks while
+  retaining the scientific runtime, package sources and protocol identities.
+- Scope code-index install and source state to the complete dependency lock,
+  interpreter ABI and native platform; verify bounded search results before
+  recording successful routing.
+- Remove unnecessary real virtual-environment creation in two simulated
+  lock-runner tests while retaining exact command assertions and actual
+  installation qualification.
+
 ### Changed (callable contracts and CLI declaration boundary, 2026-12-05)
 
 - Clarify 230 additional callable contracts without changing executable

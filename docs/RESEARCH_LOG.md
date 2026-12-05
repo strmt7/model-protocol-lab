@@ -13151,3 +13151,89 @@ declaration issues, and 41 result-style review targets. The remaining
 construction contracts are not rewritten merely to satisfy a stylistic
 count. The 1,024-case evaluator corpus, fixture validation, 2,124
 tokenized rows (347,439 tokens), and sample report bytes are unchanged.
+
+## 2026-12-05 Qualify isolated development-tool closures and index identity
+
+The five optional tool locks were corrected independently rather than
+importing the grouped automated update. Fifty-three version-different
+blocks (36 unique package versions) retain their existing marker
+structure and match the complete unyanked official artifact hash sets.
+The audit, build and workflow-scanner environments installed their
+complete hash locks and passed their consistency checks. The reviewed
+Zizmor 1.33.1 passed the exact workflows with the existing policy and
+also with pedantic, informational severity, low confidence and no
+ignore directives. The complete non-native proposed lock inventory
+covered 232 distinct public version pairs with zero known findings at
+the queried advisory snapshot. This does not clear the separate
+native vLLM dependency blocker.
+
+The old and updated build toolchains produced identical wheel bytes
+and canonical normalized source-distribution bytes on one frozen
+source tree. Their raw gzip/tar metadata differed before canonical
+normalization, and the original comparison is retained. The updated
+MkDocs Material and Pymdown Extensions environment built all 70 pages;
+on the integrated source candidate the old and new article text,
+heading IDs and text, link targets, and all 86 literal code blocks
+matched exactly. Internal link checks found no broken target.
+
+The corrected Crawl4AI closure installed all 95 active package
+versions. [Playwright 1.65.2](https://github.com/microsoft/playwright-python/releases/tag/v1.65.2)
+rolls Chromium to revision 1255; the
+[official browser installation reference](https://playwright.dev/python/docs/browsers)
+requires the matching binary revisions. The wrapper installed and
+verified Chromium and its headless shell at revision 1255. Actual
+qualification attempted 32 sources and succeeded on 25 distinct
+domains. The unsuccessful source records remain retained. Three
+separate official Python/PyPA primary-source replays matched the
+earlier pinned browser's extracted text byte for byte.
+
+The corrected CocoIndex closure installed 124 active distributions,
+all with verified artifact hashes. A constrained-cloud rehearsal
+reused 60 byte-identical native library files only after independent
+size, mode and SHA-256 comparison, saving 4,804,269,377 bytes without
+changing either installation's library bytes. The actual candidate
+indexed the same 122 Git-visible source files as the previous
+environment and produced two successful five-hit searches. The
+source/config marker matched. Its observed embedding snapshot
+[revision d8c86521100d3556476a063fc2342036d45c106f](https://huggingface.co/Snowflake/snowflake-arctic-embed-xs/tree/d8c86521100d3556476a063fc2342036d45c106f)
+contains 11 locally verified files, including the official
+safetensors LFS hash. The upstream code-search settings expose a
+model identifier but no dedicated revision field. This is observed
+snapshot evidence, not a promise that the wrapper pins future model
+downloads or that ranking is invariant across model revisions.
+
+The previous wrapper reused an environment based on the CLI release
+alone. It could retain old transitive dependencies and an old index
+when the lock changed without changing the CLI version. Scope the
+environment, code mirror, configuration and daemon state to the
+complete canonical lock hash, interpreter ABI and platform. A new
+lock chooses new external state; the old state is not overwritten.
+The wrapper writes a verified atomic install receipt after
+hash-enforced installation and dependency consistency checking.
+Index and search check the selected runtime identity before and after
+operation, and their schema-2 records bind the runtime, source and
+configuration. Legacy source-only records do not establish current
+routing.
+
+Search results are checked against the exact indexed path inventory
+and bounded response shape before recording successful use. Scores
+must be finite, line ranges positive and ordered, and operator
+previews bounded to one line without terminal controls. No raw query
+text enters the receipt. Tests cover lock and ABI changes, missing
+or mismatched installation receipts, drift during install/index/search,
+legacy markers, malformed tool responses and invalid file filters.
+
+The real scoped wrapper installed the complete corrected closure,
+verified all 124 active versions, and reused its existing runtime
+without network. It indexed three benign files in a disposable Git
+fixture and returned all three for a normal source query; the expected
+invoice module ranked first. The new installation, active and usage
+receipts bind the same runtime identity. The existing main checkout
+and previous working cache were untouched. The full main index
+should be refreshed after the adopted tool lock and wrapper commit.
+
+The integrated tool candidate passed 113 focused tests and collected
+10,745 tests. The first targeted attempt correctly exposed a test pin
+still expecting the old Playwright version; the reviewed version
+assertion was updated, not removed. Full exact source, artifact,
+hosted, and current tool-runtime gates remain required.

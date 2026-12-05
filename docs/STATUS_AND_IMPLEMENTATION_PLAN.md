@@ -13,14 +13,14 @@ The 0.2.0 release decision remains with the repository owner. An exact
 candidate needs the complete release-policy result, an executable
 artifact rehearsal, and current analyzer evidence. RR-05 is parked.
 
-The complete 0.2.0 release policy rejected `f1d382d` on one required
+The complete 0.2.0 release policy rejected `04d5b2a` on one required
 workflow, the Findings guard. Its original CodeQL archive verified
 against the exact workflow attempt, enforcement timestamps, and
 artifact digest. It recorded zero open CodeQL alerts. DeepSource was
 unconfigured. The prefix-cache, structured grading, fixture, serving journal,
 tokenizer, measurement, and MCP transport checkpoints recorded the same
 two analyzer outcomes.
-[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47511460141) ·
+[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47521189202) ·
 [Dependency contract guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47502910202) ·
 [Choice and readiness guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47496533827) ·
 [Scoring allocation guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47463944679) ·
@@ -84,6 +84,28 @@ modes. The artifact hashes bind the physical distributions.
 [Artifact rehearsal](STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)
 
 ## Latest verified checkpoint
+
+The `04d5b2a` callable-contract and CLI declaration checkpoint ran
+10,729 unittest cases with 5 skips, covering
+67,274 of 70,571 statements and branches. Pytest passed
+10,725 cases with 10 skips and 73,634 passing
+subtests. The original independent Pytest run reported one timeout in an existing one-second 5,000-token template-diff test. Three focused replays and the exact full rerun passed without a source change; the original failure is retained and its cause is not established. All ten hosted product jobs passed. Windows collected 10,105 cases and passed eight chunks on attempt 1.
+The strict documentation site resolved 7,578
+internal and 594 external links with
+no broken internal target. All 207 declared source-distribution modules
+ran and the wheel rebuilt exactly. The exact installed CPU normal and
+interrupted precision/choice reports, journals and operation traces and
+direct generation receipt match the previous verified checkpoint.
+
+The original CodeQL archive recorded zero open alerts. The
+non-publishing release-policy rehearsal rejected the Findings guard
+because DeepSource is unconfigured; the separate native runtime
+advisory blocker remains unresolved.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/04d5b2a506f9bc0721573302d8b38756e193c82c) ·
+[Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47521189163) ·
+[Findings guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47521189202)
+
+### Cache-interface and hash-lock checkpoint
 
 The `f1d382d` cache-interface and hash-lock checkpoint ran
 10,727 unittest cases with 5 skips and covered
@@ -1491,18 +1513,16 @@ declarations. The focused suite passed 23 cases and 36 subtests,
 including fresh-process import isolation. The callable changes are
 described above and the full gate remains the exact release criterion.
 
-1. Complete the optional development-tool updates by dependency
-   family. Adopt the reviewed docs and scanner closures only after
-   their exact artifact and site rehearsals. The browser closure's
-   actual fresh install and official Chromium revision 1255 passed
-   its 25-domain qualification and three exact primary-source
-   comparisons. The corrected CocoIndex closure installed all 124
-   active hash-verified distributions with unchanged native pins;
-   its actual index covered the same 122 Git-visible files and
-   two five-hit searches completed. A separate prepared wrapper
-   refinement binds installation and index state to the full lock,
-   interpreter ABI and platform; 28 focused tests pass. Requalify
-   the new receipt and path semantics with an actual installation.
+1. Adopt the separately qualified development-tool closures. The
+   complete hash locks, actual browser and code-search runtimes,
+   exact build and documentation comparisons, and scoped code-search
+   install/index fixture passed their independent qualifications.
+   The new index receipt binds the complete lock, interpreter ABI and
+   platform to the indexed source and verified configuration. Refresh
+   the full main index using the adopted wrapper after the exact gate.
+   The observed embedding model revision is recorded; future hub
+   downloads are not revision-pinned by the upstream settings. The
+   development tools remain outside the measurement runtime.
 2. Keep native vLLM CPU and HF development environments separate.
    The official CPU wheel's distinct Torch/Transformers bounds
    require a dedicated environment. The corrected 153-package CPU closure
@@ -1516,6 +1536,10 @@ described above and the full gate remains the exact release criterion.
    CPU requirements. Obtain compatible fixed upstream constraints,
    re-resolve and audit the full native closure, then repeat the exact
    CPU, artifact and hosted checks. Do not infer GPU support.
+   Add an exact-metadata machine release fence so the optional native
+   dependency cannot be described as release-qualified on workflow
+   success alone. Preserve the current runtime admission version and
+   historical evidence-file rehearsal semantics.
 3. Perform the outstanding owner-controlled findings configuration
    and GPU-specific capacity, dtype, serving and reproducibility
    confirmations only when the required resources and approvals

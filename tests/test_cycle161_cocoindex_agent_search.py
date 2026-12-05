@@ -17,15 +17,30 @@ from tools.cocoindex_agent_search import (
     PROJECT_SETTINGS,
     ROOT,
     SETTINGS,
+    _runtime_identity,
+    _validated_hits,
+    _venv_python,
     ccc_path,
     home,
     index,
+    install,
     paths,
     prepare_mirror,
     search,
     source_digest,
     tracked_files,
 )
+
+
+def _fake_installation(base: Path, repo: Path) -> Path:
+    """Create the executable and receipt expected by a mocked tool runtime."""
+    venv = paths(base, repo)[0]
+    command = ccc_path(venv)
+    command.parent.mkdir(parents=True, exist_ok=True)
+    command.write_text("fake executable", encoding="utf-8")
+    _venv_python(venv).write_text("fake interpreter", encoding="utf-8")
+    (venv / "install-receipt.json").write_text(json.dumps(_runtime_identity()), encoding="utf-8")
+    return venv
 
 
 class CocoIndexAgentSearchTests(unittest.TestCase):
@@ -42,6 +57,7 @@ class CocoIndexAgentSearchTests(unittest.TestCase):
             source.write_text("pass\n", encoding="utf-8")
             entries = [("source.py", source)]
             digest = source_digest(entries)
+            _fake_installation(base, base)
             mirror = paths(base, base)[1]
             marker = base / "active" / (mirror.name + ".json")
             marker.parent.mkdir()
@@ -51,6 +67,8 @@ class CocoIndexAgentSearchTests(unittest.TestCase):
                         "source_digest": digest,
                         "config_digest": CONFIG_DIGEST,
                         "cocoindex_code": "0.2.42",
+                        "schema": 2,
+                        "runtime": _runtime_identity(),
                     }
                 ),
                 encoding="utf-8",
@@ -77,6 +95,7 @@ class CocoIndexAgentSearchTests(unittest.TestCase):
             self.assertNotIn(query, receipt)
             self.assertEqual(json.loads(receipt)["source_digest"], digest)
             self.assertEqual(json.loads(receipt)["hit_count"], 1)
+            self.assertEqual(json.loads(receipt)["runtime"], _runtime_identity())
             source.write_text("changed\n", encoding="utf-8")
             original = receipt
             with (
@@ -96,6 +115,7 @@ class CocoIndexAgentSearchTests(unittest.TestCase):
             source = base / "source.py"
             source.write_text("pass\n", encoding="utf-8")
             entries = [("source.py", source)]
+            _fake_installation(base, base)
             mirror = paths(base, base)[1]
             marker = base / "active" / (mirror.name + ".json")
             marker.parent.mkdir()
@@ -105,6 +125,8 @@ class CocoIndexAgentSearchTests(unittest.TestCase):
                         "source_digest": source_digest(entries),
                         "config_digest": CONFIG_DIGEST,
                         "cocoindex_code": "0.2.42",
+                        "schema": 2,
+                        "runtime": _runtime_identity(),
                     }
                 ),
                 encoding="utf-8",
@@ -241,9 +263,7 @@ class CocoIndexIndexSettingsTests(unittest.TestCase):
         source = base / "source.py"
         source.write_text("pass\n", encoding="utf-8")
         venv, mirror, config, _runtime = paths(base, base)
-        command = ccc_path(venv)
-        command.parent.mkdir(parents=True)
-        command.write_text("#!/bin/sh\n", encoding="utf-8")
+        self.assertEqual(_fake_installation(base, base), venv)
         global_settings = config / "global_settings.yml"
         project_settings = mirror / ".cocoindex_code" / "settings.yml"
         marker = base / "active" / (mirror.name + ".json")
@@ -284,6 +304,8 @@ class CocoIndexIndexSettingsTests(unittest.TestCase):
             self.assertEqual(len(calls), 1)
             self.assertEqual(calls[0][1], "index")
             self.assertEqual(json.loads(marker.read_text())["config_digest"], CONFIG_DIGEST)
+            self.assertEqual(json.loads(marker.read_text())["runtime"], _runtime_identity())
+            self.assertEqual(json.loads(marker.read_text())["schema"], 2)
 
     def test_index_accepts_identical_project_settings(self):
         """Purpose: Regression-pin the pre-fix working path (case 2).
@@ -432,3 +454,291 @@ class CocoIndexIndexSettingsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CocoIndexRuntimeIdentityTests(unittest.TestCase):
+    """Bind installations, indexes and receipts to the complete native lock."""
+
+    def test_runtime_paths_follow_lock_and_abi(self):
+        """Canonical newlines reuse paths; a lock or ABI change isolates all state."""
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            lock = base / "lock.txt"
+            lock.write_bytes(b"sample==1\n")
+            with patch("tools.cocoindex_agent_search.LOCK", lock):
+                identity = _runtime_identity()
+                first = paths(base, base)
+                lock.write_bytes(b"sample==1\r\n")
+                self.assertEqual(paths(base, base), first)
+                lock.write_bytes(b"sample==2\n")
+                self.assertTrue(all(a != b for a, b in zip(first, paths(base, base), strict=True)))
+                with patch(
+                    "tools.cocoindex_agent_search._runtime_identity",
+                    return_value={**identity, "python_abi": "different-abi"},
+                ):
+                    self.assertTrue(
+                        all(a != b for a, b in zip(first, paths(base, base), strict=True))
+                    )
+
+    def test_install_requires_hash_install_before_reuse(self):
+        """A command without a receipt is not an installed locked environment."""
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            venv = _fake_installation(base, ROOT)
+            receipt = venv / "install-receipt.json"
+            receipt.unlink()
+            calls = []
+
+            def run(args, **_kwargs):
+                calls.append(args)
+                return subprocess.CompletedProcess(
+                    args, 0, stdout="0.2.42" if args[-1] == "version" else ""
+                )
+
+            with (
+                patch("tools.cocoindex_agent_search.shutil.which", return_value=None),
+                patch("tools.cocoindex_agent_search._run", side_effect=run),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                install(base)
+                self.assertEqual(json.loads(receipt.read_text()), _runtime_identity())
+                self.assertEqual(sum("--require-hashes" in args for args in calls), 1)
+                self.assertTrue(any(args[-2:] == ["pip", "check"] for args in calls))
+                calls.clear()
+                install(base)
+                self.assertEqual(len(calls), 2)
+                self.assertFalse(any("--require-hashes" in args for args in calls))
+
+    def test_install_refuses_changed_receipt(self):
+        """A mismatched receipt does not authorize reuse or repair."""
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            venv = _fake_installation(base, ROOT)
+            receipt = venv / "install-receipt.json"
+            receipt.write_text("{}", encoding="utf-8")
+            with (
+                patch("tools.cocoindex_agent_search._run") as run,
+                self.assertRaisesRegex(RuntimeError, "install receipt changed"),
+            ):
+                install(base)
+            run.assert_not_called()
+            self.assertEqual(receipt.read_text(), "{}")
+
+    def test_index_rejects_lock_change_during_execution(self):
+        """A changed lock cannot receive a fresh marker from an old index run."""
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            lock, source = base / "lock.txt", base / "source.py"
+            lock.write_text("sample==1\n", encoding="utf-8")
+            source.write_text("pass\n", encoding="utf-8")
+            entries = [("source.py", source)]
+            with patch("tools.cocoindex_agent_search.LOCK", lock):
+                _fake_installation(base, base)
+                old_marker = base / "active" / (paths(base, base)[1].name + ".json")
+
+                def run(args, **_kwargs):
+                    lock.write_text("sample==2\n", encoding="utf-8")
+                    return subprocess.CompletedProcess(args, 0, stdout="Indexing: done error: 0")
+
+                with (
+                    patch("tools.cocoindex_agent_search.tracked_files", return_value=entries),
+                    patch("tools.cocoindex_agent_search._run", side_effect=run),
+                    self.assertRaisesRegex(RuntimeError, "runtime changed during indexing"),
+                ):
+                    index(base, repo=base)
+                self.assertFalse(old_marker.exists())
+                self.assertFalse((base / "active" / (paths(base, base)[1].name + ".json")).exists())
+
+    def test_search_rejects_lock_change_during_execution(self):
+        """Old-runtime results cannot establish successful new-lock routing."""
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            lock, source = base / "lock.txt", base / "source.py"
+            lock.write_text("sample==1\n", encoding="utf-8")
+            source.write_text("pass\n", encoding="utf-8")
+            entries = [("source.py", source)]
+            with patch("tools.cocoindex_agent_search.LOCK", lock):
+                _fake_installation(base, base)
+                mirror = paths(base, base)[1]
+                marker = base / "active" / (mirror.name + ".json")
+                marker.parent.mkdir()
+                marker.write_text(
+                    json.dumps(
+                        {
+                            "schema": 2,
+                            "source_digest": source_digest(entries),
+                            "config_digest": CONFIG_DIGEST,
+                            "cocoindex_code": "0.2.42",
+                            "runtime": _runtime_identity(),
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+
+                def run(args, **_kwargs):
+                    lock.write_text("sample==2\n", encoding="utf-8")
+                    return subprocess.CompletedProcess(
+                        args, 0, stdout='{"success":true,"results":[]}'
+                    )
+
+                with (
+                    patch("tools.cocoindex_agent_search.tracked_files", return_value=entries),
+                    patch("tools.cocoindex_agent_search._run", side_effect=run),
+                    self.assertRaisesRegex(
+                        RuntimeError, "installation changed during semantic search"
+                    ),
+                ):
+                    search(base, "ordinary question", 5, repo=base)
+                self.assertFalse(marker.with_name(mirror.name + ".usage.json").exists())
+
+    def test_install_rejects_lock_change_before_receipt(self):
+        """An install started under a changed lock cannot claim either identity."""
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            lock = base / "lock.txt"
+            lock.write_text("sample==1\n", encoding="utf-8")
+            with patch("tools.cocoindex_agent_search.LOCK", lock):
+                venv = _fake_installation(base, ROOT)
+                receipt = venv / "install-receipt.json"
+                receipt.unlink()
+
+                def run(args, **_kwargs):
+                    if "--require-hashes" in args:
+                        lock.write_text("sample==2\n", encoding="utf-8")
+                    return subprocess.CompletedProcess(
+                        args, 0, stdout="0.2.42" if args[-1] == "version" else ""
+                    )
+
+                with (
+                    patch("tools.cocoindex_agent_search.shutil.which", return_value=None),
+                    patch("tools.cocoindex_agent_search._run", side_effect=run),
+                    self.assertRaisesRegex(RuntimeError, "lock changed during installation"),
+                ):
+                    install(base)
+                self.assertFalse(receipt.exists())
+                self.assertFalse((paths(base)[0] / "install-receipt.json").exists())
+
+    def test_search_refuses_source_only_marker(self):
+        """A legacy source-only receipt cannot admit a runtime-bound search."""
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            source = base / "source.py"
+            source.write_text("pass\n", encoding="utf-8")
+            entries = [("source.py", source)]
+            _fake_installation(base, base)
+            mirror = paths(base, base)[1]
+            marker = base / "active" / (mirror.name + ".json")
+            marker.parent.mkdir()
+            marker.write_text(
+                json.dumps(
+                    {
+                        "schema": 1,
+                        "source_digest": source_digest(entries),
+                        "config_digest": CONFIG_DIGEST,
+                        "cocoindex_code": "0.2.42",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with (
+                patch("tools.cocoindex_agent_search.tracked_files", return_value=entries),
+                patch("tools.cocoindex_agent_search._run") as run,
+                self.assertRaisesRegex(RuntimeError, "index is stale"),
+            ):
+                search(base, "ordinary question", 5, repo=base)
+            run.assert_not_called()
+
+
+class CocoIndexSearchResultTests(unittest.TestCase):
+    """Reject malformed local-tool replies before recording a search receipt."""
+
+    @staticmethod
+    def _hit(**changes):
+        return {
+            "file_path": "source.py",
+            "start_line": 1,
+            "end_line": 2,
+            "score": 0.75,
+            "content": "ordinary source text",
+            **changes,
+        }
+
+    def test_bounded_result_schema(self):
+        """Only finite, canonical, indexed-file results can become routing hints."""
+        hit = self._hit()
+        invalid = [
+            "not json",
+            "[]",
+            json.dumps({"success": 1, "results": [hit]}),
+            json.dumps({"success": True}),
+            json.dumps({"success": True, "results": [hit] * 21}),
+        ]
+        for changes in (
+            {"file_path": "not-indexed.py"},
+            {"start_line": True},
+            {"start_line": 3, "end_line": 2},
+            {"score": float("nan")},
+            {"score": 10**400},
+            {"content": 1},
+        ):
+            invalid.append(json.dumps({"success": True, "results": [self._hit(**changes)]}))
+        for output in invalid:
+            with self.subTest(output_kind=type(output).__name__), self.assertRaises(RuntimeError):
+                _validated_hits(output, {"source.py"}, 20, 5)
+
+    def test_distinct_results_and_safe_operator_preview(self):
+        """Preserve ranking and exact paths while bounding the displayed excerpt."""
+        hit = self._hit(content="ordinary\ntext\x00" + "x" * 300)
+        output = json.dumps({"success": True, "results": [hit, hit]})
+        rows = _validated_hits(output, {"source.py"}, 20, 5)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][:4], ("source.py", 1, 2, 0.75))
+        self.assertEqual(len(rows[0][4]), 160)
+        self.assertTrue(rows[0][4].startswith("ordinary text"))
+        self.assertNotIn("\x00", rows[0][4])
+        self.assertNotIn("\n", rows[0][4])
+
+    def test_invalid_response_creates_no_usage_receipt(self):
+        """A tool response outside the indexed source set is not successful routing."""
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            source = base / "source.py"
+            source.write_text("pass\n", encoding="utf-8")
+            entries = [("source.py", source)]
+            _fake_installation(base, base)
+            mirror = paths(base, base)[1]
+            marker = base / "active" / (mirror.name + ".json")
+            marker.parent.mkdir()
+            marker.write_text(
+                json.dumps(
+                    {
+                        "schema": 2,
+                        "source_digest": source_digest(entries),
+                        "config_digest": CONFIG_DIGEST,
+                        "cocoindex_code": "0.2.42",
+                        "runtime": _runtime_identity(),
+                    }
+                ),
+                encoding="utf-8",
+            )
+            response = subprocess.CompletedProcess(
+                [],
+                0,
+                stdout=json.dumps(
+                    {"success": True, "results": [self._hit(file_path="not-indexed.py")]}
+                ),
+            )
+            with (
+                patch("tools.cocoindex_agent_search.tracked_files", return_value=entries),
+                patch("tools.cocoindex_agent_search._run", return_value=response),
+                self.assertRaisesRegex(RuntimeError, "invalid CocoIndex search result"),
+            ):
+                search(base, "ordinary question", 5, repo=base)
+            self.assertFalse(marker.with_name(mirror.name + ".usage.json").exists())
+            with (
+                patch("tools.cocoindex_agent_search.tracked_files", return_value=entries),
+                patch("tools.cocoindex_agent_search._run") as run,
+                self.assertRaisesRegex(ValueError, "not an indexed repository source"),
+            ):
+                search(base, "ordinary question", 5, repo=base, path="missing.py")
+            run.assert_not_called()

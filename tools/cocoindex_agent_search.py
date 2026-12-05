@@ -1,12 +1,13 @@
 """Local, external-mirror CocoIndex Code routing for development agents.
 
 This tool is never imported by the lab's measurement runtime. Install and index explicitly;
-search refuses stale source bytes. Exact source reads remain authoritative.
+search refuses stale source or runtime identity. Exact source reads remain authoritative.
 Adapted from strmt7/FlitzZip tools/cocoindex_agent_search.py (MIT).
 
 Installation uses the fully hash-pinned dependency closure in
 tools/requirements/cocoindex.txt, enforced with --require-hashes on both the
-uv and the pip install paths (cycle 228, audit finding B-03).
+uv and the pip install paths (cycle 228, audit finding B-03). The complete lock,
+interpreter ABI and platform scope the installation and index receipts.
 """
 
 from __future__ import annotations
@@ -14,7 +15,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -88,18 +91,90 @@ def home() -> Path:
     return selected
 
 
-def paths(base: Path, repo: Path = ROOT) -> tuple[Path, Path, Path, Path]:
-    """Purpose: Scope tool, mirror, and runtime state
-    Inputs: base/repo
-    Outputs: four external paths.
+def _runtime_identity() -> dict[str, object]:
+    """Return the external tool identity for the current lock and interpreter.
+
+    Returns
+    -------
+    dict[str, object]
+        Complete canonical lock hash, tool release, interpreter ABI and
+        native platform. Newline normalization matches Git text storage.
     """
-    digest = hashlib.sha256(str(repo.resolve()).encode("utf-8")).hexdigest()[:16]
+    abi = f"{sys.implementation.name}-{sys.version_info.major}.{sys.version_info.minor}"
+    return {
+        "schema": 1,
+        "cocoindex_code": VERSION,
+        "lock_sha256": hashlib.sha256(LOCK.read_text(encoding="utf-8").encode("utf-8")).hexdigest(),
+        "python_abi": abi,
+        "platform": sys.platform,
+        "machine": platform.machine(),
+    }
+
+
+def _runtime_key(identity: dict[str, object]) -> str:
+    """Hash the complete runtime identity for a portable path component."""
+    return hashlib.sha256(json.dumps(identity, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+
+
+def _paths(base: Path, repo: Path, identity: dict[str, object]) -> tuple[Path, Path, Path, Path]:
+    """Scope installation and index state to one exact runtime identity."""
+    key = _runtime_key(identity)
+    digest = hashlib.sha256(f"{repo.resolve()}\0{key}".encode()).hexdigest()[:16]
     return (
-        base / f"venv-{VERSION}",
+        base / f"venv-{VERSION}-py{sys.version_info.major}{sys.version_info.minor}-{key}",
         base / "mirrors" / digest,
         base / "config" / digest,
-        base / "runtime" / VERSION / digest,
+        base / "runtime" / key / digest,
     )
+
+
+def paths(base: Path, repo: Path = ROOT) -> tuple[Path, Path, Path, Path]:
+    """Resolve the external installation, mirror, settings and runtime paths.
+
+    Parameters
+    ----------
+    base
+        External tool cache root, outside the source checkout.
+    repo
+        Source checkout whose code index is isolated from other checkouts.
+
+    Returns
+    -------
+    tuple[Path, Path, Path, Path]
+        Environment, code mirror, configuration and daemon directories
+        scoped to the current complete lock and interpreter ABI.
+    """
+    return _paths(base, repo, _runtime_identity())
+
+
+def _atomic_json(path: Path, record: dict[str, object]) -> None:
+    """Write a local JSON receipt atomically without replacing unrelated state."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=path.parent, prefix=".receipt-", delete=False
+        ) as output:
+            temporary = Path(output.name)
+            output.write((json.dumps(record) + "\n").encode("utf-8"))
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def _venv_python(venv: Path) -> Path:
+    """Return the interpreter path in the selected virtual environment."""
+    return venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def _installation_matches(venv: Path, identity: dict[str, object]) -> bool:
+    """Check the local receipt and CLI presence for one selected runtime."""
+    try:
+        receipt = json.loads((venv / "install-receipt.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return receipt == identity and ccc_path(venv).is_file() and _venv_python(venv).is_file()
 
 
 def ccc_path(venv: Path) -> Path:
@@ -132,21 +207,39 @@ def _run(
 
 
 def install(base: Path) -> None:
-    """Purpose: Install pinned development CLI
-    Inputs: external base
-    Outputs: verified environment or error.
+    """Install or verify the tool bound to the complete current lock.
+
+    Parameters
+    ----------
+    base
+        External tool cache root. Existing environments for other locks or
+        interpreter ABIs remain untouched.
+
+    Raises
+    ------
+    RuntimeError
+        The selected installation receipt, executable version or lock
+        changes unexpectedly.
     """
-    venv = paths(base)[0]
+    identity = _runtime_identity()
+    venv = _paths(base, ROOT, identity)[0]
     command = ccc_path(venv)
-    if command.is_file():
+    python = _venv_python(venv)
+    receipt = venv / "install-receipt.json"
+    if receipt.is_file():
+        if not _installation_matches(venv, identity):
+            raise RuntimeError("CocoIndex install receipt changed; inspect the external cache")
         version = _run([str(command), "version"], timeout=30).stdout.strip()
         if version != VERSION:
             raise RuntimeError(f"existing CocoIndex version {version}; expected {VERSION}")
+        _run([str(python), "-m", "pip", "check"], timeout=120)
+        if _runtime_identity() != identity:
+            raise RuntimeError("CocoIndex lock changed during verification")
         print(f"CocoIndex Code {version} already installed")
         return
     venv.parent.mkdir(parents=True, exist_ok=True)
-    _run([sys.executable, "-m", "venv", str(venv)], timeout=300)
-    python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if not python.is_file():
+        _run([sys.executable, "-m", "venv", str(venv)], timeout=300)
     uv = shutil.which("uv")
     if uv:
         _run(
@@ -168,9 +261,13 @@ def install(base: Path) -> None:
             ],
             timeout=3600,
         )
+    _run([str(python), "-m", "pip", "check"], timeout=120)
     version = _run([str(command), "version"], timeout=30).stdout.strip()
     if version != VERSION:
         raise RuntimeError(f"CocoIndex version verification failed: {version}")
+    if _runtime_identity() != identity:
+        raise RuntimeError("CocoIndex lock changed during installation; no receipt written")
+    _atomic_json(receipt, identity)
     print(f"Installed CocoIndex Code {version} in {venv}")
 
 
@@ -301,9 +398,10 @@ def index(base: Path, repo: Path = ROOT) -> None:
     Inputs: external base/checkout
     Outputs: fresh marker or error.
     """
-    venv, mirror, config, runtime = paths(base, repo)
+    identity = _runtime_identity()
+    venv, mirror, config, runtime = _paths(base, repo, identity)
     command = ccc_path(venv)
-    if not command.is_file():
+    if not _installation_matches(venv, identity):
         raise RuntimeError("run install before indexing")
     entries = tracked_files(repo)
     digest = source_digest(entries)
@@ -333,53 +431,130 @@ def index(base: Path, repo: Path = ROOT) -> None:
         raise RuntimeError(
             "index errors or source changed during indexing; no active marker written"
         )
+    if _runtime_identity() != identity or not _installation_matches(venv, identity):
+        raise RuntimeError("CocoIndex runtime changed during indexing; no active marker written")
     marker = base / "active" / (mirror.name + ".json")
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text(
-        json.dumps(
-            {
-                "schema": 1,
-                "source_digest": digest,
-                "config_digest": CONFIG_DIGEST,
-                "cocoindex_code": VERSION,
-                "files": len(entries),
-            }
-        )
-        + "\n",
-        encoding="utf-8",
+    _atomic_json(
+        marker,
+        {
+            "schema": 2,
+            "source_digest": digest,
+            "config_digest": CONFIG_DIGEST,
+            "cocoindex_code": VERSION,
+            "runtime": identity,
+            "files": len(entries),
+        },
     )
     print(f"Indexed {len(entries)} Git-visible source files; source SHA-256 {digest[:16]}")
     print(output[-2000:])
 
 
-def record_search_use(base: Path, repo: Path, digest: str, query: str, hit_count: int) -> None:
-    """Purpose: Record real successful routing.
-    Inputs: verified search metadata.
-    Outputs: atomic local receipt, no query text.
-    """
-    mirror = paths(base, repo)[1]
+def record_search_use(
+    base: Path,
+    repo: Path,
+    digest: str,
+    query: str,
+    hit_count: int,
+    *,
+    identity: dict[str, object] | None = None,
+) -> None:
+    """Record successful source routing without retaining query text."""
+    selected = _runtime_identity() if identity is None else identity
+    mirror = _paths(base, repo, selected)[1]
     target = base / "active" / (mirror.name + ".usage.json")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    receipt = {
-        "schema": 1,
-        "source_digest": digest,
-        "config_digest": CONFIG_DIGEST,
-        "cocoindex_code": VERSION,
-        "query_sha256": hashlib.sha256(query.encode("utf-8")).hexdigest(),
-        "hit_count": hit_count,
-        "completed_at": datetime.now(UTC).isoformat(),
-    }
-    temporary = None
+    _atomic_json(
+        target,
+        {
+            "schema": 2,
+            "source_digest": digest,
+            "config_digest": CONFIG_DIGEST,
+            "cocoindex_code": VERSION,
+            "runtime": selected,
+            "query_sha256": hashlib.sha256(query.encode("utf-8")).hexdigest(),
+            "hit_count": hit_count,
+            "completed_at": datetime.now(UTC).isoformat(),
+        },
+    )
+
+
+_DISPLAY_CONTROL = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\ud800-\udfff\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]"
+)
+
+
+def _display_excerpt(value: str, limit: int = 160) -> str:
+    """Return a bounded, single-line operator preview without terminal controls."""
+    return _DISPLAY_CONTROL.sub("", " ".join(value.split()))[:limit]
+
+
+def _validated_hits(
+    output: str, allowed: set[str], fetch: int, limit: int
+) -> list[tuple[str, int, int, float, str]]:
+    """Validate the local indexer's bounded response before recording successful routing.
+
+    Parameters
+    ----------
+    output
+        JSON returned by the selected search process.
+    allowed
+        Canonical paths in the exact indexed repository source inventory.
+    fetch
+        Requested upper bound on the tool's raw result list.
+    limit
+        Maximum distinct files to return.
+
+    Returns
+    -------
+    list[tuple[str, int, int, float, str]]
+        Canonical path, inclusive start and end line, finite score and
+        bounded operator excerpt for each distinct source file.
+
+    Raises
+    ------
+    RuntimeError
+        The response fails its shape, bound or indexed-source checks.
+    """
     try:
-        with tempfile.NamedTemporaryFile(
-            dir=target.parent, prefix=".search-", delete=False
-        ) as output:
-            temporary = Path(output.name)
-            output.write((json.dumps(receipt) + "\n").encode("utf-8"))
-        os.replace(temporary, target)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+        payload = json.loads(output)
+    except ValueError as exc:
+        raise RuntimeError("invalid CocoIndex search response") from exc
+    if type(payload) is not dict:
+        raise RuntimeError("invalid CocoIndex search response")
+    if payload.get("success") is not True:
+        message = payload.get("message")
+        detail = _display_excerpt(message) if type(message) is str else "unavailable"
+        raise RuntimeError(f"CocoIndex search failed: {detail}")
+    rows = payload.get("results")
+    if type(rows) is not list or len(rows) > fetch:
+        raise RuntimeError("invalid CocoIndex search result count")
+    distinct: list[tuple[str, int, int, float, str]] = []
+    seen: set[str] = set()
+    for row in rows:
+        if type(row) is not dict:
+            raise RuntimeError("invalid CocoIndex search result")
+        name, start, end = row.get("file_path"), row.get("start_line"), row.get("end_line")
+        score, content = row.get("score"), row.get("content")
+        if os.name == "nt" and type(name) is str:
+            name = name.replace("\\", "/")
+        try:
+            finite_score = type(score) in (int, float) and math.isfinite(score)
+        except OverflowError:
+            finite_score = False
+        if (
+            type(name) is not str
+            or name not in allowed
+            or _DISPLAY_CONTROL.search(name) is not None
+            or type(start) is not int
+            or type(end) is not int
+            or not 1 <= start <= end
+            or not finite_score
+            or type(content) is not str
+        ):
+            raise RuntimeError("invalid CocoIndex search result")
+        if name not in seen and len(distinct) < limit:
+            distinct.append((name, start, end, float(score), _display_excerpt(content)))
+            seen.add(name)
+    return distinct
 
 
 def search(base: Path, query: str, limit: int, repo: Path = ROOT, path: str | None = None) -> None:
@@ -387,23 +562,40 @@ def search(base: Path, query: str, limit: int, repo: Path = ROOT, path: str | No
     Inputs: fresh index/query/limit/path
     Outputs: bounded hints.
     """
+    if (
+        type(limit) is not int
+        or not 1 <= limit <= 10
+        or type(query) is not str
+        or not query.strip()
+    ):
+        raise ValueError("search requires a query and limit between 1 and 10")
     if path and any(mark in path for mark in "*?["):
         raise ValueError(
             "wildcard path filters are unreliable in CocoIndex Code 0.2.42; "
             "search broadly, then validate files with rg"
         )
-    venv, mirror, config, runtime = paths(base, repo)
+    identity = _runtime_identity()
+    venv, mirror, config, runtime = _paths(base, repo, identity)
     marker = base / "active" / (mirror.name + ".json")
     if not marker.is_file():
         raise RuntimeError("no active index; run index explicitly")
     recorded = json.loads(marker.read_text(encoding="utf-8"))
-    current = source_digest(tracked_files(repo))
+    entries = tracked_files(repo)
+    current = source_digest(entries)
+    allowed = {name for name, _source in entries}
     if (
-        recorded.get("source_digest") != current
+        type(recorded) is not dict
+        or recorded.get("schema") != 2
+        or recorded.get("source_digest") != current
         or recorded.get("config_digest") != CONFIG_DIGEST
         or recorded.get("cocoindex_code") != VERSION
+        or recorded.get("runtime") != identity
     ):
         raise RuntimeError("index is stale; run index before semantic search")
+    if not _installation_matches(venv, identity):
+        raise RuntimeError("run install before semantic search")
+    if path is not None and path not in allowed:
+        raise ValueError("path is not an indexed repository source")
     command = ccc_path(venv)
     fetch = max(20, limit * 5)
     args = [str(command), "search", "--limit", str(fetch), "--json"]
@@ -412,30 +604,16 @@ def search(base: Path, query: str, limit: int, repo: Path = ROOT, path: str | No
     output = _run(
         args + [query], cwd=mirror, timeout=180, env=_environment(base, config, runtime)
     ).stdout
-    payload = json.loads(output)
-    if not payload.get("success"):
-        raise RuntimeError(f"CocoIndex search failed: {payload.get('message')}")
-    hits = payload.get("results", [])
-    distinct = []
-    seen = set()
-    for hit in hits:
-        if hit["file_path"] not in seen:
-            distinct.append(hit)
-            seen.add(hit["file_path"])
-        if len(distinct) == limit:
-            break
-    hits = distinct
+    hits = _validated_hits(output, allowed, fetch, limit)
     if source_digest(tracked_files(repo)) != current:
         raise RuntimeError(
             "source changed during semantic search; refresh index before using results"
         )
-    record_search_use(base, repo, current, query, len(hits))
-    for hit in hits:
-        excerpt = " ".join(hit["content"].split())[:160]
-        print(
-            f"{hit['file_path']}:{hit['start_line']}-{hit['end_line']} "
-            f"score={hit['score']:.3f} {excerpt}"
-        )
+    if _runtime_identity() != identity or not _installation_matches(venv, identity):
+        raise RuntimeError("CocoIndex installation changed during semantic search")
+    record_search_use(base, repo, current, query, len(hits), identity=identity)
+    for name, start, end, score, excerpt in hits:
+        print(f"{name}:{start}-{end} score={score:.3f} {excerpt}")
     print(f"results={len(hits)}; confirm exact paths with rg")
 
 
