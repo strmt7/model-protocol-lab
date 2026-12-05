@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (fixture lifecycle and deterministic deadline tests, 2026-12-05)
+
+- Register 30 temporary fixture cleanups immediately after allocation, before
+  subsequent setup can fail; remove redundant cleanup-only teardown hooks.
+- Add a regression that checks explicit removal after actual fixture setup
+  failure, preserving existing test assertions and package sources.
+- Make the localized template-diff test independent of scheduler delays with
+  a deterministic logical budget and exact alignment assertions. Keep real
+  timeout controls and the product wall-clock deadline unchanged.
+
 ### Fixed (optional native dependency release qualification, 2026-12-05)
 
 - Bind optional native dependency scope to exact candidate project metadata.

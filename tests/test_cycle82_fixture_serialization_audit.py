@@ -232,11 +232,8 @@ class FixtureSerializationAuditTests(unittest.TestCase):
         import tempfile
 
         self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
         self.tmp_path = Path(self._td.name)
-
-    def tearDown(self) -> None:
-        """Tear down the test fixture."""
-        self._td.cleanup()
 
     @staticmethod
     def test_roundtrip_adversarial_split():

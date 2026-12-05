@@ -136,15 +136,43 @@ class TemplateDiffTests(unittest.TestCase):
         self.assertEqual(str(ctx.exception), "template_diff_too_fragmented")
 
     def test_ordinary_large_diff_unaffected_by_budget(self):
-        """Test ordinary large diff unaffected by budget."""
-        # Localized differences in long sequences stay fast and exact.
+        """Localized token differences fit a deterministic scan budget and align exactly."""
         hand = tuple(range(5000))
         template = list(hand)
         template[1000] = 999999
         template[3000] = 888888
-        segments = template_diff(tuple(template), hand, _deadline_s=1.0)
-        self.assertEqual(len(segments), 2)
-        self.assertEqual(segments[0]["hand_span"], [1000, 1001])
+        # Each deadline check spends one logical tick, so host preemption
+        # cannot alter the comparison's test result. The one-second logical
+        # budget allows at most twice the input length in clock reads.
+        # Independent expired-deadline and pathological wall-clock tests remain unchanged.
+        budget = 2 * len(hand)
+        reads = 0
+
+        def tick():
+            nonlocal reads
+            reads += 1
+            return reads / budget
+
+        with patch("model_protocol_lab.core.time.monotonic", side_effect=tick):
+            segments = template_diff(tuple(template), hand, _deadline_s=1.0)
+        self.assertLessEqual(reads, budget)
+        self.assertEqual(
+            segments,
+            (
+                {
+                    "hand_span": [1000, 1001],
+                    "template_span": [1000, 1001],
+                    "hand_ids": [999999],
+                    "template_ids": [1000],
+                },
+                {
+                    "hand_span": [3000, 3001],
+                    "template_span": [3000, 3001],
+                    "hand_ids": [888888],
+                    "template_ids": [3000],
+                },
+            ),
+        )
 
     def test_deadline_checked_during_a_single_match_scan(self):
         """A long initial match cannot finish past the deadline."""

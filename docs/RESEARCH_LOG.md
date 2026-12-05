@@ -13260,3 +13260,47 @@ historical original policy receipt remains unchanged. Historical offline
 bundles predating this field remain explicitly marked not recorded;
 they are not current release authorization. The actual release workflow
 uses API-mode exact candidate metadata. No release was created.
+
+## 2026-12-05 Qualify failure-safe fixtures and the localized diff test
+
+The [Python unittest reference for addCleanup](https://docs.python.org/3.12/library/unittest.html#unittest.TestCase.addCleanup)
+and [addClassCleanup](https://docs.python.org/3.12/library/unittest.html#unittest.TestCase.addClassCleanup)
+guarantees cleanup after a setup failure, when the corresponding
+teardown hook is not called. Register temporary directory removal
+immediately after allocation in 30 direct TestCase fixtures across 11
+modules. Each removed hook solely cleaned that directory. Original
+setup bodies, aside from registration, and non-lifecycle test
+definitions match their original AST. The four subclasses of the
+shared fixture have no custom teardown hooks.
+
+The baseline and candidate were executed with retained real directory
+references and deliberate instance and class setup failure on Python
+3.11.18, 3.12.14, and 3.13.18. The baseline leaves its directory present;
+the candidate removes it before implicit finalization. The observed
+exception and test counts agree. The new explicit regression verifies
+that behavior. This does not attribute an unrelated observed resource
+warning to a particular test without evidence.
+
+The independent full Pytest runs of two preceding checkpoints observed
+one timeout in the existing localized 5,000-token template comparison
+under its one-second wall-clock test override. Direct focused retries
+passed without a source change. The cause of the full-run timeout was
+not established. Separate deterministic alignment and scan-budget
+coverage from host scheduling: the revised test uses a logical one-second
+budget of 10,000 observed clock reads and asserts both complete differing
+spans and ID slices. The original product implementation, the independent
+expired-deadline test and pathological real-time timeout test remain
+unchanged. In an injected clock-delay control, the old test fails and
+the revised test passes; the actual scan consumes 8,011 reads on each
+Python series. Three hundred real one-second-budget controls in the
+restored runtime each match the non-junk SequenceMatcher reference and
+the measured exact result, with maximum observed time approximately
+16.1 milliseconds. This is local evidence, not a universal timing SLA.
+
+The cloud computer was replaced during an unchanged D29 Pytest retry.
+The exact committed GitHub source was recovered and the locked build
+reconstructed its prior wheel and source-distribution hashes. The earlier
+local scratch files are unavailable after replacement; the committed
+ledgers, independently obtained hosted records, restored artifact bytes,
+and fresh executed verification distinguish earlier observations from
+reconstructed evidence. No release or package publication took place.

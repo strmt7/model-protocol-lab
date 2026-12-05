@@ -179,12 +179,9 @@ class TestSourceTreeCensus(unittest.TestCase):
     def setUp(self) -> None:
         """Set up."""
         self._tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmpdir.cleanup)
         self.tmp = Path(self._tmpdir.name)
         self.source = _fake_source(self.tmp / "src")
-
-    def tearDown(self) -> None:
-        """Tear down."""
-        self._tmpdir.cleanup()
 
     def test_clean_tree_passes(self) -> None:
         """Test clean tree passes."""
@@ -275,13 +272,10 @@ class TestWheelCensus(unittest.TestCase):
     def setUp(self) -> None:
         """Set up."""
         self._tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmpdir.cleanup)
         self.tmp = Path(self._tmpdir.name)
         self.source = _fake_source(self.tmp / "src")
         self.wheel = self.tmp / "model_protocol_lab-0.2.0-py3-none-any.whl"
-
-    def tearDown(self) -> None:
-        """Tear down."""
-        self._tmpdir.cleanup()
 
     def test_clean_wheel_passes(self) -> None:
         """Test clean wheel passes."""
@@ -365,13 +359,10 @@ class TestSdistCensus(unittest.TestCase):
     def setUp(self) -> None:
         """Set up."""
         self._tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmpdir.cleanup)
         self.tmp = Path(self._tmpdir.name)
         self.source = _fake_source(self.tmp / "src")
         self.sdist = self.tmp / "model_protocol_lab-0.2.0.tar.gz"
-
-    def tearDown(self) -> None:
-        """Tear down."""
-        self._tmpdir.cleanup()
 
     def test_clean_sdist_passes(self) -> None:
         """Test clean sdist passes."""
@@ -489,14 +480,11 @@ class TestSdistNonRegularMembers(unittest.TestCase):
     def setUp(self) -> None:
         """Set up."""
         self._tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmpdir.cleanup)
         self.tmp = Path(self._tmpdir.name)
         self.source = _fake_source(self.tmp / "src")
         self.sdist = self.tmp / "model_protocol_lab-0.2.0.tar.gz"
         self.top = f"model_protocol_lab-{_VERSION}"
-
-    def tearDown(self) -> None:
-        """Tear down."""
-        self._tmpdir.cleanup()
 
     def test_extra_symlink_named_with_target(self) -> None:
         """Test extra symlink named with target."""

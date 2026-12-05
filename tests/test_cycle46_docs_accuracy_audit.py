@@ -700,6 +700,7 @@ class DoctorTest(unittest.TestCase):
     def setUpClass(cls):
         """Set up the test fixture."""
         cls._tmp = TemporaryDirectory()
+        cls.addClassCleanup(cls._tmp.cleanup)
         tmp = Path(cls._tmp.name)
         cls.ckpt = make_synthetic_checkpoint(tmp / "ckpt")
         cls.ckpt2 = make_synthetic_checkpoint(tmp / "ckpt2")
@@ -709,11 +710,6 @@ class DoctorTest(unittest.TestCase):
         cls.ckpt_other_vocab = make_synthetic_checkpoint(
             tmp / "ckpt-ov", words=["alpha", "beta", "gamma"]
         )
-
-    @classmethod
-    def tearDownClass(cls):
-        """Tear down the test fixture."""
-        cls._tmp.cleanup()
 
     @staticmethod
     def _doctor(*argv: str) -> tuple[int, dict, str]:
@@ -830,15 +826,11 @@ class RunTest(unittest.TestCase):
     def setUpClass(cls):
         """Set up the test fixture."""
         cls._tmp = TemporaryDirectory()
+        cls.addClassCleanup(cls._tmp.cleanup)
         tmp = Path(cls._tmp.name)
         cls.ckpt = make_synthetic_checkpoint(tmp / "ckpt")
         cls.dataset = tmp / "tiny.json"
         cls.dataset.write_text(json.dumps(TINY_SPLIT), encoding="utf-8")
-
-    @classmethod
-    def tearDownClass(cls):
-        """Tear down the test fixture."""
-        cls._tmp.cleanup()
 
     def _base_argv(self, output: Path, extra: list[str] | None = None) -> list[str]:
         """Base argv."""
@@ -1184,17 +1176,13 @@ class DiffBackendsTest(unittest.TestCase):
     def setUpClass(cls):
         """Set up the test fixture."""
         cls._tmp = TemporaryDirectory()
+        cls.addClassCleanup(cls._tmp.cleanup)
         # Tokenizer that really encodes the documented example words, so
         # the documented divergence is reproducible.
         cls.ckpt = make_synthetic_checkpoint(
             Path(cls._tmp.name) / "ckpt",
             words=["the", "answer", "is", "42", "STOP", "hello", "world", ",", "."],
         )
-
-    @classmethod
-    def tearDownClass(cls):
-        """Tear down the test fixture."""
-        cls._tmp.cleanup()
 
     @staticmethod
     def _run(*argv: str) -> tuple[int, dict, str]:
@@ -1296,6 +1284,7 @@ class DiffReportsTest(unittest.TestCase):
     def setUpClass(cls):
         """Set up the test fixture."""
         cls._tmp = TemporaryDirectory()
+        cls.addClassCleanup(cls._tmp.cleanup)
         tmp = Path(cls._tmp.name)
         ckpt = make_synthetic_checkpoint(tmp / "ckpt")
         dataset = tmp / "tiny.json"
@@ -1334,11 +1323,6 @@ class DiffReportsTest(unittest.TestCase):
         results.write_text(json.dumps(payload), encoding="utf-8")
         cls.baseline = tmp / "run-baseline"
         cls.fixed = tmp / "run-fixed"
-
-    @classmethod
-    def tearDownClass(cls):
-        """Tear down the test fixture."""
-        cls._tmp.cleanup()
 
     def test_stdout_json_stderr_summary_shape(self):
         """Test stdout json stderr summary shape."""

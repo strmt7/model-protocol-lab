@@ -828,11 +828,8 @@ class TestOracleDifferentialValid(unittest.TestCase):
     def setUp(self):
         """Set up the test fixture."""
         self._td = tempfile.TemporaryDirectory(prefix="mpl-c107-")
+        self.addCleanup(self._td.cleanup)
         self.tmp_path = Path(self._td.name)
-
-    def tearDown(self):
-        """Tear down the test fixture."""
-        self._td.cleanup()
 
 
 class TestOracleDifferentialInvalid(unittest.TestCase):
@@ -847,11 +844,8 @@ class TestOracleDifferentialInvalid(unittest.TestCase):
     def setUp(self):
         """Set up the test fixture."""
         self._td = tempfile.TemporaryDirectory(prefix="mpl-c107-")
+        self.addCleanup(self._td.cleanup)
         self.tmp_path = Path(self._td.name)
-
-    def tearDown(self):
-        """Tear down the test fixture."""
-        self._td.cleanup()
 
 
 # ---------------------------------------------------------------------------
@@ -1011,11 +1005,8 @@ class TestBoundaries(unittest.TestCase):
     def setUp(self):
         """Set up the test fixture."""
         self._td = tempfile.TemporaryDirectory(prefix="mpl-c107-")
+        self.addCleanup(self._td.cleanup)
         self.tmp_path = Path(self._td.name)
-
-    def tearDown(self):
-        """Tear down the test fixture."""
-        self._td.cleanup()
 
 
 # ---------------------------------------------------------------------------
@@ -1194,11 +1185,8 @@ class TestPinnedBehavior(unittest.TestCase):
     def setUp(self):
         """Set up the test fixture."""
         self._td = tempfile.TemporaryDirectory(prefix="mpl-c107-")
+        self.addCleanup(self._td.cleanup)
         self.tmp_path = Path(self._td.name)
-
-    def tearDown(self):
-        """Tear down the test fixture."""
-        self._td.cleanup()
 
 
 # ---------------------------------------------------------------------------
@@ -1402,11 +1390,8 @@ class TestLoadDataset(unittest.TestCase):
     def setUp(self):
         """Set up the test fixture."""
         self._td = tempfile.TemporaryDirectory(prefix="mpl-c107-")
+        self.addCleanup(self._td.cleanup)
         self.tmp_path = Path(self._td.name)
-
-    def tearDown(self):
-        """Tear down the test fixture."""
-        self._td.cleanup()
 
 
 # ---------------------------------------------------------------------------

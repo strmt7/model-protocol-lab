@@ -457,6 +457,46 @@ W0's census, as their verification cells state.
 
 ## 3. Local release rehearsal
 
+### Exact optional native dependency release-policy checkpoint (2026-12-05)
+
+The verified `5fd9bc7` checkpoint binds wheel SHA-256
+`ce1aa97f14891da2e18fb7ed4395d4c13b4563e8efefc24b48ec3683e5a58f7d`
+and sdist SHA-256
+`459d957288b6783bc732a3f9494b71f21fbe3b0898765606891d754c89e0b351`.
+The original isolated artifact rehearsal ran 207 declared modules.
+After an unexpected cloud runtime replacement, the restored exact
+hash-pinned environment rebuilt both distribution files byte for byte.
+Fresh installed-wheel smoke passed on all three supported Python
+series. Original external scratch receipts were lost; the restored
+build, smoke and current host observations are separate evidence.
+
+The fresh ordinary CPU source and installed-wheel runs on pinned
+SmolLM matched the results JSON
+(`ce3199fc2c018d43e1cf84f75c37272f3040213386008d2144b98cb22a279302`),
+HTML report and progress journal byte for byte, with the same
+compatible-on-fixture-set decision.
+
+The exact unittest gate ran 10,746 tests with five skips and covered
+67,274 of 70,571 statements and branches. The initial local Pytest
+run failed one existing one-second template-diff deadline test.
+The fresh independent full Pytest result was: 10742 passed, 10 skipped, 73651 subtests passed in 1117.24s (0:18:37).
+All ten hosted product jobs passed after one same-SHA Windows retry:
+the first attempt failed one native BF16 test on an AVX512 BF16 and
+AMX BF16 host with illegal instruction `0xc000001d`; the retry passed
+all eight chunks on AVX2. The affected capability class remains
+unqualified. The original failure ZIP was verified prior to the
+runtime replacement but is no longer retrievable. Its original job
+log and digest are recorded in the detailed status.
+
+The original CodeQL guard archive was independently recovered and
+verified with zero open alerts. DeepSource was unconfigured. Exact
+candidate metadata and the newly enforced native dependency policy
+also identify vLLM 0.33.0's affected setuptools 78.1.1 CPU pin.
+The non-publishing policy rehearsal rejected both required gates.
+[Exact checkpoint](https://github.com/strmt7/model-protocol-lab/commit/5fd9bc7f0ca300a097a0c9143613024e6e5682f8) ·
+[Findings guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47537167052) ·
+[Detailed status](STATUS_AND_IMPLEMENTATION_PLAN.md#latest-verified-checkpoint)
+
 ### Exact development-tool closure and index-identity checkpoint (2026-12-05)
 
 The verified `4ad19c3` checkpoint binds wheel SHA-256

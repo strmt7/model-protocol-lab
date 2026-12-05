@@ -1023,12 +1023,8 @@ class DiffBackendsValidationTests(unittest.TestCase):
         except ImportError:
             raise unittest.SkipTest("tokenizers package unavailable") from None
         cls._tmp = TemporaryDirectory()
+        cls.addClassCleanup(cls._tmp.cleanup)
         cls.checkpoint = make_tiny_checkpoint(Path(cls._tmp.name))
-
-    @classmethod
-    def tearDownClass(cls):
-        """Tear down the test fixture."""
-        cls._tmp.cleanup()
 
     def _base(self, *extra: str):
         """Base."""

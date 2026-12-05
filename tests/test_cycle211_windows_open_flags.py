@@ -17,9 +17,11 @@ via ``addCleanup`` as a second net), so no other test can observe it.
 
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from model_protocol_lab import backends, datasets, diffreports, fixtures, pack
 from model_protocol_lab.surfacenoise import _load_probe_json
@@ -76,10 +78,8 @@ class _WithoutUnixFlags:
 class TestWindowsOpenFlags(unittest.TestCase):
     def setUp(self) -> None:
         self._td = tempfile.TemporaryDirectory(prefix="mpl-c211-")
+        self.addCleanup(self._td.cleanup)
         self.tmp_path = Path(self._td.name)
-
-    def tearDown(self) -> None:
-        self._td.cleanup()
 
     def test_simulation_actually_removes_the_flags(self) -> None:
         # Guard against a vacuous suite: on a platform where the flags
@@ -172,3 +172,31 @@ class TestWindowsOpenFlags(unittest.TestCase):
                 b"pack-entry",
             )
             self.assertEqual(pack.load_bundle_bytes(bundle), bundle.read_bytes())
+
+
+class FixtureCleanupRegressionTests(unittest.TestCase):
+    """Check cleanup when a real per-test directory has been allocated."""
+
+    def test_failed_fixture_setup_removes_directory(self) -> None:
+        """An error after allocation must not defer removal to garbage collection."""
+        with tempfile.TemporaryDirectory() as parent:
+            allocated = tempfile.TemporaryDirectory(dir=parent)
+            path = Path(allocated.name)
+            try:
+                case = TestWindowsOpenFlags("test_simulation_actually_removes_the_flags")
+                result = unittest.TestResult()
+                with (
+                    mock.patch.object(tempfile, "TemporaryDirectory", return_value=allocated),
+                    mock.patch.object(
+                        sys.modules[__name__],
+                        "Path",
+                        side_effect=RuntimeError("fixture setup failed"),
+                    ),
+                ):
+                    case.run(result)
+                self.assertEqual(result.testsRun, 1)
+                self.assertEqual(len(result.errors), 1)
+                self.assertIn("fixture setup failed", result.errors[0][1])
+                self.assertFalse(path.exists())
+            finally:
+                allocated.cleanup()

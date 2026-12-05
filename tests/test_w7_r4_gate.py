@@ -85,12 +85,10 @@ class _PairDir(unittest.TestCase):
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
         self.dir = Path(self._tmp.name)
         (self.dir / "old.json").write_text(json.dumps(_sample()), encoding="utf-8")
         (self.dir / "new.json").write_text(json.dumps(_perturbed()), encoding="utf-8")
-
-    def tearDown(self) -> None:
-        self._tmp.cleanup()
 
 
 def _diff_dict(**overrides) -> dict:
@@ -563,10 +561,8 @@ class JUnitVerifySuiteTests(unittest.TestCase):
 class JUnitVerifyTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
         self.dir = Path(self._tmp.name)
-
-    def tearDown(self) -> None:
-        self._tmp.cleanup()
 
     def _run_verify(self, argv: list[str]) -> tuple[int, str, str]:
         parser = cli.build_parser()

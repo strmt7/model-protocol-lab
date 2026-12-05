@@ -13,14 +13,15 @@ The 0.2.0 release decision remains with the repository owner. An exact
 candidate needs the complete release-policy result, an executable
 artifact rehearsal, and current analyzer evidence. RR-05 is parked.
 
-The complete 0.2.0 release policy rejected `4ad19c3` on one required
-workflow, the Findings guard. Its original CodeQL archive verified
-against the exact workflow attempt, enforcement timestamps, and
-artifact digest. It recorded zero open CodeQL alerts. DeepSource was
-unconfigured. The prefix-cache, structured grading, fixture, serving journal,
-tokenizer, measurement, and MCP transport checkpoints recorded the same
-two analyzer outcomes.
-[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47528856914) ·
+The complete 0.2.0 release policy rejects `5fd9bc7` for two
+separate reasons: the required Findings guard is unsuccessful, and
+the exact candidate metadata declares the vLLM CPU integration with
+the known blocked setuptools pin. The former has zero open CodeQL
+alerts but no configured DeepSource inventory. The original CodeQL
+archive verified against the exact workflow attempt, enforcement
+timestamps and artifact digest. Neither the passing product checks
+nor the offline policy receipt authorizes a release.
+[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47537167052) ·
 [Dependency contract guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47502910202) ·
 [Choice and readiness guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47496533827) ·
 [Scoring allocation guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47463944679) ·
@@ -84,6 +85,70 @@ modes. The artifact hashes bind the physical distributions.
 [Artifact rehearsal](STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)
 
 ## Latest verified checkpoint
+
+The `5fd9bc7` release-policy checkpoint ran 10,746 unittest cases
+with five skips, covering 67,274 of 70,571 statements and branches.
+All ten hosted product jobs passed after one exact Windows retry.
+Linux passed on Python 3.11, 3.12 and 3.13. The Windows first attempt
+collected 10,122 cases and failed chunk 4 with native illegal
+instruction `0xc000001d` during the existing BF16 fingerprint test.
+The host reported AVX512 BF16, AMX BF16 and oneDNN. The other seven
+chunks passed. The unchanged second attempt passed all eight chunks
+on an AVX2 host without AVX512 BF16 or AMX BF16. This is not
+qualification of the dispatch path that failed. The earlier documented
+native failure and this failure remain a platform qualification risk; no causal attribution to a particular library
+or instruction has been established.
+
+The original failure archive (artifact 15940726513) was verified
+before the cloud runtime was replaced, with SHA-256
+`9c63fd74c3b459169b90716b1b864e2189828bda25c9b93a4cdbfdbdf43b34b2`.
+The raw local archive was lost in that replacement and the GitHub
+artifact is no longer retrievable after the retry. The original
+job log, metadata and digest are retained in the checkpoint record;
+the earlier native stack observation cannot be independently
+re-read from the original ZIP today.
+
+The first local Pytest run reported one timeout in the existing
+5,000-token, one-second template-diff test (10,741 passed, 10 skips,
+73,651 passing subtests). Three focused replays passed. A full retry
+was interrupted by the cloud runtime replacement. The exact locked
+environment and clean Git tree were restored. The fresh independent
+full Pytest result was: 10742 passed, 10 skipped, 73651 subtests passed in 1117.24s (0:18:37). The test-quality follow-up keeps
+the production wall-clock deadline and real timeout controls intact,
+makes the ordinary alignment test independent of scheduler delays,
+and registers 30 directory fixture cleanups at allocation. Actual
+controls on all three Python series verify both exact alignment and
+immediate cleanup when setup fails. See
+[fixture and deadline validation](RESEARCH_LOG.md#2026-12-05-qualify-failure-safe-fixtures-and-the-localized-diff-test).
+
+The strict site originally resolved 7,594 internal and 607 external
+links across 70 pages. The 417 Python files (419,536 lines) compiled
+on all three supported Python series; strict typing covered 97
+package modules. The complete original artifact rehearsal ran all
+207 declared source-distribution modules and reproduced the wheel.
+After the runtime replacement the exact wheel and sdist were rebuilt
+with the same cryptographic digests; fresh installed-wheel smoke
+passed on the three supported Python series. The original local raw
+test and index caches were not retained. The restored offline mirror
+verified 89 active locked version pairs and resolved both the complete
+65-package development and 31-package build closures.
+
+A fresh ordinary CPU replay using the verified eight-file SmolLM
+revision `f208704b329bb362d3df06b0da251075b17ab7b0` returned the
+same compatible-on-fixture-set decision from source and the rebuilt
+wheel. The results JSON, HTML report and progress journal matched
+byte for byte. The result JSON has SHA-256
+`ce3199fc2c018d43e1cf84f75c37272f3040213386008d2144b98cb22a279302`.
+This is evidence for that fixed checkpoint, fixture set and native
+conversation format, not general model or GPU qualification.
+
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/5fd9bc7f0ca300a097a0c9143613024e6e5682f8) ·
+[Linux CI](https://github.com/strmt7/model-protocol-lab/actions/runs/47537167108) ·
+[Windows attempt 1](https://github.com/strmt7/model-protocol-lab/actions/runs/47537167130/attempts/1) ·
+[Windows attempt 2](https://github.com/strmt7/model-protocol-lab/actions/runs/47537167130/attempts/2) ·
+[Findings guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47537167052)
+
+### Development-tool closure and index-identity checkpoint
 
 The `4ad19c3` development-tool closure and index-identity checkpoint
 ran 10,739 unittest cases with 5 skips, covering
@@ -725,6 +790,30 @@ with the original spelling. The correction compares the resolved parent
 and keeps the checks for two fresh scratch directories, receipt binding,
 and cleanup. The next exact native run verifies the correction.
 [Windows job](https://github.com/strmt7/model-protocol-lab/actions/runs/46761142540/job/143049740718) · [Original Windows logs](https://github.com/strmt7/model-protocol-lab/actions/runs/46761142540/artifacts/15549522263)
+
+## Remaining hardware and owner qualification
+
+1. Preserve the two Windows attempts as distinct observations. On a
+   Windows host that actually advertises AVX512 BF16 and AMX BF16,
+   reproduce only the ordinary precision fingerprint and its tiny
+   fixed-checkpoint control with the exact Torch build. Record
+   capabilities, process exit status and a native diagnostic if
+   available. Compare the same ordinary test on AVX2. Do not infer
+   an instruction-level cause from feature flags alone.
+2. If the same native failure recurs, isolate the responsible native
+   component with a minimal benign inference case and consult its
+   upstream support guidance before choosing a compatible dependency
+   or runtime dispatch mitigation. Re-run the complete Windows base
+   layer on the affected capability class before claiming it qualified.
+3. Restore the owner's GPU, record model and runtime versions, device
+   and dtype, and execute the existing bounded ordinary CPU/GPU
+   parity, cancellation and artifact checks. Do not promote
+   simulated or CPU-only results to GPU claims.
+4. Obtain an actual DeepSource inventory bound to the release
+   candidate and satisfy the Findings guard. Resolve the native CPU
+   dependency advisory with supported constraints or explicitly
+   withhold that optional route. Rebuild and rehearse the exact final
+   release artifact, then leave the publication decision to the owner.
 
 ## Architecture review and implementation steps
 

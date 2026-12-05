@@ -5,6 +5,18 @@ links the newest verified commits, hosted jobs, local artifact rehearsals,
 and remaining release gates. The dated entries below retain their original
 source and test scope.
 
+The test-quality checkpoint registers directory cleanup at acquisition
+for 30 fixture classes across 11 modules. Actual instance and class
+setup failures leave the original directories present and remove them
+on the revised fixture, with the same exception and test counts. The
+new regression checks explicit removal before garbage collection. The
+localized 5,000-token comparison uses a one-second logical budget of
+10,000 clock reads, preserving exact alignment and both existing real
+timeout controls. It consumes 8,011 clock reads on each supported
+Python series. Independent real-time measurements preserve the exact
+production deadline and result; they are measured host observations,
+not universal timing guarantees.
+
 The optional native CPU dependency qualification is now a separate
 release-policy observation. Exact candidate metadata identifies the
 known blocked pin, an unknown or dynamic scope, an unavailable project,
@@ -115,7 +127,7 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**10,752 tests** with the hashed `dev-hf` lock.
+**10,753 tests** with the hashed `dev-hf` lock.
 
 A controlled December 3 probe reproduced false search flips when only the
 primary run's held-out label changed, including all three option-position

@@ -699,13 +699,9 @@ class TestBackendDtype(unittest.TestCase):
         from tests.test_adapter_integration import build_tiny_gpt2
 
         cls._tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._tmp.cleanup)
         cls.model_dir = Path(cls._tmp.name) / "tiny"
         build_tiny_gpt2(cls.model_dir)
-
-    @classmethod
-    def tearDownClass(cls):
-        """Tear down the test fixture."""
-        cls._tmp.cleanup()
 
     def test_default_is_float32_and_fingerprint_stable(self):
         """Test default is float32 and fingerprint stable."""
