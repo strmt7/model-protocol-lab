@@ -182,21 +182,34 @@ def score_span_from_logits(
     prompt_len: int,
     target_ids: tuple[int, ...],
 ) -> tuple[tuple[float, ...], float, float | None]:
-    """Gather causal-shifted target log-probabilities from a logit tensor.
+    """Gather causal-shifted likelihoods for the exact continuation tokens.
 
-    ``logits`` is a 2-D tensor of shape ``(T, V)`` holding one forward
-    pass over ``prompt_ids + target_ids`` (so ``T`` must equal
-    ``prompt_len + len(target_ids)``). The log-probability of target token
-    ``i`` is read from row ``prompt_len - 1 + i`` -- the causal shift;
-    prompt rows are masked by never being gathered.
+    The prediction rows start at ``prompt_len - 1``. Score math converts
+    only those rows to float64 after validating the full logit tensor.
 
-    Returns ``(per_token_logprobs, total_logprob, mean_logprob)``: per-token
-    values in target order, the float64-accumulated total, and the mean per
-    scored token (None for an empty target span). Reported values are
-    float32-rounded. Rejections raise ValueError with a fixed code; nothing
-    is silently masked or guessed. The one exception is a non-tensor
-    ``logits``, which raises ``TypeError("logits_must_be_tensor")`` --
-    wrong-type input is a caller bug, not a rejected measurement.
+    Parameters
+    ----------
+    logits
+        Finite two-dimensional tensor with one row per prompt or target
+        token and one column per vocabulary entry.
+    prompt_len
+        Number of recorded prompt tokens, greater than zero.
+    target_ids
+        Continuation token IDs in generation order.
+
+    Returns
+    -------
+    tuple[tuple[float, ...], float, float | None]
+        Float32-rounded target log-probabilities, their float64-accumulated
+        total rounded to float32, and the rounded mean per target token.
+        The mean is None for an empty target span.
+
+    Raises
+    ------
+    TypeError
+        The supplied logits are not a PyTorch tensor.
+    ValueError
+        The input shape, lengths, token IDs, or logit values fail validation.
     """
     torch = _require_torch()
     if not isinstance(logits, torch.Tensor):
@@ -217,11 +230,14 @@ def score_span_from_logits(
         raise ValueError("token_id_out_of_range")
     if not bool(torch.isfinite(logits).all().item()):
         raise ValueError("non_finite_logits")
-    work = logits.to(dtype=torch.float64)
+    first_target_row = prompt_len - 1
+    target_rows = logits[first_target_row : first_target_row + len(target_ids)].to(
+        dtype=torch.float64
+    )
     per_token: list[float] = []
     total = 0.0
     for offset, token_id in enumerate(target_ids):
-        row = work[prompt_len - 1 + offset]
+        row = target_rows[offset]
         peak = torch.max(row)
         log_normalizer = torch.log(torch.sum(torch.exp(row - peak)))
         logprob = float((row[token_id] - peak - log_normalizer).item())

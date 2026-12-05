@@ -55,6 +55,7 @@ import struct
 import sys
 import unittest
 from threading import Event
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -407,6 +408,7 @@ class TestScoreSpanRejections(unittest.TestCase):
             (float("nan"), (1, 0)),
             (float("inf"), (0, 2)),
             (float("-inf"), (2, 1)),
+            (float("nan"), (3, 2)),
         ]:
             with self.subTest(value=bad_val, loc=loc):
                 logits = _good_logits(2, (0, 1))
@@ -480,6 +482,23 @@ class TestScoreSpanRejections(unittest.TestCase):
 
 class TestScoreSpanValues(unittest.TestCase):
     """Test score span values."""
+
+    def test_converts_only_target_prediction_rows_to_float64(self) -> None:
+        """Keep the float64 workspace proportional to the scored tokens."""
+        prompt_len = 7
+        target_ids = (2, 0)
+        logits = torch.arange(27, dtype=torch.float32).reshape(9, 3)
+        converted = []
+        original_to = torch.Tensor.to
+
+        def record_conversion(tensor, *args, **kwargs):
+            if kwargs.get("dtype") == torch.float64:
+                converted.append(tensor.tolist())
+            return original_to(tensor, *args, **kwargs)
+
+        with patch.object(torch.Tensor, "to", new=record_conversion):
+            score_span_from_logits(logits, prompt_len=prompt_len, target_ids=target_ids)
+        self.assertEqual(converted, [logits[6:8].tolist()])
 
     def test_empty_target_span(self) -> None:
         """Test empty target span."""

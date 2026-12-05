@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (teacher-forced scoring memory, 2026-12-05)
+
+- Convert only the causal prediction rows used for the target likelihood
+  to float64. Continue checking the complete input tensor for finite logits.
+
 ### Fixed (likelihood report serialization, 2026-12-05)
 
 - Keep precision and expected-answer likelihood reports serializable

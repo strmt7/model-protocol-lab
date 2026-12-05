@@ -5,6 +5,13 @@ links the newest verified commits, hosted jobs, local artifact rehearsals,
 and remaining release gates. The dated entries below retain their original
 source and test scope.
 
+Causal scoring matches exact result bits and refusals in 35 paired CPU
+controls. On float32 logits with 512 prompt positions, eight target
+positions, and a 49,152-entry vocabulary, the profiled float64 conversion
+decreased by 201,326,592 bytes. The scorer still checks the full logits
+tensor for non-finite values.
+[Scoring memory research](docs/RESEARCH_LOG.md#2026-12-05-score-only-the-causal-target-rows-in-float64)
+
 Finite extreme logits saturated eight precision likelihoods and eight
 expected-answer likelihoods in paired controls. The precision comparison
 retains eight generation pairs and omits the saturated arm scores.
@@ -39,7 +46,7 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**10,727 tests** with the hashed `dev-hf` lock.
+**10,728 tests** with the hashed `dev-hf` lock.
 
 A controlled December 3 probe reproduced false search flips when only the
 primary run's held-out label changed, including all three option-position

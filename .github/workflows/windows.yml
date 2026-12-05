@@ -59,6 +59,21 @@ jobs:
       - run: pip install --no-deps -e .
       - run: python -m pip check
       - run: python -m mypy model_protocol_lab
+      - name: record CPU capabilities for precision tests
+        shell: python
+        run: |
+          import json
+          import torch
+
+          capabilities = torch.cpu.get_capabilities()
+          flags = ("avx2", "avx512_f", "avx512_bf16", "amx_bf16", "bf16", "sve_bf16")
+          print(json.dumps({
+              "architecture": capabilities.get("architecture"),
+              "torch": str(torch.__version__),
+              "torch_dispatch": torch.backends.cpu.get_cpu_capability(),
+              "onednn": torch.backends.mkldnn.is_available(),
+              "flags": {flag: capabilities.get(flag) for flag in flags},
+          }, sort_keys=True))
       # Capture the collect output so a Windows-only collection
       # failure is diagnosable via the uploaded artifact (job logs
       # are not API-accessible). shell: bash (Git Bash on the runner)

@@ -12797,3 +12797,25 @@ payloads failed strict encoding, and the precision payload failed the
 diff reader. The corrected precision comparison keeps all eight
 generation pairs. The expected-answer diagnostic preserves the native
 outcomes and records why the eight rows do not contribute a likelihood.
+
+## 2026-12-05 Score only the causal target rows in float64
+
+PyTorch documents basic slicing as a tensor view and its profiler
+records allocation activity with input shapes. The scorer checks the
+whole logit tensor for finite values, then converts the prediction rows
+from `prompt_len - 1` through the final target's predictor to float64.
+[PyTorch tensor views](https://docs.pytorch.org/docs/stable/tensor_view.html) ·
+[PyTorch profiler](https://docs.pytorch.org/docs/stable/profiler.html)
+
+The paired CPU profiler control used 512 prompt positions, eight target
+positions, and a 49,152-entry vocabulary. The float64 conversion fell
+from 204,472,320 bytes to 3,145,728 bytes. The measurement covers the
+conversion operation for the tested input shape.
+
+The 35 paired controls compared exact score bits and refusal codes on
+strided and contiguous float16, bfloat16, float32, and float64 tensors.
+Empty targets and finite extreme logits retained their previous results.
+The scorer still refuses non-finite values in masked prompt or final rows.
+A transposed 8,192-entry vocabulary control changed the storage stride
+at conversion. Subtracting the peak produced dense rows in both paths.
+All 1,980 likelihoods tuned near float32 rounding boundaries matched.

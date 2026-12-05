@@ -69,6 +69,34 @@ modes. The artifact hashes bind the physical distributions.
 
 ## Latest verified checkpoint
 
+The `be986e2` likelihood-report checkpoint ran 10,721 unittest cases
+with five skips and covered 67,216 of 70,513 statements and branches.
+Pytest passed 10,717 cases with ten skips. Strict MkDocs resolved 7,535
+internal links. The isolated 207-module source-distribution test rebuilt
+the exact wheel byte for byte.
+
+The ordinary installed SmolLM replay matched eight generation requests,
+five scoring forwards, both reports and the progress journal. A stop
+during alignment prevented the next scoring forward. A stop during the
+last forward kept two completed candidate rows and marked the diagnostic
+cancelled. With extreme finite logits, the older wheel exited with a JSON
+error. The corrected wheel recorded five unavailable likelihoods and
+completed both reports and the journal with the same primary result.
+
+Windows attempt 1 collected 10,099 cases and passed seven of eight
+chunks. The fourth stopped with `STATUS_ILLEGAL_INSTRUCTION` during
+the existing GPT-2 bfloat16 generation test. The same commit was queued
+for a Windows rerun. Its first-attempt archive preserves the fatal trace.
+The native job now records PyTorch CPU capabilities before the tests
+so a future failure can be compared with its runner's feature flags.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/be986e29765eeb493d79883cfcd2e40f08135367) ·
+[Linux CI](https://github.com/strmt7/model-protocol-lab/actions/runs/47456597144) ·
+[Windows attempts](https://github.com/strmt7/model-protocol-lab/actions/runs/47456597062) ·
+[Original Windows failure](https://github.com/strmt7/model-protocol-lab/actions/runs/47456597062/attempts/1) ·
+[PyTorch CPU capabilities](https://docs.pytorch.org/docs/2.15/generated/torch.cpu.get_capabilities.html)
+
+### Teacher-forced cancellation checkpoint
+
 The `5fb052b` teacher-forced cancellation checkpoint ran 10,718 unittest
 cases with five skips and covered 67,201 of 70,492 statements and
 branches. Pytest passed 10,714 cases with ten skips. Linux passed the
@@ -565,17 +593,17 @@ corrected page exposed 271 and resolved the link to the December review.
 ### Scoring memory and tokenizer work
 
 The installed choice control decoded each of six distinct prompts five
-times. An isolated causal scoring prototype on a 520-by-49,152 float32
-tensor changed the float64 conversion from 204,472,320 bytes to
-3,145,728 bytes. All 35 exact score and refusal controls matched. That
-allocation measurement covers the conversion for one CPU input shape.
+times. On a 520-by-49,152 float32 CPU tensor, the scorer's float64
+conversion decreased from 204,472,320 bytes to 3,145,728 bytes. All 35
+exact score and refusal controls matched, and 1,980 additional strided
+controls agreed around float32 rounding boundaries. The allocation
+measurement covers the conversion for one CPU input shape.
 
-1. Profile the full-sequence float64 conversion in the causal scorer
-   and the conversion of just the target prediction rows. Keep the
-   original full-tensor finiteness check and reduction order. Compare
-   exact score bits and failure codes on contiguous and strided tensors
-   in float16, bfloat16, float32, and float64. Verify empty targets and
-   non-finite values in rows outside the scored target span.
+1. Repeat the scoring controls on the exact staged source and installed
+   wheel. Review causal target rows, full-tensor finiteness validation,
+   and exact score bits together. Retain the refusal checks for non-finite
+   values outside the target span and the comparison of contiguous and
+   strided tensors across the four tested dtypes.
 2. Measure how often the choice diagnostic decodes and re-encodes each
    recorded prompt. Reuse a successful prompt check only with a backend
    that guarantees deterministic tokenization during the comparison.
@@ -628,7 +656,7 @@ callables, including 14 methods with no docstring in the serving layer.
 The inventory flagged 639 public-named callables whose prose omitted at
 least one argument name. After the contract passes for execution, serving,
 reports, fixture authoring, contamination checks, template probes, MCP
-handlers, and experiment diagnostics, all 1,039 public-named callables
+handlers, and experiment diagnostics, all 1,040 public-named callables
 have a docstring. The argument-name inventory is down from 555 targets at the
 diagnostic attribution checkpoint to 21. All 21 are in the two modules
 whose raw source bytes bind the surface-noise and template-robustness
@@ -639,7 +667,7 @@ protocols. The usage guide documents these callable contracts.
 Run the source inventory from a checkout to locate review targets.
 The default form checks parameter names. The second form checks for an
 explicit result section when the signature declares a return value.
-The result inventory marks 331 of 1,024 annotated public callables for
+The result inventory marks 328 of 1,025 annotated public callables for
 stylistic review. Check the actual return behavior, preconditions, side
 effects, and argument meaning against source and tests.
 
@@ -1214,6 +1242,29 @@ against all candidate rows before producing a comparison.
    methodology, digests, per-cell results and failure analysis. Extend
    coverage only after the small matched and reproducible trace succeeds.
    [Benchmark design](https://github.com/strmt7/model-protocol-lab/blob/main/DEVELOPMENT_PLAN.md#18-reproducible-benchmarking-and-related-work)
+
+## Dependency update rehearsal
+
+The December 5 review found four open automated dependency updates.
+Each has a failed Linux and Windows workflow on its recorded head.
+Rehearse the affected contracts on the current `main` source.
+
+1. Regenerate the hashed developer lock with a compatible SymPy and
+   mpmath pair. The older run requested `mpmath==1.4.1` alongside
+   `sympy==1.14.0`, which requires `mpmath>=1.1.0,<1.4`. Install the
+   regenerated closures on the supported Linux and Windows runtimes
+   before the exact coverage gate. [Requirements update](https://github.com/strmt7/model-protocol-lab/pull/35) · [CI](https://github.com/strmt7/model-protocol-lab/actions/runs/46363382673)
+2. Rehearse the documentation toolchain and vLLM extra independently.
+   Rebuild the strict site after aligning its toolchain assertions.
+   Verify serving behavior on a supported runtime before advancing the
+   optional serving pin. [Grouped update](https://github.com/strmt7/model-protocol-lab/pull/36) · [CI](https://github.com/strmt7/model-protocol-lab/actions/runs/46731235713)
+3. Use the matched upstream commit IDs for the CodeQL, Dependency Review,
+   and Scorecard actions. Review permission and input changes and update
+   the posture assertions with the workflow. Verify all three hosted
+   results. [Actions update](https://github.com/strmt7/model-protocol-lab/pull/33) · [CI](https://github.com/strmt7/model-protocol-lab/actions/runs/46362339572)
+4. Reconcile the Ruff hook and developer lock versions. Run both hooks
+   from the resolved revision and verify the static gate and revision
+   assertion on the same source. [Ruff update](https://github.com/strmt7/model-protocol-lab/pull/32) · [CI](https://github.com/strmt7/model-protocol-lab/actions/runs/46362324683)
 
 ## Exact verification and release sequence
 
