@@ -12780,3 +12780,20 @@ The old choice audit issued 32 backend calls after a pre-set stop.
 The precision control recorded as many as 55 later callbacks.
 Eleven paired stops ended with zero later callbacks after the change.
 Three ordinary controls matched the prior results and request traces.
+
+## 2026-12-05 Finite likelihoods in strict JSON reports
+
+RFC 8259 excludes infinity and NaN from the JSON number grammar.
+Python's strict encoder rejects both with `allow_nan=False`. The lab
+keeps the existing float32 scoring result for direct engine callers.
+Report-facing diagnostics record an unavailable likelihood when the
+float32 total or mean is outside the finite range.
+[RFC 8259, number grammar](https://www.rfc-editor.org/rfc/rfc8259.html#section-6) ·
+[Python JSON encoding](https://docs.python.org/3.14/library/json.html#json.dump)
+
+Finite float32 logits with a large gap saturated eight score rows
+in each of the precision and expected-answer controls. The older report
+payloads failed strict encoding, and the precision payload failed the
+diff reader. The corrected precision comparison keeps all eight
+generation pairs. The expected-answer diagnostic preserves the native
+outcomes and records why the eight rows do not contribute a likelihood.

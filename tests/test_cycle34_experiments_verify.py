@@ -1876,6 +1876,14 @@ class TestLogprobScoring(unittest.TestCase):
 
         got2 = X._score_expected_answer(WeirdEncode(), (1,), "AB")
         self.assertEqual(got2.reason, "encode_failed")
+
+        class NegativeEncode(ByteBackend):
+            @staticmethod
+            def encode(text):
+                return (-1,)
+
+        invalid = X._score_expected_answer(NegativeEncode(), (1,), "AB")
+        self.assertEqual((invalid.status, invalid.reason), ("unavailable", "encode_failed"))
         # Success delegates to the engine (shared leaf): compare directly.
         logprob_backend = LogprobBackend()
         want = X.score_target_logprobs(logprob_backend, (10, 20), logprob_backend.encode("AB"))

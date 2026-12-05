@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (likelihood report serialization, 2026-12-05)
+
+- Keep precision and expected-answer likelihood reports serializable
+  when finite logits produce a saturated float32 score.
+- Stop the expected-answer diagnostic at tokenizer and scoring boundaries
+  and retain the primary report after an interruption.
+
 ### Fixed (teacher-forced cancellation, 2026-12-04)
 
 - Stop choice and precision scoring at tokenizer and model callback

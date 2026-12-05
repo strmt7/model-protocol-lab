@@ -444,10 +444,24 @@ _LOGPROB_INCOMPLETE = "observation_incomplete"
 _LOGPROB_ENCODE_FAILED = "encode_failed"
 
 
-def _logprob_unavailable(reason: str, prompt_len: int) -> TargetScore:
-    """Build an engine-shaped refusal for caller-side problems (e.g. the
-    expected answer could not be encoded): status ``unavailable`` with a
-    fixed reason, never an exception.
+def _logprob_unavailable(
+    reason: str, prompt_len: int, *, target_byte_length: int = 0
+) -> TargetScore:
+    """Record an unavailable likelihood at the report boundary.
+
+    Parameters
+    ----------
+    reason
+        Fixed reason code for withholding the likelihood.
+    prompt_len
+        Token length of the recorded prompt.
+    target_byte_length
+        UTF-8 byte length when the target was decoded successfully.
+
+    Returns
+    -------
+    TargetScore
+        Unavailable score with the prompt and known target sizes.
     """
     return TargetScore(
         status="unavailable",
@@ -456,29 +470,43 @@ def _logprob_unavailable(reason: str, prompt_len: int) -> TargetScore:
         total_logprob=None,
         mean_logprob=None,
         scored_token_count=0,
-        target_byte_length=0,
+        target_byte_length=target_byte_length,
         prompt_token_count=prompt_len,
     )
 
 
 def _score_expected_answer(
-    backend: Backend, prompt_ids: tuple[int, ...], expected: str
+    backend: Backend, prompt_ids: tuple[int, ...], expected: str, *, cancel: Event | None = None
 ) -> TargetScore:
-    """Teacher-force one fixture's expected answer; never raises on
-    fixture/backend data.
+    """Score a fixture's expected answer under the recorded prompt.
 
-    Every engine-level refusal (alignment, forward, math) comes back as a
-    ``TargetScore`` with status ``unavailable`` and a fixed reason; an
-    unencodable expected answer is reported the same way
-    (``encode_failed``) instead of raising.
+    Parameters
+    ----------
+    backend
+        Tokenizer and teacher-forced logits provider.
+    prompt_ids
+        Exact token IDs from the recorded generation prompt.
+    expected
+        Expected answer text to encode and score.
+    cancel
+        Optional run event checked around encoding and scoring.
+
+    Returns
+    -------
+    TargetScore
+        Score or fixed reason for an unavailable or interrupted measurement.
     """
+    if cancel is not None and cancel.is_set():
+        return _logprob_unavailable("cancelled", len(prompt_ids))
     try:
         target_ids: Any = backend.encode(expected)
     except Exception:  # noqa: BLE001 -- encode problems become a fixed code
+        target_ids = None
+    if cancel is not None and cancel.is_set():
+        return _logprob_unavailable("cancelled", len(prompt_ids))
+    if not _valid_token_ids(target_ids):
         return _logprob_unavailable(_LOGPROB_ENCODE_FAILED, len(prompt_ids))
-    if type(target_ids) is not tuple or any(type(t) is not int for t in target_ids):
-        return _logprob_unavailable(_LOGPROB_ENCODE_FAILED, len(prompt_ids))
-    return score_target_logprobs(backend, prompt_ids, target_ids)
+    return score_target_logprobs(backend, prompt_ids, target_ids, cancel=cancel)
 
 
 def _aggregate_fixture_scores(scores: list[TargetScore]) -> dict[str, Any]:
@@ -608,13 +636,27 @@ def _interpret_logprob_candidate(fixture_scores: list[dict[str, Any]]) -> dict[s
 
 
 def _diagnostic_observation(
-    backend: Backend, obs: Any, expected_by_id: dict[str, str]
+    backend: Backend, obs: Any, expected_by_id: dict[str, str], *, cancel: Event | None = None
 ) -> tuple[dict[str, Any], TargetScore | None]:
-    """Score one recorded observation's fixture; never raises on bad data.
+    """Score the fixture for a recorded observation.
 
-    Returns the JSON-ready fixture-score dict and the engine ``TargetScore``
-    (None when the observation itself cannot be scored). The engine score
-    feeds the candidate aggregate; the dict feeds the report.
+    Parameters
+    ----------
+    backend
+        Tokenizer and teacher-forced logits provider.
+    obs
+        Stored search observation with the fixture ID and exact prompt IDs.
+    expected_by_id
+        Expected answer text keyed by fixture ID.
+    cancel
+        Optional stop event shared with the diagnostic.
+
+    Returns
+    -------
+    tuple[dict[str, Any], TargetScore | None]
+        JSON-ready fixture result and its score for aggregation. An incomplete
+        observation has no score. Float32 saturation yields an unavailable result
+        and preserves the observed target byte length.
     """
     fixture_id = obs.get("fixture") if type(obs) is dict else None
     label = fixture_id if type(fixture_id) is str else "?"
@@ -634,13 +676,18 @@ def _diagnostic_observation(
     raw_ids = obs.get("input_ids")
     prompt_ids = tuple(raw_ids) if isinstance(raw_ids, (list, tuple)) else ()
     if (
-        not prompt_ids
-        or any(type(t) is not int or t < 0 for t in prompt_ids)
+        not _valid_token_ids(prompt_ids, nonempty=True)
         or type(fixture_id) is not str
         or fixture_id not in expected_by_id
     ):
         return not_scored, None
-    score = _score_expected_answer(backend, prompt_ids, expected_by_id[fixture_id])
+    score = _score_expected_answer(backend, prompt_ids, expected_by_id[fixture_id], cancel=cancel)
+    if score.status == STATUS_OK and not score.has_finite_likelihood:
+        score = _logprob_unavailable(
+            "non_finite_score",
+            score.prompt_token_count,
+            target_byte_length=score.target_byte_length,
+        )
     scored: dict[str, Any] = {
         "fixture": label,
         "status": score.status,
@@ -678,15 +725,13 @@ def logprob_diagnostic(
     fixture, which is why the CLI flag is opt-in. Alignment refusals surface
     per fixture as status ``unavailable`` with a fixed reason -- never a
     silent guess. Returns ``available: False`` with a fixed ``detail`` when
-    the backend exposes no forward-logits primitive or no candidate could
-    be scored.
+    the backend exposes no forward-logits primitive or there are no
+    candidate rows to summarize.
 
-    ``cancel`` is an optional cooperative ``threading.Event`` (same contract
-    as ``evaluate``/``run_experiment``): when set, scoring stops at the next
-    fixture boundary -- the expensive unit is one forward pass -- and the
-    payload reports ``available: False`` with the fixed ``detail``
-    ``"cancelled"``. Candidates fully scored before the cancel are kept;
-    the in-progress candidate is dropped, never partially aggregated.
+    A stop during encoding, alignment, or a scoring forward reports
+    ``available: False`` with ``detail: cancelled``. Completed candidate
+    summaries remain available. A non-finite likelihood is reported as
+    unavailable and excluded from aggregates.
 
     Parameters
     ----------
@@ -731,7 +776,12 @@ def logprob_diagnostic(
         },
         "candidates": [],
     }
-    if not callable(getattr(backend, "forward_logits", None)):
+    if event.is_set():
+        return {**payload, "detail": "cancelled"}
+    supports_logits = callable(getattr(backend, "forward_logits", None))
+    if event.is_set():
+        return {**payload, "detail": "cancelled"}
+    if not supports_logits:
         payload["detail"] = "logits_not_supported"
         return payload
     for entry in result["search"]:
@@ -746,14 +796,12 @@ def logprob_diagnostic(
         engine_scores: list[TargetScore] = []
         for obs in observations:
             if event.is_set():
-                # Cooperative cancellation: stop before the next forward
-                # pass. Candidates fully scored so far are kept; the
-                # in-progress candidate is dropped, never partially
-                # aggregated. available stays False with the fixed
-                # "cancelled" detail, like the other unavailable paths.
-                payload["detail"] = "cancelled"
-                return payload
-            score_dict, engine_score = _diagnostic_observation(backend, obs, expected_by_id)
+                return {**payload, "detail": "cancelled"}
+            score_dict, engine_score = _diagnostic_observation(
+                backend, obs, expected_by_id, cancel=event
+            )
+            if event.is_set():
+                return {**payload, "detail": "cancelled"}
             fixture_scores.append(score_dict)
             if engine_score is not None:
                 engine_scores.append(engine_score)
@@ -771,6 +819,8 @@ def logprob_diagnostic(
                 "interpretation": _interpret_logprob_candidate(fixture_scores),
             }
         )
+    if event.is_set():
+        return {**payload, "detail": "cancelled"}
     if not payload["candidates"]:
         payload["detail"] = "no_scorable_observations"
         return payload

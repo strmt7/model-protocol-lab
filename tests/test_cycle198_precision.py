@@ -364,6 +364,30 @@ class TestPrecisionStage(unittest.TestCase):
         self.assertEqual(payload["detail"], "cancelled")
         self.assertEqual(payload["records"], [])
 
+    def test_saturated_score_preserves_serializable_precision_rows(self):
+        """Keep paired outcomes and withhold unrepresentable likelihoods."""
+        import torch
+
+        class Extreme(_ScriptedBackend):
+            @staticmethod
+            def forward_logits(input_ids):
+                logits = torch.full((len(input_ids), 256), -3.0e38)
+                logits[:, 0] = 3.0e38
+                return logits
+
+        _, payload = _run_stage(native=Extreme(_full_table()))
+        self.assertTrue(payload["available"])
+        self.assertEqual(payload["totals"]["n_paired"], 8)
+        self.assertTrue(
+            all(
+                row["fp32"]["logprob"] is None and row["bf16"]["logprob"] is not None
+                for row in payload["records"]
+            )
+        )
+        self.assertTrue(all(row["logprob"]["n"] == 0 for row in payload["candidates"].values()))
+        self.assertTrue(diffreports._valid_precision(payload))
+        json.dumps(payload, allow_nan=False)
+
     def test_records_carry_no_answer_text(self):
         """Test records carry no answer text."""
         _r, payload = _run_stage()

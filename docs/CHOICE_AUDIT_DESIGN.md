@@ -165,10 +165,9 @@ scoring rule, not a repaired score.
   non-finite (reachable with status `ok`: float32 saturation of
   an extreme finite logit sum — the cycle-76 pin) is stored as
   `unavailable` with the fixed reason `non_finite_score`, in
-  producer and validator vocabularies alike. A verbatim `-inf`
-  would crash the `allow_nan=False` report write; the shipped
-  logprob diagnostic's per-fixture path carries this latent
-  exposure today and the audit does not inherit it.
+  producer and validator vocabularies alike. This keeps the score
+  serializable as strict JSON and records why the cell abstained.
+  The expected-answer likelihood diagnostic uses the same reason.
 - **Evaluability.** A fixture has a choice verdict under a
   candidate iff it is constructible **and** every constructed
   cell has status exactly `ok` with finite reported values.

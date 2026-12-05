@@ -13,14 +13,15 @@ The 0.2.0 release decision remains with the repository owner. An exact
 candidate needs the complete release-policy result, an executable
 artifact rehearsal, and current analyzer evidence. RR-05 is parked.
 
-The complete 0.2.0 release policy rejected `533834a` on one required
+The complete 0.2.0 release policy rejected `5fb052b` on one required
 workflow, the Findings guard. Its original CodeQL archive verified
 against the exact workflow attempt, enforcement timestamps, and
 artifact digest. It recorded zero open CodeQL alerts. DeepSource was
 unconfigured. The prefix-cache, structured grading, fixture, serving journal,
 tokenizer, measurement, and MCP transport checkpoints recorded the same
 two analyzer outcomes.
-[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47436042612) ·
+[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47447547892) ·
+[Assistant-prefill guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47436042612) ·
 [Advisory boundary guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47423162867) ·
 [Batch cancellation guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47409745098) ·
 [Cache-validation guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47379566066) ·
@@ -67,6 +68,27 @@ modes. The artifact hashes bind the physical distributions.
 [Artifact rehearsal](STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)
 
 ## Latest verified checkpoint
+
+The `5fb052b` teacher-forced cancellation checkpoint ran 10,718 unittest
+cases with five skips and covered 67,201 of 70,492 statements and
+branches. Pytest passed 10,714 cases with ten skips. Linux passed the
+three-version matrix. Windows completed eight chunks with 10,097 cases
+collected. Strict MkDocs resolved 7,528 internal links.
+
+The source distribution passed its 207-module installed scope and
+reproduced the wheel byte for byte. The pinned SmolLM precision replay
+matched 14 generation requests, ten scoring forwards, reports and journal
+bytes. Signals during decode and scoring prevented four and three later
+forwards, respectively. The expected diagnostic-work counters matched the
+observed calls and the primary evidence remained intact.
+The choice replay matched six generation requests, 24 scoring forwards,
+both reports and the journal. A stop during scoring prevented three later
+forwards and preserved the primary result.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/5fb052be3219839c0a88250c8b7cf3ebecaec3c8) ·
+[Linux CI](https://github.com/strmt7/model-protocol-lab/actions/runs/47447547733) ·
+[Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47447547746)
+
+### Assistant-prefill checkpoint
 
 The `533834a` assistant-prefill checkpoint ran 10,716 unittest cases
 with five skips and covered 67,105 of 70,360 statements and branches.
@@ -513,6 +535,8 @@ in the hand-off from the core evaluator to optional measurements.
 | Stop during the core boundary text comparison | The evaluator decoded the retained output after a stop during boundary decoding and recorded a diagnostic result. | Either interrupted decode leaves the diagnostic unmeasured. The core answer, token boundary, and score remain recorded. |
 | Stop during assistant prefill | The direct stage could tokenize after the event, and the CLI reported a generic unavailable detail. | The stage skips later preparation and requests. Completed candidate cells remain recorded, and the interrupted panel yields a cancelled comparison. |
 | Stop during teacher-forced diagnostics | Choice preparation and precision scoring submitted callbacks after the event. A stop during the final alternate candidate could still yield a precision comparison. | Shared scoring, choice and precision checks stop later callbacks. The comparison is withheld and the primary decision remains. |
+| Extreme values in teacher-forced reports | Finite logits saturated eight precision scores and eight expected-answer scores. Strict JSON writing failed in both controls. | Precision keeps its paired outcomes with an absent arm likelihood. Expected-answer scores record a fixed unavailable reason and abstain from aggregation. |
+| Stop during the expected-answer diagnostic | A stop during alignment started five more callbacks. A stop during the last forward could publish an available diagnostic. | The recorded event stops later tokenizer and forward calls. Completed candidates stay visible and the active candidate is left out. |
 | Stop during a synchronous serving request | The CPU adapter issued a second detokenization control after the main call set the event. | The pending observation raises `ExecutionCancelled`. A stop during either call leaves the row unmeasured. Completed calls retain their prior evidence shape. |
 | Stop through the serving stage | The stage dropped its event before calling the adapter. Standalone and cache wrote an interrupted second row. Fidelity buffered and then lost its first complete row. | In all three controls the first row is recorded, the second leaves no row, and its auxiliary request never starts. |
 | Serving resource limits | Fidelity dispatched all four requests even when the sink declined the first record. The cell quota applied only to standalone work. | Fidelity stopped at one request with either the byte rejection or a one-cell quota. A standalone and cache control stopped at two cells overall. |
@@ -537,6 +561,29 @@ The generated research page exposed 77 second-level headings before
 two historical tag examples were marked as literal code. Parsing the
 corrected page exposed 271 and resolved the link to the December review.
 [Research page](RESEARCH_LOG.md#2026-12-02-comparison-refresh)
+
+### Scoring memory and tokenizer work
+
+The installed choice control decoded each of six distinct prompts five
+times. An isolated causal scoring prototype on a 520-by-49,152 float32
+tensor changed the float64 conversion from 204,472,320 bytes to
+3,145,728 bytes. All 35 exact score and refusal controls matched. That
+allocation measurement covers the conversion for one CPU input shape.
+
+1. Profile the full-sequence float64 conversion in the causal scorer
+   and the conversion of just the target prediction rows. Keep the
+   original full-tensor finiteness check and reduction order. Compare
+   exact score bits and failure codes on contiguous and strided tensors
+   in float16, bfloat16, float32, and float64. Verify empty targets and
+   non-finite values in rows outside the scored target span.
+2. Measure how often the choice diagnostic decodes and re-encodes each
+   recorded prompt. Reuse a successful prompt check only with a backend
+   that guarantees deterministic tokenization during the comparison.
+   Keep every target round trip and every joined prompt-and-target check.
+3. Compare callback counts, submitted scoring positions, result reports
+   and journals from both installed CPU wheels. Record the measured
+   allocation and callback counts separately from process memory and
+   checkpoint forward work.
 
 ### Implementation sequence
 

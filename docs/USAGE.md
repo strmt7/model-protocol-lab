@@ -656,7 +656,10 @@ band when the other band is empty. The other scored outcomes are
 `mixed` and `indeterminate`.
 
 Alignment or forward-pass failures make the affected fixture unavailable.
-The diagnostic leaves the selection rule and pass criterion unchanged.
+A score outside the finite reporting range is recorded as `non_finite_score`
+and excluded from the likelihood aggregate. A stop during tokenization or
+scoring keeps any completed candidate summaries and marks the diagnostic
+`cancelled`. Both cases preserve the primary search and held-out evidence.
 [Research notes](RESEARCH_LOG.md#2026-12-04-interpreting-teacher-forced-likelihood)
 
 ### 8.10 Prompt-boundary canonicality (`boundary_audit`)

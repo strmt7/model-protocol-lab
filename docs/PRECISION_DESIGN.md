@@ -183,9 +183,11 @@ recorded from reported values), and their delta (bf16 − fp32).
 The fp32 values are computed on the native backend during the
 same run — one forward per candidate × fixture, the cost class
 the lab already accepts for the opt-in logprob diagnostic.
-Per-candidate mean delta and the min/max fixture deltas are
-derived by the validator from the recorded per-fixture values,
-never trusted from the producer.
+A delta requires a finite total in both arms. If an arm's score
+saturates the float32 reporting range, the arm records a null
+likelihood and keeps its answer, output, and verdict evidence.
+Per-candidate delta counts, means, and ranges use the paired finite
+totals. The validator recomputes those summaries from the fixture rows.
 
 Winner survival (A6). Defined only when the primary decision
 is winner-bearing (`compatible_on_fixture_set` /

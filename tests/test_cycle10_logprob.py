@@ -544,6 +544,47 @@ class ReportSectionTests(unittest.TestCase):
             self.assertIn("Log-likelihood diagnostic", html)
             self.assertIn("boundary_merge_mismatch", html)
 
+    def test_saturated_finite_logits_keep_the_primary_report_serializable(self):
+        """Serialize the preserved result with an unavailable fixture score."""
+        import tempfile
+        from pathlib import Path
+
+        from model_protocol_lab.reporting import save_report
+
+        def extreme(input_ids):
+            logits = torch.full((len(input_ids), 4), -3.0e38)
+            logits[:, 0] = 3.0e38
+            return logits
+
+        backend = LogitStubBackend(PLAIN_PIECES, extreme)
+        fixture, prompt_ids = two_token_expected_case(backend, expected="cd", prompt="ab")
+        finite_fixture = make_fixture("f2", "a")
+        result = make_result(
+            "cand",
+            [
+                make_obs("f1", prompt_ids, exact_match=True, boundary_found=True),
+                make_obs("f2", prompt_ids),
+            ],
+        )
+        result["logprob_diagnostic"] = logprob_diagnostic(
+            backend, result, (fixture, finite_fixture)
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            json_path, html_path = save_report(result, Path(tmp) / "report")
+            stored = json.loads(json_path.read_bytes())
+            candidate = stored["logprob_diagnostic"]["candidates"][0]
+            score = candidate["fixture_scores"][0]
+            self.assertEqual(
+                (score["status"], score["reason"]), ("unavailable", "non_finite_score")
+            )
+            self.assertIsNone(score["total_logprob"])
+            self.assertTrue(score["native_pass"])
+            self.assertEqual(score["target_byte_length"], 2)
+            self.assertEqual(candidate["aggregate"]["scored_fixtures"], 1)
+            self.assertEqual(candidate["aggregate"]["scored_token_count"], 1)
+            self.assertEqual(candidate["aggregate"]["target_byte_length"], 1)
+            self.assertTrue(html_path.is_file())
+
     def test_hostile_text_is_escaped(self):
         """Test hostile text is escaped."""
         backend = LogitStubBackend(PLAIN_PIECES, peaked_fn(4, True))

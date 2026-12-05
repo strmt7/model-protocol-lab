@@ -359,18 +359,54 @@ class LogprobDiagnosticCancelTest(unittest.TestCase):
         self.assertEqual(diag["detail"], "cancelled")
         self.assertEqual(diag["candidates"], [])
 
-    def test_mid_run_cancel_stops_at_next_fixture(self) -> None:
-        """Test mid run cancel stops at next fixture."""
-        # Deterministic: the backend sets the event during its first forward.
+    def test_forward_cancellation_withholds_even_the_last_fixture(self) -> None:
+        """Drop the interrupted candidate and keep completed summaries."""
+
+        class Backend(SlowLogprobBackend):
+            def __init__(self, event: Event, stop_after: int) -> None:
+                super().__init__(forward_seconds=0)
+                self.event = event
+                self.stop_after = stop_after
+
+            def forward_logits(self, input_ids: tuple[int, ...]) -> list[list[float]]:
+                logits = super().forward_logits(input_ids)
+                if self.forward_calls == self.stop_after:
+                    self.event.set()
+                return logits
+
+        for fixture_count, complete_first in ((1, False), (3, False), (1, True)):
+            with self.subTest(fixture_count=fixture_count, complete_first=complete_first):
+                cancel = Event()
+                result, fixtures = make_diag_inputs(fixture_count)
+                if complete_first:
+                    observations = result["search"][0]["observations"]
+                    result["search"].append({"format": {"name": "g"}, "observations": observations})
+                backend = Backend(cancel, stop_after=2 if complete_first else 1)
+                diag = logprob_diagnostic(backend, result, fixtures, cancel=cancel)
+                self.assertEqual(backend.forward_calls, 2 if complete_first else 1)
+                self.assertFalse(diag["available"])
+                self.assertEqual(diag["detail"], "cancelled")
+                self.assertEqual(
+                    [row["name"] for row in diag["candidates"]], ["f"] if complete_first else []
+                )
+
+    def test_stop_during_alignment_skips_following_model_work(self) -> None:
+        """Record cancellation immediately after the first decode."""
         cancel = Event()
-        backend = SlowLogprobBackend(forward_seconds=0.25, cancel=cancel)
-        result, fixtures = make_diag_inputs(3)
+        calls = []
+
+        class Backend(SlowLogprobBackend):
+            def decode(self, token_ids):
+                calls.append(token_ids)
+                cancel.set()
+                return super().decode(token_ids)
+
+        backend = Backend(forward_seconds=0)
+        result, fixtures = make_diag_inputs(1)
         diag = logprob_diagnostic(backend, result, fixtures, cancel=cancel)
-        # Exactly one forward ran; the second fixture's check saw the event.
-        self.assertEqual(backend.forward_calls, 1)
-        self.assertFalse(diag["available"])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(backend.forward_calls, 0)
         self.assertEqual(diag["detail"], "cancelled")
-        # The in-progress candidate is dropped, never partially aggregated.
         self.assertEqual(diag["candidates"], [])
 
     def test_no_cancel_runs_to_completion_unchanged(self) -> None:

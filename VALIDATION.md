@@ -5,6 +5,13 @@ links the newest verified commits, hosted jobs, local artifact rehearsals,
 and remaining release gates. The dated entries below retain their original
 source and test scope.
 
+Finite extreme logits saturated eight precision likelihoods and eight
+expected-answer likelihoods in paired controls. The precision comparison
+retains eight generation pairs and omits the saturated arm scores.
+Expected-answer rows record `non_finite_score` and abstain from aggregation.
+Both panels serialize as strict JSON. Stops during alignment and the final
+forward leave the interrupted candidate out of the diagnostic summary.
+
 Eleven paired controls interrupted the shared scorer, choice audit,
 or precision comparison at tokenization, alignment, generation,
 and scoring boundaries. Each stopped path reports `cancelled` and
@@ -32,7 +39,7 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**10,724 tests** with the hashed `dev-hf` lock.
+**10,727 tests** with the hashed `dev-hf` lock.
 
 A controlled December 3 probe reproduced false search flips when only the
 primary run's held-out label changed, including all three option-position

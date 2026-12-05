@@ -119,6 +119,22 @@ class TargetScore:
     target_byte_length: int
     prompt_token_count: int
 
+    @property
+    def has_finite_likelihood(self) -> bool:
+        """Check whether both aggregate likelihoods can be written as JSON numbers.
+
+        Returns
+        -------
+        bool
+            True when the total and mean are both present and finite.
+        """
+        return (
+            self.total_logprob is not None
+            and self.mean_logprob is not None
+            and math.isfinite(self.total_logprob)
+            and math.isfinite(self.mean_logprob)
+        )
+
 
 @dataclass(frozen=True)
 class AlignmentCheck:

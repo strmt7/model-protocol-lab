@@ -4,7 +4,6 @@ Facades keep the public surface: import from model_protocol_lab.experiments, not
 """
 
 import json
-import math
 from threading import Event
 from typing import Any, cast
 
@@ -2333,12 +2332,7 @@ def _choiceaudit_cell(score: TargetScore) -> dict[str, Any]:
     """
     from . import choiceaudit as _ca
 
-    if score.status == STATUS_OK and (
-        score.total_logprob is None
-        or score.mean_logprob is None
-        or not math.isfinite(score.total_logprob)
-        or not math.isfinite(score.mean_logprob)
-    ):
+    if score.status == STATUS_OK and not score.has_finite_likelihood:
         return {
             "status": "unavailable",
             "reason": _ca.REASON_NON_FINITE,
@@ -2724,12 +2718,9 @@ def _precision_logprob(
         score = score_target_logprobs(backend, tuple(prompt_ids), tuple(target_ids), cancel=cancel)
     except Exception:  # noqa: BLE001 -- scoring problems degrade the cell only
         return None
-    if getattr(score, "status", None) != "ok":
-        return None
-    total = getattr(score, "total_logprob", None)
-    if isinstance(total, (int, float)) and not isinstance(total, bool) and not math.isnan(total):
-        return float(total)
-    return None
+    return (
+        score.total_logprob if score.status == STATUS_OK and score.has_finite_likelihood else None
+    )
 
 
 def precision_stage(
