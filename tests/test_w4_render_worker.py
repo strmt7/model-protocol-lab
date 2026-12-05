@@ -1397,14 +1397,29 @@ class WorkerMainLoopTests(unittest.TestCase):
         self.assertEqual(replies, [])
 
     def test_module_main_guard_exits_zero_on_eof(self):
-        """Test module main guard exits zero on eof."""
+        """The real module process and in-process main guard both handle EOF."""
         import runpy
 
+        process = subprocess.run(
+            [sys.executable, "-B", "-m", "model_protocol_lab.render_worker"],
+            input=b"",
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual(process.stdout, b"")
+        self.assertEqual(process.stderr, b"")
+
+        # The module is already imported by this test suite. Executing its
+        # main guard through runpy deliberately exercises that distinct path
+        # and emits Python's expected already-imported-module warning.
         fake_in = _FakeStd(io.BytesIO(b""))
         fake_out = _FakeStd(io.BytesIO())
         with (
             mock.patch.object(sys, "stdin", fake_in),
             mock.patch.object(sys, "stdout", fake_out),
+            self.assertWarnsRegex(RuntimeWarning, "render_worker.*found in sys.modules"),
             self.assertRaises(SystemExit) as caught,
         ):
             runpy.run_module("model_protocol_lab.render_worker", run_name="__main__")

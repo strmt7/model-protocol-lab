@@ -418,10 +418,11 @@ class TamperTests(unittest.TestCase):
         bundle = self._golden()
         manifest_raw = _manifest_entry(bundle)
         digest_comment = b"mpl-bundle-sha256:" + pk.bundle_digest(manifest_raw).encode("ascii")
-        out = _hostile_zip(
-            [("manifest.json", manifest_raw), ("manifest.json", b"second")],
-            comment=digest_comment,
-        )
+        with self.assertWarnsRegex(UserWarning, "Duplicate name: 'manifest.json'"):
+            out = _hostile_zip(
+                [("manifest.json", manifest_raw), ("manifest.json", b"second")],
+                comment=digest_comment,
+            )
         report_out = _report_from_bundle(out)
         self.assertEqual(report_out["verdict"], "failed")
         statuses = {c["id"]: c["status"] for c in report_out["checks"]}

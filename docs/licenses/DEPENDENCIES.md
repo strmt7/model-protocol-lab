@@ -8,21 +8,21 @@ metadata (SPDX `license_expression` where published, otherwise the
 `License :: OSI Approved` classifier or the `license` field).
 Refresh this file whenever the lock is refreshed (see the release
 runbook); a version bump without a license re-check leaves this
-inventory stale. On 2026-12-05 the Ruff release metadata and three
-previously mismatched PEP 751 rows were rechecked. The separate CI locks
-can select different versions; this table follows pylock.toml.
+inventory stale. On 2026-12-05 the Ruff release and four updated developer releases were
+rechecked against their current metadata. The separate CI locks can
+select additional dependencies; this table follows pylock.toml.
 
 ## Development set (locked in `pylock.toml`)
 
 | Package | Version | License |
 | --- | --- | --- |
 | ast-serialize | 0.13.1 | MIT |
-| coverage | 7.17.0 | Apache-2.0 |
-| hypothesis | 6.170.14 | MPL-2.0 |
+| coverage | 7.17.4 | Apache-2.0 |
+| hypothesis | 6.170.17 | MPL-2.0 |
 | iniconfig | 2.3.1 | MIT |
-| librt | 0.16.0 | MIT |
+| librt | 0.17.0 | MIT |
 | mypy | 2.4.1 | MIT |
-| mypy-extensions | 1.1.0 | MIT (not stated in PyPI metadata; verified from the wheel's `dist-info/licenses/LICENSE` file) |
+| mypy-extensions | 1.2.0 | MIT |
 | packaging | 26.3 | Apache-2.0 OR BSD-2-Clause |
 | pathspec | 1.1.1 | MPL-2.0 |
 | pluggy | 1.7.0 | MIT |

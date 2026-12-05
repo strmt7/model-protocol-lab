@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cache interface and contributor locks, 2026-12-05)
+
+- Select the explicitly declared Transformers cache argument and
+  output field at model admission, preserving the historical spelling
+  for older interfaces without retrying a forward.
+- Align all 15 common contributor-tool versions and complete hash sets
+  across the developer locks, PEP 751 roster and license inventory.
+- Separate cache-budget accounting from transport availability in its
+  regression test, and explicitly check the two expected test warnings
+  without hiding other warnings.
+
 ### Changed (dependency maintenance, 2026-12-05)
 
 - Align the Ruff hook, developer extra, hashed locks, PEP 751 lock and

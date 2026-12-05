@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import inspect
 import json
 import math
 import os
@@ -1277,6 +1278,34 @@ class _ForwardPositionBudget:
             raise _ForwardPositionCapExceeded(FORWARD_POSITION_CAP_ERROR)
 
 
+def _forward_cache_keyword(model: Any) -> str:
+    """Select a supported cache keyword from the loaded model's forward signature.
+
+    Parameters
+    ----------
+    model
+        Loaded Transformers causal-language model.
+
+    Returns
+    -------
+    str
+        Explicit keyword-capable cache spelling when declared; otherwise the
+        historical past_key_values spelling. Generic or uninspectable
+        signatures do not establish support for a renamed keyword.
+    """
+    try:
+        parameters = inspect.signature(model.forward).parameters
+    except (AttributeError, TypeError, ValueError):
+        return "past_key_values"
+    candidate = parameters.get("cache")
+    if candidate is not None and candidate.kind in (
+        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        inspect.Parameter.KEYWORD_ONLY,
+    ):
+        return "cache"
+    return "past_key_values"
+
+
 class LocalHFBackend:
     """Run greedy GPT-2 or Llama inference from a local safetensors checkpoint.
 
@@ -1322,6 +1351,7 @@ class LocalHFBackend:
         """
         self._lock = RLock()
         self._model = self._tokenizer = None
+        self._forward_cache_keyword = "past_key_values"
         self._forward_work: dict[str, _ForwardCount] | None = None
         self._forward_budgets: dict[str, _ForwardPositionBudget] = {}
         self._active_forward_budget: _ForwardPositionBudget | None = None
@@ -1490,6 +1520,7 @@ class LocalHFBackend:
             self.eos_from_model_config = eos_from_config and self.eos_token_id is not None
             self._context_limit, self._vocab_size = max_context, vocab_size
             self._tokenizer_ids, self._tokenizer, self._model = tokenizer_ids, tokenizer, model
+            self._forward_cache_keyword = _forward_cache_keyword(model)
             # Byte-space stop-string matching is optional diagnostics: if the
             # mode cannot be determined the HF emulation falls back to the
             # classic string path, so a mapper failure must never fail init.
@@ -1710,7 +1741,11 @@ class LocalHFBackend:
             Model output carrying logits and the cache when requested.
             Backend exceptions propagate to the caller's error boundary.
         """
-        extra = {} if position_ids is None else {"position_ids": position_ids}
+        extra: dict[str, Any] = {
+            getattr(self, "_forward_cache_keyword", "past_key_values"): past_key_values
+        }
+        if position_ids is not None:
+            extra["position_ids"] = position_ids
         count = None
         width = 0
         work: dict[str, _ForwardCount] | None = getattr(self, "_forward_work", None)
@@ -1728,7 +1763,6 @@ class LocalHFBackend:
         result = model(
             input_ids=sequence,
             attention_mask=mask,
-            past_key_values=past_key_values,
             use_cache=use_cache,
             output_attentions=False,
             output_hidden_states=False,
@@ -1739,6 +1773,10 @@ class LocalHFBackend:
             count.returned_calls += 1
             count.returned_positions += width
         return result
+
+    def _cache_from_output(self, result: Any) -> Any:
+        """Read the output cache field corresponding to the admitted forward spelling."""
+        return getattr(result, getattr(self, "_forward_cache_keyword", "past_key_values"), None)
 
     def encode(self, text: str) -> tuple[int, ...]:
         """Encode text using the checkpoint's tokenizer.
@@ -2061,7 +2099,7 @@ class LocalHFBackend:
                         if cancel.is_set():
                             return Generation(tuple(output), "cancelled")
                         if use_cache:
-                            cache = result.past_key_values
+                            cache = self._cache_from_output(result)
                             if cache is None:
                                 return Generation(tuple(output), "error", "local_inference_failed")
                         output.append(token)
@@ -2197,7 +2235,7 @@ class LocalHFBackend:
                             break
                         tokens = [int(torch.argmax(row).item()) for row in logits]
                         if use_cache:
-                            cache = result.past_key_values
+                            cache = self._cache_from_output(result)
                             if cache is None:
                                 failed = True
                                 break

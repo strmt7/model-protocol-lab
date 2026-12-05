@@ -57,7 +57,8 @@ def _entries(path: Path) -> list[tuple[str, list[str]]]:
 
 def _entry(entries: list[tuple[str, list[str]]], name: str) -> list[tuple[str, list[str]]]:
     """Return the entries whose requirement names the given package."""
-    pattern = re.compile(rf"^{re.escape(name)}==", re.IGNORECASE)
+    canonical = r"[-_.]+".join(re.escape(part) for part in re.split(r"[-_.]+", name))
+    pattern = re.compile(rf"^{canonical}==", re.IGNORECASE)
     return [entry for entry in entries if pattern.match(entry[0])]
 
 
@@ -379,22 +380,30 @@ class TestPylockEnvironmentAndMechanismText(unittest.TestCase):
         self.assertIn('python_version == "3.12"', environments[0])
         self.assertIn('sys_platform == "linux"', environments[0])
 
-    def test_ruff_pins_share_version_and_verified_hash(self) -> None:
-        """Keep the dev extra, both developer locks, PEP 751 and hook aligned."""
+    def test_developer_locks_share_contributor_versions_and_hashes(self) -> None:
+        """Keep the entire PEP 751 roster aligned with both CI developer closures."""
         lock = tomllib.loads((REPO_ROOT / "pylock.toml").read_text(encoding="utf-8"))
+        ci_locks = {
+            filename: _entries(REQ_DIR / filename) for filename in ("dev.txt", "dev-hf.txt")
+        }
+        for package in lock["packages"]:
+            name, version = package["name"], package["version"]
+            (wheel,) = package["wheels"]
+            wheel_version = wheel["name"].split("-")[1]
+            self.assertEqual(wheel_version, version, name)
+            digest = wheel["hashes"]["sha256"]
+            lock_hashes = []
+            for filename, entries in ci_locks.items():
+                ((requirement, hashes),) = _entry(entries, name)
+                self.assertEqual(requirement.rsplit("==", 1)[1], version, (filename, name))
+                digests = {
+                    line.removesuffix(" \\").removeprefix("--hash=sha256:") for line in hashes
+                }
+                self.assertIn(digest, digests, (filename, name))
+                lock_hashes.append(digests)
+            self.assertEqual(lock_hashes[0], lock_hashes[1], name)
         (ruff,) = (package for package in lock["packages"] if package["name"] == "ruff")
         version = ruff["version"]
-        (wheel,) = ruff["wheels"]
-        self.assertEqual(wheel["name"].split("-")[1], version)
-        digest = wheel["hashes"]["sha256"]
-        lock_hashes = []
-        for filename in ("dev.txt", "dev-hf.txt"):
-            ((requirement, hashes),) = _entry(_entries(REQ_DIR / filename), "ruff")
-            self.assertEqual(requirement, f"ruff=={version}", filename)
-            digests = {line.removesuffix(" \\").removeprefix("--hash=sha256:") for line in hashes}
-            self.assertIn(digest, digests, filename)
-            lock_hashes.append(digests)
-        self.assertEqual(lock_hashes[0], lock_hashes[1])
         project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         self.assertIn(f"ruff>={version}", project["project"]["optional-dependencies"]["dev"])
         hooks = (REPO_ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")

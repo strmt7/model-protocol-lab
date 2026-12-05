@@ -2745,41 +2745,97 @@ class CoverageRecoveryTests(ServingBackendsTestBase):
                 stage["records"][1]["cell_detail"],
                 servingbackends.EXECUTION_BUDGET_DETAIL,
             )
-            calls = {"n": 0}
-
-            def fail_on_cache(_record: dict[str, Any]) -> bool:
-                calls["n"] += 1
-                return False
-
-            stage = servingbackends.run_stage(
-                backend,
-                plan_cells=[],
-                fidelity_input=None,
-                cache_prompts={
-                    "cold_ids": self.sentinel(),
-                    "shared_prefix_ids": self.sentinel() + (9,),
-                    "divergent_control_ids": (8, 12),
-                },
-                seed=0,
-                decode=backend.decode_ids,
-                capabilities=backend.capabilities,
-                on_record=fail_on_cache,
+            # Budget accounting is independent of whether the HTTP reset or
+            # execution succeeds. Use the probed identity but supply an
+            # explicit observation for this positive-arm control. The
+            # transport and reset protocol have their own integration tests.
+            cache_prompts = {
+                "cold_ids": self.sentinel(),
+                "shared_prefix_ids": self.sentinel() + (9,),
+                "divergent_control_ids": (8, 12),
+            }
+            returned = (6,) * 16
+            digest = servingbackends._text_digest(backend.decode_ids(returned))
+            observation = servingbackends.StackObservation(
+                returned_ids=returned,
+                finish_class="length",
+                stop_winner=None,
+                cache_n_reported=0,
+                tokens_cached_reported=0,
+                tokens_evaluated_reported=len(cache_prompts["cold_ids"]),
+                returned_text_digest=digest,
+                server_detok_digest=digest,
+                config_echo_digest=None,
             )
+            sink = mock.Mock(return_value=False)
+            with (
+                mock.patch.object(backend, "verify_identity", return_value=True) as verify,
+                mock.patch.object(backend, "reset_cache", return_value=True) as reset,
+                mock.patch.object(backend, "execute", return_value=observation) as execute,
+            ):
+                stage = servingbackends.run_stage(
+                    backend,
+                    plan_cells=[],
+                    fidelity_input=None,
+                    cache_prompts=cache_prompts,
+                    seed=0,
+                    decode=backend.decode_ids,
+                    capabilities=backend.capabilities,
+                    on_record=sink,
+                )
             self.assertTrue(stage["audit"]["budget_spent"])
             self.assertEqual(
-                stage["cache_sequence"]["detail"],
-                servingbackends.EXECUTION_BUDGET_DETAIL,
+                stage["cache_sequence"]["detail"], servingbackends.EXECUTION_BUDGET_DETAIL
             )
-            # The sink refused the first (cold) cache record after
-            # the arm executed: its position is reported, the three
-            # arms that never ran are not, and the section the
-            # stage produces passes its own mirror (BH14-7; the
-            # pre-fix shape reported no positions and the mirror
-            # declared the section invalid).
             self.assertTrue(stage["cache_sequence"]["available"])
             self.assertEqual(set(stage["cache_sequence"]["positions"]), {"cold"})
-            section = experiments.serving_backends_analysis(stage)
-            self.assertTrue(diffreports._valid_serving_backends(section))
+            self.assertEqual(len(stage["records"]), 1)
+            self.assertEqual(stage["records"][0]["cache_position"], "cold")
+            execute.assert_called_once()
+            sink.assert_called_once_with(stage["records"][0])
+            self.assertEqual(reset.call_count, 2)
+            self.assertEqual(verify.call_count, 2)
+            self.assertTrue(
+                diffreports._valid_serving_backends(experiments.serving_backends_analysis(stage))
+            )
+
+            # If the reset fails before any execution and the sink is also
+            # spent, no observed cache position may be invented.
+            sink.reset_mock()
+            with (
+                mock.patch.object(backend, "verify_identity", return_value=True) as verify,
+                mock.patch.object(backend, "reset_cache", return_value=False) as reset,
+                mock.patch.object(backend, "execute") as execute,
+            ):
+                unavailable = servingbackends.run_stage(
+                    backend,
+                    plan_cells=[],
+                    fidelity_input=None,
+                    cache_prompts=cache_prompts,
+                    seed=0,
+                    decode=backend.decode_ids,
+                    capabilities=backend.capabilities,
+                    on_record=sink,
+                )
+            self.assertTrue(unavailable["audit"]["budget_spent"])
+            self.assertEqual(
+                unavailable["cache_sequence"]["detail"], servingbackends.EXECUTION_BUDGET_DETAIL
+            )
+            self.assertFalse(unavailable["cache_sequence"]["available"])
+            self.assertEqual(unavailable["cache_sequence"]["positions"], {})
+            self.assertEqual(len(unavailable["records"]), 1)
+            self.assertEqual(
+                unavailable["records"][0]["cell_detail"], servingbackends.CAPABILITY_ABSENT
+            )
+            execute.assert_not_called()
+            sink.assert_called_once_with(unavailable["records"][0])
+            reset.assert_called_once()
+            verify.assert_called_once()
+            self.assertTrue(
+                diffreports._valid_serving_backends(
+                    experiments.serving_backends_analysis(unavailable)
+                )
+            )
 
     def test_loader_line_shapes(self) -> None:
         """Spec: A8(iv) -- a single-line artifact that is not JSON,

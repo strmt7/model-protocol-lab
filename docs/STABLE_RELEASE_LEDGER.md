@@ -457,6 +457,25 @@ W0's census, as their verification cells state.
 
 ## 3. Local release rehearsal
 
+### Exact dependency and callable-contract checkpoint (2026-12-05)
+
+The verified `ee770de` checkpoint bound the wheel SHA-256
+`10455142fbcd03c7c169f5b7cfa14f42c7131e474d4b615f8e764d95dff9c7b5`
+and sdist SHA-256
+`bf837d58321c88f21dfbc5f97266efc665464e28facd743aac350d7e729c62aa`
+to its exact source commit, artifact manifest and SBOM. The isolated
+source-distribution scope ran 207 modules and rebuilt the identical
+wheel. Local and all ten hosted product jobs passed; Windows passed
+the same 10,102-case collection on attempt two after the first
+cache-budget test failure. The original first-attempt artifact
+15925244567 and its reported SHA-256 were retained and verified.
+The release-policy rehearsal rejects only the Findings guard; the
+original CodeQL archive recorded zero open alerts and DeepSource
+remains unconfigured. No release or tag has been created.
+[Exact checkpoint](https://github.com/strmt7/model-protocol-lab/commit/ee770de100d3382b510d11e05bf099f371ed6d49) ·
+[Windows attempts](https://github.com/strmt7/model-protocol-lab/actions/runs/47502910235) ·
+[Findings guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47502910202)
+
 ### Exact choice and readiness checkpoint (2026-12-05)
 
 The verified `5c8c910` checkpoint bound the wheel SHA-256

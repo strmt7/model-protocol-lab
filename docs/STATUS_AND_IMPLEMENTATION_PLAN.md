@@ -13,14 +13,15 @@ The 0.2.0 release decision remains with the repository owner. An exact
 candidate needs the complete release-policy result, an executable
 artifact rehearsal, and current analyzer evidence. RR-05 is parked.
 
-The complete 0.2.0 release policy rejected `5c8c910` on one required
+The complete 0.2.0 release policy rejected `ee770de` on one required
 workflow, the Findings guard. Its original CodeQL archive verified
 against the exact workflow attempt, enforcement timestamps, and
 artifact digest. It recorded zero open CodeQL alerts. DeepSource was
 unconfigured. The prefix-cache, structured grading, fixture, serving journal,
 tokenizer, measurement, and MCP transport checkpoints recorded the same
 two analyzer outcomes.
-[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47496533827) ·
+[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47502910202) ·
+[Choice and readiness guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47496533827) ·
 [Scoring allocation guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47463944679) ·
 [Likelihood-report guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47456596990) ·
 [Teacher-forced guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47447547892) ·
@@ -71,6 +72,40 @@ modes. The artifact hashes bind the physical distributions.
 [Artifact rehearsal](STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)
 
 ## Latest verified checkpoint
+
+The `ee770de` dependency and callable-contract checkpoint ran 10,726
+unittest cases with five skips and covered 67,246 of 70,543 statements
+and branches. Pytest passed 10,722 cases with ten skips and 73,629
+passing subtests. All three hosted Linux interpreters passed the exact
+95% gate: Python 3.11 covered 67,247; Python 3.12 and 3.13 covered
+67,246 of the same total. Hosted CodeQL, Scorecard, Docs, Zizmor and
+secret scanning passed. Strict MkDocs resolved 7,557 internal and
+567 external links without a broken internal link.
+
+The first Windows attempt collected 10,102 tests and passed seven of
+eight chunks. Its retained archive (artifact 15925244567) verified
+SHA-256
+`dce396b095367ba5b83e3770baed95f63e7fb2b99993a492d8fe5df88dd79ffb`.
+The remaining test conflated cache availability with the sink's
+budget refusal; the actual first-attempt cache cell is not in the
+archive. The exact second attempt passed all eight chunks on
+the same collection; the first artifact remains retained.
+
+The isolated source distribution ran 207 declared modules, rebuilt
+the exact wheel, verified its artifact manifest and SBOM, and replayed
+the installed report controls on three Python versions. The real CPU
+choice replay preserved the preceding optimized operation counts,
+scientific report, progress journal and first-forward cancellation.
+The dependency and callable-contract pass preserved all 1,040 public
+docstrings and 729 explicit parameter sections with zero declaration
+issues. The original CodeQL archive verified zero alerts. DeepSource
+remained unconfigured.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/ee770de100d3382b510d11e05bf099f371ed6d49) ·
+[Linux CI](https://github.com/strmt7/model-protocol-lab/actions/runs/47502910237) ·
+[Windows attempts](https://github.com/strmt7/model-protocol-lab/actions/runs/47502910235) ·
+[Findings guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47502910202)
+
+### Choice and readiness checkpoint
 
 The `5c8c910` choice and readiness checkpoint ran 10,724 unittest cases
 with five skips and covered 67,246 of 70,543 statements and branches.
@@ -1348,19 +1383,30 @@ adopting the stale grouped proposals.
    parent. Reports and journals differ only in runtime-bound identity
    fields and their verified checksum chains. Transformers now
    declares a cache argument on Llama forwards and deprecates the
-   previous spelling. Qualify the renamed argument and output field
-   on both runtime versions, then install the exact complete closure
-   and repeat the Linux and Windows gates before adoption.
+   previous spelling. The reviewed adapter selects that explicit
+   keyword and corresponding output field without retrying a model
+   request. Actual 5.22.1 and 5.24.0 comparisons each preserve 274
+   forward inputs, reports and journals; the 4.57.1 minimum preserves
+   the choice panel and six conformance pairs. Both cache policies
+   and the first-forward cancellation controls pass on CPU. The
+   corrected developer and HF locks align all 15 common tool versions
+   and their published hashes with PEP 751. The exact installed
+   environments pass their active-roster and consistency checks.
+   Repeat the complete Linux, Windows and artifact gates on this tree.
 4. Rehearse the documentation toolchain independently from the vLLM
    extra. The official vLLM 0.34.0 CPU wheel requires Torch 2.14.0+cpu
    and Transformers >=5.16.1,<5.23.0, so it cannot share the corrected
    HF 5.24.0 closure. The host-specific CPU resolver selected 153
    wheels, including NumPy 2.3.5, and independently verified every
-   selected artifact against official release metadata. Install and
-   replay in an isolated CPU environment before admitting the new
-   serving version. Its new default block size and cache sizing
-   behavior require exact identity and fidelity checks; do not
-   extrapolate CPU evidence to GPU support. Retain existing package scopes.
+   selected artifact against official release metadata. The first
+   native replay exposed a CUDA-linked TorchAudio wheel; replace
+   it with the official CPU 2.11.0 wheel, whose stable ABI supports
+   Torch 2.11 and later. The corrected actual CPU replay recorded
+   17 agreeing cells, six fidelity fixtures, and cache reuse at
+   128 tokens. The terminal abort remained unobserved. Keep the
+   admission pin unchanged until the separate native install and
+   full source/hosted gate is implemented. Retain package scopes.
+   [TorchAudio compatibility](https://docs.pytorch.org/audio/stable/installation.html)
    [vLLM release](https://github.com/vllm-project/vllm/releases/tag/v0.34.0) ·
    [CPU installation](https://docs.vllm.ai/en/v0.34.0/getting_started/installation/cpu/)
    [Grouped update](https://github.com/strmt7/model-protocol-lab/pull/36) ·
@@ -1387,6 +1433,56 @@ the documentation dependencies. This reduces the collisions observed
 in the previous update without suppressing updates or relaxing the
 existing cooldown. The first-match behavior and group scope are stated
 in the [upstream options reference](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#groups).
+
+### Next implementation checkpoints
+
+1. Finish the result-contract review without changing scientific
+   identity sources. The frozen candidate contains 230 additional
+   input/output contract clarifications across 56 modules. All 96
+   package syntax trees were independently compared after removing
+   docstrings; the 56 changed trees match. Its 899 explicit parameter
+   sections have no declaration-order review items. Retain concise
+   existing contracts and byte-bound protocol sources rather than
+   rewriting them solely to satisfy a lexical count. Apply this
+   candidate to the new clean main, rederive the actual audits, and
+   repeat exact artifact, report and CPU controls.
+2. Separate the pure CLI declaration layer from orchestration. The
+   prepared candidate moves three functions verbatim through a
+   lightweight module; the 63 remaining dispatch definitions are
+   unchanged. Parser fingerprints match within each of Python 3.11,
+   3.12 and 3.13 for 21 parser nodes, 177 action records and 63 help,
+   default and error cases. Preserve the legacy import paths and
+   console entry point, run the independent fresh-process import
+   regression, then verify the full installed and hosted gates. The
+   current candidate passed 23 focused tests and 36 subtests.
+3. Complete the optional development-tool updates by dependency
+   family. Adopt the reviewed docs and scanner closures only after
+   their exact artifact and site rehearsals. The browser closure's
+   actual fresh install and official Chromium revision 1255 passed
+   its 25-domain qualification and three exact primary-source
+   comparisons. The corrected CocoIndex closure installed all 124
+   active hash-verified distributions with unchanged native pins;
+   its actual index covered the same 122 Git-visible files and
+   two five-hit searches completed. A separate prepared wrapper
+   refinement binds installation and index state to the full lock,
+   interpreter ABI and platform; 28 focused tests pass. Requalify
+   the new receipt and path semantics with an actual installation.
+4. Keep native vLLM CPU and HF development environments separate.
+   The official CPU wheel's distinct Torch/Transformers bounds
+   require a dedicated environment. The corrected 153-package CPU closure
+   ran 17 concordant records, six fidelity fixtures, 13 stop-matrix
+   rows, and a 128-token cache block. An initial CUDA-linked audio
+   wheel failed native admission; the official CPU TorchAudio
+   2.11.0 wheel uses the documented stable ABI and resolved it.
+   The terminal abort result remains unobserved. The current
+   admitted product version remains unchanged pending a separate
+   exact gate and reproducible native install contract. Do not infer
+   GPU support or change the admitted version from metadata alone.
+5. Perform the outstanding owner-controlled findings configuration
+   and GPU-specific capacity, dtype, serving and reproducibility
+   confirmations only when the required resources and approvals
+   exist. Re-run the release policy on one exact final candidate.
+   Do not create a release, tag or package publication as part of development.
 
 ## Exact verification and release sequence
 

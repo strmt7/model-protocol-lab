@@ -12960,3 +12960,88 @@ must select a keyword from the admitted model's explicit signature,
 retain historical behavior for uninspectable signatures, and verify
 both cache output paths and exact CPU traces without retrying submitted
 model forwards. The grouped runtime lock remains unadvanced.
+
+## 2026-12-05 Follow the declared Transformers cache interface
+
+Transformers [5.24.0](https://github.com/huggingface/transformers/releases/tag/v5.24.0)
+renamed the model-forward cache argument and output field. The release
+record and the hash-verified distribution were inspected; the Llama
+forward signature explicitly declares `cache` and the compatibility
+decorator retains the old spelling until a later release. The preceding
+5.22.1 version and declared minimum 4.57.1 declare
+`past_key_values`. The previous code unconditionally supplied that
+old name; in 5.24.0 the actual checkpoint replay produced the upstream
+deprecation warning even though the measured output was unchanged.
+
+On admission, inspect the loaded model's forward signature once.
+Use the new spelling only when the signature explicitly declares a
+keyword-capable `cache` parameter. A generic keyword mapping,
+positional-only declaration, or unavailable signature does not establish
+that capability; retain the historical spelling. Read the corresponding
+output field. Do not retry a model call under another spelling. The
+existing position accounting, cancellation checks and cache failure
+boundary remain unchanged.
+
+On the pinned SmolLM CPU checkpoint, the 5.22.1 and 5.24.0
+comparisons each preserved 178 precision forwards and 96 choice
+forwards, the model inputs and cache states, exact JSON/HTML reports,
+progress journals and operation traces. Only the submitted cache
+keyword changes in the newer runtime; the deprecation warning is
+absent. Direct generation under both cache policies preserves the
+solo continuation IDs and batch output, and a prefill cancellation
+starts no further forward. The 4.57.1 minimum replay also preserves
+the 96-forward choice panel, all six template-conformance pairs and
+both direct generation policies. The new-runtime paired interruptions
+after the first scoring forward preserve the exact cancelled reports
+and journals; the choice and precision traces contain 73 and 121
+model forwards respectively, one scoring call each, and no later
+backend callbacks. Two real miniature GPT-2 cache and forward-accounting tests also passed
+on each of the three Transformers versions using the same candidate source.
+The exported template contract preserves all seven non-runtime fields.
+Its runtime version block changes only Transformers 5.22.1 to 5.24.0,
+so its new SHA-256 is
+`2da708d2718b9782a7841047fe2e064cd806f17c3030b2a8e1a6bda1bf8c5007`.
+Export and verify outputs match. Retain the original December 2
+contract hash and compare the installed new-runtime export against
+the exact new-runtime receipt, not the historical version's hash.
+
+The contributor lock is also aligned on all 15 common developer-tool
+versions and complete published hash sets across both CI locks and the
+PEP 751 roster. The corrected update preserves coupled native Torch
+and CUDA pins and excludes upstream proposals whose requirements do
+not resolve together. Eighteen version-different lock blocks, covering
+15 unique versions, were independently checked against complete official
+unyanked distribution hashes. The PEP 751-selected 15 artifacts were
+resolved independently, and the installed suite and static environments
+are checked against all active requirements. These are scoped,
+hash-verified dependency updates, not a claim that an arbitrary
+future dependency combination is supported.
+
+Windows run [47502910235](https://github.com/strmt7/model-protocol-lab/actions/runs/47502910235/attempts/1)
+on the preceding dependency checkpoint collected 10,102 tests. Seven
+chunks passed; one existing cache-budget test failed its availability
+assertion. The original artifact's reported digest was independently
+verified. Its record contains the assertion but not the observed cache
+cell, so the transport or capability cause is not established. The
+serving implementation and test were unchanged from the preceding
+green checkpoint. A controlled reset failure reproduces the assertion
+without a product defect: sink refusal after a capability-absent cell
+must not invent an observed cache position.
+
+The revised test separates the admitted positive observation and a
+failed-reset observation while keeping the production stage, cache
+sequence, record construction and independent report mirror. The
+positive control records exactly one cold arm and performs both reset
+and identity checks; the failed reset executes no arm and records one
+unavailable cell with no position. Both refuse the sink and preserve
+the budget detail. Eleven focused cache tests, including independent
+live transport coverage, passed. No serving product code changed.
+The same original Windows commit was retried once after preserving
+the first archive; the second attempt passed all eight chunks and the same 10,102-case collection.
+
+The two expected Pytest warnings were made explicit in their specific
+tests. Duplicate archive-name rejection still exercises the same
+invalid container. The already-imported module guard still executes
+under the test process, and a fresh real worker process now independently
+checks EOF, exit zero and empty streams. The focused tests passed on
+Python 3.11, 3.12, and 3.13. No broad warning suppression was added.

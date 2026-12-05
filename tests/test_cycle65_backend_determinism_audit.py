@@ -97,6 +97,59 @@ _CHILD_GENERATE = (
 )
 
 
+class ForwardCacheKeywordTests(unittest.TestCase):
+    """Verify the selected cache spelling without importing the optional model stack."""
+
+    def test_explicit_cache_keyword_and_matching_result(self):
+        """Send a new spelling only to a model declaring it; never retry forwards."""
+        from types import SimpleNamespace
+
+        from model_protocol_lab.backends import LocalHFBackend, _forward_cache_keyword
+
+        class RecordingModel:
+            def __call__(self, **kwargs):
+                self.calls.append(kwargs)
+                return self.result
+
+            def __init__(self, forward, result):
+                self.forward = forward
+                self.result = result
+                self.calls = []
+
+        sentinel = object()
+        sequence, mask, positions = object(), object(), object()
+        for forward, field in (
+            (lambda *, cache=None: None, "cache"),
+            (lambda *, past_key_values=None: None, "past_key_values"),
+            (lambda **kwargs: None, "past_key_values"),
+            (lambda cache, /: None, "past_key_values"),
+            (None, "past_key_values"),
+        ):
+            with self.subTest(field=field, forward=forward):
+                result = SimpleNamespace(**{field: sentinel})
+                model = RecordingModel(forward, result)
+                self.assertEqual(_forward_cache_keyword(model), field)
+                backend = object.__new__(LocalHFBackend)
+                backend._forward_cache_keyword = _forward_cache_keyword(model)
+                self.assertIs(
+                    backend._forward_model(
+                        model,
+                        sequence,
+                        mask,
+                        kind="prefill",
+                        position_ids=positions,
+                        past_key_values=sentinel,
+                        use_cache=True,
+                    ),
+                    result,
+                )
+                self.assertEqual(len(model.calls), 1)
+                self.assertIs(model.calls[0][field], sentinel)
+                self.assertIs(model.calls[0]["position_ids"], positions)
+                self.assertIs(backend._cache_from_output(result), sentinel)
+                self.assertIsNone(backend._cache_from_output(SimpleNamespace()))
+
+
 @unittest.skipUnless(HAS_HF, "the 'hf' extra is not installed")
 class BackendDeterminismAuditTests(unittest.TestCase):
     """Backend determinism audit tests."""
@@ -436,7 +489,7 @@ class BackendDeterminismAuditTests(unittest.TestCase):
         fail_decode = False
 
         def watch(_module, _args, kwargs):
-            cached = kwargs["past_key_values"] is not None
+            cached = kwargs[backend._forward_cache_keyword] is not None
             observed.append((kwargs["use_cache"], cached, kwargs["input_ids"].numel()))
             if cancel_prefill:
                 event.set()

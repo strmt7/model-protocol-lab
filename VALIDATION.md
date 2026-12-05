@@ -5,6 +5,21 @@ links the newest verified commits, hosted jobs, local artifact rehearsals,
 and remaining release gates. The dated entries below retain their original
 source and test scope.
 
+The model-forward cache interface is selected from the explicitly
+declared signature, without a retry or a version guess. Actual
+CPU checkpoints on Transformers 5.22.1 and 5.24.0 preserve all 178
+precision and 96 choice forwards per runtime and exact report,
+journal and operation bytes. The latter uses the new `cache`
+spelling without the deprecation warning. The minimum 4.57.1
+replay preserves the 96-forward choice report and six
+template-conformance pairs. Both direct generation policies,
+batch/solo IDs and cancellation remain exact. Two new-runtime
+first-scoring-forward interruptions preserve the cancelled
+reports and start no later backend callback. The serving-budget
+controls separately verify an executed cold arm and an unavailable
+reset, with one sink refusal and a valid report mirror in each case.
+[Cache interface research](docs/RESEARCH_LOG.md#2026-12-05-follow-the-declared-transformers-cache-interface)
+
 The dependency contract checks the matching Ruff version and selected
 wheel hash across the contributor and CI locks, hook and development
 extra. The complete PEP 751 license roster matches its package names
@@ -63,7 +78,7 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**10,732 tests** with the hashed `dev-hf` lock.
+**10,733 tests** with the hashed `dev-hf` lock.
 
 A controlled December 3 probe reproduced false search flips when only the
 primary run's held-out label changed, including all three option-position
