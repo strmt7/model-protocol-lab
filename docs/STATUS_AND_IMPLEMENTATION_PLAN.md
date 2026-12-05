@@ -13,14 +13,15 @@ The 0.2.0 release decision remains with the repository owner. An exact
 candidate needs the complete release-policy result, an executable
 artifact rehearsal, and current analyzer evidence. RR-05 is parked.
 
-The complete 0.2.0 release policy rejected `5a1cb28` on one required
+The complete 0.2.0 release policy rejected `5c8c910` on one required
 workflow, the Findings guard. Its original CodeQL archive verified
 against the exact workflow attempt, enforcement timestamps, and
 artifact digest. It recorded zero open CodeQL alerts. DeepSource was
 unconfigured. The prefix-cache, structured grading, fixture, serving journal,
 tokenizer, measurement, and MCP transport checkpoints recorded the same
 two analyzer outcomes.
-[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47463944679) ·
+[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47496533827) ·
+[Scoring allocation guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47463944679) ·
 [Likelihood-report guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47456596990) ·
 [Teacher-forced guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47447547892) ·
 [Assistant-prefill guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47436042612) ·
@@ -70,6 +71,37 @@ modes. The artifact hashes bind the physical distributions.
 [Artifact rehearsal](STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)
 
 ## Latest verified checkpoint
+
+The `5c8c910` choice and readiness checkpoint ran 10,724 unittest cases
+with five skips and covered 67,246 of 70,543 statements and branches.
+Pytest passed 10,720 cases with ten skips. All ten hosted product jobs
+passed, including Linux on three Python versions and Windows with
+10,100 collected cases and eight successful chunks. Strict MkDocs
+resolved 7,546 internal links. Zizmor's push path filter did not trigger
+because the workflow files were unchanged; the pinned local lint,
+including an all-severity check without ignore directives, passed.
+
+The isolated source distribution ran all 207 declared modules, rebuilt
+the exact wheel, and left the opt-in private failure-log directory empty
+with mode 0700. Installed smoke and replay controls passed on Python
+3.11.18, 3.12.14, and 3.13.18. The installed CPU choice replay removed
+24 prompt encode calls and 24 prompt decode calls (174 total codec
+calls became 126). The six generation requests, 24 scoring inputs,
+scientific reports and progress journals matched. A first-forward stop
+started no later backend callbacks and preserved the same interrupted
+report and journal.
+
+Windows reported AVX512 dispatch, AVX512 BF16, AVX2, and an available
+oneDNN backend. The preceding exact native test also passed on an AVX2
+host without the AVX512 BF16 flag. The complete release-policy rehearsal
+failed only on the Findings guard: CodeQL reported zero open alerts,
+but DeepSource remained unconfigured.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/5c8c91019d8d3241439e860f83d8d6329da7f49c) ·
+[Linux CI](https://github.com/strmt7/model-protocol-lab/actions/runs/47496533869) ·
+[Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47496533902) ·
+[Findings guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47496533827)
+
+### Scoring allocation checkpoint
 
 The `5a1cb28` scoring allocation checkpoint ran 10,722 unittest cases
 with five skips and covered 67,217 of 70,514 statements and branches.
@@ -699,9 +731,19 @@ protocols. The usage guide documents these callable contracts.
 Run the source inventory from a checkout to locate review targets.
 The default form checks parameter names. The second form checks for an
 explicit result section when the signature declares a return value.
-The result inventory marks 328 of 1,025 annotated public callables for
-stylistic review. Check the actual return behavior, preconditions, side
-effects, and argument meaning against source and tests.
+The third form compares the declarations in an existing NumPy-style
+Parameters section with signature order. It reports duplicate, missing,
+unknown, unrecognized and misordered declarations without requiring
+a multi-line section for a concise contract.
+The result inventory marks 271 of 1,025 annotated public callables for
+stylistic review, down from 328. The return-contract pass describes 57
+signatures in ablation, confidence, template probing, instruction
+distance, rotation, and density. The comparison removes docstrings from
+both syntax trees and checks equality of the remaining executable
+structure. The section inventory examined 729 explicit public parameter
+sections and found no declaration-review targets. Review the actual return
+behavior, preconditions, side effects, and argument meaning against source
+and tests.
 
 The structured-output and prompt-only tool-call pass describes the
 fixture inputs, normalized schemas, response categories, and rate
@@ -720,6 +762,7 @@ supplied by callers.
 ```sh
 python tools/callable_contract_audit.py --source .
 python tools/callable_contract_audit.py --source . --returns
+python tools/callable_contract_audit.py --source . --sections
 ```
 
 | Review pass | Source and documentation | Acceptance check |
@@ -1278,25 +1321,72 @@ against all candidate rows before producing a comparison.
 ## Dependency update rehearsal
 
 The December 5 review found four open automated dependency updates.
-Each has a failed Linux and Windows workflow on its recorded head.
-Rehearse the affected contracts on the current `main` source.
+Each had a failed Linux and Windows workflow on its recorded head.
+Review the affected contracts on the current `main`, rather than
+adopting the stale grouped proposals.
 
-1. Regenerate the hashed developer lock with a compatible SymPy and
-   mpmath pair. The older run requested `mpmath==1.4.1` alongside
-   `sympy==1.14.0`, which requires `mpmath>=1.1.0,<1.4`. Install the
-   regenerated closures on the supported Linux and Windows runtimes
-   before the exact coverage gate. [Requirements update](https://github.com/strmt7/model-protocol-lab/pull/35) · [CI](https://github.com/strmt7/model-protocol-lab/actions/runs/46363382673)
-2. Rehearse the documentation toolchain and vLLM extra independently.
-   Rebuild the strict site after aligning its toolchain assertions.
-   Verify serving behavior on a supported runtime before advancing the
-   optional serving pin. [Grouped update](https://github.com/strmt7/model-protocol-lab/pull/36) · [CI](https://github.com/strmt7/model-protocol-lab/actions/runs/46731235713)
-3. Use the matched upstream commit IDs for the CodeQL, Dependency Review,
-   and Scorecard actions. Review permission and input changes and update
-   the posture assertions with the workflow. Verify all three hosted
-   results. [Actions update](https://github.com/strmt7/model-protocol-lab/pull/33) · [CI](https://github.com/strmt7/model-protocol-lab/actions/runs/46362339572)
-4. Reconcile the Ruff hook and developer lock versions. Run both hooks
-   from the resolved revision and verify the static gate and revision
-   assertion on the same source. [Ruff update](https://github.com/strmt7/model-protocol-lab/pull/32) · [CI](https://github.com/strmt7/model-protocol-lab/actions/runs/46362324683)
+1. Keep Torch 2.15.0's Linux CUDA 13.2.2 native closure and compatible
+   SymPy–mpmath pair. Preserve the current CocoIndex and wrapper pins
+   until their supported version ranges overlap. The proposed CLI
+   update also lacks a required dependency. An expanded metadata sweep
+   identified 11 distinct incompatibilities; the corrected scratch
+   closures have no conflicts on maintained Python patch releases. The existing optional crawler
+   closure requires CPython 3.11.5 or later in the 3.11 series; the
+   installation guide states this floor separately from the lab.
+2. Consume official release artifact hashes. The corrected seven lock
+   files pass hash-enforced Linux pip dry runs. The proposed Playwright
+   block did not match the published Linux wheel and was regenerated
+   from official metadata. Install and test each corrected closure
+   before adoption; the resolver is not proof of runtime compatibility.
+   [Requirements update](https://github.com/strmt7/model-protocol-lab/pull/35) ·
+   [Original CI](https://github.com/strmt7/model-protocol-lab/actions/runs/46363382673)
+3. The pinned CPU checkpoint replay with the corrected Transformers
+   5.24.0 and NumPy 2.5.5 overlay preserves exact operation traces,
+   precision and choice results, and all six template-conformance
+   pairs. Separate interpreter environments ensure the rendering
+   worker sees the same package version and installed source as its
+   parent. Reports and journals differ only in runtime-bound identity
+   fields and their verified checksum chains. Transformers now
+   declares a cache argument on Llama forwards and deprecates the
+   previous spelling. Qualify the renamed argument and output field
+   on both runtime versions, then install the exact complete closure
+   and repeat the Linux and Windows gates before adoption.
+4. Rehearse the documentation toolchain independently from the vLLM
+   extra. The official vLLM 0.34.0 CPU wheel requires Torch 2.14.0+cpu
+   and Transformers >=5.16.1,<5.23.0, so it cannot share the corrected
+   HF 5.24.0 closure. The host-specific CPU resolver selected 153
+   wheels, including NumPy 2.3.5, and independently verified every
+   selected artifact against official release metadata. Install and
+   replay in an isolated CPU environment before admitting the new
+   serving version. Its new default block size and cache sizing
+   behavior require exact identity and fidelity checks; do not
+   extrapolate CPU evidence to GPU support. Retain existing package scopes.
+   [vLLM release](https://github.com/vllm-project/vllm/releases/tag/v0.34.0) ·
+   [CPU installation](https://docs.vllm.ai/en/v0.34.0/getting_started/installation/cpu/)
+   [Grouped update](https://github.com/strmt7/model-protocol-lab/pull/36) ·
+   [Original CI](https://github.com/strmt7/model-protocol-lab/actions/runs/46731235713)
+5. Reconcile the CodeQL, Dependency Review and Scorecard action pins
+   using their upstream tag commit IDs. The reviewed metadata retains
+   the used inputs and existing permission boundaries. Confirm CodeQL
+   and Scorecard on the exact new main SHA. Dependency Review executes
+   on the next eligible pull request, so main-only development cannot
+   substitute a push result for that dynamic check.
+   [Actions update](https://github.com/strmt7/model-protocol-lab/pull/33) ·
+   [Original CI](https://github.com/strmt7/model-protocol-lab/actions/runs/46362339572)
+6. Keep the Ruff hook, developer extra, both hashed developer closures,
+   PEP 751 wheel, and license inventory aligned. The reviewed 0.17.6
+   candidate includes one cross-lock assertion and an exact inventory
+   check. Run both hooks and the full source gate after installation.
+   [Ruff update](https://github.com/strmt7/model-protocol-lab/pull/32) ·
+   [Original CI](https://github.com/strmt7/model-protocol-lab/actions/runs/46362324683)
+
+Automated lock updates now separate Torch, Transformers, CocoIndex,
+browser, and CLI dependency families before the general minor/patch
+group. vLLM remains a distinct proposal instead of being bundled with
+the documentation dependencies. This reduces the collisions observed
+in the previous update without suppressing updates or relaxing the
+existing cooldown. The first-match behavior and group scope are stated
+in the [upstream options reference](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#groups).
 
 ## Exact verification and release sequence
 

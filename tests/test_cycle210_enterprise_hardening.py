@@ -200,6 +200,54 @@ class TestCommunityFiles(unittest.TestCase):
         for update in doc["updates"]:
             self.assertEqual(update.get("cooldown", {}).get("default-days"), 7)
             self.assertTrue(update.get("groups"))
+            self.assertNotIn("ignore", update)
+        root, locks = (
+            next(
+                update
+                for update in doc["updates"]
+                if update["package-ecosystem"] == "pip" and update["directory"] == directory
+            )
+            for directory in ("/", "/tools/requirements")
+        )
+        self.assertEqual(root["groups"]["minor-patch"]["patterns"], ["*"])
+        self.assertEqual(root["groups"]["minor-patch"]["exclude-patterns"], ["vllm"])
+        groups = locks["groups"]
+        self.assertEqual(
+            list(groups),
+            [
+                "torch-runtime",
+                "transformers-runtime",
+                "cocoindex-runtime",
+                "browser-runtime",
+                "python-cli",
+                "minor-patch",
+            ],
+        )
+        essential_patterns = {
+            "torch-runtime": {"torch", "triton", "cuda-*", "nvidia-*", "sympy", "mpmath"},
+            "transformers-runtime": {
+                "transformers",
+                "tokenizers",
+                "huggingface-hub",
+                "safetensors",
+                "accelerate",
+                "numpy",
+            },
+            "cocoindex-runtime": {"cocoindex", "cocoindex-code", "litellm"},
+            "browser-runtime": {
+                "crawl4ai",
+                "playwright",
+                "patchright",
+                "beautifulsoup4",
+                "soupsieve",
+            },
+            "python-cli": {"typer", "pydantic", "pydantic-core", "annotated-types"},
+            "minor-patch": {"*"},
+        }
+        for group, patterns in essential_patterns.items():
+            self.assertTrue(patterns.issubset(groups[group]["patterns"]), group)
+            self.assertEqual(groups[group]["update-types"], ["minor", "patch"])
+        self.assertEqual(root["groups"]["minor-patch"]["update-types"], ["minor", "patch"])
 
     def test_gitleaks_config(self):
         """The gitleaks config extends the default rules and allows NO exceptions.

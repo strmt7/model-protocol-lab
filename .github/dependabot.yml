@@ -6,12 +6,15 @@ updates:
       interval: "weekly"
     # Cycle 210: a 7-day cooldown is the cheap defence against a
     # compromised fresh release — a version published yesterday is not
-    # proposed today. Minor/patch updates are grouped into one PR;
-    # majors stay individual so a breaking bump is never buried.
+    # proposed today. Keep the optional serving runtime separate from
+    # documentation updates so each can qualify against its own contract.
     cooldown:
       default-days: 7
     groups:
       minor-patch:
+        patterns: ["*"]
+        exclude-patterns:
+          - "vllm"
         update-types:
           - "minor"
           - "patch"
@@ -26,7 +29,25 @@ updates:
     cooldown:
       default-days: 7
     groups:
+      # These dependency families have coupled runtime constraints or
+      # distinct qualification steps. Dependabot uses the first match.
+      torch-runtime:
+        patterns: ["torch", "triton", "cuda-*", "nvidia-*", "sympy", "mpmath"]
+        update-types: ["minor", "patch"]
+      transformers-runtime:
+        patterns: ["transformers", "tokenizers", "huggingface-hub", "safetensors", "accelerate", "numpy"]
+        update-types: ["minor", "patch"]
+      cocoindex-runtime:
+        patterns: ["cocoindex", "cocoindex-code", "litellm"]
+        update-types: ["minor", "patch"]
+      browser-runtime:
+        patterns: ["crawl4ai", "playwright", "patchright", "beautifulsoup4", "soupsieve"]
+        update-types: ["minor", "patch"]
+      python-cli:
+        patterns: ["typer", "pydantic", "pydantic-core", "annotated-types"]
+        update-types: ["minor", "patch"]
       minor-patch:
+        patterns: ["*"]
         update-types:
           - "minor"
           - "patch"

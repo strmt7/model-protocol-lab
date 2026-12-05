@@ -364,7 +364,18 @@ _DIGIT_RUN_RE = re.compile(r"[0-9]+")
 
 
 def digest_text(text: str) -> str:
-    """SHA-256 hex digest of a text (the records' digest form)."""
+    """Hash text in the instruction-distance record representation.
+
+    Parameters
+    ----------
+    text
+        Text to encode as strict UTF-8.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the encoded text.
+    """
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -399,14 +410,27 @@ def _derive(seed: int, index: int, slot: int, counter: int) -> int:
 
 
 def generate_cases(seed: int) -> list[dict[str, Any]]:
-    """The frozen generated case set for a run seed, in
-    canonical index order. Pure and deterministic -- the same
-    seed regenerates the identical set across runs and
-    PYTHONHASHSEED values. A value colliding with an earlier
-    case's value redraws at the next counter, so the 24 values
-    (3-digit integers, 100--999) are pairwise distinct by
-    construction and a closed-book guess is a 1-in-900 event
-    before any model prior.
+    """Generate the frozen case panel for one run seed.
+
+    Parameters
+    ----------
+    seed
+        Exact integer seed for deterministic case generation.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        CASE_COUNT cases in canonical index order, each with a fixture ID,
+        topic, value, fact, question, joined block and expected answer.
+        Values are distinct three-digit numbers from 100 through 999;
+        collisions redraw deterministically. A uniform guess has a
+        1-in-900 chance before any model prior. The same seed yields
+        the same cases independently of PYTHONHASHSEED.
+
+    Raises
+    ------
+    ValueError
+        The seed is not an exact int.
     """
     if type(seed) is not int:
         raise ValueError("instruction-distance seed must be an int")
@@ -438,8 +462,18 @@ def generate_cases(seed: int) -> list[dict[str, Any]]:
 
 
 def block_text(case: dict[str, Any]) -> str:
-    """The case's governed block B: fact line + question line,
-    byte-identical in every arm.
+    """Reconstruct the governed fact-and-question block.
+
+    Parameters
+    ----------
+    case
+        Generated case supplying the fact and question fields.
+
+    Returns
+    -------
+    str
+        Fact and question joined by the frozen JOINER, byte-identical
+        across arms when derived from the same case.
     """
     return str(case["fact"]) + JOINER + str(case["question"])
 
@@ -480,7 +514,23 @@ def arm_content(case: dict[str, Any], arm: str, span: str = "") -> str:
 
 
 def arm_dose(arm: str) -> int:
-    """The dose of a sized arm (0 for the unsized arms)."""
+    """Identify the filler-token dose targeted by an arm.
+
+    Parameters
+    ----------
+    arm
+        Name in the fixed ARM_KEYS protocol.
+
+    Returns
+    -------
+    int
+        Target size 256 or 1024 for a sized arm; zero for unsized arms.
+
+    Raises
+    ------
+    ValueError
+        The arm name is not recognized.
+    """
     if arm in ("sep_256", "disp_256"):
         return 256
     if arm in ("sep_1024", "disp_1024"):
@@ -508,19 +558,32 @@ def canonical_generated_rows(seed: int) -> list[list[Any]]:
 
 
 def ground_sha256(seed: int) -> str:
-    """Digest of the canonical generated rows for a seed: two
-    runs share an instrument only when this matches, because
-    the generated set is the treatment.
+    """Hash the generated case set for a run seed.
+
+    Parameters
+    ----------
+    seed
+        Integer seed passed to the deterministic case generator.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the compact ASCII JSON rows.
+        Runs share the generated instrument only when this digest agrees.
     """
     canonical = json.dumps(canonical_generated_rows(seed), separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def case_material_sha256() -> str:
-    """Digest of the frozen case material (the constraint, the
-    templates, the topics): the material is bound by digest in
-    the protocol, so a payload cannot quietly carry a different
-    instrument under the same version number.
+    """Bind the frozen case material independently of the run seed.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of compact ASCII JSON containing the
+        constraint, fact and question templates, and ordered topics.
+        A material change therefore changes the bound protocol digest.
     """
     canonical = json.dumps(
         [CONSTRAINT, FACT_TEMPLATE, QUESTION_TEMPLATE, list(TOPICS)],
@@ -531,12 +594,24 @@ def case_material_sha256() -> str:
 
 
 def sizing_rule_sha256() -> str:
-    """Digest of the frozen sizing-rule text."""
+    """Bind the frozen sizing rule.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of SIZING_RULE_TEXT in UTF-8.
+    """
     return digest_text(SIZING_RULE_TEXT)
 
 
 def screening_rule_sha256() -> str:
-    """Digest of the frozen screening-rule text."""
+    """Bind the frozen screening rule.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of SCREENING_RULE_TEXT in UTF-8.
+    """
     return digest_text(SCREENING_RULE_TEXT)
 
 
@@ -605,8 +680,13 @@ def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
 
 
 def filler_stream() -> tuple[str, ...]:
-    """The filler sentence stream: the neutral corpus cycled
-    ``STREAM_CYCLES`` times, in order.
+    """Build the fixed filler-sentence stream.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Neutral corpus sentences in corpus order, repeated STREAM_CYCLES
+        times.
     """
     from .distraction import NEUTRAL_CORPUS
 
@@ -646,45 +726,88 @@ def filler_screened(span: str, value: str, boundary_text: str) -> bool:
 
 
 def span_compliant(span: str) -> bool:
-    r"""Grammar membership: the span matches ``\A[0-9]+\Z``
-    (fullmatch). A trailing newline, a sign, grouping, or any
-    non-digit character -- ASCII or not -- is noncompliance.
+    """Test the entire answer span against the frozen ASCII digit grammar.
+
+    Parameters
+    ----------
+    span
+        Exact answer span, without any additional trimming or normalization.
+
+    Returns
+    -------
+    bool
+        True only for one or more ASCII digits. An empty span, trailing
+        newline, sign, grouping, or any other character is noncompliant.
     """
     return re.fullmatch(r"[0-9]+", span) is not None
 
 
 def first_digit_run(span: str) -> str | None:
-    """The first maximal run of ASCII digits in the span, or
-    None when the span has none. "1,417" yields "1": grouping
-    is a format violation and its first run is not the value.
+    """Find the first maximal ASCII digit run.
+
+    Parameters
+    ----------
+    span
+        Exact answer span to inspect.
+
+    Returns
+    -------
+    str | None
+        First contiguous sequence of ASCII digits, or None if absent.
+        For example, grouping in 1,417 yields only the run 1.
     """
     match = _DIGIT_RUN_RE.search(span)
     return match.group(0) if match is not None else None
 
 
 def digit_count(span: str) -> int:
-    r"""Total ASCII digit characters in the span (descriptive
-    only; never a verdict input -- amendment C). Unicode
-    digits do not count: ``str.isdigit`` and ``\d`` disagree
-    with each other on spans like "4\u00b27", so the alphabet
-    is pinned to [0-9] exactly.
+    """Count ASCII digit characters in an answer span.
+
+    Parameters
+    ----------
+    span
+        Exact answer span to count.
+
+    Returns
+    -------
+    int
+        Count of characters in [0-9], excluding all other Unicode
+        digits. This descriptive count is not an input to the verdict.
     """
     return sum(1 for ch in span if ch in _ASCII_DIGITS)
 
 
 def nondigit_projection(span: str) -> str:
-    """The span with every ASCII digit removed. The span is
-    all-digits (hence compliant, given non-emptiness) iff this
-    projection is the empty string -- the digest of the
-    projection is what amendment C binds compliance to.
+    """Remove ASCII digit characters from an answer span.
+
+    Parameters
+    ----------
+    span
+        Exact answer span to project.
+
+    Returns
+    -------
+    str
+        Remaining characters in their original order, including
+        non-ASCII digits. For a nonempty all-digit span this projection
+        is empty, and its digest binds the compliance classification.
     """
     return "".join(ch for ch in span if ch not in _ASCII_DIGITS)
 
 
 def first_digit_run_digest(span: str) -> str:
-    """Digest of the first maximal ASCII digit run; "" when
-    the span has no run (amendment B3: the no-run field is the
-    empty string, not the digest of the empty string).
+    """Hash the first ASCII digit run of the answer span.
+
+    Parameters
+    ----------
+    span
+        Exact answer span to inspect.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of its first contiguous ASCII digit
+        run, or the empty string (not EMPTY_DIGEST) if absent.
     """
     run = first_digit_run(span)
     return digest_text(run) if run is not None else ""
@@ -843,18 +966,27 @@ def _rate(numerator: int, denominator: int) -> float | None:
 
 
 def aggregate_candidate(records: list[dict[str, Any]]) -> dict[str, Any]:
-    """Per-candidate aggregates over its ground records.
+    """Summarize the ground records for one candidate.
 
-    Every count carries its denominator; a rate is None only
-    when its denominator is 0. Per dose, the population is
-    cases completed in the adjacent, separated, and displaced
-    arms of that dose; D is the adjacent compliant-correct
-    count inside it. Token-ID divergence is reported, not
-    gated: same-ids between the adjacent arm and another arm
-    is a rendering anomaly, and a same-ids compliance flip is
-    a determinism finding. Discordance is never pooled across
-    candidates: this function sees one candidate's records
-    only.
+    Parameters
+    ----------
+    records
+        Recorded cases for a single candidate, including arm results,
+        details, expected-answer digests and input token identities.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-arm counts, rates and decompositions; per-dose population,
+        loss counts and decisions; input identity diagnostics; operating
+        characteristics; and case and incomplete-case counts. A rate is
+        None when its denominator is zero. A dose's population contains
+        only cases completed in all three corresponding arms; direct
+        passes are the compliant-correct adjacent cells in that population.
+        Token identity divergence is diagnostic, not a gating criterion;
+        identical IDs are rendering anomalies, and a compliance flip at
+        identical IDs is a determinism finding. Discordance is never
+        pooled across candidates.
     """
     arms: dict[str, Any] = {}
     for key in ARM_KEYS:

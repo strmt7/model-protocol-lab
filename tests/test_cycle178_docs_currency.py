@@ -156,6 +156,57 @@ class DocsCurrencyTests(unittest.TestCase):
             ],
         )
 
+    def test_callable_audit_explicit_parameter_sections(self):
+        """Review complete declarations without requiring sections for concise contracts."""
+        from tempfile import TemporaryDirectory
+
+        from tools.callable_contract_audit import audit_sections
+
+        fixture = (
+            "raise RuntimeError('audited source executed')\n"
+            "def good(first, /, *items, final=None, **options):\n"
+            '    """Read an explicit section.\n\n'
+            "    Parameters\n"
+            "    ----------\n"
+            "    first, *items : object\n"
+            "        A grouped declaration.\n"
+            "    final\n"
+            "        Keyword-only value.\n"
+            "    **options\n"
+            "        Other settings.\n\n"
+            "    Returns\n"
+            "    -------\n"
+            "    int\n"
+            "        Not a parameter.\n"
+            '    """\n'
+            "def wrong(first, second, third):\n"
+            '    """Review this section.\n\n'
+            "    Parameters\n"
+            "    ----------\n"
+            "    second\n"
+            "    first\n"
+            "    second\n"
+            "    extra\n"
+            "    42 : int\n"
+            '    """\n'
+            "def concise(value):\n"
+            '    """Return value."""\n'
+        )
+        with TemporaryDirectory() as work:
+            package = Path(work) / "model_protocol_lab"
+            package.mkdir()
+            (package / "example.py").write_text(fixture, encoding="utf-8")
+            report = audit_sections(Path(work))
+        self.assertEqual(report["totals"], {"modules": 1, "public": 3, "sections": 2, "review": 1})
+        (module,) = report["modules"]
+        (target,) = module["targets"]
+        self.assertEqual(target["name"], "wrong")
+        self.assertEqual(target["missing_parameters"], ["third"])
+        self.assertEqual(target["unknown_parameters"], ["extra"])
+        self.assertEqual(target["duplicate_parameters"], ["second"])
+        self.assertEqual(target["unrecognized_declarations"], ["42 : int"])
+        self.assertTrue(target["out_of_order"])
+
     def test_readme_names_every_run_probe_flag(self):
         """Readme names every run probe flag."""
         for flag in RUN_PROBE_FLAGS:

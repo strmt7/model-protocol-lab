@@ -24,7 +24,7 @@ _MPL_SHORTHAND = re.compile(r"`mpl (?!:)")
 _SHA_PIN = re.compile(r"^[0-9a-f]{40}$")
 _MD_LINK = re.compile(r"\]\(([^)\s]+\.md)\)")
 
-DEP_REVIEW_SHA = "a1d282b36b6f3519aa1f3fc636f609c47dddb294"
+DEP_REVIEW_SHA = "bbc44d14a204704ccc493733616cd1e93a0321ec"
 
 
 def _load_yaml(path):

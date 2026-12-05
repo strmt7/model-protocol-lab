@@ -1,5 +1,6 @@
 # PEP 751 lock for the DEVELOPMENT environment (the [dev] extra),
 # generated 2026-10-30 with pip 26.2.2 on CPython 3.12 / Linux x86_64.
+# Ruff wheel refreshed from official PyPI release metadata on 2026-12-05.
 # It pins what a contributor's dev venv resolves to, with wheel hashes.
 # It does not constrain library consumers (they get the pyproject
 # ranges), and CI does not install from it: CI installs the hashed
@@ -163,14 +164,14 @@ sha256 = "07acdcf88ec174f907dc01af70bf52d49b014bbab03faeeade31c96b18c2e588"
 
 [[packages]]
 name = "ruff"
-version = "0.17.3"
+version = "0.17.6"
 
 [[packages.wheels]]
-name = "ruff-0.17.3-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
-url = "https://files.pythonhosted.org/packages/f0/20/fecedea2209f574ab92033b344e01a7f0c2dc76c6d6d19a14c9f8141173f/ruff-0.17.3-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+name = "ruff-0.17.6-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+url = "https://files.pythonhosted.org/packages/be/48/3df7d81249fd69ee6a49519b149fb5d11e13118fd7d0e8d65329a237087b/ruff-0.17.6-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
 
 [packages.wheels.hashes]
-sha256 = "7fa4b0f931cdbcb8a52044f370a3eb429fb42eb88807b0e800fcaa98dd42b24e"
+sha256 = "aa3b08254a732acba246891089a152c47c5733dc36b8ecb76ce8602f8326e5e4"
 
 [[packages]]
 name = "sortedcontainers"

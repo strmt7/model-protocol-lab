@@ -75,16 +75,48 @@ class AblationArm:
 
 
 def neutral_value(field: str) -> Any:
-    """Neutral value for an ablatable field. Raises on unknown fields."""
+    """Return the neutral value assigned to an ablatable format field.
+
+    Parameters
+    ----------
+    field
+        Exact field name in the fixed ablation protocol.
+
+    Returns
+    -------
+    Any
+        Field-specific neutral value: an empty string, False, or None
+        for optional fallback overrides.
+
+    Raises
+    ------
+    ValueError
+        The field is not a string or is outside the protocol.
+    """
     if type(field) is not str or field not in NEUTRAL_VALUES:
         raise ValueError(f"unknown ablation field: {field!r}")
     return NEUTRAL_VALUES[field]
 
 
 def ablate_format(base: Format, field: str) -> Format:
-    """Return ``base`` with ``field`` replaced by its neutral value.
+    """Return a copy of a format with one field replaced by its neutral value.
 
-    Raises ``ValueError`` on unknown fields or non-``Format`` bases.
+    Parameters
+    ----------
+    base
+        Original format; must be an exact Format instance.
+    field
+        Name of the field to neutralize.
+
+    Returns
+    -------
+    Format
+        Replacement format with all other fields unchanged.
+
+    Raises
+    ------
+    ValueError
+        The base type or ablation field is invalid.
     """
     if type(base) is not Format:
         raise ValueError("base must be a Format")
@@ -93,11 +125,24 @@ def ablate_format(base: Format, field: str) -> Format:
 
 
 def ablation_arms(base: Format) -> tuple[AblationArm, ...]:
-    """Applicable ablation arms for ``base``, in ``ABLATION_FIELDS`` order.
+    """Construct the applicable single-field ablation arms.
 
-    A field whose current value already equals the neutral value yields no
-    arm (the swap would be a no-op); such fields are reported separately by
-    :func:`inapplicable_fields`.
+    Parameters
+    ----------
+    base
+        Original format against which neutral field values are compared.
+
+    Returns
+    -------
+    tuple[AblationArm, ...]
+        Arms in ABLATION_FIELDS order, each carrying the original value
+        and the replacement format. Already-neutral fields yield no arm;
+        inapplicable_fields reports them separately.
+
+    Raises
+    ------
+    ValueError
+        The base is not an exact Format instance.
     """
     if type(base) is not Format:
         raise ValueError("base must be a Format")
@@ -147,13 +192,29 @@ def summarize_arm(
     arm_verdicts: tuple[bool, ...],
     fixture_ids: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Compare one arm's per-fixture verdict vector against the base.
+    """Compare one arm's verdicts against the base.
 
-    ``base_verdicts``/``arm_verdicts`` are parallel bool tuples (True =
-    pass, i.e. exact_match and boundary_found) in ``fixture_ids`` order.
-    Returns flip counts in both directions, the flipped fixture ids, and
-    whether the arm still clears the conservative selection bar (passes
-    every fixture).
+    Parameters
+    ----------
+    base_verdicts
+        Base per-fixture booleans, where passing means exact match and
+        response boundary found.
+    arm_verdicts
+        Ablated-format verdicts under the same criterion.
+    fixture_ids
+        Fixture identifiers in the order shared by both verdict vectors.
+
+    Returns
+    -------
+    dict[str, Any]
+        Fixture and flip counts, both flip directions, flipped fixture
+        identifiers, and whether every arm verdict passes the selection bar.
+
+    Raises
+    ------
+    ValueError
+        The vectors are not tuples of exact bool values, identifiers are
+        not a tuple of strings, or the three lengths differ.
     """
     base_verdicts = _check_verdicts(base_verdicts, "base_verdicts")
     arm_verdicts = _check_verdicts(arm_verdicts, "arm_verdicts")

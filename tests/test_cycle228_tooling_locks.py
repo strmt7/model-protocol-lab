@@ -379,6 +379,34 @@ class TestPylockEnvironmentAndMechanismText(unittest.TestCase):
         self.assertIn('python_version == "3.12"', environments[0])
         self.assertIn('sys_platform == "linux"', environments[0])
 
+    def test_ruff_pins_share_version_and_verified_hash(self) -> None:
+        """Keep the dev extra, both developer locks, PEP 751 and hook aligned."""
+        lock = tomllib.loads((REPO_ROOT / "pylock.toml").read_text(encoding="utf-8"))
+        (ruff,) = (package for package in lock["packages"] if package["name"] == "ruff")
+        version = ruff["version"]
+        (wheel,) = ruff["wheels"]
+        self.assertEqual(wheel["name"].split("-")[1], version)
+        digest = wheel["hashes"]["sha256"]
+        lock_hashes = []
+        for filename in ("dev.txt", "dev-hf.txt"):
+            ((requirement, hashes),) = _entry(_entries(REQ_DIR / filename), "ruff")
+            self.assertEqual(requirement, f"ruff=={version}", filename)
+            digests = {line.removesuffix(" \\").removeprefix("--hash=sha256:") for line in hashes}
+            self.assertIn(digest, digests, filename)
+            lock_hashes.append(digests)
+        self.assertEqual(lock_hashes[0], lock_hashes[1])
+        project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        self.assertIn(f"ruff>={version}", project["project"]["optional-dependencies"]["dev"])
+        hooks = (REPO_ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        self.assertIn(f"rev: v{version}", hooks)
+        licenses = (REPO_ROOT / "docs/licenses/DEPENDENCIES.md").read_text(encoding="utf-8")
+        self.assertIn(f"| ruff | {version} | MIT |", licenses)
+        dev_inventory = licenses.split("## Development set", 1)[1].split("\n## ", 1)[0]
+        rows = dict(re.findall(r"^\| ([\w.-]+) \| ([\d][\w.-]*) \|", dev_inventory, re.MULTILINE))
+        self.assertEqual(
+            rows, {package["name"]: package["version"] for package in lock["packages"]}
+        )
+
     def test_no_latest_tools_claim_remains(self) -> None:
         """Purpose: Keep the corrected mechanism text from regressing
         Inputs: pylock.toml header and repo AGENTS.md

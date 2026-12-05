@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+_SECTION_UNDERLINE = re.compile(r"^-{3,}[ \t]*$")
 _RESULT_SECTION = re.compile(r"(?m)^(?:Returns|Yields)(?::[ \t]*$|\n-{3,}[ \t]*$)")
 
 
@@ -23,6 +24,8 @@ class _Callable:
     unmentioned_parameters: tuple[str, ...]
     value_annotation: str | None
     has_result_section: bool
+    parameters: tuple[str, ...]
+    parameter_section: tuple[tuple[str, ...], tuple[str, ...]] | None
 
 
 def _parameter_names(arguments: ast.arguments) -> Iterator[str]:
@@ -38,6 +41,58 @@ def _parameter_names(arguments: ast.arguments) -> Iterator[str]:
     ):
         if node.arg not in ("self", "cls"):
             yield node.arg
+
+
+def _parameter_section(docstring: str) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+    """Read explicit NumPy-style parameter declarations, without interpreting prose.
+
+    Parameters
+    ----------
+    docstring
+        Dedented callable docstring.
+
+    Returns
+    -------
+    tuple[tuple[str, ...], tuple[str, ...]] | None
+        Ordered parameter names and unrecognized declaration lines, or
+        None when no explicit Parameters heading exists.
+    """
+    lines = docstring.splitlines()
+    start = next(
+        (
+            index + 2
+            for index in range(len(lines) - 1)
+            if lines[index].rstrip() == "Parameters"
+            and _SECTION_UNDERLINE.fullmatch(lines[index + 1])
+        ),
+        None,
+    )
+    if start is None:
+        return None
+    names: list[str] = []
+    unrecognized: list[str] = []
+    for index in range(start, len(lines)):
+        line = lines[index]
+        if (
+            index + 1 < len(lines)
+            and line
+            and not line[0].isspace()
+            and _SECTION_UNDERLINE.fullmatch(lines[index + 1])
+        ):
+            break
+        if not line.strip() or line[0].isspace():
+            continue
+        declaration, separator, annotation = line.partition(":")
+        parts = tuple(part.strip() for part in declaration.split(","))
+        declared = tuple(part.lstrip("*") for part in parts)
+        if (separator and not annotation.strip()) or not all(
+            name.isidentifier() and len(part) - len(name) <= 2
+            for part, name in zip(parts, declared, strict=True)
+        ):
+            unrecognized.append(line)
+        else:
+            names.extend(declared)
+    return tuple(names), tuple(unrecognized)
 
 
 def _value_annotation(annotation: ast.expr | None) -> str | None:
@@ -63,10 +118,9 @@ def _definitions(node: ast.AST, parents: tuple[str, ...], public: bool) -> Itera
         if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
             names = (*parents, child.name)
             doc = ast.get_docstring(child) or ""
+            parameters = tuple(_parameter_names(child.args))
             omitted = tuple(
-                name
-                for name in _parameter_names(child.args)
-                if not re.search(rf"\b{re.escape(name)}\b", doc)
+                name for name in parameters if not re.search(rf"\b{re.escape(name)}\b", doc)
             )
             yield _Callable(
                 ".".join(names),
@@ -76,6 +130,8 @@ def _definitions(node: ast.AST, parents: tuple[str, ...], public: bool) -> Itera
                 omitted,
                 _value_annotation(child.returns),
                 bool(_RESULT_SECTION.search(doc)),
+                parameters,
+                _parameter_section(doc),
             )
             yield from _definitions(child, names, False)
         elif isinstance(child, ast.ClassDef):
@@ -176,18 +232,85 @@ def audit_returns(source: Path) -> dict[str, object]:
     return {"totals": totals, "modules": modules}
 
 
+def audit_sections(source: Path) -> dict[str, object]:
+    """Compare explicit Parameters declarations with signature order.
+
+    Parameters
+    ----------
+    source
+        Checkout or extracted archive containing the package.
+
+    Returns
+    -------
+    dict[str, object]
+        Counts and review targets for present NumPy-style parameter
+        sections. A concise docstring without a section is not a
+        violation; meaning, descriptions and types need human review.
+    """
+    totals = {"modules": 0, "public": 0, "sections": 0, "review": 0}
+    modules = []
+    for path, entries in _package_modules(source):
+        totals["modules"] += 1
+        targets = []
+        for entry in entries:
+            if not entry.public:
+                continue
+            totals["public"] += 1
+            if entry.parameter_section is None:
+                continue
+            totals["sections"] += 1
+            documented, unrecognized = entry.parameter_section
+            expected = entry.parameters
+            unique = tuple(dict.fromkeys(documented))
+            missing = [name for name in expected if name not in documented]
+            unknown = [name for name in unique if name not in expected]
+            duplicates = [name for name in unique if documented.count(name) > 1]
+            out_of_order = tuple(name for name in unique if name in expected) != tuple(
+                name for name in expected if name in documented
+            )
+            if missing or unknown or duplicates or unrecognized or out_of_order:
+                targets.append(
+                    {
+                        "name": entry.name,
+                        "line": entry.line,
+                        "signature_parameters": list(expected),
+                        "documented_parameters": list(documented),
+                        "missing_parameters": missing,
+                        "unknown_parameters": unknown,
+                        "duplicate_parameters": duplicates,
+                        "unrecognized_declarations": list(unrecognized),
+                        "out_of_order": out_of_order,
+                    }
+                )
+        if targets:
+            totals["review"] += len(targets)
+            modules.append({"path": path, "targets": targets})
+    return {"totals": totals, "modules": modules}
+
+
 def main(argv: list[str] | None = None) -> int:
     """Print a JSON inventory for the checkout selected by ``argv``."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--source", type=Path, default=Path("."), help="checkout or source archive root"
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--returns", action="store_true", help="inspect explicitly documented return sections"
+    )
+    mode.add_argument(
+        "--sections",
+        action="store_true",
+        help="compare explicit parameter declarations with signatures",
     )
     args = parser.parse_args(argv)
     try:
-        report = audit_returns(args.source) if args.returns else audit(args.source)
+        if args.sections:
+            report = audit_sections(args.source)
+        elif args.returns:
+            report = audit_returns(args.source)
+        else:
+            report = audit(args.source)
     except (OSError, SyntaxError, ValueError) as error:
         print(f"callable audit: {error}", file=sys.stderr)
         return 1

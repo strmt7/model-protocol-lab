@@ -5,6 +5,17 @@ links the newest verified commits, hosted jobs, local artifact rehearsals,
 and remaining release gates. The dated entries below retain their original
 source and test scope.
 
+The dependency contract checks the matching Ruff version and selected
+wheel hash across the contributor and CI locks, hook and development
+extra. The complete PEP 751 license roster matches its package names
+and versions. Dependabot posture checks protect the ordered dependency
+families and unchanged cooldown. The return-contract pass covers 57
+callables in six modules. Their syntax trees match after removing
+docstrings, and the inventory records 271 remaining result-review
+targets. All 1,040 public-named callables retain docstrings. The
+explicit-section audit checks 729 Parameters sections against signature
+order; none requires declaration review.
+
 The choice alignment control compares 64 model inputs across two
 candidates and eight fixtures, retaining every choice score and verdict
 while removing 64 repeated prompt encodes and 64 repeated prompt decodes.
@@ -52,7 +63,7 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**10,730 tests** with the hashed `dev-hf` lock.
+**10,732 tests** with the hashed `dev-hf` lock.
 
 A controlled December 3 probe reproduced false search flips when only the
 primary run's held-out label changed, including all three option-position

@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (dependency maintenance, 2026-12-05)
+
+- Align the Ruff hook, developer extra, hashed locks, PEP 751 lock and
+  license inventory on the reviewed 0.17.6 release.
+- Update the CodeQL, Dependency Review and Scorecard action pins while
+  retaining their existing permissions and failure policies.
+- Separate automated updates for coupled native, model, browser and
+  tooling dependency families; keep the existing seven-day cooldown.
+- Clarify 57 callable input, output and error contracts across six
+  experiment and reporting modules. Add an explicit parameter-section
+  audit that checks declarations against their signatures.
+
 ### Changed (choice prompt reuse and readiness diagnostics, 2026-12-05)
 
 - Reuse a verified prompt round trip for local choice scoring while

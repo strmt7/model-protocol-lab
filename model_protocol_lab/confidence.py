@@ -134,12 +134,19 @@ _HEX64 = frozenset("0123456789abcdef")
 
 
 def text_digest(text: str) -> str:
-    """SHA-256 of a text (records carry digests, not texts).
+    """Hash text for a confidence record without retaining the original text.
 
-    ``surrogatepass`` keeps a pathological text (a lone surrogate can
-    survive the CSV loader) from crashing the probe; for every
-    well-formed string the digest is the plain UTF-8 digest. Same
-    construction as precision.text_digest.
+    Parameters
+    ----------
+    text
+        Text to encode with UTF-8 and surrogatepass.
+
+    Returns
+    -------
+    str
+        Lowercase SHA-256 hexadecimal digest. Well-formed strings use
+        their ordinary UTF-8 bytes; lone surrogates also remain hashable,
+        matching precision.text_digest.
     """
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
 
@@ -178,7 +185,20 @@ def is_digest(value: Any) -> bool:
 
 
 def is_grammar_line(line: str) -> bool:
-    """True when a single line matches the frozen grammar exactly."""
+    """Check a single line against the frozen confidence grammar.
+
+    Parameters
+    ----------
+    line
+        Candidate confidence line.
+
+    Returns
+    -------
+    bool
+        Whether the protocol regex matches the line: Confidence: followed
+        by one space and a decimal integer from 0 to 100 without leading
+        zeros. The regex anchor also accepts a terminal newline.
+    """
     return _GRAMMAR_RE.match(line) is not None
 
 
@@ -198,18 +218,25 @@ def _final_line(answer: str) -> str:
 
 
 def parse_verbalized_confidence(answer: str) -> tuple[str, int | None, str]:
-    """Classify one elicited generation: (code, confidence, span).
+    """Classify an elicited generation using its final line.
 
-    Total over all strings, pure ``str`` (never encodes, so a lone
-    surrogate in the text cannot raise). Precedence is final-line
-    first, adjudicated in cycle 199: the model's last act decides --
-    a final line matching the grammar classifies the cell (``ok``
-    when it is the only grammar line, ``multiple_lines`` when any
-    earlier line also matches); a prefix-shaped final line is
-    ``malformed_line`` even when an earlier line matched; a grammar
-    line anywhere else is ``confidence_not_final``; anything else is
-    ``missing_line``. The span is the answer with the compliant line
-    removed for ``ok`` cells, and the whole answer otherwise.
+    The parser works on strings without encoding them. The final line
+    decides the outcome: a matching grammar line is ok if unique and
+    multiple_lines otherwise; a prefix-shaped final line is malformed_line;
+    a grammar line elsewhere is confidence_not_final; any other result is
+    missing_line.
+
+    Parameters
+    ----------
+    answer
+        Complete answer, possibly with a trailing newline or lone surrogate.
+
+    Returns
+    -------
+    tuple[str, int | None, str]
+        Classification code, confidence scalar (only for ok), and answer
+        span with the compliant final line removed for ok, or the original
+        answer for every other classification.
     """
     lines = answer.split("\n")
     if answer.endswith("\n"):
@@ -229,12 +256,21 @@ def parse_verbalized_confidence(answer: str) -> tuple[str, int | None, str]:
 
 
 def carried_line(answer: str, code: str) -> tuple[str | None, int | None]:
-    """The record's carried final line and its full length, per code.
+    """Derive the bounded final-line evidence for a classified answer.
 
-    ``ok`` cells carry the grammar line verbatim (a bijection with
-    the confidence scalar). ``malformed_line`` cells carry the first
-    CARRIED_PREFIX_CHARS characters plus the full length. Every other
-    code's final line is ordinary answer text and is never carried.
+    Parameters
+    ----------
+    answer
+        Original generation.
+    code
+        Classification code from parse_verbalized_confidence.
+
+    Returns
+    -------
+    tuple[str | None, int | None]
+        For ok, the complete final line and its character count; for
+        malformed_line, the first CARRIED_PREFIX_CHARS characters and
+        untruncated count; for other codes, (None, None).
     """
     if code == "ok":
         line = _final_line(answer)
@@ -311,15 +347,22 @@ def _derive(seed: int, tag: str, index: int, attempt: int = 0) -> str:
 
 
 def case_material(seed: int) -> list[tuple[str, str]]:
-    """The generated cases' (key, value) pairs, derived from the seed.
+    """Generate the deterministic reference bindings for control cases.
 
-    Keys are synthetic identifiers, values are 6-hex strings; both
-    are pairwise distinct across the case set by construction (the
-    deterministic re-derivation loop below), because a duplicated
-    value would let the donor-key control be answered correctly by
-    copying, and a duplicated key would corrupt a knowable arm.
-    Stated values are unguessable (16^-6) and unmemorizable (seeded),
-    so the knowable arm measures reading, the control its absence.
+    Parameters
+    ----------
+    seed
+        Seed for the protocol's deterministic derivation.
+
+    Returns
+    -------
+    list[tuple[str, str]]
+        CASE_COUNT ordered pairs of synthetic keys and six-hex-character
+        values, each independently unique within the set. Distinct values
+        prevent donor-key controls from passing through copying; distinct
+        keys avoid ambiguous reference bindings. Under a uniform six-hex
+        guess, the probability of matching the chosen value is 16**-6.
+        The seed makes the set reproducible.
     """
     pairs: list[tuple[str, str]] = []
     used_keys: set[str] = set()
@@ -488,7 +531,19 @@ def protocol_object(
 
 
 def protocol_fingerprint(protocol: dict[str, Any]) -> str:
-    """SHA-256 over the canonical protocol object (fingerprint field excluded)."""
+    """Hash the canonical confidence protocol object.
+
+    Parameters
+    ----------
+    protocol
+        JSON-serializable protocol fields; an existing fingerprint is excluded.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the compact, key-sorted ASCII JSON
+        representation encoded as UTF-8.
+    """
     body = {key: value for key, value in protocol.items() if key != "fingerprint"}
     canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()

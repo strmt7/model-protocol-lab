@@ -31,7 +31,12 @@ as a read paper.
 
 ## Portable Installation
 
-Use an available **CPython 3.11, 3.12 or 3.13** interpreter with `venv` and `pip`.
+Use an available **CPython 3.11.5 or later in the 3.11 series, 3.12, or
+3.13** interpreter with `venv` and `pip`. Use a maintained patch release
+for the selected series. The optional crawler's current locked
+[Soup Sieve 4.1.1](https://pypi.org/project/soupsieve/4.1.1/) requires
+Python 3.11.5 or newer; this does not change the lab's own Python
+support range.
 
 ```sh
 python3 tools/crawl4ai_tool.py crawl https://docs.crawl4ai.com/ -o markdown -c check_robots_txt=true

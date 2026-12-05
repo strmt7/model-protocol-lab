@@ -457,6 +457,25 @@ W0's census, as their verification cells state.
 
 ## 3. Local release rehearsal
 
+### Exact choice and readiness checkpoint (2026-12-05)
+
+The verified `5c8c910` checkpoint bound the wheel SHA-256
+`a956da806a267e57a9fc2b4b00db540b49d32746f297ac2cd045d8e4748a99f3`
+and sdist SHA-256
+`f4fa738acc319ca56d2c6659443061c20103112f041a00a5f2cba67592fc519a`
+to the exact source commit and manifest. The isolated install executed
+207 declared modules; the wheel rebuilt byte for byte. Full local and
+native hosted product checks passed. The private diagnostic directory
+was mode 0700 and empty after the successful rehearsal.
+
+The non-publishing release-policy replay accepted every required
+workflow except the Findings guard. The original CodeQL receipt
+verified zero open alerts, while DeepSource was not configured.
+The release decision remains with the owner.
+[Exact checkpoint](https://github.com/strmt7/model-protocol-lab/commit/5c8c91019d8d3241439e860f83d8d6329da7f49c) ·
+[Findings guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47496533827) ·
+[Detailed status](STATUS_AND_IMPLEMENTATION_PLAN.md#latest-verified-checkpoint)
+
 Maintainers use `tools/local_ci.py` to see which checks still block one
 release candidate. Run it at the root of a clean Linux checkout with
 CPython 3.11–3.13 and the hashed `dev-hf.txt` test setup. Install

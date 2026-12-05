@@ -12840,3 +12840,123 @@ The six-prompt SmolLM CPU control reduced encodes from 114 to 90 and
 decodes from 60 to 36. All 24 scoring forward inputs and six generation
 requests matched. The results JSON, HTML report, and progress journal
 matched the preceding installed wheel byte for byte.
+
+
+## 2026-12-05 Qualify dependency updates by runtime family
+
+The automated December 5 review found four open updates with failing
+Linux and Windows heads. The three action changes have independently
+resolved upstream tag commits. CodeQL v4.39.4 updates the default bundle
+to 2.27.5, with unchanged init, analyze and SARIF-upload input and output
+metadata. Dependency Review v5.0.1 retains its metadata while improving
+compare-endpoint error reporting. Scorecard v2.6.0 updates Scorecard to
+5.7.0 and adds an optional publication-failure setting, default false;
+the workflow's used inputs retain their definitions.
+[CodeQL](https://github.com/github/codeql-action/releases/tag/v4.39.4) ·
+[Dependency Review](https://github.com/actions/dependency-review-action/releases/tag/v5.0.1) ·
+[Scorecard](https://github.com/ossf/scorecard-action/releases/tag/v2.6.0)
+
+Ruff v0.17.6 passed lint and formatting on the staged choice checkpoint.
+Its wheel and 18 published artifact hashes were checked against official
+PyPI metadata. The resolved pre-commit tag installed the same executable
+as the independently verified release wheel. The development extra,
+both hashed developer locks and PEP 751 lock now use the same Ruff
+version. The license inventory's three other mismatched PEP 751 package
+versions were checked against their actual release metadata or license.
+A clean hash-enforced PEP 751 resolver rehearsal matched all 15 wheel
+URLs and hashes.
+[Ruff](https://pypi.org/project/ruff/0.17.6/) ·
+[Pre-commit hook](https://github.com/astral-sh/ruff-pre-commit/releases/tag/v0.17.6)
+
+An expanded requirements-metadata review of 210 package versions across
+Linux and Windows x86-64 and Python 3.11 through 3.13 identified 11
+distinct incompatibilities in the proposed combined lock update.
+SymPy and mpmath, Torch's native CUDA components, CocoIndex and its
+code-search wrapper, and the CLI dependency closure need separate
+qualification. The corrected scratch locks have no metadata conflicts
+on the maintained Python patch releases and pass hash-enforced Linux
+resolver dry runs for all seven files. The proposed Playwright artifact
+hashes did not match the official Linux wheel; the regenerated block
+does. The dependency review retains the original failure and explicitly
+separates resolver evidence from native runtime and Windows execution.
+[Requirements update](https://github.com/strmt7/model-protocol-lab/pull/35) ·
+[PyPI JSON API](https://docs.pypi.org/api/json/)
+
+GitHub's Dependabot reference documents the first matching group, include
+and exclude patterns, and individual updates for unmatched dependencies.
+The update configuration now keeps the related dependency families apart,
+allows ungrouped vLLM updates, and retains the cooldown. It does not
+suppress version or security updates. Actual model, crawler, and serving
+qualification remain distinct from this policy change.
+[Dependabot grouping](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#groups)
+
+
+## 2026-12-05 Clarify experiment callable return contracts
+
+The source inventory marked 328 result contracts for review. The next
+pass reads the owning definitions and makes their result types,
+denominators, evidence preconditions, error states and ordering explicit.
+The 57 rewritten contracts cover ablation, confidence, template probes,
+instruction distance, rotation and density. A normalized AST comparison
+preserves the executable structure of all six modules. The updated
+inventory has 271 result-review targets, 21 argument-name targets in
+the two source-bound protocols, and no missing public docstrings. The
+source-bound modules remain unchanged. Escalate lexical review only
+when necessary: the new explicit-section mode inspects 729 existing
+public Parameters sections and finds no declaration targets. It does
+not treat an absent section as an error or claim semantic review.
+
+The confidence parser retains the terminal-line convention, and the
+instruction-distance record distinguishes a missing digit run from the
+SHA-256 of an empty string. Rotation explicitly distinguishes a token
+inventory comparison from sequence identity and documents that the
+record-admission boundary owns completeness validation. Density's
+sign test states that cases, rather than correlated within-case pairs,
+are the independent units.
+
+
+## 2026-12-05 Separate the vLLM CPU closure from the HF closure
+
+The vLLM 0.34.0 release notes change the default block size to 64,
+enable extensible KV-cache sizing and introduce stricter dependencies.
+The official Linux x86-64 CPU wheel's 163,849,325 bytes matched the
+GitHub asset's SHA-256. Its metadata requires Torch 2.14.0+cpu,
+Transformers >=5.16.1,<5.23.0, and Hugging Face Hub >=2.0. The corrected
+HF candidate instead selects Transformers 5.24.0 and Torch 2.15.0.
+Use a separate serving runtime.
+
+On the CPython 3.12/Linux x86-64 host, the official CPU wheel and
+explicit PyTorch-index wheels resolved to 153 artifacts, including
+NumPy 2.3.5 under the Numba constraint. Every selected artifact's URL
+and published digest matched official PyPI, PyTorch, or GitHub release
+metadata. This is an independently hash-verified resolver result;
+installing and replaying the native engine remains a separate check.
+[vLLM release](https://github.com/vllm-project/vllm/releases/tag/v0.34.0) ·
+[CPU installation](https://docs.vllm.ai/en/v0.34.0/getting_started/installation/cpu/) ·
+[TorchCodec compatibility](https://github.com/meta-pytorch/torchcodec#installing-torchcodec)
+
+
+## 2026-12-05 Replay the corrected HF runtime in both interpreters
+
+The corrected Transformers and NumPy overlay retains identical pinned
+SmolLM precision and choice operation traces, verdicts and score values.
+Two initial harness attempts left template conformance unavailable:
+the parent and worker saw different dependency metadata, then the
+child's new interpreter could not import the package. Both raw attempts
+remain in the rehearsal evidence. The third uses explicit site-package
+paths for the exact same wheel source and correct dependencies in each
+parent and child. All six template-conformance entries match on both
+panels. Six precision and five choice report field changes are runtime
+fingerprints, derived configuration identities and report checksum
+fields. The HTML hashes and every changed progress-journal chain were
+independently recomputed. There is no measured semantic difference
+on these tested panels.
+
+Transformers 5.24.0's installed Llama forward now declares `cache` and
+deprecates `past_key_values` until 5.40.0; the output dataclass declares
+`cache` as well. The current backend correctly operates through the
+compatibility aliases but emits deprecation warnings. The next refactor
+must select a keyword from the admitted model's explicit signature,
+retain historical behavior for uninspectable signatures, and verify
+both cache output paths and exact CPU traces without retrying submitted
+model forwards. The grouped runtime lock remains unadvanced.

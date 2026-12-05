@@ -207,17 +207,46 @@ _INCONCLUSIVE: tuple[str, ...] = (
 
 
 def left_sentinel(logical_id: int) -> str:
-    """Return the opening marker for the message indexed by ``logical_id``."""
+    """Build an opening marker for one probe message.
+
+    Parameters
+    ----------
+    logical_id
+        Logical message identifier interpolated into the opening template.
+
+    Returns
+    -------
+    str
+        Formatted opening sentinel.
+    """
     return _LEFT_TEMPLATE.format(id=logical_id)
 
 
 def right_sentinel(logical_id: int) -> str:
-    """Return the closing marker for the message indexed by ``logical_id``."""
+    """Build a closing marker for one probe message.
+
+    Parameters
+    ----------
+    logical_id
+        Logical message identifier interpolated into the closing template.
+
+    Returns
+    -------
+    str
+        Formatted closing sentinel.
+    """
     return _RIGHT_TEMPLATE.format(id=logical_id)
 
 
 def all_sentinels() -> tuple[str, ...]:
-    """Return opening and closing markers for protocol message IDs 0 through 3."""
+    """Enumerate the complete probe marker set.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Opening and closing sentinels for logical identifiers 0 through 3,
+        interleaved in ascending identifier order.
+    """
     out: list[str] = []
     for logical_id in range(4):
         out.append(left_sentinel(logical_id))
@@ -404,7 +433,19 @@ _STRIPPED = frozenset(
 
 
 def sanitize_excerpt(text: str) -> str:
-    """Strip terminal and bidi controls from ``text`` and cap it at ``EXCERPT_MAX``."""
+    """Prepare an excerpt for report display.
+
+    Parameters
+    ----------
+    text
+        Rendered region from which an excerpt is taken.
+
+    Returns
+    -------
+    str
+        Text with the protocol's specified terminal and bidi control
+        characters removed, capped at EXCERPT_MAX characters.
+    """
     cleaned = "".join(ch for ch in text if ch not in _STRIPPED)
     return cleaned[:EXCERPT_MAX]
 
@@ -603,7 +644,14 @@ def summarize(outcomes: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def protocol_fingerprint() -> str:
-    """Return the SHA-256 hex digest of the canonical versioned protocol table."""
+    """Hash the canonical versioned template-probe table.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the JSON table containing pairs,
+        role arms, execution caps, sentinel definitions, and version.
+    """
     table = {
         "version": PROTOCOL_VERSION,
         "pairs": [
@@ -642,7 +690,14 @@ def protocol_fingerprint() -> str:
 
 
 def protocol_block() -> dict[str, Any]:
-    """Return the protocol version, fingerprint, case counts, and execution limits."""
+    """Describe the fixed template-probe protocol in a report.
+
+    Returns
+    -------
+    dict[str, Any]
+        Version, fingerprint, pair and role-arm counts, render and
+        wall-clock limits, and sentinel alphabet.
+    """
     return {
         "version": PROTOCOL_VERSION,
         "fingerprint": protocol_fingerprint(),

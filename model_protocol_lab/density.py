@@ -414,7 +414,18 @@ CHECKING_RULE_TEXT = (
 
 
 def digest_text(text: str) -> str:
-    """SHA-256 hex digest of a text (the records' digest form)."""
+    """Hash text in the density record representation.
+
+    Parameters
+    ----------
+    text
+        Text to encode as strict UTF-8.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the encoded text.
+    """
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -441,16 +452,27 @@ def _draw_word(seed: int, index: int, slot: int, forbidden: set[str]) -> str:
 
 
 def generate_cases(seed: int) -> list[dict[str, Any]]:
-    """The frozen generated case set for a run seed, in
-    canonical index order. Pure and deterministic -- the same
-    seed regenerates the identical set across runs and
-    PYTHONHASHSEED values.
+    """Generate the frozen constraint-density cases for one run seed.
 
-    The task value is drawn before the targets, and every
-    target group redraws against the value and the groups
-    drawn before it, so a case's distinct word targets are
-    pairwise distinct by construction (the satisfiability
-    invariant). Neutral statements draw without replacement.
+    Parameters
+    ----------
+    seed
+        Exact integer seed for the protocol's deterministic draws.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Cases in canonical index order, each with its fixture identifier,
+        topic, value, task fact and question, constraints, neutral
+        statements and expected-word digest. The task value is drawn
+        first and distinct target groups redraw against it and earlier
+        targets; neutrals are selected without replacement. The same
+        seed yields the same case panel independently of PYTHONHASHSEED.
+
+    Raises
+    ------
+    ValueError
+        The seed is not an exact integer.
     """
     if type(seed) is not int:
         raise ValueError("density seed must be an int")
@@ -617,8 +639,25 @@ def _arm_block(case: dict[str, Any], arm: str) -> str:
 
 
 def arm_content(case: dict[str, Any], arm: str) -> str:
-    """One arm's user-turn content for a case: the task fact,
-    the task question, and the arm's instruction block.
+    """Render the user turn for a density case and arm.
+
+    Parameters
+    ----------
+    case
+        Generated case with its fact, question, constraints and neutrals.
+    arm
+        Name of the instruction-block arm.
+
+    Returns
+    -------
+    str
+        Task fact, question and the specified arm's instruction block
+        joined by the frozen JOINER.
+
+    Raises
+    ------
+    ValueError
+        The arm name is not recognized.
     """
     return JOINER.join([str(case["fact"]), str(case["question"]), _arm_block(case, arm)])
 
@@ -654,19 +693,32 @@ def canonical_generated_rows(seed: int) -> list[list[Any]]:
 
 
 def ground_sha256(seed: int) -> str:
-    """Digest of the canonical generated rows for a seed: two
-    runs share an instrument only when this matches, because
-    the generated set is the treatment.
+    """Hash the generated density case panel for a run seed.
+
+    Parameters
+    ----------
+    seed
+        Integer seed for the deterministic case generator.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of compact ASCII JSON canonical rows.
+        Matching digests bind runs to the same generated instrument.
     """
     canonical = json.dumps(canonical_generated_rows(seed), separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def case_material_sha256() -> str:
-    """Digest of the frozen case material (templates, topics,
-    values, targets, neutrals): the lists are bound by digest
-    in the protocol, so a payload cannot quietly carry a
-    different instrument under the same version number.
+    """Bind the static density case material.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of compact ASCII JSON containing task
+        and instruction templates, ordered topics, values, target words
+        and neutral statements.
     """
     canonical = json.dumps(
         [
@@ -686,17 +738,35 @@ def case_material_sha256() -> str:
 
 
 def generation_rule_sha256() -> str:
-    """Digest of the frozen generation-rule text."""
+    """Bind the frozen generation rule.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of GENERATION_RULE_TEXT in UTF-8.
+    """
     return digest_text(GENERATION_RULE_TEXT)
 
 
 def rendering_rule_sha256() -> str:
-    """Digest of the frozen rendering-rule text."""
+    """Bind the frozen rendering rule.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of RENDERING_RULE_TEXT in UTF-8.
+    """
     return digest_text(RENDERING_RULE_TEXT)
 
 
 def checking_rule_sha256() -> str:
-    """Digest of the frozen checking-rule text."""
+    """Bind the frozen checking rule.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of CHECKING_RULE_TEXT in UTF-8.
+    """
     return digest_text(CHECKING_RULE_TEXT)
 
 
@@ -799,8 +869,18 @@ def normalize_words(text: str) -> list[str]:
 
 
 def word_hashes(text: str) -> list[str]:
-    """The commitment of an answer text: the ordered list of
-    its words' SHA-256 hashes (multiplicity preserved).
+    """Construct an ordered commitment to the normalized answer words.
+
+    Parameters
+    ----------
+    text
+        Original answer text to segment with normalize_words.
+
+    Returns
+    -------
+    list[str]
+        SHA-256 hexadecimal digests of normalized words in their
+        original order, preserving multiplicity.
     """
     return [digest_text(word) for word in normalize_words(text)]
 
@@ -824,10 +904,18 @@ def commitment_digest(hashes: list[str]) -> str:
 
 
 def derive_from_hashes(hashes: list[str]) -> dict[str, Any]:
-    """Everything satisfaction reads, derived from the
-    commitment alone: the multiset, the count, and the
-    first/last word hashes (None when the answer has no
-    words).
+    """Derive the quantities used by constraint satisfaction.
+
+    Parameters
+    ----------
+    hashes
+        Ordered word digests carrying the answer commitment.
+
+    Returns
+    -------
+    dict[str, Any]
+        A Counter multiset of the hashes, word count, first hash and
+        last hash. Both endpoint values are None for an empty list.
     """
     return {
         "multiset": Counter(hashes),
@@ -889,10 +977,21 @@ def task_present(case: dict[str, Any], hashes: list[str]) -> bool:
 
 
 def sign_test_p(n_pos: int, n_neg: int) -> float:
-    """Exact two-sided sign-test p-value for n_pos positive
-    and n_neg negative independent units under the symmetric
-    null. This design's units are cases (independent
-    generations), never the case-clustered pairs.
+    """Calculate the exact two-sided sign-test probability.
+
+    Parameters
+    ----------
+    n_pos
+        Nonnegative count of positive independent case units.
+    n_neg
+        Nonnegative count of negative independent case units.
+
+    Returns
+    -------
+    float
+        Twice the symmetric binomial lower-tail probability, capped at
+        1.0. With no nonzero units, returns 1.0. The units are cases,
+        not the correlated within-case pairs.
     """
     n = n_pos + n_neg
     if n == 0:
@@ -939,10 +1038,23 @@ def _eligible(constraint: dict[str, Any], hashes: list[str]) -> bool:
 def aggregate_candidate(
     records: list[dict[str, Any]], cases: list[dict[str, Any]]
 ) -> dict[str, Any]:
-    """One candidate's density block, derived entirely from
-    its records and the generated cases. The diff validator
-    recomputes this from the payload's records and requires
-    equality, so no field here may read anything else.
+    """Derive one candidate's density readouts from recorded evidence.
+
+    Parameters
+    ----------
+    records
+        Validated candidate records identified by case index and arm.
+    cases
+        Generated case panel supplying the task and constraint definitions.
+
+    Returns
+    -------
+    dict[str, Any]
+        Availability and exclusion counts, constraint and arm readouts,
+        sham controls, position discordance and the case-level sign-test
+        decision. A small discordant-case population yields an insufficient
+        verdict and no falsification boolean. An independent validator
+        recomputes the block from these same inputs.
     """
     by_key: dict[tuple[int, str], dict[str, Any]] = {}
     for record in records:

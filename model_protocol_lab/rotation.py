@@ -249,12 +249,25 @@ def _rotate(order: tuple[int, ...], r: int) -> tuple[int, ...]:
 
 
 def arm_order(arm: str) -> tuple[int, ...]:
-    """The block order of one span arm (frozen).
+    """Resolve the fixed order of fact blocks for a span arm.
 
-    Rotations rotate the base order; mirror arm ``mir_s`` is
-    the rotation of the reversed order that places the asked
-    block (index 0) at slot ``s``; the absent arm swaps the
-    asked block for the replacement at slot 0.
+    Parameters
+    ----------
+    arm
+        Rotation, mirror, or absent arm name.
+
+    Returns
+    -------
+    tuple[int, ...]
+        Block indices in display order. Rotation arms cyclically shift
+        BASE_ORDER; a mirror arm places the asked block at its named
+        slot in a rotation of the reversed order. The absent arm
+        substitutes the replacement block for the asked block.
+
+    Raises
+    ------
+    ValueError
+        The arm is not one of the supported span or absent arms.
     """
     if arm in ROTATION_ARMS:
         return _rotate(BASE_ORDER, int(arm.split("_")[1]))
@@ -267,7 +280,23 @@ def arm_order(arm: str) -> tuple[int, ...]:
 
 
 def asked_slot(arm: str) -> int:
-    """The absolute slot of the asked block under one span arm."""
+    """Find the asked block's position in a rotation or mirror arm.
+
+    Parameters
+    ----------
+    arm
+        Arm containing the asked block (index zero).
+
+    Returns
+    -------
+    int
+        Zero-based position of the asked block in the rendered order.
+
+    Raises
+    ------
+    ValueError
+        The arm is unknown or omits the asked block.
+    """
     return arm_order(arm).index(0)
 
 
@@ -341,14 +370,35 @@ SCREENING_RULE_TEXT = (
 
 
 def digest_text(text: str) -> str:
-    """SHA-256 hex digest of a text (the records' digest form)."""
+    """Hash text in the rotation record representation.
+
+    Parameters
+    ----------
+    text
+        Text to encode as strict UTF-8.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the encoded text.
+    """
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def inventory_digest(ids: tuple[int, ...]) -> str:
-    """The token-inventory digest of one render: SHA-256 over
-    the sorted token ids, comma-joined (the construction
-    rule's canonical form).
+    """Hash the token inventory independently of token order.
+
+    Parameters
+    ----------
+    ids
+        Rendered token IDs, including repeated IDs.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the sorted, comma-separated IDs.
+        Sorting retains multiplicity; the digest does not establish
+        sequence identity.
     """
     return digest_text(",".join(str(i) for i in sorted(ids)))
 
@@ -367,22 +417,29 @@ def _derive(seed: int, index: int, slot: int, counter: int) -> int:
 
 
 def generate_cases(seed: int) -> list[dict[str, Any]]:
-    """The frozen generated case set for a run seed, in
-    canonical index order. Pure and deterministic -- the same
-    seed regenerates the identical set across runs and
-    PYTHONHASHSEED values.
+    """Generate the frozen rotation case panel for one run seed.
 
-    The asked topic redraws at its slot's next counter while
-    its index is an earlier case's asked topic (without
-    replacement across cases). Each distractor/replacement
-    topic draws at its own slot's counter, redrawing while the
-    topic is already chosen for this case, so a case's six
-    topics are pairwise distinct. Values draw per block at
-    that block's own counters; if any two of the case's six
-    values collide, or the asked value repeats an earlier
-    case's asked value, all six blocks' counters increment and
-    all six values redraw (topic draws are never perturbed by
-    a value redraw -- the streams are separate slots).
+    Parameters
+    ----------
+    seed
+        Exact integer seed used in the protocol's deterministic draws.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Generated cases in canonical index order, each carrying its
+        identifier, asked topic, six topics and values, six fact blocks,
+        question and expected answer. Asked topics are unique across
+        cases; all six topics in a case are distinct. All six value
+        counters redraw together if values collide within a case or
+        the asked value repeats. Topic draws use separate slots and
+        are unaffected by value redraws. The same seed yields the same
+        panel independently of PYTHONHASHSEED.
+
+    Raises
+    ------
+    ValueError
+        The seed is not an exact integer.
     """
     if type(seed) is not int:
         raise ValueError("rotation seed must be an int")
@@ -437,9 +494,26 @@ def generate_cases(seed: int) -> list[dict[str, Any]]:
 
 
 def arm_content(case: dict[str, Any], arm: str) -> str:
-    """One arm's user-turn content for a case: the block span
-    in the arm's order with the question pinned after it, or
-    the question alone for the closed-book screen.
+    """Render the user-turn content for one generated case and arm.
+
+    Parameters
+    ----------
+    case
+        Generated case with fact blocks and its question.
+    arm
+        Span, absent, or closed-book arm.
+
+    Returns
+    -------
+    str
+        Ordered fact blocks joined by spaces, followed by the fixed
+        JOINER and question; the closed-book arm renders only the
+        question.
+
+    Raises
+    ------
+    ValueError
+        The arm name is not recognized.
     """
     question = str(case["question"])
     if arm == "closed_book":
@@ -473,19 +547,31 @@ def canonical_generated_rows(seed: int) -> list[list[Any]]:
 
 
 def ground_sha256(seed: int) -> str:
-    """Digest of the canonical generated rows for a seed: two
-    runs share an instrument only when this matches, because
-    the generated set is the treatment.
+    """Hash the generated rotation cases for a run seed.
+
+    Parameters
+    ----------
+    seed
+        Integer seed for the case generator.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the compact ASCII JSON canonical
+        rows. Matching digests bind runs to the same generated instrument.
     """
     canonical = json.dumps(canonical_generated_rows(seed), separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def case_material_sha256() -> str:
-    """Digest of the frozen case material (templates, topics,
-    words): the lists are bound by digest in the protocol, so
-    a payload cannot quietly carry a different instrument
-    under the same version number.
+    """Bind the frozen rotation case material.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of compact ASCII JSON containing the
+        fact and question templates, ordered topics, and words.
     """
     canonical = json.dumps(
         [FACT_TEMPLATE, QUESTION_TEMPLATE, list(TOPICS), list(WORDS)],
@@ -496,12 +582,24 @@ def case_material_sha256() -> str:
 
 
 def construction_rule_sha256() -> str:
-    """Digest of the frozen construction-rule text."""
+    """Bind the frozen construction rule.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of CONSTRUCTION_RULE_TEXT in UTF-8.
+    """
     return digest_text(CONSTRUCTION_RULE_TEXT)
 
 
 def screening_rule_sha256() -> str:
-    """Digest of the frozen screening-rule text."""
+    """Bind the frozen screening rule.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of SCREENING_RULE_TEXT in UTF-8.
+    """
     return digest_text(SCREENING_RULE_TEXT)
 
 
@@ -588,10 +686,23 @@ def _verdict(record: dict[str, Any], key: str) -> bool:
 
 
 def arm_id_exact(record: dict[str, Any], arm: str) -> bool:
-    """The derived construction classification of one span
-    arm: inventory digest and token count equal to rot_0's
-    (rot_0 itself is exact by definition). Derived from the
-    record's carried digests and counts, never stored.
+    """Derive the token-inventory comparison from an admitted record.
+
+    Parameters
+    ----------
+    record
+        Validated ground record with inventory digests for all span arms
+        and token counts for all arms.
+    arm
+        Span arm to compare with rot_0.
+
+    Returns
+    -------
+    bool
+        True for rot_0 by definition; otherwise whether the arm's
+        inventory digest and token count equal the baseline's. This
+        helper compares entries in the supplied maps without validating
+        their completeness; admission must establish the record shape.
     """
     if arm == "rot_0":
         return True
@@ -603,19 +714,36 @@ def arm_id_exact(record: dict[str, Any], arm: str) -> bool:
 
 
 def screened(record: dict[str, Any]) -> bool:
-    """Whether the closed-book screen excludes this record for
-    its candidate: the closed-book cell completed and passed,
-    so the answer was reachable without the span.
+    """Check the closed-book screen for one ground record.
+
+    Parameters
+    ----------
+    record
+        Candidate's recorded case with its closed-book cell.
+
+    Returns
+    -------
+    bool
+        Whether the closed-book cell completed and passed, so the answer
+        was reachable without its fact span.
     """
     cell = _cell(record, "closed_book")
     return cell is not None and bool(cell["verdict"])
 
 
 def boundary_screened(record: dict[str, Any]) -> bool:
-    """Whether the per-case boundary screen fired for this
-    record: every cell carries the arm_screened detail (the
-    stage marks the case as a unit, so the state is derivable
-    from the record).
+    """Check the per-case response-boundary screen.
+
+    Parameters
+    ----------
+    record
+        Ground record carrying the per-arm cell details.
+
+    Returns
+    -------
+    bool
+        Whether every protocol arm has the arm_screened detail. The
+        stage marks the entire case when this screen fires.
     """
     details = record.get("cell_details")
     if type(details) is not dict:
@@ -737,13 +865,23 @@ def _rate(n_pass: int, n: int) -> float | None:
 
 
 def aggregate_candidate(records: list[dict[str, Any]]) -> dict[str, Any]:
-    """Per-candidate readouts over its ground records.
+    """Summarize rotation readouts for one candidate.
 
-    Every count carries its denominator; a rate is None only
-    when its denominator is 0. The headline population is the
-    live records whose five rotation cells are present and
-    id_exact (derived); the mirror and reversal blocks narrow
-    it further by their own construction gates.
+    Parameters
+    ----------
+    records
+        Validated ground records for a single candidate.
+
+    Returns
+    -------
+    dict[str, Any]
+        Arm rates, closed-book and absent readouts, headline invariance
+        and slot curves, mirror and reversal controls, classification,
+        falsification flag, and screening and completeness counts.
+        Rates are None when their denominators are zero. The headline
+        population consists of live records with five completed,
+        inventory-exact rotation arms. Mirror and reversal controls
+        narrow that population with their own construction gates.
     """
     live = live_records(records)
     arms: dict[str, Any] = {}
