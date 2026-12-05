@@ -42,6 +42,11 @@ variants and passed two independently authored held-out fixtures.
 The evidence record includes the exact-token replay and the tie and
 abstention controls. [Real-checkpoint validation](docs/REAL_CHECKPOINT_VALIDATION.md)
 
+The optional vLLM serving dependency is not release-qualified because
+its supported CPU release pins a dependency with unresolved advisories.
+The release policy records this independently of successful CPU inference
+and hosted product tests. See the [status and remaining gates](docs/STATUS_AND_IMPLEMENTATION_PLAN.md).
+
 ## Contents
 
 - [Quick start](#quick-start)

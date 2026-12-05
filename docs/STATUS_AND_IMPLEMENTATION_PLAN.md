@@ -13,14 +13,14 @@ The 0.2.0 release decision remains with the repository owner. An exact
 candidate needs the complete release-policy result, an executable
 artifact rehearsal, and current analyzer evidence. RR-05 is parked.
 
-The complete 0.2.0 release policy rejected `04d5b2a` on one required
+The complete 0.2.0 release policy rejected `4ad19c3` on one required
 workflow, the Findings guard. Its original CodeQL archive verified
 against the exact workflow attempt, enforcement timestamps, and
 artifact digest. It recorded zero open CodeQL alerts. DeepSource was
 unconfigured. The prefix-cache, structured grading, fixture, serving journal,
 tokenizer, measurement, and MCP transport checkpoints recorded the same
 two analyzer outcomes.
-[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47521189202) ·
+[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47528856914) ·
 [Dependency contract guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47502910202) ·
 [Choice and readiness guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47496533827) ·
 [Scoring allocation guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47463944679) ·
@@ -84,6 +84,36 @@ modes. The artifact hashes bind the physical distributions.
 [Artifact rehearsal](STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)
 
 ## Latest verified checkpoint
+
+The `4ad19c3` development-tool closure and index-identity checkpoint
+ran 10,739 unittest cases with 5 skips, covering
+67,274 of 70,571 statements and branches. Pytest passed
+10,735 cases with 10 skips and 73,645 passing
+subtests. All ten hosted product jobs passed. Windows collected 10,115 cases and passed eight chunks on attempt 1.
+The strict documentation site resolved 7,586
+internal and 602 external links with
+no broken internal target. All 207 declared source-distribution modules
+ran and the wheel rebuilt exactly. The first artifact rehearsal stopped at a missing wheel in the external offline cache. All 29 active build-lock wheels were downloaded with required hashes and verified against the local mirror; four new wheel entries completed the cache. The exact unchanged artifact retry passed. The installed normal and interrupted
+CPU precision and choice reports, journals and operation traces and
+direct generation receipt match previous verified evidence.
+
+The actual adopted code-search environment verified the complete lock,
+installation reuse and current scoped main index of 123 files.
+Two ordinary source searches recorded bounded results with the same
+runtime identity and source digest. An additional search after the
+byte-identical native-file deduplication passed with the same source
+and runtime identity; both environments retained their exact package
+versions. Deduplication preserved every path and byte in 26 frozen
+audit snapshots and the generated native environments, recovering
+1,086,589,825 logical duplicate bytes without retiring evidence. The
+scientific package bytes did not change. The original CodeQL archive has zero open alerts; the
+previous release policy rejected the Findings guard because DeepSource
+is unconfigured. The native dependency advisory is separate.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/4ad19c3a83a2ae6cabacf784f5a04b7c25a1ad2a) ·
+[Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47528856884) ·
+[Findings guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47528856914)
+
+### Callable-contract and CLI declaration checkpoint
 
 The `04d5b2a` callable-contract and CLI declaration checkpoint ran
 10,729 unittest cases with 5 skips, covering
@@ -1513,16 +1543,12 @@ declarations. The focused suite passed 23 cases and 36 subtests,
 including fresh-process import isolation. The callable changes are
 described above and the full gate remains the exact release criterion.
 
-1. Adopt the separately qualified development-tool closures. The
-   complete hash locks, actual browser and code-search runtimes,
-   exact build and documentation comparisons, and scoped code-search
-   install/index fixture passed their independent qualifications.
-   The new index receipt binds the complete lock, interpreter ABI and
-   platform to the indexed source and verified configuration. Refresh
-   the full main index using the adopted wrapper after the exact gate.
-   The observed embedding model revision is recorded; future hub
-   downloads are not revision-pinned by the upstream settings. The
-   development tools remain outside the measurement runtime.
+1. Maintain the adopted development-tool closures independently of
+   the measurement runtime. The actual scoped main index contains
+   123 files, and two bounded searches recorded the selected
+   runtime identity and source digest. Future lock or ABI changes
+   require new verified installation and index state. The observed
+   embedding snapshot is not a revision pin for future hub downloads.
 2. Keep native vLLM CPU and HF development environments separate.
    The official CPU wheel's distinct Torch/Transformers bounds
    require a dedicated environment. The corrected 153-package CPU closure
@@ -1536,10 +1562,13 @@ described above and the full gate remains the exact release criterion.
    CPU requirements. Obtain compatible fixed upstream constraints,
    re-resolve and audit the full native closure, then repeat the exact
    CPU, artifact and hosted checks. Do not infer GPU support.
-   Add an exact-metadata machine release fence so the optional native
-   dependency cannot be described as release-qualified on workflow
-   success alone. Preserve the current runtime admission version and
-   historical evidence-file rehearsal semantics.
+   The release-policy implementation now reads exact candidate
+   metadata and refuses the declared unqualified native dependency
+   even if every product workflow succeeds. Current local readiness
+   retains the blocker; historical evidence files remain dry-run
+   observations, not authorization to publish. The runtime admission
+   version is unchanged. Qualify a compatible upstream fixed
+   dependency closure before revising this release fence.
 3. Perform the outstanding owner-controlled findings configuration
    and GPU-specific capacity, dtype, serving and reproducibility
    confirmations only when the required resources and approvals

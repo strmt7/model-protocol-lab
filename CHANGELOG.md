@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (optional native dependency release qualification, 2026-12-05)
+
+- Bind optional native dependency scope to exact candidate project metadata.
+  Refuse the known blocked vLLM CPU pins and unreviewed native scopes even
+  when workflow evidence is green. Record the same scope in local readiness.
+- Preserve the native runtime admission and historical evidence-file
+  rehearsal semantics; a past receipt is not current publication approval.
+
 ### Changed (isolated development-tool qualification, 2026-12-05)
 
 - Refresh the audited development-tool and documentation hash locks while

@@ -929,6 +929,15 @@ def _archived_codeql(lane: Lane, archive: Path, token: str | None) -> None:
 
 
 def _ci_readback(lane: Lane, bundle: dict[str, Any] | None) -> None:
+    """Record exact workflow and optional native dependency readiness.
+
+    Parameters
+    ----------
+    lane
+        Readback lane receiving the policy observation.
+    bundle
+        Exact candidate evidence or None when the service did not return it.
+    """
     if bundle is None:
         lane.add(
             "release policy", "missing", reason="exact GitHub workflow evidence is unavailable"
@@ -945,6 +954,7 @@ def _ci_readback(lane: Lane, bundle: dict[str, Any] | None) -> None:
         "release policy",
         status,
         reasons=reasons,
+        native_runtime=bundle.get("native_runtime", {"status": "not_recorded"}),
         runs=bundle["runs"],
         jobs={"ci": bundle["ci_jobs"], **bundle["workflow_jobs"]},
     )

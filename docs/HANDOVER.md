@@ -102,7 +102,10 @@ history changes, and publication require the repository owner's
 decision. Use approved credential channels for external access.
 
 An exact candidate needs the release policy, installed-artifact
-rehearsal, and analyzer evidence described in the ledger. The owner
+rehearsal, analyzer evidence, and a qualified dependency scope as described
+in the ledger. The declared optional vLLM CPU pin remains blocked by
+known advisories. Do not override the upstream constraints or treat its
+functional inference evidence as a release qualification. The owner
 decides when to tag, draft or publish a release, and upload packages.
 [Release policy](STABLE_RELEASE_LEDGER.md) ·
 [Checkpoint validation](REAL_CHECKPOINT_VALIDATION.md)

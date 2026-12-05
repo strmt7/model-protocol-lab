@@ -457,6 +457,27 @@ W0's census, as their verification cells state.
 
 ## 3. Local release rehearsal
 
+### Exact development-tool closure and index-identity checkpoint (2026-12-05)
+
+The verified `4ad19c3` checkpoint binds wheel SHA-256
+`030e4a20985d463a7376d9cc1a2cb90389fdb3f83b22e9ad0a89a6341d8e7565`
+and sdist SHA-256
+`3a6ed04785b2e0ae6e177efe7bb577c8a0d2d6eaaa9ad4e9c6d45247c19edbe4`
+to its exact commit, manifest and SBOM. All 207 declared source-distribution
+modules ran; the wheel rebuilt byte for byte. The first artifact rehearsal stopped at a missing wheel in the external offline cache. All 29 active build-lock wheels were downloaded with required hashes and verified against the local mirror; four new wheel entries completed the cache. The exact unchanged artifact retry passed. Installed CPU normal and
+interrupted precision/choice replays and direct generation match previous
+evidence. All local and ten hosted product checks passed. Windows collected 10,115 cases and passed eight chunks on attempt 1.
+The adopted scoped main code index verified 123 files and
+recorded two ordinary searches with the same runtime identity and source
+receipt. Scientific package bytes were unchanged.
+
+The original CodeQL archive recorded zero open alerts; DeepSource was
+unconfigured, and the exact policy rejected the Findings guard. The
+separate native dependency advisory also remains a release blocker.
+[Exact checkpoint](https://github.com/strmt7/model-protocol-lab/commit/4ad19c3a83a2ae6cabacf784f5a04b7c25a1ad2a) ·
+[Findings guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47528856914) ·
+[Detailed status](STATUS_AND_IMPLEMENTATION_PLAN.md#latest-verified-checkpoint)
+
 ### Exact callable-contract and CLI declaration checkpoint (2026-12-05)
 
 The verified `04d5b2a` checkpoint binds wheel SHA-256

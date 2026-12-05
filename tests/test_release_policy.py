@@ -566,6 +566,22 @@ class BuildBundleTests(unittest.TestCase):
         self.assertTrue(all(job["run_id"] == 101 for job in bundle["ci_jobs"]))
         self.assertTrue(all(job["run_attempt"] == 1 for job in bundle["ci_jobs"]))
         self.assertEqual(evaluate_evidence(bundle), [])
+        self.assertEqual(bundle["native_runtime"]["status"], "excluded")
+
+    def test_api_candidate_native_dependency_is_a_release_blocker(self):
+        """Exact candidate metadata adds a rejection even when all workflows pass."""
+        payloads = self._payloads()
+        project = (
+            b'[project]\nversion = "0.2.0"\n'
+            b'[project.optional-dependencies]\nserve = ["vllm==0.33.0"]\n'
+        )
+        payloads["contents/pyproject.toml"] = {"content": base64.b64encode(project).decode("ascii")}
+        bundle = self._build_bundle(payloads)
+        self.assertEqual(bundle["native_runtime"]["status"], "blocked")
+        self.assertEqual(bundle["native_runtime"]["release"], "0.33.0")
+        reasons = evaluate_evidence(bundle)
+        self.assertEqual(len(reasons), 1)
+        self.assertTrue(reasons[0].startswith("native-dependency-blocked:"))
 
     def test_api_ignores_runs_outside_the_main_workflow(self):
         payloads = self._payloads()
@@ -679,6 +695,87 @@ class BuildBundleTests(unittest.TestCase):
         ):
             jobs = release_policy.read_candidate_jobs(REPO, bundle["runs"]["ci"], None)
         self.assertEqual(jobs, bundle["ci_jobs"])
+
+
+class NativeDependencyReleaseFenceTests(unittest.TestCase):
+    """Keep the optional native dependency gate separate from functional evidence."""
+
+    def test_known_cpu_release_pins_are_blocked(self):
+        """Both official CPU source pins exclude their reported fixed dependencies."""
+        for version in ("0.33.0", "0.34.0"):
+            with self.subTest(version=version):
+                scope = release_policy._native_dependency_scope(
+                    f'[project]\n[project.optional-dependencies]\nserve = ["vllm=={version}"]\n'
+                )
+                self.assertEqual(scope["status"], "blocked")
+                self.assertEqual(scope["release"], version)
+                reasons = evaluate_evidence(_bundle(native_runtime=scope))
+                self.assertEqual(len(reasons), 1)
+                self.assertIn("setuptools 78.1.1", reasons[0])
+
+    def test_dependency_scope_checks_all_declared_groups(self):
+        """A future native version or renamed dependency group is not implicitly qualified."""
+        for text in (
+            '[project]\ndependencies = ["vllm==0.35.0"]\n',
+            '[project]\n[project.optional-dependencies]\nother = ["VLLM >= 0.35"]\n',
+            '[project]\ndependencies = ["vllm @ https://example.invalid/wheel.whl"]\n',
+            "[project]\n[project.optional-dependencies]\n"
+            'serve = ["vllm==0.33.0", "vllm==0.34.0"]\n',
+        ):
+            with self.subTest(text=text):
+                scope = release_policy._native_dependency_scope(text)
+                self.assertEqual(scope["status"], "unqualified")
+                self.assertTrue(
+                    evaluate_evidence(_bundle(native_runtime=scope))[0].startswith(
+                        "native-dependency-unqualified:"
+                    )
+                )
+
+    def test_excluded_or_unavailable_native_scope(self):
+        """No native package dependency is excluded; missing metadata is not evidence."""
+        excluded = release_policy._native_dependency_scope(
+            '[project]\ndependencies = ["numpy"]\n[project.optional-dependencies]\nhf = ["torch"]\n'
+        )
+        self.assertEqual(excluded["status"], "excluded")
+        self.assertEqual(evaluate_evidence(_bundle(native_runtime=excluded)), [])
+        missing = release_policy._native_dependency_scope(None)
+        self.assertEqual(missing["status"], "unavailable")
+        self.assertTrue(
+            evaluate_evidence(_bundle(native_runtime=missing))[0].startswith(
+                "native-dependency-unqualified:"
+            )
+        )
+        invalid = release_policy._native_dependency_scope(
+            '[project]\ndependencies = "not a list"\n'
+        )
+        self.assertEqual(invalid["status"], "unqualified")
+        dynamic = release_policy._native_dependency_scope(
+            '[project]\ndynamic = ["optional-dependencies"]\n'
+        )
+        self.assertEqual(dynamic["status"], "unqualified")
+
+    def test_invalid_native_scope_is_rejected(self):
+        """Malformed current scope evidence cannot assert unreviewed qualification."""
+        invalid = {"status": "qualified", "release": "0.35.0", "detail": "unreviewed"}
+        with self.assertRaisesRegex(release_policy.PolicyError, "native_runtime"):
+            release_policy._validate_bundle_shape(_bundle(native_runtime=invalid))
+        self.assertTrue(
+            evaluate_evidence(_bundle(native_runtime=invalid))[0].startswith(
+                "native-dependency-unqualified:"
+            )
+        )
+
+    def test_historical_evidence_receipt_names_missing_native_scope(self):
+        """Historical workflow evidence does not claim current native scope."""
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "evidence.json"
+            path.write_text(json.dumps(_bundle()), encoding="utf-8")
+            with redirect_stdout(io.StringIO()) as out:
+                status = main(["--sha", SHA, "--version", "0.2.0", "--evidence-json", str(path)])
+            self.assertEqual(status, 0)
+            self.assertEqual(
+                json.loads(out.getvalue())["native_runtime"], {"status": "not_recorded"}
+            )
 
 
 if __name__ == "__main__":

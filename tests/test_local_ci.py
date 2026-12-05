@@ -645,6 +645,23 @@ class RemoteEvidenceTests(unittest.TestCase):
         self.assertEqual(lane.receipt()["status"], "fail")
         self.assertTrue(any("findings_guard" in reason for reason in lane.evidence[0]["reasons"]))
 
+    def test_native_dependency_blocker_survives_green_workflows(self):
+        """Local readiness cannot turn green while native package scope is blocked."""
+        scope = release_policy._native_dependency_scope(
+            '[project]\n[project.optional-dependencies]\nserve = ["vllm==0.33.0"]\n'
+        )
+        bundle = _bundle(native_runtime=scope)
+        lane = local_ci.Lane("ci-readback", bundle["sha"])
+        local_ci._ci_readback(lane, bundle)
+        self.assertEqual(lane.receipt()["status"], "fail")
+        self.assertEqual(lane.evidence[0]["native_runtime"], scope)
+        self.assertTrue(
+            any(
+                reason.startswith("native-dependency-blocked:")
+                for reason in lane.evidence[0]["reasons"]
+            )
+        )
+
     def test_partial_run_inventory_is_refused(self):
         for inventory in ({}, {"total_count": False}, {"total_count": 1}):
             with (

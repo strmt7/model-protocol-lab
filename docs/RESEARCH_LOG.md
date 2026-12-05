@@ -13237,3 +13237,26 @@ The integrated tool candidate passed 113 focused tests and collected
 still expecting the old Playwright version; the reviewed version
 assertion was updated, not removed. Full exact source, artifact,
 hosted, and current tool-runtime gates remain required.
+
+## 2026-12-05 Bind native dependency scope to release evidence
+
+The prior official CPU dependency audit identified unresolved advisories
+in the upstream setuptools 78.1.1 constraint for the 0.33.0 and 0.34.0
+vLLM CPU release lines. The release policy already reads exact candidate
+project metadata when it checks version agreement. Reuse that same
+observation to identify direct and optional native package requirements.
+A known blocked release produces a named refusal; an unknown or dynamic
+native scope is unqualified. Missing project metadata is not evidence of
+exclusion. An explicitly excluded native package dependency is a separate
+observation, not a claim about a separately installed backend.
+
+The local readiness receipt preserves the native scope and policy reason.
+No workflow permissions, model runtime admission, or dependency version
+is changed. Seven added regression cases and the existing policy/readback
+checks passed 59 focused cases. The original exact D25 API capture,
+replayed under the candidate policy, preserves the original Findings
+guard refusal and adds the independent native dependency refusal. The
+historical original policy receipt remains unchanged. Historical offline
+bundles predating this field remain explicitly marked not recorded;
+they are not current release authorization. The actual release workflow
+uses API-mode exact candidate metadata. No release was created.

@@ -123,6 +123,145 @@ def _job_rejections(
     return reasons
 
 
+# Both stable CPU release sources pin setuptools 78.1.1, excluding the
+# reported fixed versions. Functional CPU evidence does not clear this
+# separate dependency admission fence.
+_NATIVE_BLOCKED_RELEASES = frozenset({"0.33.0", "0.34.0"})
+_NATIVE_SCOPE_DETAILS = {
+    "excluded": "native_dependency_not_shipped",
+    "blocked": "setuptools_78_1_1_advisories",
+    "unqualified": "native_runtime_not_reviewed",
+    "unavailable": "project_metadata_unavailable",
+}
+_NATIVE_NAME = re.compile(r"^\s*vllm(?=$|[\s\[<>=!~@;])", re.IGNORECASE)
+_NATIVE_PIN = re.compile(r"^\s*vllm\s*==\s*(0\.33\.0|0\.34\.0)\s*$", re.IGNORECASE)
+
+
+def _native_scope_record(status: str, release: str | None = None) -> dict[str, str | None]:
+    """Return a fixed-vocabulary native dependency scope observation.
+
+    Parameters
+    ----------
+    status
+        One of the closed native dependency scope labels.
+    release
+        Known blocked native release, or None for other observations.
+
+    Returns
+    -------
+    dict[str, str | None]
+        The selected status, release and corresponding detail label.
+    """
+    return {"status": status, "release": release, "detail": _NATIVE_SCOPE_DETAILS[status]}
+
+
+def _native_dependency_scope(text: str | None) -> dict[str, str | None]:
+    """Determine whether exact candidate package metadata ships an unqualified native dependency.
+
+    Parameters
+    ----------
+    text
+        Candidate pyproject.toml read from the same GitHub commit as the
+        version and workflow evidence, or None when unavailable.
+
+    Returns
+    -------
+    dict[str, str | None]
+        Excluded, blocked, unqualified or unavailable native dependency
+        scope. All declared project dependency lists are checked; a new
+        native version or direct reference requires an explicit reviewed
+        qualification rather than being inferred safe.
+
+    Raises
+    ------
+    PolicyError
+        Candidate project metadata is not valid TOML.
+    """
+    if text is None:
+        return _native_scope_record("unavailable")
+    try:
+        project = tomllib.loads(text).get("project")
+    except tomllib.TOMLDecodeError as exc:
+        raise PolicyError("candidate pyproject.toml could not be parsed") from exc
+    if type(project) is not dict:
+        return _native_scope_record("unavailable")
+    dynamic = project.get("dynamic", [])
+    if (
+        type(dynamic) is not list
+        or any(type(field) is not str for field in dynamic)
+        or {"dependencies", "optional-dependencies"} & set(dynamic)
+    ):
+        return _native_scope_record("unqualified")
+    optional = project.get("optional-dependencies", {})
+    if type(optional) is not dict:
+        return _native_scope_record("unqualified")
+    groups = [project.get("dependencies", []), *optional.values()]
+    if any(
+        type(group) is not list or any(type(req) is not str for req in group) for group in groups
+    ):
+        return _native_scope_record("unqualified")
+    native = [req for group in groups for req in group if _NATIVE_NAME.match(req)]
+    if not native:
+        return _native_scope_record("excluded")
+    if len(native) == 1:
+        match = _NATIVE_PIN.fullmatch(native[0])
+        if match is not None:
+            return _native_scope_record("blocked", match.group(1))
+    return _native_scope_record("unqualified")
+
+
+def _valid_native_scope(scope: Any) -> bool:
+    """Accept only the closed native observation vocabulary.
+
+    Parameters
+    ----------
+    scope
+        Untrusted native dependency observation from an evidence bundle.
+
+    Returns
+    -------
+    bool
+        True only when the keys, status, release and detail agree with
+        the closed observation schema.
+    """
+    if type(scope) is not dict or set(scope) != {"status", "release", "detail"}:
+        return False
+    status, release, detail = scope["status"], scope["release"], scope["detail"]
+    if type(status) is not str or status not in _NATIVE_SCOPE_DETAILS:
+        return False
+    if detail != _NATIVE_SCOPE_DETAILS[status]:
+        return False
+    if status == "blocked":
+        return type(release) is str and release in _NATIVE_BLOCKED_RELEASES
+    return release is None
+
+
+def _native_scope_rejection(scope: Any) -> str | None:
+    """Return the release rejection from one native dependency observation.
+
+    Parameters
+    ----------
+    scope
+        Candidate native dependency observation to validate and evaluate.
+
+    Returns
+    -------
+    str | None
+        Named refusal on malformed, blocked or unqualified evidence;
+        None for an explicitly excluded native package dependency.
+    """
+    if not _valid_native_scope(scope):
+        return "native-dependency-unqualified: native scope evidence is invalid"
+    if scope["status"] == "excluded":
+        return None
+    if scope["status"] == "blocked":
+        return (
+            f"native-dependency-blocked: vLLM {scope['release']} CPU requirements pin "
+            "setuptools 78.1.1 with known advisories; compatible fixed constraints required"
+        )
+    return "native-dependency-unqualified: native dependency scope is not reviewed"
+
+
 def evaluate_evidence(bundle: dict[str, Any]) -> list[str]:
     """Return the named rejection reasons for a recorded or fetched bundle.
 
@@ -194,6 +333,12 @@ def evaluate_evidence(bundle: dict[str, Any]) -> list[str]:
             reasons.append(
                 f"wrong-version: {file} has {version}, expected {bundle['expected_version']}"
             )
+    # Historical evidence-file rehearsals predate this observation.
+    # Current API-mode bundles always bind it to exact candidate metadata.
+    if "native_runtime" in bundle:
+        rejection = _native_scope_rejection(bundle["native_runtime"])
+        if rejection is not None:
+            reasons.append(rejection)
     return reasons
 
 
@@ -472,7 +617,8 @@ def build_bundle(repo: str, sha: str, expected_version: str, token: str | None) 
             jobs[key] = read_candidate_jobs(repo, run, token)
     initializer = _read_at_sha(repo, sha, "model_protocol_lab/__init__.py", token)
     runtime_version = _VERSION_PATTERN.search(initializer) if initializer is not None else None
-    project_version = _project_version(_read_at_sha(repo, sha, "pyproject.toml", token))
+    project_text = _read_at_sha(repo, sha, "pyproject.toml", token)
+    project_version = _project_version(project_text)
     bundle = {
         "sha": sha,
         "repository": repo,
@@ -480,6 +626,7 @@ def build_bundle(repo: str, sha: str, expected_version: str, token: str | None) 
         "expected_version": expected_version,
         "version_at_sha": runtime_version.group(1) if runtime_version else None,
         "project_version_at_sha": project_version,
+        "native_runtime": _native_dependency_scope(project_text),
         "runs": runs,
         "ci_jobs": jobs.pop("ci", None),
         "workflow_jobs": jobs,
@@ -522,6 +669,8 @@ def _validate_bundle_shape(bundle: Any) -> None:
     for field in ("version_at_sha", "project_version_at_sha"):
         if bundle.get(field) is not None and not isinstance(bundle[field], str):
             raise malformed(f"{field!r} must be a string or null")
+    if "native_runtime" in bundle and not _valid_native_scope(bundle["native_runtime"]):
+        raise malformed("'native_runtime' must carry a valid native scope observation")
     runs = bundle["runs"]
     if not isinstance(runs, dict):
         raise malformed("'runs' must be an object")
@@ -671,6 +820,7 @@ def main(argv: list[str] | None = None) -> int:
         "sha": args.sha,
         "version": args.version,
         "evidence_source": source,
+        "native_runtime": bundle.get("native_runtime", {"status": "not_recorded"}),
         "runs": {key: (bundle["runs"].get(key) or {}).get("id") for key in REQUIRED_WORKFLOWS},
         "reasons": reasons,
     }

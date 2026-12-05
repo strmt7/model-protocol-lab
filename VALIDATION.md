@@ -5,6 +5,15 @@ links the newest verified commits, hosted jobs, local artifact rehearsals,
 and remaining release gates. The dated entries below retain their original
 source and test scope.
 
+The optional native CPU dependency qualification is now a separate
+release-policy observation. Exact candidate metadata identifies the
+known blocked pin, an unknown or dynamic scope, an unavailable project,
+or an explicitly excluded native package dependency. The policy accepts
+no unreviewed native dependency as qualified. The seven added regression
+cases verify the refusal and local readback independently of successful
+product workflows. The exact machine policy does not change the serving
+runtime's admission or the historical CPU inference observations.
+
 The isolated development-tool update retains the exact scientific
 runtime and protocol sources. The corrected locks and actual
 installation receipts cover the audited tool environments,
@@ -106,7 +115,7 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**10,745 tests** with the hashed `dev-hf` lock.
+**10,752 tests** with the hashed `dev-hf` lock.
 
 A controlled December 3 probe reproduced false search flips when only the
 primary run's held-out label changed, including all three option-position
