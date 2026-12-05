@@ -20,8 +20,10 @@ from tools import (
     deepsource_inventory,
     findings_guard,
     hosted_codeql,
+    hosted_native_precision,
     local_ci,
     local_ci_checks,
+    native_precision_evidence,
     release_policy,
 )
 
@@ -739,6 +741,297 @@ class RemoteEvidenceTests(unittest.TestCase):
                 capture, root / "legacy", REPOSITORY, COMMIT
             )
             self.assertEqual(result["findings_sha256"], manifest["findings_sha256"])
+
+
+class NativePrecisionArchiveTests(unittest.TestCase):
+    """Verify exact staged native evidence without running a model or the network."""
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.path = Path(scratch.name) / "precision.zip"
+        self.tree = "c" * 40
+        repo = {"id": 838, "full_name": local_ci.REPOSITORY}
+        self.run = {
+            "id": 748,
+            "run_attempt": 2,
+            "head_sha": SHA,
+            "head_branch": "main",
+            "event": "push",
+            "status": "completed",
+            "conclusion": "success",
+            "created_at": "2026-12-01T10:00:00Z",
+            "path": ".github/workflows/windows.yml",
+            "repository": repo,
+            "head_repository": repo,
+        }
+        self.job = {
+            "id": 481,
+            "name": hosted_native_precision.JOB,
+            "status": "completed",
+            "conclusion": "success",
+            "run_id": 748,
+            "run_attempt": 2,
+            "head_sha": SHA,
+            "steps": [
+                {
+                    "name": name,
+                    "status": "completed",
+                    "conclusion": "success",
+                    "started_at": f"2026-12-01T10:0{index}:00Z",
+                    "completed_at": f"2026-12-01T10:0{index + 1}:00Z",
+                }
+                for index, name in enumerate(
+                    (
+                        hosted_native_precision.NATIVE_STEP,
+                        hosted_native_precision.COLLECT_STEP,
+                        hosted_native_precision.BASE_STEP,
+                        hosted_native_precision.UPLOAD_STEP,
+                    )
+                )
+            ],
+        }
+        self.artifact = {
+            "id": 198,
+            "name": "windows-native-precision-py3.12-attempt2",
+            "created_at": "2026-12-01T10:03:30Z",
+            "expired": False,
+            "workflow_run": {
+                "id": 748,
+                "head_sha": SHA,
+                "head_branch": "main",
+                "repository_id": 838,
+                "head_repository_id": 838,
+            },
+        }
+        self.capabilities = {
+            "architecture": "x86_64",
+            "torch": "2.15.0+cpu",
+            "torch_dispatch": "AVX512",
+            "onednn": True,
+            "flags": dict.fromkeys(native_precision_evidence.FLAGS, False),
+        }
+        self.capabilities["flags"]["avx512_bf16"] = True
+        self.logs = {
+            "capabilities.log": json.dumps(self.capabilities).encode(),
+            "fp32.log": b"1 passed in 1.00s\n",
+            "bf16.log": b"1 passed in 1.00s\n",
+        }
+        self.receipt = {
+            "schema": 1,
+            "commit": SHA,
+            "tree": self.tree,
+            "capabilities": self.capabilities,
+            "probe": self.row("capabilities.log"),
+            "controls": {name: self.row(f"{name}.log") for name in ("fp32", "bf16")},
+            "verdict": "pass",
+        }
+        root = f"https://api.github.com/repos/{local_ci.REPOSITORY}"
+        self.runs_url = (
+            f"{root}/actions/workflows/windows.yml/runs?branch=main&head_sha={SHA}&per_page=100"
+        )
+        self.artifacts_url = (
+            f"{root}/actions/runs/748/artifacts?"
+            "name=windows-native-precision-py3.12-attempt2&per_page=100"
+        )
+        self.responses = {
+            self.runs_url: {"workflow_runs": [self.run], "total_count": 1},
+            f"{root}/git/commits/{SHA}": {"sha": SHA, "tree": {"sha": self.tree}},
+            f"{root}/actions/runs/748/attempts/2/jobs?per_page=100": {
+                "jobs": [self.job],
+                "total_count": 1,
+            },
+            self.artifacts_url: {"artifacts": [self.artifact], "total_count": 1},
+        }
+        reader = patch.object(release_policy, "_api_get", side_effect=self.api)
+        self.read = reader.start()
+        self.addCleanup(reader.stop)
+        self.write_zip()
+
+    def api(self, url, token):
+        self.assertEqual(token, "fixture")
+        return self.responses[url]
+
+    def row(self, name, *, status="pass", code=0):
+        raw = self.logs[name]
+        return {
+            "status": status,
+            "returncode": code,
+            "log": name,
+            "bytes": len(raw),
+            "sha256": hashlib.sha256(raw).hexdigest(),
+        }
+
+    def write_zip(self, *, receipt=None, logs=None):
+        payload = self.receipt if receipt is None else receipt
+        data = self.logs if logs is None else logs
+        with zipfile.ZipFile(self.path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("receipt.json", json.dumps(payload))
+            for name, raw in data.items():
+                archive.writestr(name, raw)
+        raw = self.path.read_bytes()
+        self.artifact["size_in_bytes"] = len(raw)
+        self.artifact["digest"] = "sha256:" + hashlib.sha256(raw).hexdigest()
+
+    def verified(self):
+        return hosted_native_precision.read_archive(self.path, SHA, "fixture")
+
+    def test_authenticates_native_and_base_results(self):
+        result = self.verified()
+        self.assertEqual(result["tree"], self.tree)
+        self.assertEqual(result["run_attempt"], 2)
+        self.assertEqual(result["artifact_id"], 198)
+        self.assertEqual(result["archive_sha256"], self.artifact["digest"])
+        self.assertEqual(result["base_status"], "pass")
+        self.assertEqual(result["receipt"], self.receipt)
+        lane = local_ci.Lane("platforms", SHA)
+        local_ci._archived_native_precision(lane, self.path, "fixture")
+        self.assertEqual(lane.receipt()["status"], "pass")
+
+    def test_standalone_verdict_distinguishes_invalid_and_measured_failure(self):
+        argv = ["--sha", SHA, "--archive", str(self.path)]
+        with patch.dict(os.environ, {"GITHUB_TOKEN": "fixture"}):
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(hosted_native_precision.main(argv), 0)
+            self.assertEqual(json.loads(output.getvalue())["base_status"], "pass")
+            self.run["conclusion"] = self.job["conclusion"] = "failure"
+            self.job["steps"][2]["conclusion"] = "failure"
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(hosted_native_precision.main(argv), 1)
+            self.assertEqual(json.loads(output.getvalue())["base_status"], "execution_failed")
+            self.path.write_bytes(b"not the official archive")
+            with contextlib.redirect_stderr(io.StringIO()) as error:
+                self.assertEqual(hosted_native_precision.main(argv), 2)
+            self.assertIn("size and digest", error.getvalue())
+
+    def test_verified_native_failure_does_not_become_a_passing_lane(self):
+        self.run["conclusion"] = self.job["conclusion"] = "failure"
+        self.job["steps"][0]["conclusion"] = "failure"
+        self.logs["bf16.log"] = b"ordinary native control ended abnormally"
+        self.receipt["controls"]["bf16"] = self.row(
+            "bf16.log", status="nonzero_exit", code=3221225501
+        )
+        self.receipt["verdict"] = "fail"
+        self.write_zip()
+        result = self.verified()
+        self.assertEqual(result["base_status"], "pass")
+        self.assertEqual(result["receipt"]["controls"]["bf16"]["returncode"], 3221225501)
+        lane = local_ci.Lane("platforms", SHA)
+        local_ci._archived_native_precision(lane, self.path, "fixture")
+        self.assertEqual(lane.receipt()["status"], "fail")
+
+    def test_verified_unobserved_capabilities_do_not_invent_flags(self):
+        self.run["conclusion"] = self.job["conclusion"] = "failure"
+        self.job["steps"][0]["conclusion"] = "failure"
+        for status, code, raw in (
+            ("timeout", None, b""),
+            ("launch_failed", None, b""),
+            ("invalid_evidence", 0, b"invalid capability observation"),
+        ):
+            with self.subTest(status=status):
+                self.logs["capabilities.log"] = raw
+                self.receipt["probe"] = self.row("capabilities.log", status=status, code=code)
+                self.receipt["capabilities"] = None
+                self.receipt["verdict"] = "fail"
+                self.write_zip()
+                result = self.verified()
+                self.assertIsNone(result["receipt"]["capabilities"])
+                self.assertEqual(result["receipt"]["probe"]["status"], status)
+                self.assertEqual(result["base_status"], "pass")
+
+    def test_refuses_a_native_failure_that_suppressed_base_collection(self):
+        self.run["conclusion"] = self.job["conclusion"] = "failure"
+        self.job["steps"][0]["conclusion"] = "failure"
+        self.job["steps"][1]["conclusion"] = "skipped"
+        with self.assertRaisesRegex(
+            hosted_native_precision.ArchiveEvidenceError, "did not complete"
+        ):
+            self.verified()
+
+    def test_failed_base_collection_is_separate_from_a_native_pass(self):
+        self.run["conclusion"] = self.job["conclusion"] = "failure"
+        self.job["steps"][1]["conclusion"] = "failure"
+        self.job["steps"][2]["conclusion"] = "skipped"
+        result = self.verified()
+        self.assertEqual(result["receipt"]["verdict"], "pass")
+        self.assertEqual(result["base_status"], "collection_failed")
+
+    def test_declared_pass_requires_executed_summary_and_valid_flags(self):
+        self.logs["bf16.log"] = b"1 skipped in 1.00s\n"
+        self.receipt["controls"]["bf16"] = self.row("bf16.log")
+        self.write_zip()
+        with self.assertRaisesRegex(hosted_native_precision.ArchiveEvidenceError, "summary"):
+            self.verified()
+        self.logs["bf16.log"] = b"1 passed in 1.00s\n"
+        self.receipt["controls"]["bf16"] = self.row("bf16.log")
+        self.receipt["capabilities"] = {**self.capabilities, "onednn": 1}
+        self.write_zip()
+        with self.assertRaisesRegex(hosted_native_precision.ArchiveEvidenceError, "capability"):
+            self.verified()
+
+    def test_exact_source_and_child_digests_are_mandatory(self):
+        for change, reason in (
+            ({"tree": OTHER}, "commit and tree"),
+            ({"schema": True}, "commit and tree"),
+            ({"probe": {**self.receipt["probe"], "bytes": True}}, "log does not match"),
+            ({"probe": {**self.receipt["probe"], "returncode": True}}, "exit status"),
+        ):
+            with self.subTest(change=change):
+                self.write_zip(receipt={**self.receipt, **change})
+                with self.assertRaisesRegex(hosted_native_precision.ArchiveEvidenceError, reason):
+                    self.verified()
+        self.write_zip()
+        raw = self.path.read_bytes()
+        self.path.write_bytes(bytes([raw[0] ^ 1]) + raw[1:])
+        lane = local_ci.Lane("platforms", SHA)
+        local_ci._archived_native_precision(lane, self.path, "fixture")
+        self.assertEqual(lane.receipt()["status"], "missing")
+        self.assertIn("size and digest", lane.evidence[0]["reason"])
+
+    def test_refuses_incomplete_unexpected_or_unbounded_members(self):
+        for logs, reason in (
+            ({"fp32.log": self.logs["fp32.log"]}, "four exact"),
+            ({**self.logs, "extra.log": b""}, "four exact"),
+            ({"../fp32.log": b"", "bf16.log": b"", "capabilities.log": b""}, "unexpected"),
+            ({**self.logs, "bf16.log": b"x" * (hosted_native_precision.MAX_LOG + 1)}, "unbounded"),
+        ):
+            with self.subTest(reason=reason):
+                self.write_zip(logs=logs)
+                with self.assertRaisesRegex(hosted_native_precision.ArchiveEvidenceError, reason):
+                    self.verified()
+
+    def test_refuses_wrong_attempt_or_upload_time(self):
+        with (
+            patch.dict(self.job, {"run_attempt": 1}),
+            self.assertRaisesRegex(
+                hosted_native_precision.ArchiveEvidenceError, "job does not match"
+            ),
+        ):
+            self.verified()
+        with (
+            patch.dict(self.artifact, {"created_at": "2026-12-01T10:04:01Z"}),
+            self.assertRaisesRegex(
+                hosted_native_precision.ArchiveEvidenceError, "outside its upload"
+            ),
+        ):
+            self.verified()
+        with (
+            patch.dict(self.artifact, {"expired": True}),
+            self.assertRaisesRegex(hosted_native_precision.ArchiveEvidenceError, "expired"),
+        ):
+            self.verified()
+
+    def test_refuses_a_superseded_exact_attempt(self):
+        runs = iter((self.run, {**self.run, "run_attempt": 3}))
+
+        def recheck(url, token):
+            if url == self.runs_url:
+                return {"workflow_runs": [next(runs)], "total_count": 1}
+            return self.api(url, token)
+
+        self.read.side_effect = recheck
+        with self.assertRaisesRegex(hosted_native_precision.ArchiveEvidenceError, "changed during"):
+            self.verified()
 
 
 if __name__ == "__main__":

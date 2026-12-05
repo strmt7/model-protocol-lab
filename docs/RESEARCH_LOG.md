@@ -13395,3 +13395,52 @@ cleanup reference. This is a test-isolation change; measurement code,
 fixtures, assertions and existing results are unchanged. The earlier
 implicit cleanup warning is not attributed to these findings without
 a causal observation.
+
+## 2026-12-05 Authenticate hosted precision receipts and unwind direct fixture calls
+
+The [GitHub workflow-run artifact API](https://docs.github.com/en/rest/actions/artifacts?apiVersion=2022-11-28#list-workflow-run-artifacts)
+exposes archive identity, compressed size, digest and workflow binding.
+The [exact-attempt jobs API](https://docs.github.com/en/rest/actions/workflow-jobs?apiVersion=2022-11-28#list-jobs-for-a-workflow-run-attempt)
+supplies the selected job and its step chronology.
+The [CPython ZIP reference](https://docs.python.org/3.12/library/zipfile.html)
+warns against extracting untrusted archives and exposes per-member
+metadata and bounded member reads. All three primary references were
+freshly read through the pinned local crawler with robots checking
+(40,135, 48,950 and 59,845 extracted markdown bytes respectively).
+
+Use the same exact-attempt metadata and bounded regular-member
+validation for both the CodeQL and Windows precision archives.
+Check the official compressed byte length and digest before interpreting
+any contents; require the exact expected member census and bounds
+without extracting files. Bind the precision receipt to the official
+Git tree, both independently executed controls, their retained log
+bytes and the admitted status vocabulary. The upload creation time
+must lie within the recorded upload step, and the full base-layer
+outcome remains distinct from native precision. A latest-attempt
+readback that changes during verification is refused.
+
+The shared verifier retained the CodeQL archive controls and passed
+the native archive, CodeQL and workflow focused suite. Official
+original native ZIPs at `b9001af` and `64a9645` independently
+matched their exact GitHub metadata, receipt contents and log digests.
+The original CodeQL ZIPs for both commits also verified zero open
+alerts using the new common primitives. The optional local readiness
+platforms observation preserves a verified failure as failure and
+unavailable or malformed evidence as missing, not success. Existing
+release-policy gates and hardware admission are unchanged.
+
+A separate allocation-only trace of the full independent
+`64a9645` Pytest run recorded 2,927 temporary-directory acquisitions
+and one implicit cleanup warning. The captured allocation stack
+connects the warning to the manually acquired serving fixture in
+`tests/test_w2_wave10.py`, which invokes setup and teardown directly
+without the normal TestCase.run cleanup stack. Exact call review found
+one more direct caller in the asset-size test; its owner uses
+`mkdtemp` and therefore emits no TemporaryDirectory warning.
+
+Actual normal and forced setup-failure controls showed both baseline
+directories retained, and both revised callers eliminated that
+retention while preserving the fixture error observation. The revised
+callers invoke teardown only after successful setup and run registered
+cleanups even after setup failure. Existing measurement and test body
+behavior is unchanged apart from the new cleanup assertions.

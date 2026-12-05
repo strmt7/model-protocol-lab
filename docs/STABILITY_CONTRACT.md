@@ -254,6 +254,31 @@ retained log digests. This qualifies that observed capability class
 for those tests; the combined AVX512/AMX BF16 class remains open.
 [Windows precision run](https://github.com/strmt7/model-protocol-lab/actions/runs/47558197581)
 
+The next exact run at `64a9645` passed both controls and the
+10,134-case base layer on AVX2. These two original archives were
+independently authenticated with the same bounded verifier.
+
+To authenticate the original ZIP from the latest exact-commit
+Windows attempt without replaying the full local suite:
+
+```sh
+python tools/hosted_native_precision.py --sha <full-commit-sha> --archive <original-windows-precision-zip>
+```
+
+This uses only GitHub read metadata and the supplied archive.
+It checks the exact commit tree, latest attempt and job, step
+chronology, upload window, repository identity and immutable
+archive digest. It admits only the four expected bounded regular
+members and never extracts them. Each child log, exit status
+and interpreted verdict must agree with the receipt; the native
+and base-layer statuses remain separate. The command returns zero
+for a verified passing native and base observation, one for a
+verified failure, and two if the evidence is missing or invalid.
+The optional local readiness flag `--native-precision-archive`
+records the same integrity and outcome evidence in the platforms
+lane; it does not change the required workflow or release gates.
+
+
 ### 1.6 Schemas, versions, artifacts
 
 | Artifact | Version identity | Producer → consumer |

@@ -26,12 +26,20 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 if __package__:
-    from . import coverage_gate, findings_guard, hosted_codeql, release_policy, sdist_scope
+    from . import (
+        coverage_gate,
+        findings_guard,
+        hosted_codeql,
+        hosted_native_precision,
+        release_policy,
+        sdist_scope,
+    )
     from . import local_ci_checks as checks
 else:
     import coverage_gate
     import findings_guard
     import hosted_codeql
+    import hosted_native_precision
     import local_ci_checks as checks
     import release_policy
     import sdist_scope
@@ -928,6 +936,22 @@ def _archived_codeql(lane: Lane, archive: Path, token: str | None) -> None:
     lane.add(check, "pass", **evidence)
 
 
+def _archived_native_precision(lane: Lane, archive: Path, token: str | None) -> None:
+    """Record authenticated native and complete base-layer outcomes together."""
+    check = "archived Windows native precision evidence"
+    try:
+        evidence = hosted_native_precision.read_archive(archive, lane.sha, token)
+    except (hosted_native_precision.ArchiveEvidenceError, release_policy.PolicyError) as error:
+        lane.add(check, "missing", reason=str(error))
+        return
+    passed = (
+        evidence["receipt"]["verdict"] == "pass"
+        and evidence["base_status"] == "pass"
+        and evidence["job_conclusion"] == "success"
+    )
+    lane.add(check, "pass" if passed else "fail", **evidence)
+
+
 def _ci_readback(lane: Lane, bundle: dict[str, Any] | None) -> None:
     """Record exact workflow and optional native dependency readiness.
 
@@ -966,6 +990,7 @@ def _remote(
     version: str,
     capture: Path | None,
     codeql_archive: Path | None = None,
+    native_precision_archive: Path | None = None,
 ) -> None:
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     _codeql_inventory(lanes["security"], token)
@@ -980,6 +1005,8 @@ def _remote(
     if codeql_archive is not None:
         _archived_codeql(lanes["analyzers"], codeql_archive, token)
     _platforms(lanes["platforms"], bundle, token)
+    if native_precision_archive is not None:
+        _archived_native_precision(lanes["platforms"], native_precision_archive, token)
     _ci_readback(lanes["ci-readback"], bundle)
 
 
@@ -1004,6 +1031,7 @@ def _run_readiness(
     capture: Path | None,
     codeql_archive: Path | None = None,
     diagnostics_dir: Path | None = None,
+    native_precision_archive: Path | None = None,
 ) -> dict[str, Any]:
     lanes = {key: Lane(key, sha) for key in LANES}
     with tempfile.TemporaryDirectory(prefix="mpl-local-ci-") as directory:
@@ -1039,7 +1067,7 @@ def _run_readiness(
                 action(runner, lanes[key])
         _artifacts(runner, lanes["artifacts"], version)
         _suite(runner, lanes["suite"])
-        _remote(runner, lanes, version, capture, codeql_archive)
+        _remote(runner, lanes, version, capture, codeql_archive, native_precision_archive)
     if source_identity(origin, sha) != tree:
         raise SourceError("checkout source identity changed during the rehearsal")
     return _readiness_receipt(sha, tree, version, lanes)
@@ -1172,6 +1200,11 @@ def main(argv: list[str] | None = None) -> int:
         help="original ZIP from the exact Findings guard attempt, for historical CodeQL evidence",
     )
     parser.add_argument(
+        "--native-precision-archive",
+        type=Path,
+        help="original ZIP from the latest exact Windows native precision attempt",
+    )
+    parser.add_argument(
         "--diagnostics-dir",
         type=Path,
         help="fresh private directory outside the checkout for bounded sdist failure logs",
@@ -1195,7 +1228,13 @@ def main(argv: list[str] | None = None) -> int:
                 raise SourceError("the diagnostics directory and receipt file must differ")
             diagnostics = _new_diagnostics_directory(source, args.diagnostics_dir)
         result = _run_readiness(
-            source, args.sha, tree, args.deepsource_inventory, args.codeql_archive, diagnostics
+            source,
+            args.sha,
+            tree,
+            args.deepsource_inventory,
+            args.codeql_archive,
+            diagnostics,
+            args.native_precision_archive,
         )
         payload = json.dumps(result, indent=2, allow_nan=False) + "\n"
         if dest is not None:

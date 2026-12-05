@@ -13,7 +13,7 @@ The 0.2.0 release decision remains with the repository owner. An exact
 candidate needs the complete release-policy result, an executable
 artifact rehearsal, and current analyzer evidence. RR-05 is parked.
 
-The complete 0.2.0 release policy rejects `b9001af` for two
+The complete 0.2.0 release policy rejects `64a9645` for two
 separate reasons: the required Findings guard is unsuccessful, and
 the exact candidate metadata declares the vLLM CPU integration with
 the known blocked setuptools pin. The former has zero open CodeQL
@@ -21,7 +21,7 @@ alerts but no configured DeepSource inventory. The original CodeQL
 archive verified against the exact workflow attempt, enforcement
 timestamps and artifact digest. Neither the passing product checks
 nor the offline policy receipt authorizes a release.
-[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47558197582) ·
+[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47566616278) ·
 [Dependency contract guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47502910202) ·
 [Choice and readiness guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47496533827) ·
 [Scoring allocation guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47463944679) ·
@@ -85,6 +85,51 @@ modes. The artifact hashes bind the physical distributions.
 [Artifact rehearsal](STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)
 
 ## Latest verified checkpoint
+
+The `64a9645` fixture-ownership checkpoint ran 10,758 unittest
+cases with five skips, covering 67,274 of 70,571 statements and
+branches. The independent full Pytest run, with allocation-only
+warning tracing and the same test selection, passed 10,754 cases,
+10 skips and 73,674 passing subtests. All ten hosted product jobs
+passed; Windows collected 10,134 cases and passed eight base-layer
+chunks on attempt 1. Its original native precision artifact
+(15953283931) matched SHA-256
+`22321cdc920dc6f1eac8dddc92eff350953832bb1b950bf52abdf0a8ffebc17e`.
+Both precision controls passed on AVX2 without AVX512 BF16 or
+AMX BF16. This adds an AVX2 observation, not qualification of
+the earlier failing combined capability class.
+
+All 418 Python files (420,082 lines) compiled on three supported
+interpreters. The 70-page strict site resolved 7,626 internal
+and 640 external links without broken targets. All 207 declared
+source-distribution modules ran, with exact wheel rebuild,
+manifest, SBOM and fresh installed smoke on three Python series.
+The ordinary CPU source/wheel replay preserved the previous
+JSON, HTML and journal bytes. The scientific package is unchanged.
+The code-only index retained 124 files and 8,046 chunks with the
+same source digest, and a bounded archive-tool search verified it.
+
+The earlier implicit cleanup warning remained observable during
+the full unittest gate. A bounded 564-case late-suite allocation
+trace did not reproduce it. The independent full Pytest trace
+recorded 2,927 temporary-directory allocations and one implicit
+cleanup observation. Its allocation stack identifies the manual
+serving fixture setup in `tests/test_w2_wave10.py`, not a direct
+TestCase lifecycle failure. A second direct setup/teardown caller
+uses a registered `mkdtemp` cleanup without invoking the cleanup
+stack. The two manual fixture callers are now addressed explicitly:
+actual baseline and revised controls verify cleanup on ordinary
+completion and on setup failure. No scientific test logic changes.
+
+The original CodeQL archive recorded zero open alerts. The exact
+release policy rejected the Findings guard and the optional
+native dependency pin; both require external resolution.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/64a9645d1b754e9194461c9bbecef5c8a712a483) ·
+[Linux CI](https://github.com/strmt7/model-protocol-lab/actions/runs/47566616260) ·
+[Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47566616137) ·
+[Findings guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47566616278)
+
+### Windows precision-evidence checkpoint
 
 The `b9001af` Windows precision-evidence checkpoint ran 10,754
 unittest cases with five skips, covering 67,274 of 70,571 statements
@@ -1824,6 +1869,12 @@ content. The JSON scope receipt records the failure category.
 
 An original CodeQL ZIP from the exact guard attempt can be supplied with
 `--codeql-archive`. Preserve the original ZIP and its Actions metadata.
+The original Windows native precision ZIP can also be checked separately
+with the archive verifier or included in the local readiness receipt
+using `--native-precision-archive`. See the
+[Windows precision evidence contract](STABILITY_CONTRACT.md#windows-native-precision-evidence).
+A verified archive proves its exact observed capability class, not
+an unobserved hardware class or release authorization.
 A modified ZIP fails integrity verification. The archived observation
 records its historical timestamp. The live release result comes from
 the exact attempt readback and current analyzer policy.

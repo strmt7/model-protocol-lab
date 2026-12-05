@@ -160,16 +160,22 @@ class TestOversizedFixtureRobustness(unittest.TestCase):
         from tests.test_cycle35_backends_verify import TestReadJson
 
         case = TestReadJson("test_exactly_at_cap_parses")
-        case.setUp()
+        # Manual fixture use bypasses TestCase.run(), so unwind registered cleanups.
         try:
-            fake_usage = SimpleNamespace(total=10**9, used=10**9, free=0)
-            with (
-                mock.patch.object(shutil, "disk_usage", return_value=fake_usage),
-                self.assertRaises(unittest.SkipTest),
-            ):
-                TestReadJson.test_exactly_at_cap_parses(case)
+            case.setUp()
+            try:
+                fake_usage = SimpleNamespace(total=10**9, used=10**9, free=0)
+                with (
+                    mock.patch.object(shutil, "disk_usage", return_value=fake_usage),
+                    self.assertRaises(unittest.SkipTest),
+                ):
+                    TestReadJson.test_exactly_at_cap_parses(case)
+            finally:
+                case.tearDown()
         finally:
-            case.tearDown()
+            if not case.doCleanups():
+                raise RuntimeError("manual fixture cleanup failed")
+        self.assertFalse(case.tmp.exists())
 
 
 if __name__ == "__main__":

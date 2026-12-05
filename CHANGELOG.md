@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (hosted native evidence and manual fixture lifecycle, 2026-12-05)
+
+- Authenticate the original Windows precision archive against the exact
+  GitHub commit tree, attempt, job, upload timestamps and log digests.
+- Share bounded ZIP and exact-attempt metadata validation with the existing
+  CodeQL verifier; keep native and base-layer outcomes distinct.
+- Expose a standalone verifier and an optional local readiness evidence
+  input without changing any release gate.
+- Invoke registered unittest cleanups for the two remaining direct fixture
+  setup/teardown callers; verify directory release on success and failure.
+
 ### Fixed (remaining fixture ownership and process-state cleanup, 2026-12-05)
 
 - Register cleanup at acquisition in the remaining ten direct temporary

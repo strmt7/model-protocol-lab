@@ -5,6 +5,23 @@ links the newest verified commits, hosted jobs, local artifact rehearsals,
 and remaining release gates. The dated entries below retain their original
 source and test scope.
 
+The hosted native precision verifier authenticates the original
+Actions ZIP against exact candidate, attempt, job and upload metadata.
+It validates the four expected bounded members, their digests and
+the separate native and base-layer observations without extracting files.
+The same bounded archive primitives retain the CodeQL verifier's
+existing contract. Actual original Windows and CodeQL archives from
+two preceding exact commits verified, and negative controls preserve
+verified failure, missing evidence and incomplete base execution.
+
+The independent full allocation trace identified the implicit cleanup
+observation at the manually acquired serving fixture in
+`tests/test_w2_wave10.py`. Exact direct-call review found a second
+manual caller in the asset-size test. Both now unwind the registered
+cleanup stacks on ordinary completion and setup failure; all four
+baseline/revised controls agree on the expected fixture error and
+verify directory release in the revised test.
+
 The remaining fixture-ownership pass checks all direct
 `TemporaryDirectory` acquisition sites in the test modules. Twelve
 ordinary setup-failure controls on the baseline retain their directories;
@@ -148,7 +165,7 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**10,764 tests** with the hashed `dev-hf` lock.
+**10,776 tests** with the hashed `dev-hf` lock.
 
 A controlled December 3 probe reproduced false search flips when only the
 primary run's held-out label changed, including all three option-position

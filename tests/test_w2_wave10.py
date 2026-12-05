@@ -277,52 +277,64 @@ class ServingDegradationTests(unittest.TestCase):
         from model_protocol_lab.servingbackends import StackRequest
 
         case = ServingBackendsTestBase(methodName="run")
-        case.setUp()
+        # Manual fixture use bypasses TestCase.run(), so unwind registered cleanups.
         try:
-            eos = 50256
-            with _FakeServer(case.gguf) as server:
-                server.state.mode = "eos"
-                backend = case.probed_backend(server)
-                stage = servingbackends.run_stage(
-                    backend,
-                    plan_cells=[
-                        {
-                            "candidate": "t",
-                            "fixture": "t0",
-                            "request": StackRequest(prompt_ids=case.sentinel(), seed=7, eos_id=eos),
-                            "cache_position": "standalone",
-                        }
-                    ],
-                    fidelity_input={
-                        "observations": [
+            case.setUp()
+            try:
+                eos = 50256
+                with _FakeServer(case.gguf) as server:
+                    server.state.mode = "eos"
+                    backend = case.probed_backend(server)
+                    stage = servingbackends.run_stage(
+                        backend,
+                        plan_cells=[
                             {
-                                "fixture": "fx",
-                                "input_ids": list(case.sentinel()),
-                                "output_ids": [6, eos],
+                                "candidate": "t",
+                                "fixture": "t0",
+                                "request": StackRequest(
+                                    prompt_ids=case.sentinel(), seed=7, eos_id=eos
+                                ),
+                                "cache_position": "standalone",
                             }
                         ],
-                        "stop_texts": ("STOP",),
-                        "eos_id": eos,
-                        "min_tokens": 0,
-                    },
-                    cache_prompts={
-                        "cold_ids": case.sentinel(),
-                        "shared_prefix_ids": case.sentinel() + (9,),
-                        "divergent_control_ids": (8, 12),
-                    },
-                    seed=0,
-                    decode=backend.decode_ids,
-                    capabilities=backend.capabilities,
-                )
-                cls.section = experiments.serving_backends_analysis(stage)
+                        fidelity_input={
+                            "observations": [
+                                {
+                                    "fixture": "fx",
+                                    "input_ids": list(case.sentinel()),
+                                    "output_ids": [6, eos],
+                                }
+                            ],
+                            "stop_texts": ("STOP",),
+                            "eos_id": eos,
+                            "min_tokens": 0,
+                        },
+                        cache_prompts={
+                            "cold_ids": case.sentinel(),
+                            "shared_prefix_ids": case.sentinel() + (9,),
+                            "divergent_control_ids": (8, 12),
+                        },
+                        seed=0,
+                        decode=backend.decode_ids,
+                        capabilities=backend.capabilities,
+                    )
+                    cls.section = experiments.serving_backends_analysis(stage)
+            finally:
+                case.tearDown()
         finally:
-            case.tearDown()
+            if not case.doCleanups():
+                raise RuntimeError("manual fixture cleanup failed")
+        cls._fixture_dir = case.gguf.parent
         cls.evidence = reporting._public_view(
             _wrap("serving_backends", copy.deepcopy(cls.section)), True
         )
         cls.public = reporting._public_view(
             _wrap("serving_backends", copy.deepcopy(cls.section)), False
         )
+
+    def test_manually_acquired_fixture_is_released(self) -> None:
+        """Registered cleanup completes before the derived evidence is reused."""
+        self.assertFalse(self._fixture_dir.exists())
 
     def test_genuine_section_is_valid(self) -> None:
         self.assertTrue(diffreports._valid_serving_backends(copy.deepcopy(self.section)))

@@ -457,6 +457,37 @@ W0's census, as their verification cells state.
 
 ## 3. Local release rehearsal
 
+### Exact fixture-ownership checkpoint (2026-12-05)
+
+The verified `64a9645` checkpoint binds wheel SHA-256
+`2c108e6c9e742dfaf97287f6d78b839c643c0f104d2e2161f7e92b4631bce309`
+and sdist SHA-256
+`9be1833023e21f3bd9a564af16340bd84c821557ad077d8cb04d6b59f10e1137`.
+All 207 declared source-distribution modules ran, the wheel rebuilt
+exactly, and the manifest, SBOM and three installed-wheel smoke
+receipts verified. The ordinary pinned CPU source and wheel replays
+matched the preceding report and journal bytes.
+
+The exact unittest gate ran 10,758 cases with five skips and covered
+67,274 of 70,571 statements and branches. Independent instrumented
+Pytest passed 10,754 cases with 10 skips, 73,674 passing subtests and
+one observed implicit cleanup warning. Its allocation trace identified
+the direct manual serving fixture caller; a targeted late-suite run
+of 564 cases had not reproduced the warning. All ten hosted product
+jobs passed, including 10,134 Windows collected cases and eight
+passing chunks on attempt 1. The original native archive (15953283931,
+SHA-256 `22321cdc920dc6f1eac8dddc92eff350953832bb1b950bf52abdf0a8ffebc17e`)
+verified both isolated controls and the exact complete base-layer
+observation on AVX2, without AVX512 BF16 or AMX BF16.
+
+The original CodeQL archive recorded zero open alerts. The exact
+non-publishing policy still rejected the Findings guard and the
+optional native vLLM 0.33.0 CPU dependency.
+[Exact checkpoint](https://github.com/strmt7/model-protocol-lab/commit/64a9645d1b754e9194461c9bbecef5c8a712a483) ·
+[Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47566616137) ·
+[Findings guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47566616278) ·
+[Detailed status](STATUS_AND_IMPLEMENTATION_PLAN.md#latest-verified-checkpoint)
+
 ### Exact Windows precision-evidence checkpoint (2026-12-05)
 
 The verified `b9001af` checkpoint binds wheel SHA-256
@@ -743,6 +774,10 @@ The runner checks eight lanes in a disposable checkout:
    under RR-05. To include a historical CodeQL observation, download
    the original `codeql-receipt-<attempt>` ZIP from the latest eligible
    Findings guard run for the commit and pass its path to `--codeql-archive`.
+   A Windows native precision archive can be included with
+   `--native-precision-archive` for separately authenticated native
+   and complete base-layer outcomes. Neither additional observation
+   overrides a failed or missing release gate.
    The workflow keeps the archive for seven days. The local receipt checks
    the exact attempt and the ZIP's GitHub-recorded digest, then records
    the original observation time, open count and advisory threshold result.

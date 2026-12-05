@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import subprocess
 import sys
 import tempfile
@@ -20,14 +19,14 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING or __package__:
     from . import local_ci_checks as checks
     from .local_ci import SourceError, _environment, source_identity
+    from .native_precision_evidence import FLAGS, SUMMARY_BYTES, parse_capabilities, passing_summary
 else:
     import local_ci_checks as checks
     from local_ci import SourceError, _environment, source_identity
+    from native_precision_evidence import FLAGS, SUMMARY_BYTES, parse_capabilities, passing_summary
 
 ROOT = Path(__file__).resolve().parent.parent
 TIMEOUT_SECONDS = 120
-SUMMARY_BYTES = 64 * 1024
-FLAGS = ("avx2", "avx512_f", "avx512_bf16", "amx_bf16", "bf16", "sve_bf16")
 PROBE = """
 import json
 import sys
@@ -105,54 +104,14 @@ def read_tail(log: Path) -> bytes:
 
 
 def capability_observation(log: Path) -> dict[str, Any]:
-    """Validate the complete, bounded CPU capability observation.
-
-    Parameters
-    ----------
-    log
-        Output of the fixed capability child.
-
-    Returns
-    -------
-    dict
-        Reported architecture, Torch version and CPU capability flags.
-
-    Raises
-    ------
-    ValueError
-        The output is oversized, malformed or lacks the declared fields.
-    """
-    if log.stat().st_size > SUMMARY_BYTES:
-        raise ValueError("capability output exceeds the evidence bound")
-    value = checks.json_object(log.read_bytes())
-    if set(value) != {"architecture", "torch", "torch_dispatch", "onednn", "flags"}:
-        raise ValueError("invalid capability fields")
-    if any(
-        not isinstance(value[key], str) or not value[key]
-        for key in ("architecture", "torch", "torch_dispatch")
-    ):
-        raise ValueError("invalid capability labels")
-    if type(value["onednn"]) is not bool:
-        raise ValueError("invalid oneDNN observation")
-    flags = value["flags"]
-    if not isinstance(flags, dict) or set(flags) != set(FLAGS):
-        raise ValueError("invalid capability flags")
-    if any(flag is not None and type(flag) is not bool for flag in flags.values()):
-        raise ValueError("invalid capability flag value")
-    return value
+    """Read a bounded probe log and validate its exact capability fields."""
+    with log.open("rb") as stream:
+        return parse_capabilities(stream.read(SUMMARY_BYTES + 1))
 
 
 def control_passed(log: Path) -> bool:
-    """Return true only for a reported single executed, passing pytest case."""
-    summary = read_tail(log).rstrip().split(b"\n")[-1]
-    return (
-        re.fullmatch(
-            rb"(?:=+ )?1 passed(?:, [1-9][0-9]* warnings?)? in [0-9]+(?:\.[0-9]+)?s"
-            rb"(?: \([0-9]+:[0-9]{2}:[0-9]{2}\))?(?: =+)?",
-            summary,
-        )
-        is not None
-    )
+    """Read the bounded final summary of an individual control log."""
+    return passing_summary(read_tail(log))
 
 
 def qualify(output: Path) -> dict[str, Any]:
