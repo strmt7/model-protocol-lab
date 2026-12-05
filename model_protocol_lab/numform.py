@@ -154,14 +154,27 @@ def _grouped(digits: str, separator: str) -> str:
 
 
 def render_form(value: int, form: str) -> str:
-    """Render a non-negative integer in one surface form.
+    """Render a nonnegative integer in one frozen numeric surface form.
 
-    Total on the domain: grouping is recomputed from the
-    value's own decimal string (never inherited from an
-    operand's grouping, which is what makes a sum's rendering
-    unique), and the scientific form is the frozen grammar --
-    mantissa in [1, 10) with trailing zeros stripped, lowercase
-    e, bare exponent; zero is the special case ``0e0``.
+    Parameters
+    ----------
+    value
+        Exact nonnegative integer to render.
+    form
+        One of plain, comma, space or scientific.
+
+    Returns
+    -------
+    str
+        Decimal digits, grouped decimal digits, or canonical lowercase-e
+        scientific notation. Grouping uses the value's own digits; scientific
+        notation uses mantissa in [1, 10), stripped trailing zeros and a bare
+        exponent, with zero rendered as 0e0.
+
+    Raises
+    ------
+    ValueError
+        The value is not a nonnegative integer or the form is unknown.
     """
     if type(value) is not int or value < 0:
         raise ValueError("numform values are non-negative ints")
@@ -559,11 +572,24 @@ def _gen_pairs(seed: int, task: str) -> list[dict[str, Any]]:
 
 
 def generate_value_set(seed: int) -> dict[str, list[dict[str, Any]]]:
-    """The frozen generated set for a run seed: per task, the 16
-    value entries every form arm shares. Pure and deterministic
-    -- the same seed regenerates the identical set across runs
-    and PYTHONHASHSEED values (SHA-256 derivation, sorted
-    iteration only).
+    """Generate the shared numeric task values for a run seed.
+
+    Parameters
+    ----------
+    seed
+        Exact integer seed for deterministic value derivation.
+
+    Returns
+    -------
+    dict[str, list[dict[str, Any]]]
+        Copy, compare and add entry lists with 16 values per task shared by
+        every surface-form arm. SHA-256 derivation and sorted iteration preserve
+        the panel across runs and PYTHONHASHSEED values.
+
+    Raises
+    ------
+    ValueError
+        The seed is not an exact integer.
     """
     if type(seed) is not int:
         raise ValueError("numform seed must be an int")
@@ -575,10 +601,21 @@ def generate_value_set(seed: int) -> dict[str, list[dict[str, Any]]]:
 
 
 def expected_answer(entry: dict[str, Any], form: str) -> str:
-    """The expected answer string for one entry in one form:
-    the rendered operand (copy), the rendered sum (add), or the
-    form-invariant label (compare -- the one arm where the
-    scorer cannot be a form confound, by construction).
+    """Render one task entry's expected answer.
+
+    Parameters
+    ----------
+    entry
+        Generated task entry containing its expected integer value or comparison
+        label.
+    form
+        Numeric surface form used for the copy and add results.
+
+    Returns
+    -------
+    str
+        Rendered operand for copy, rendered sum for add, or the form-invariant
+        expected label for compare.
     """
     if entry["task"] == "compare":
         return str(entry["expected_label"])
@@ -586,8 +623,20 @@ def expected_answer(entry: dict[str, Any], form: str) -> str:
 
 
 def prompt_text(entry: dict[str, Any], form: str) -> str:
-    """The frozen prompt for one entry in one form, operands
-    rendered in that form, one per line.
+    """Render the frozen task prompt for one numeric surface form.
+
+    Parameters
+    ----------
+    entry
+        Generated task entry and its operands.
+    form
+        Numeric surface form for the operands.
+
+    Returns
+    -------
+    str
+        Task template with operands rendered in the selected form and placed in
+        their fixed line order.
     """
     operands = [render_form(int(value), form) for value in entry["operands"]]
     template = PROMPT_TEMPLATES[str(entry["task"])]
@@ -751,9 +800,14 @@ PROBE_VALUE = 123456789
 
 
 def probe_strings() -> tuple[str, ...]:
-    """The frozen grouping-battery strings: digit strings of
-    every length 1-12 in sequential, all-ones, and zero-heavy
-    patterns, plus every form of the probe value.
+    """Enumerate the frozen tokenizer-grouping probe battery.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Sequential, all-ones and zero-heavy digit strings for each length from
+        one through twelve, followed by the probe value in every form. The
+        ordered sequence is not deduplicated.
     """
     probes: list[str] = []
     sequential = "123456789012"
@@ -774,16 +828,20 @@ def _digit_probes() -> list[str]:
 
 
 def classify_grouping(evidence: dict[str, int]) -> str:
-    """The frozen decision rule over probe token counts.
+    """Classify tokenizer grouping from complete digit-probe token counts.
 
-    ``single_digit`` iff every all-digit probe's token count
-    equals its digit count; ``chunked_up_to_3`` iff every
-    all-digit probe of length >= 2 counts exactly ceil(len/3)
-    and length-1 probes count 1; ``irregular_or_mixed`` iff
-    every count lies between those two predictions without
-    matching either rule; otherwise ``unknown`` -- including
-    missing or empty evidence, because a label the evidence
-    cannot support is worse than no label.
+    Parameters
+    ----------
+    evidence
+        Mapping from exact probe strings to measured token counts.
+
+    Returns
+    -------
+    str
+        single_digit when all digit counts match their lengths; chunked_up_to_3
+        when all equal ceil(length/3); irregular_or_mixed when every count lies
+        between those predictions without matching either; otherwise unknown,
+        including missing, empty or nonpositive evidence.
     """
     probes = _digit_probes()
     if not evidence or any(probe not in evidence for probe in probes):
@@ -923,9 +981,24 @@ def _rate(numerator: int, denominator: int) -> float | None:
 
 
 def aggregate_records(records: list[dict[str, Any]], task: str, form: str) -> dict[str, Any]:
-    """Aggregates for one candidate x task x form over its
-    ground records. Rates are plain ratios with their
-    denominators beside them; nothing is pooled anywhere.
+    """Summarize one candidate, numeric task and form.
+
+    Parameters
+    ----------
+    records
+        Ground records belonging to one candidate.
+    task
+        Task identifier used to select records.
+    form
+        Surface-form identifier used to select records.
+
+    Returns
+    -------
+    dict[str, Any]
+        Selected and completed counts, exact count and rate, decomposition, per-
+        band counts, and mean input and expected-answer token lengths. The non-
+        compare tasks also carry boundary-present value-pass/form-fail counts.
+        Empty denominators yield None; other tasks or forms are not pooled.
     """
     selected = [r for r in records if r["task"] == task and r["form"] == form]
     completed = [r for r in selected if r["cell"] is not None]
@@ -1063,8 +1136,12 @@ def paired_contrast(
 
 
 def form_pairs() -> tuple[tuple[str, str], ...]:
-    """The six unordered form pairs in FORMS order -- the
-    fixed contrast set every candidate reports.
+    """Enumerate the fixed numeric-form contrasts.
+
+    Returns
+    -------
+    tuple[tuple[str, str], ...]
+        Six unordered distinct form pairs in nested FORMS order.
     """
     pairs: list[tuple[str, str]] = []
     for index, form_a in enumerate(FORMS):

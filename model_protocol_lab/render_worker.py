@@ -342,7 +342,25 @@ class RenderSession:
         self._ensure_worker()
 
     def render(self, conversation: list[dict[str, str]]) -> str:
-        """Render one conversation in the worker."""
+        """Render one conversation using the owned worker.
+
+        Parameters
+        ----------
+        conversation
+            List of role/content message dictionaries.
+
+        Returns
+        -------
+        str
+            Text rendered by the worker's admitted template.
+
+        Raises
+        ------
+        RenderFailed
+            The worker returns an unsuccessful render response.
+        RenderWorkerError
+            The owned worker is unavailable or its protocol fails.
+        """
         reply = self._request({"op": "render", "conversation": conversation})
         if reply.get("status") == "ok":
             text = reply.get("text")
@@ -351,7 +369,25 @@ class RenderSession:
         raise RenderFailed(str(reply.get("code", "render_failed")))
 
     def encode(self, text: str) -> tuple[int, ...]:
-        """Encode text with the checkpoint tokenizer, in the worker."""
+        """Encode text with the owned worker's checkpoint tokenizer.
+
+        Parameters
+        ----------
+        text
+            Exact text to encode.
+
+        Returns
+        -------
+        tuple[int, ...]
+            Validated integer token sequence returned by the worker.
+
+        Raises
+        ------
+        RenderFailed
+            The worker returns an unsuccessful encode response or malformed IDs.
+        RenderWorkerError
+            The owned worker is unavailable or its protocol fails.
+        """
         reply = self._request({"op": "encode", "text": text})
         if reply.get("status") == "ok":
             ids = reply.get("ids")
@@ -623,12 +659,14 @@ def _encode_reply(tokenizer: Any, frame: dict[str, Any]) -> dict[str, Any]:
 
 
 def main() -> int:
-    """Serve framed requests on stdio until the parent closes the pipe.
+    """Serve the owned rendering worker's framed standard-I/O requests.
 
-    The template and tokenizer never cross the wire after init; each
-    render request carries only a conversation. Malformed inbound
-    frames end the worker — the parent classifies the exit as a death
-    and degrades accordingly.
+    Returns
+    -------
+    int
+        Zero when the request loop ends, including parent pipe closure or a
+        malformed input frame. The parent owns worker-exit classification; no
+        in-process fallback is implied.
     """
     tokenizer: Any = None
     ready = False

@@ -169,6 +169,17 @@ def validate_conflict_specs(specs: object) -> tuple[dict[str, str], ...]:
     Returns the specs as a tuple of plain dicts. Raises ``ValueError``
     on any malformed spec: not a dict, missing/blank fields, duplicate
     ids, or identical expected answers (adherence would be unmeasurable).
+
+    Parameters
+    ----------
+    specs
+        Proposed synthetic conflict measurement specifications.
+
+    Returns
+    -------
+    tuple[dict[str, str], ...]
+        Validated copied dictionaries in input order. Invalid or ambiguous
+        specifications raise ValueError.
     """
     if type(specs) is not tuple or not specs:
         raise ValueError("specs must be a nonempty tuple")

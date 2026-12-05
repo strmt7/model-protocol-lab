@@ -468,10 +468,18 @@ def _sanitize_stderr(value: str) -> str:
 
 
 def render_portability_table(section: dict[str, Any]) -> str:
-    """Render the portability ``section`` as terminal-safe text.
+    """Render candidate portability results for terminal display.
 
-    Include the per-candidate verdicts and the interpretation of the atomic-token
-    checks. The CLI writes the returned text to stderr.
+    Parameters
+    ----------
+    section
+        Recorded portability section with candidate verdicts and token checks.
+
+    Returns
+    -------
+    str
+        Terminal-safe text including per-candidate verdicts and atomic-token
+        check interpretation.
     """
     second = _sanitize_stderr(str(section.get("second_checkpoint", "?")))
     lines = [f"portability matrix vs {second}"]
@@ -727,10 +735,19 @@ def examine_model(
 
 
 def examine_dataset(path: str | Path) -> dict[str, Any]:
-    """Validate the fixture file at ``path`` and return its report.
+    """Load and validate a fixture file for the doctor report.
 
-    The report includes fixture counts, an advisory control-token audit, and
-    search/held-out overlap diagnostics when the fixture file loads successfully.
+    Parameters
+    ----------
+    path
+        Local fixture file path.
+
+    Returns
+    -------
+    dict[str, Any]
+        Verdict and dataset section. Successful loading records search/held-out
+        counts, advisory control-token audit and split contamination
+        diagnostics. Failures return a failed verdict and dataset detail.
     """
     try:
         # a bounded local JSON reader; not huggingface_hub.datasets.

@@ -457,6 +457,28 @@ W0's census, as their verification cells state.
 
 ## 3. Local release rehearsal
 
+### Exact cache-interface and hash-lock checkpoint (2026-12-05)
+
+The verified `f1d382d` checkpoint binds wheel SHA-256
+`de12d13f8e485f00ccbf0bf8bf220879291899bd884982e8669db18ff1cc4b9c`
+and sdist SHA-256
+`691893616922b34d5ce46c7b83ad20835bcd01314da3216ee759b4ae5147a3ad`
+to its exact commit, artifact manifest and SBOM. All 207 declared
+source-distribution modules ran; the wheel rebuilt byte for byte.
+The exact installed CPU normal and interrupted precision/choice
+replays and direct generation receipt match their reviewed
+new-runtime source evidence. All local and ten hosted product
+checks passed. Windows collected 10,103 cases and passed eight
+chunks on attempt 1.
+
+The original CodeQL archive recorded zero open alerts, while
+DeepSource was unconfigured. The exact policy on that commit
+rejected the Findings guard. The later optional native dependency
+qualification must be resolved independently.
+[Exact checkpoint](https://github.com/strmt7/model-protocol-lab/commit/f1d382dcd5a7c7e4a0fee714cbb56b060ea1cac1) ·
+[Findings guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47511460141) ·
+[Detailed status](STATUS_AND_IMPLEMENTATION_PLAN.md#latest-verified-checkpoint)
+
 ### Exact dependency and callable-contract checkpoint (2026-12-05)
 
 The verified `ee770de` checkpoint bound the wheel SHA-256

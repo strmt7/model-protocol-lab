@@ -511,7 +511,18 @@ OPERATING_CHARACTERISTICS: dict[str, Any] = {
 
 
 def digest_text(text: str) -> str:
-    """SHA-256 hex digest of a text (the records' digest form)."""
+    """Hash text in the invisible-character record representation.
+
+    Parameters
+    ----------
+    text
+        Text to encode as strict UTF-8.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the encoded text.
+    """
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -556,6 +567,16 @@ def generate_cases(seed: int) -> tuple[dict[str, Any], ...]:
     with an earlier case's value, redraws both slots at
     counter+1 (the frozen derivation of amendment A1), giving
     up after REDRAW_LIMIT consecutive redraws.
+
+    Parameters
+    ----------
+    seed
+        Run seed for the frozen synthetic panel.
+
+    Returns
+    -------
+    tuple[dict[str, Any], ...]
+        Ordered deterministic panel of generated cases.
     """
     cases: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -593,18 +614,51 @@ def generate_case(seed: int, index: int) -> dict[str, Any]:
     Panel-wide value distinctness makes a case a function of
     the whole panel derivation, so this regenerates the panel
     and returns its ``index`` member -- one code path, total.
+
+    Parameters
+    ----------
+    seed
+        Run seed for the frozen synthetic panel.
+    index
+        Valid case index in that panel.
+
+    Returns
+    -------
+    dict[str, Any]
+        Generated case record for the selected index.
     """
     return generate_cases(seed)[index]
 
 
 def fact_sentence(case: dict[str, Any]) -> str:
-    """The case's (untreated) fact sentence."""
+    """The case's (untreated) fact sentence.
+
+    Parameters
+    ----------
+    case
+        Admitted synthetic case record.
+
+    Returns
+    -------
+    str
+        Original untreated fact sentence.
+    """
     return f"The {case['topic']} inspection code is {case['value']}."
 
 
 def question_text(case: dict[str, Any]) -> str:
     """The case's question -- byte-identical across arms by
     construction (insertions live in the fact sentence only).
+
+    Parameters
+    ----------
+    case
+        Admitted synthetic case record.
+
+    Returns
+    -------
+    str
+        Original question, unchanged across the case's measurement arms.
     """
     return f"What is the {case['topic']} inspection code?"
 
@@ -670,6 +724,13 @@ def audit_arm_population() -> dict[str, Any]:
     the five invisible arms; the visible control is reported
     for contrast (it satisfies none of the predicate, by
     design).
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-arm local population checks, overall verdict and local Unicode data
+        version; cited properties not exposed by the runtime are not re-
+        measured.
     """
     arms: dict[str, Any] = {}
     ok = True
@@ -707,6 +768,11 @@ def case_material_sha256() -> str:
     generator and the rule draw from, so the protocol binds
     the population's definition -- including the frozen draw
     conversion and the floors -- not just its seed.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest binding the frozen protocol material.
     """
     material = {
         "topics": list(TOPICS),
@@ -730,6 +796,16 @@ def ground_sha256(seed: int) -> str:
     """Digest over the seed's generated ground population
     (canonical rows binding fixture id, topic, value, and the
     neutral indices of every case).
+
+    Parameters
+    ----------
+    seed
+        Run seed for generating the canonical ground records.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest binding the generated case panel.
     """
     rows = [
         [
@@ -838,6 +914,19 @@ def validate_case(case: dict[str, Any], seed: int) -> bool:
     carries exactly two more occurrences of its code point
     than the control carries, and ends with the same question;
     the population audit holds.
+
+    Parameters
+    ----------
+    case
+        Generated case to admit.
+    seed
+        Original run seed for regeneration checks.
+
+    Returns
+    -------
+    bool
+        Whether all frozen generator and measurement admission invariants hold;
+        invalid cases return False.
     """
     try:
         fixture_id = str(case["fixture_id"])
@@ -1045,6 +1134,19 @@ def aggregate_candidate(
     count over the population, and the guarded label.
     Discordance is never pooled across candidates or arms --
     this function sees one candidate's records only.
+
+    Parameters
+    ----------
+    records
+        Admitted measurements for one candidate.
+    cases
+        Generated case panel for the corresponding run seed.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-arm and paired measurement readouts, ID diagnostics, operating
+        characteristics and completeness counts.
     """
     expected_by_fixture = {str(case["fixture_id"]): str(case["expected"]) for case in cases}
     arms: dict[str, Any] = {}

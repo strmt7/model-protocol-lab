@@ -490,7 +490,18 @@ class RedrawExhausted(Exception):
 
 
 def digest_text(text: str) -> str:
-    """SHA-256 hex digest of a text."""
+    """Hash text in the compatibility-form record representation.
+
+    Parameters
+    ----------
+    text
+        Text to encode as strict UTF-8.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the encoded text.
+    """
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -524,6 +535,16 @@ def generate_cases(seed: int) -> list[dict[str, Any]]:
     2-9 stay at counter 0); the counter increments once
     per colliding redraw and exceeding REDRAW_LIMIT
     raises RedrawExhausted (amendment A2's counting).
+
+    Parameters
+    ----------
+    seed
+        Run seed for the frozen synthetic panel.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Ordered deterministic panel of generated cases.
     """
     cases: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -549,6 +570,21 @@ def generate_case(seed: int, index: int, value: str | None = None) -> dict[str, 
     ``value`` is the (possibly redrawn) slot-0/1 value;
     when omitted it is read at counter 0. Slots 2-9 are
     always read at counter 0.
+
+    Parameters
+    ----------
+    seed
+        Run seed for the frozen synthetic panel.
+    index
+        Valid case index in that panel.
+    value
+        Optional value selected by the panel generator; None uses the default
+        draw.
+
+    Returns
+    -------
+    dict[str, Any]
+        Generated case record for the selected index.
     """
     if value is None:
         word = WORDS[_derive(seed, index, 0, 0) % len(WORDS)]
@@ -688,6 +724,17 @@ def validate_case(case: dict[str, Any]) -> bool:
     its pinned operator set (A7), the Roman enumeration
     screens, the per-arm dose and byte-divergence
     invariants. Never raises: any violation is False.
+
+    Parameters
+    ----------
+    case
+        Generated case to admit.
+
+    Returns
+    -------
+    bool
+        Whether all frozen generator and measurement admission invariants hold;
+        invalid cases return False.
     """
     try:
         return _validate_case(case)
@@ -919,6 +966,12 @@ def audit_population() -> dict[str, Any]:
     unicodedata (15.0.0); classes are pairwise disjoint
     and codepoint-sorted; no reading contains the value
     grammar's separator.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-class and overall frozen population audit and Unicode-source
+        identity evidence.
     """
     classes: dict[str, Any] = {}
     seen: set[str] = set()
@@ -962,7 +1015,14 @@ POPULATION_AUDIT = audit_population()
 
 
 def table_sha256() -> str:
-    """Digest of the frozen tables and their pins."""
+    """Digest of the frozen tables and their pins.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the frozen protocol tables and version
+        pins.
+    """
     material = {
         "classes": {
             name: [[char, reading] for char, reading in CLASS_TABLES[name]] for name in CLASS_ORDER
@@ -975,7 +1035,13 @@ def table_sha256() -> str:
 
 
 def case_material_sha256() -> str:
-    """Digest of the frozen panel material."""
+    """Digest of the frozen panel material.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest binding the frozen protocol material.
+    """
     material = {
         "topics": list(TOPICS),
         "words": list(WORDS),
@@ -996,7 +1062,18 @@ def case_material_sha256() -> str:
 
 
 def ground_sha256(seed: int) -> str:
-    """Digest of the seed's generated ground rows."""
+    """Digest of the seed's generated ground rows.
+
+    Parameters
+    ----------
+    seed
+        Run seed for generating the canonical ground records.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest binding the generated case panel.
+    """
     rows = [
         [
             case["fixture_id"],
@@ -1072,7 +1149,18 @@ def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
 
 
 def records_bytes(records: list[dict[str, Any]]) -> int:
-    """The canonical records size (the budget measure)."""
+    """The canonical records size (the budget measure).
+
+    Parameters
+    ----------
+    records
+        Ground record array to measure.
+
+    Returns
+    -------
+    int
+        Number of bytes occupied by its compact ASCII JSON encoding in UTF-8.
+    """
     return len(json.dumps(records, ensure_ascii=True, separators=(",", ":")).encode("utf-8"))
 
 

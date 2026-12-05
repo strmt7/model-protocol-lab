@@ -5,6 +5,16 @@ links the newest verified commits, hosted jobs, local artifact rehearsals,
 and remaining release gates. The dated entries below retain their original
 source and test scope.
 
+The documentation and CLI declaration refactor clarifies 230 callable
+contracts across 56 modules without changing their executable syntax
+trees. The parser-only layer preserves all 66 original definitions
+across its two modules, with 21 parser nodes, 177 argument records and
+63 help/default/error cases exact on Python 3.11, 3.12 and 3.13.
+The current 97-module inventory retains 1,040 public docstrings,
+899 explicit parameter sections with zero declaration issues, and
+41 remaining stylistic result-review targets. The 1,024 evaluator
+cases, 2,124 tokenized rows and generated sample-report bytes match.
+
 The model-forward cache interface is selected from the explicitly
 declared signature, without a retry or a version guess. Actual
 CPU checkpoints on Transformers 5.22.1 and 5.24.0 preserve all 178
@@ -78,7 +88,7 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**10,733 tests** with the hashed `dev-hf` lock.
+**10,735 tests** with the hashed `dev-hf` lock.
 
 A controlled December 3 probe reproduced false search flips when only the
 primary run's held-out label changed, including all three option-position
@@ -713,7 +723,7 @@ parent enforces on every platform).
   cross-pin test guards the §6/§15 split.
 - `ruff check model_protocol_lab tests examples` — clean;
   `ruff format --check model_protocol_lab tests examples` — clean
-  (393 files in that CI scope; the repo-root scope counts more.
+  (394 files in that CI scope; the repo-root scope counts more.
   A pin test in `tests/test_cycle178_docs_currency.py` compares
   this count against a live CI-scope run).
 - `mypy model_protocol_lab` — clean (78 source files).

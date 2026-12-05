@@ -109,23 +109,36 @@ _NUMERIC_RE = re.compile(NUMERIC_GRAMMAR)
 
 
 def text_digest(text: str) -> str:
-    """SHA-256 of a choice text (records carry digests, not texts).
+    """Hash choice text without retaining the original text.
 
-    ``surrogatepass`` keeps a pathological expected (a lone
-    surrogate can survive the CSV loader) from crashing the
-    audit; for every well-formed string the digest is the plain
-    UTF-8 digest.
+    Parameters
+    ----------
+    text
+        Choice text encoded with UTF-8 surrogatepass.
+
+    Returns
+    -------
+    str
+        Lowercase SHA-256 hexadecimal digest. Well-formed strings use ordinary
+        UTF-8; lone surrogates remain hashable.
     """
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def is_numeric_answer(text: str) -> bool:
-    """Whether ``text`` is numeric under the ladder's frozen grammar.
+    """Apply the frozen scorer-ladder numeric classification.
 
-    Mirrors scorerlens' R4 value parse exactly (grammar gate on
-    the R3 form, then a finite Decimal) using only its public
-    data, so the stratum split and the screen can never drift
-    apart.
+    Parameters
+    ----------
+    text
+        Candidate answer text.
+
+    Returns
+    -------
+    bool
+        Whether the R3 form matches the R4 numeric grammar and parses as a
+        finite Decimal. The stratum classification shares the scorer's parsing
+        contract.
     """
     form = ladder_forms(text)[3]
     if not _NUMERIC_RE.match(form):
@@ -230,11 +243,19 @@ def build_choice_sets(cases: Sequence[Fixture]) -> list[dict[str, Any]]:
 
 
 def donor_map_sha256(block: Sequence[dict[str, Any]]) -> str:
-    """Digest binding the whole construction block.
+    """Bind the complete choice construction block.
 
-    Editing fixture B's expected changes fixture A's choice
-    set, so the construction is part of the treatment and is
-    digested as such (leading's donor-map lesson).
+    Parameters
+    ----------
+    block
+        Ordered construction records for all fixtures supplying choices.
+
+    Returns
+    -------
+    str
+        SHA-256 digest of compact key-sorted ASCII JSON. Other fixtures'
+        expected answers affect donor-derived choice sets, so the whole block is
+        bound.
     """
     canonical = json.dumps(list(block), sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()

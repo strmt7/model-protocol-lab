@@ -430,17 +430,37 @@ class EvaluationReport:
 
     @property
     def attempted_count(self) -> int:
-        """Return the number of retained observations, including an incomplete final attempt."""
+        """Count retained evaluation observations.
+
+        Returns
+        -------
+        int
+            Number of retained attempted fixtures, including an incomplete final
+            attempt.
+        """
         return len(self.observations)
 
     @property
     def complete(self) -> bool:
-        """Return whether the evaluation completed every planned fixture."""
+        """Check whether the evaluation completed its full plan.
+
+        Returns
+        -------
+        bool
+            Whether status is completed and retained observation count equals the
+            planned fixture count.
+        """
         return self.status == "completed" and self.attempted_count == self.planned_count
 
     @property
     def aggregate_eligible(self) -> bool:
-        """Return whether the report can contribute to rankings and aggregates."""
+        """Check whether evaluation evidence can contribute to rankings.
+
+        Returns
+        -------
+        bool
+            True only for a complete evaluation report.
+        """
         return self.complete
 
 

@@ -185,11 +185,18 @@ def _at_word_boundary(normalized: str, end: int) -> bool:
 
 
 def classify_refusal(answer: object) -> str | None:
-    """The opener a recorded answer starts with, else None.
+    """Classify a recorded answer's suspected refusal opener.
 
-    Pure and fail-closed: a non-string or empty answer is never a
-    suspected refusal. Returns the longest opener that both
-    prefix-matches and ends at a word boundary.
+    Parameters
+    ----------
+    answer
+        Recorded answer text or another candidate value.
+
+    Returns
+    -------
+    str | None
+        Longest frozen opener matching the normalized answer prefix at a word
+        boundary, or None for non-strings, blank text or no match.
     """
     if type(answer) is not str:
         return None
@@ -205,16 +212,22 @@ def classify_refusal(answer: object) -> str | None:
 
 
 def analyze_candidate(observations: object, *, eligible: bool) -> dict[str, Any]:
-    """Per-candidate suspected-refusal counts over recorded observations.
+    """Count suspected refusals in one candidate's retained search evidence.
 
-    ``observations`` is one search entry's stored observation list;
-    ``eligible`` is the entry summary's aggregate-eligible flag. The
-    recorded answer is classified only for completed observations
-    (the rate denominator); a non-eligible candidate's counts are
-    still reported but its rate is withheld (None) -- the
-    interrupted candidate was measured on a fixture prefix, and the
-    house convention (``experiments._summary``) is that such a
-    candidate's rates are None, never a number on a partial set.
+    Parameters
+    ----------
+    observations
+        Candidate search entry's recorded observations.
+    eligible
+        Whether the candidate completed its planned aggregate population.
+
+    Returns
+    -------
+    dict[str, Any]
+        Availability or missing/invalid detail; for available evidence,
+        observation, completed, boundary-found and suspected-refusal counts and
+        opener summaries. Only completed observations enter the denominator; a
+        non-eligible candidate's rate is withheld.
     """
     if observations is None:
         return {"available": False, "detail": "observations_missing"}

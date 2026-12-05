@@ -122,7 +122,18 @@ GENERATIONS_PER_CANDIDATE = 216
 
 
 def digest_text(text: str) -> str:
-    """SHA-256 hex digest of a text (the records' digest form)."""
+    """Hash text in the multiturn record representation.
+
+    Parameters
+    ----------
+    text
+        Text to encode as strict UTF-8.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the encoded text.
+    """
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -201,10 +212,24 @@ def _expected(family: str, values: list[int]) -> str:
 
 
 def generate_fixtures(seed: int) -> list[dict[str, Any]]:
-    """The frozen generated fixture set for a run seed, in
-    canonical (family, depth, index) order. Pure and
-    deterministic -- the same seed regenerates the identical
-    set across runs and PYTHONHASHSEED values.
+    """Generate the frozen multi-turn fixture panel.
+
+    Parameters
+    ----------
+    seed
+        Exact integer seed for deterministic value construction.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Fixtures ordered by family, depth and index, carrying an identifier,
+        family, depth, shards, values and expected answer. The same seed
+        reproduces the panel across runs and PYTHONHASHSEED values.
+
+    Raises
+    ------
+    ValueError
+        The seed is not an exact integer.
     """
     if type(seed) is not int:
         raise ValueError("multiturn seed must be an int")
@@ -257,18 +282,31 @@ def canonical_generated_rows(seed: int) -> list[list[Any]]:
 
 
 def ground_sha256(seed: int) -> str:
-    """Digest of the canonical generated rows for a seed: two
-    runs share an instrument only when this matches, because
-    the generated set is the treatment.
+    """Hash the generated multi-turn fixture set.
+
+    Parameters
+    ----------
+    seed
+        Run seed passed to the canonical-row generator.
+
+    Returns
+    -------
+    str
+        SHA-256 digest of the compact ASCII JSON canonical fixture rows, binding
+        the generated instrument.
     """
     canonical = json.dumps(canonical_generated_rows(seed), separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def template_digest() -> str:
-    """Digest of the frozen shard templates, questions, joiner,
-    and scripted reply -- the protocol text a payload is
-    checked against.
+    """Bind the frozen multi-turn template text.
+
+    Returns
+    -------
+    str
+        SHA-256 digest of compact ASCII JSON containing the ordered
+        SHARD_TEMPLATES, JOINER and SCRIPTED_REPLY.
     """
     canonical = json.dumps(
         [list(SHARD_TEMPLATES), JOINER, SCRIPTED_REPLY],
@@ -390,12 +428,20 @@ def _pair_counts(records: list[dict[str, Any]], arm_a: str, arm_b: str) -> dict[
 
 
 def aggregate_candidate(records: list[dict[str, Any]]) -> dict[str, Any]:
-    """Per-candidate readouts recomputed from the records
-    alone: per-depth paired blocks (delivery and scripted
-    2x2s, the self-history discordant pair, per-family counts,
-    completion/attrition) and the pooled classification. The
-    diff validator recomputes this exact function over the
-    payload's records and rejects on any disagreement.
+    """Recompute multi-turn readouts for one candidate.
+
+    Parameters
+    ----------
+    records
+        Admitted per-fixture ground records belonging to one candidate.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-depth delivery and scripted paired tables, self-history discordance,
+        per-family counts, completion/attrition, and the pooled classification.
+        The diff validator independently checks equality with the recomputed
+        result.
     """
     depths_out: dict[str, Any] = {}
     for depth in DEPTHS:

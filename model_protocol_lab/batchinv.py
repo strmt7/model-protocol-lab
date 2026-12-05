@@ -157,12 +157,25 @@ def compare_outputs(
 def compare_solo_vs_batched(
     solo: Mapping[str, tuple[int, ...]], batched: Mapping[str, tuple[int, ...]]
 ) -> dict[str, object]:
-    """Compare full solo vs batched output maps, token-for-token.
+    """Compare the complete solo and batched output maps.
 
-    Both maps must cover exactly the same prompt ids. Returns
-    ``{"n_prompts": int, "n_diverged": int, "divergence_rate": float,
-    "per_prompt": {pid: compare_outputs(...)} }``. Raises
-    ``ValueError`` on key-set mismatch or malformed values.
+    Parameters
+    ----------
+    solo
+        Mapping from prompt IDs to each solo continuation token tuple.
+    batched
+        Mapping from the same prompt IDs to batched continuation token tuples.
+
+    Returns
+    -------
+    dict[str, object]
+        Prompt and divergence counts, divergence rate, and per-prompt token
+        comparisons. An empty prompt set has rate 0.0.
+
+    Raises
+    ------
+    ValueError
+        The prompt-ID sets differ or a map value is malformed.
     """
     if not isinstance(solo, Mapping) or not isinstance(batched, Mapping):
         raise ValueError("solo and batched must be mappings")

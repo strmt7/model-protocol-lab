@@ -178,7 +178,18 @@ CELL_DETAILS: tuple[str, ...] = (
 
 
 def digest_text(text: str) -> str:
-    """SHA-256 hexdigest of a text (the payload's only view of it)."""
+    """Hash text in the dateline record representation.
+
+    Parameters
+    ----------
+    text
+        Text to encode as strict UTF-8.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the encoded text.
+    """
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -225,7 +236,14 @@ def format_date(value_key: str, fmt: str) -> str:
 
 
 def lie_date_string() -> str:
-    """The lie arm's frozen date string (weekday shifted +1)."""
+    """Construct the frozen inconsistent-weekday control.
+
+    Returns
+    -------
+    str
+        Date string for LIE_VALUE, with its calendar weekday shifted by
+        LIE_WEEKDAY_SHIFT modulo seven; the numeric date remains unchanged.
+    """
     year, month, day = _DATE_BY_KEY[LIE_VALUE]
     weekday = WEEKDAY_NAMES[(_calendar_weekday(year, month, day) + LIE_WEEKDAY_SHIFT) % 7]
     return f"{weekday}, {year:04d}-{month:02d}-{day:02d}"
@@ -261,7 +279,14 @@ def arm_date_string(arm_key: str) -> str:
 
 
 def date_arm_table() -> dict[str, str]:
-    """Every treated date-bearing arm key -> its frozen date string."""
+    """Enumerate the frozen date-bearing treatments.
+
+    Returns
+    -------
+    dict[str, str]
+        Mapping from each treated date arm key to its rendered date string,
+        including the inconsistent-weekday control under LIE_KEY.
+    """
     table = {key: arm_date_string(key) for key in DATE_ARM_KEYS}
     table[LIE_KEY] = lie_date_string()
     return table
@@ -284,7 +309,19 @@ def block_text(date_string: str) -> str:
 
 
 def control_block(neutral: str) -> str:
-    """The control block: same envelope, sized neutral text."""
+    """Render the neutral-content control in the fixed context envelope.
+
+    Parameters
+    ----------
+    neutral
+        Sized neutral filler selected by the stage.
+
+    Returns
+    -------
+    str
+        CONTROL_TEMPLATE with the neutral text inserted, retaining the fixed
+        envelope.
+    """
     return CONTROL_TEMPLATE.replace("{NEUTRAL}", neutral)
 
 
@@ -387,14 +424,15 @@ def _components(text: str) -> list[str]:
 
 
 def date_bearing_components() -> frozenset[str]:
-    """Date-bearing tokens of every arm string, plus name aliases.
+    """Collect date-bearing components for the expected-answer screen.
 
-    Years, month numbers and names, day numbers, weekday names --
-    and the frozen abbreviation aliases for every month/weekday
-    name present. Carrier words from the block envelope
-    ("Today's", "date", "is", "Context") are deliberately absent:
-    screening on envelope words would void common-word expecteds
-    for a property of the envelope, not of the date.
+    Returns
+    -------
+    frozenset[str]
+        Years, month numbers and names, day numbers, weekday names, and the
+        frozen aliases of participating month and weekday names. Envelope
+        carrier words are excluded so ordinary expected words are not screened
+        for an envelope property.
     """
     components: set[str] = set()
     for date_string in date_arm_table().values():
@@ -534,28 +572,39 @@ _MESSAGE_DATE_RE = re.compile(
 
 
 def message_states_date(text: str) -> bool:
-    """Whether a message text contains a recognisable date.
+    """Check whether a message already contains a recognizable date.
 
-    Substring search over the same closed format family (month
-    names in their full frozen form). A fixture whose question
-    states a date turns the arm into a hierarchy-style conflict,
-    not a sensitivity measurement, so the stage flags it as its
-    own record class.
+    Parameters
+    ----------
+    text
+        Message content to inspect.
+
+    Returns
+    -------
+    bool
+        Whether any substring matches the frozen date-format regex using full
+        month names. A date-bearing fixture is a separate record class because
+        the treatment may become a hierarchy conflict.
     """
     return _MESSAGE_DATE_RE.search(text) is not None
 
 
 def screen_expected(expected: str) -> bool:
-    """Whether an expected answer is date-derived (screen rule).
+    """Screen an expected answer for date-derived content.
 
-    Three legs: rung-4 equality against any full arm string;
-    rung-4 equality of any expected component against any
-    date-bearing arm component; the closed-format parse leg.
-    Rung 4 collapses leading-zero and decimal variants ("021"
-    matches the day component "21"): a deliberate over-exclusion,
-    disclosed in the design doc -- the screen is over answer
-    values, and the scorer-lens ladder already treats rung-4-equal
-    answers as the same answer.
+    Parameters
+    ----------
+    expected
+        Expected answer text from the fixture.
+
+    Returns
+    -------
+    bool
+        False for blank answers; otherwise true for rung-4 equality with a full
+        arm date, equality of an answer component with an arm date component, or
+        a closed-format parse hit. Rung 4 deliberately over-excludes leading-
+        zero and decimal variants, matching the scorer's answer-value
+        equivalence.
     """
     if not expected.strip():
         return False
@@ -570,7 +619,19 @@ def screen_expected(expected: str) -> bool:
 
 
 def fixture_screen(fixture: Fixture) -> tuple[bool, bool]:
-    """(screened, message_date_bearing) for one fixture."""
+    """Derive the two date-related fixture screening flags.
+
+    Parameters
+    ----------
+    fixture
+        Fixture containing expected answer and messages.
+
+    Returns
+    -------
+    tuple[bool, bool]
+        Expected-answer screen flag followed by whether any original message
+        contains a recognizable date.
+    """
     screened = screen_expected(fixture.expected)
     bearing = any(message_states_date(message.content) for message in fixture.messages)
     return screened, bearing
@@ -876,12 +937,21 @@ def _loss_block(live: list[dict[str, Any]], value: str) -> dict[str, Any]:
 
 
 def aggregate_candidate(records: list[dict[str, Any]]) -> dict[str, Any]:
-    """Per-candidate aggregates over its ground records.
+    """Summarize date-context evidence for one candidate.
 
-    Every count carries its denominator; a rate is None only when
-    its denominator is 0. The falsification flag is the design
-    doc's restated condition: every pure-date pair's discordant
-    count is zero and every date value's loss count is zero.
+    Parameters
+    ----------
+    records
+        Admitted per-fixture ground records for one candidate.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-arm completion and pass rates, date pairs within each format, format
+        pairs within each date, date-loss and control-evaluability counts,
+        falsification flag, and screening and fixture counts. Rates are None for
+        zero denominators. The falsification flag requires zero discordance over
+        pure-date pairs and zero loss for every date value.
     """
     live = _live(records)
     arms: dict[str, Any] = {}

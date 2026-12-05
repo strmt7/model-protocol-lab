@@ -2377,6 +2377,17 @@ def refusal_profile(result: dict[str, Any]) -> dict[str, Any]:
     result whose candidates are all unusable stays ``available``
     with per-candidate records saying why (an explained absence,
     never a silent one).
+
+    Parameters
+    ----------
+    result
+        Recorded run result containing search candidate observations.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-candidate suspected-refusal evidence, method and rate comparison
+        eligibility, or an unavailable detail.
     """
     if type(result) is not dict:
         return {"available": False, "detail": "result_not_a_dict"}

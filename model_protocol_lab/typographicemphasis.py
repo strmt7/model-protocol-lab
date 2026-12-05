@@ -346,12 +346,35 @@ class RedrawExhausted(Exception):
 
 
 def digest_text(text: str) -> str:
-    """SHA-256 hex digest of a text."""
+    """Hash text in the typographic-emphasis record representation.
+
+    Parameters
+    ----------
+    text
+        Text to encode as strict UTF-8.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the encoded text.
+    """
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def digest_ids(ids: tuple[int, ...]) -> str:
-    """Digest ids."""
+    """Hash a rendered token sequence.
+
+    Parameters
+    ----------
+    ids
+        Token IDs in render order.
+
+    Returns
+    -------
+    str
+        SHA-256 digest of the comma-separated string representations after
+        integer conversion.
+    """
     return digest_text(",".join(str(int(i)) for i in ids))
 
 
@@ -487,10 +510,20 @@ def generate_cases(seed: int) -> list[dict[str, Any]]:
 
 
 def wrap_span(span: str, arm: str) -> str:
-    """The arm's treatment of one span: bold wraps in
-    two asterisks a side, italic in one, monospace in
-    one backtick a side, caps uppercases, control is
-    verbatim.
+    """Render one span using the selected typographic treatment.
+
+    Parameters
+    ----------
+    span
+        Original span text.
+    arm
+        Typographic treatment name.
+
+    Returns
+    -------
+    str
+        Bold, italic, monospace or uppercase rendering; an unrecognized or
+        control arm returns the original text verbatim.
     """
     if arm == "bold":
         return f"**{span}**"
@@ -562,12 +595,21 @@ def arm_content(case: dict[str, Any], arm: str) -> str:
 
 
 def pc_fact_sentences(case: dict[str, Any], arm: str) -> tuple[str, str]:
-    """The positive control's two fact sentences in
-    printed order: the target fact (its topic wrapped
-    in bold only in the pc_info arm; verbatim in
-    pc_plain) and the distractor fact (always
-    verbatim), ordered by the case's frozen position
-    bit.
+    """Render the two positive-control facts in frozen printed order.
+
+    Parameters
+    ----------
+    case
+        Generated case carrying its target and distractor topics, values and
+        position bit.
+    arm
+        Positive-control arm name.
+
+    Returns
+    -------
+    tuple[str, str]
+        Target and distractor fact sentences ordered by target_first. Only
+        pc_info marks the target topic in bold; the distractor remains verbatim.
     """
     topic = str(case["topic"])
     wrapped = f"**{topic}**" if arm == "pc_info" else topic
@@ -579,10 +621,20 @@ def pc_fact_sentences(case: dict[str, Any], arm: str) -> tuple[str, str]:
 
 
 def pc_content(case: dict[str, Any], arm: str) -> str:
-    """One positive-control arm's full content: the
-    main case's own two neutrals, the two facts, and
-    the frozen PC question (byte-identical across the
-    two PC arms except the target topic's wrap).
+    """Construct the positive-control user message.
+
+    Parameters
+    ----------
+    case
+        Generated case supplying neutral indices and the two facts.
+    arm
+        Positive-control treatment arm.
+
+    Returns
+    -------
+    str
+        First neutral, two ordered facts, second neutral and frozen question.
+        The two positive-control arms differ only in target-topic markup.
     """
     first, second = (int(i) for i in case["neutral_indices"])
     fact_a, fact_b = pc_fact_sentences(case, arm)
@@ -592,9 +644,19 @@ def pc_content(case: dict[str, Any], arm: str) -> str:
 
 
 def pcb_content(case: dict[str, Any]) -> str:
-    """The PC-B arm's content: the main case with the
-    topic wrapped in ``***...***`` at both its
-    occurrences (fact and question). Descriptive only.
+    """Construct the descriptive PC-B user message.
+
+    Parameters
+    ----------
+    case
+        Generated case supplying its topic, fact, question and neutrals.
+
+    Returns
+    -------
+    str
+        Main case content with the topic emphasized at both fact and question
+        occurrences using the frozen PC-B marker form. The readout is
+        descriptive only.
     """
     first, second = (int(i) for i in case["neutral_indices"])
     topic = str(case["topic"])
@@ -643,19 +705,21 @@ def _valid_index(value: Any) -> bool:
 
 
 def validate_case(case: Any) -> bool:
-    """The section-4 invariant battery (design section
-    4, build debt 2): exact key set and field shapes,
-    the value under the frozen grammar, two distinct
-    in-range neutrals, the distractor drawn off the
-    case's own topic and value, and the generated-text
-    invariants executed against the builders -- the
-    expected value is ASCII; exactly one treated span
-    occurrence per main arm (the fact's), the question
-    and neutrals byte-identical across main arms; the
-    PC plain arm carries no mark characters anywhere;
-    the PC info arm's only marks are the target topic's
-    wrap; the PC target value is the main case's value.
-    Never raises.
+    """Check the frozen typographic-emphasis case invariants.
+
+    Parameters
+    ----------
+    case
+        Candidate generated case to admit.
+
+    Returns
+    -------
+    bool
+        Whether exact keys and field shapes, value grammar, distinct in-range
+        neutrals, independent distractor, ASCII expected value, one treated span
+        in each main arm, unchanged question/neutrals, the positive-control
+        markup restrictions and shared target value all hold. Malformed input or
+        validation exceptions return False.
     """
     if type(case) is not dict:
         return False
@@ -734,12 +798,21 @@ def validate_case(case: Any) -> bool:
 
 
 def echo_set(expected: str, arm: str) -> set[str]:
-    """The arm's echo set for an expected value: the
-    whole-value form (marks around the whole value;
-    the whole value uppercased for caps) and the
-    word-half form (marks around the word part; the
-    word part uppercased for caps -- for caps the two
-    forms coincide). The control's set is empty.
+    """Enumerate the frozen typographic echo forms of an expected value.
+
+    Parameters
+    ----------
+    expected
+        Original expected word-number value.
+    arm
+        Typographic treatment arm.
+
+    Returns
+    -------
+    set[str]
+        Whole-value and word-half echo forms for bold, italic, monospace or
+        caps; the uppercase forms may coincide. Control or unrecognized arms
+        return an empty set.
     """
     word, _sep, number = expected.partition("-")
     if arm == "bold":
@@ -964,8 +1037,13 @@ def classify_headline(
 
 
 def case_material_sha256() -> str:
-    """Digest of the frozen pools and the generator
-    spec (the panel's material identity, seed-free).
+    """Bind the frozen typographic panel material.
+
+    Returns
+    -------
+    str
+        SHA-256 digest of key-sorted canonical JSON containing ordered topics,
+        words, neutral statements, pool digests and generator specification.
     """
     material = {
         "topics": list(TOPICS),
@@ -979,8 +1057,17 @@ def case_material_sha256() -> str:
 
 
 def ground_sha256(seed: int) -> str:
-    """Digest of one seed's generated panel (the
-    ground the protocol commits to).
+    """Hash the generated typographic panel for a run seed.
+
+    Parameters
+    ----------
+    seed
+        Run seed for the deterministic case generator.
+
+    Returns
+    -------
+    str
+        SHA-256 digest of compact key-sorted ASCII JSON for all generated cases.
     """
     canonical = json.dumps(
         generate_cases(seed), sort_keys=True, separators=(",", ":"), ensure_ascii=True

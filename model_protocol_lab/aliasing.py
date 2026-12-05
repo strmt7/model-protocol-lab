@@ -150,15 +150,19 @@ def _valid_ids(value: Any, *, nonempty: bool) -> bool:
 
 
 def is_evaluable_ids(value: Any) -> bool:
-    """Whether ``value`` could be a completed cell's input IDs.
+    """Check whether a recorded input-ID sequence is measurable.
 
-    Nonempty is load-bearing: ``core.evaluate``'s abort path
-    records ``input_ids == ()`` for render/encode failures, so the
-    empty tuple is a failure sentinel that collides with itself --
-    two failed candidates would "coincide" on it. Completed cells
-    with empty or malformed IDs are artifact defects (the
-    determinism audit's ``recorded_ids_invalid``), never class
-    members.
+    Parameters
+    ----------
+    value
+        Candidate input IDs from a completed observation.
+
+    Returns
+    -------
+    bool
+        Whether the value is a nonempty list or tuple of exact nonnegative
+        integers. Empty IDs are the render/encode failure sentinel and cannot
+        enter an alias class; malformed IDs are excluded as artifact defects.
     """
     return _valid_ids(value, nonempty=True)
 

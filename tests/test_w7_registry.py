@@ -166,9 +166,9 @@ class RegistryContentTests(unittest.TestCase):
             self.assertIn(i.docs_anchor, headings, i.key)
 
     def test_cli_flags_exist_in_the_cli_parser(self) -> None:
-        cli_source = (Path(__file__).parent.parent / "model_protocol_lab" / "cli.py").read_text(
-            encoding="utf-8"
-        )
+        cli_source = (
+            Path(__file__).parent.parent / "model_protocol_lab" / "cli_parser.py"
+        ).read_text(encoding="utf-8")
         for i in registry.INSTRUMENTS:
             if i.cli_flag is not None:
                 self.assertIn(f'"{i.cli_flag}"', cli_source, i.key)

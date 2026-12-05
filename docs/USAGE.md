@@ -3534,6 +3534,15 @@ measured on one stack is never comparable to the other — the diff
 mirror keys every expectation by the section's own stack and
 reports cross-stack pairs as not comparable.
 
+**Native dependency qualification (December 5).** The historical
+CPU measurements remain valid for their recorded environment. The
+upstream 0.33.0 and 0.34.0 CPU requirement sets currently pin a
+setuptools version with known advisories and exclude the reported
+fixed versions. A new native vLLM installation is not release-qualified
+until a compatible dependency closure has been reviewed. Do not
+override the package metadata to force an incompatible version.
+See the [current dependency and release plan](STATUS_AND_IMPLEMENTATION_PLAN.md).
+
 ```sh
 model-protocol-lab exec-backends \
   --stack vllm \
@@ -3552,10 +3561,12 @@ checkpoint's own config declares none. The llama.cpp options are
 rejected on this arm, never silently ignored — `--gguf`,
 `--base-url`, `--api-key`, and `--timeout` each end the invocation
 with exit 2 — and `--kv-cache-mib`/`--max-model-len` are likewise
-rejected on the llama.cpp arm. Build vLLM 0.33.0 from source with
-`VLLM_TARGET_DEVICE=cpu` for this adapter. The published vLLM wheel
-contains the CUDA extension. The lab accepts only `--hardware-class cpu`
-on the vLLM arm and verifies the engine platform before construction.
+rejected on the llama.cpp arm. The recorded 0.33.0 qualification used
+a from-source CPU build with `VLLM_TARGET_DEVICE=cpu`; its ordinary
+published wheel contains the CUDA extension. The unresolved dependency
+constraint above applies to new qualification. The lab accepts only
+`--hardware-class cpu` on the vLLM arm and verifies the engine platform
+before construction.
 
 The vLLM probe proves, before any cell runs: the installed
 release is the pinned one (the distribution metadata and the

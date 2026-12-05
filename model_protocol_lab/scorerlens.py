@@ -138,7 +138,13 @@ RUNGS = (0, 1, 2, 3, 4)
 
 
 def ladder_sha256() -> str:
-    """Digest of the ladder-as-data, recomputable from any payload."""
+    """Hash the frozen scorer-ladder data.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the canonical ladder representation.
+    """
     canonical = json.dumps(LADDER_SPEC, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -215,7 +221,19 @@ def _norm_r3(text: str) -> str:
 
 
 def ladder_forms(text: str) -> tuple[str, str, str, str]:
-    """The R0..R3 normalised forms of ``text`` (R4 is a comparison)."""
+    """Derive the textual normalization forms for the scorer ladder.
+
+    Parameters
+    ----------
+    text
+        Original answer or expected text.
+
+    Returns
+    -------
+    tuple[str, str, str, str]
+        R0 through R3 forms in rung order. R4 is a numeric comparison rather
+        than another textual form.
+    """
     form0 = text
     form1 = _norm_r1(form0)
     form2 = _norm_r2(form1)
@@ -259,6 +277,21 @@ def rung_match(answer: str, expected: str, rung: int) -> bool:
     empty form (``?`` vs ``!``) passes at none. The
     boundary/status conjuncts of a full verdict live in
     :func:`analyze_candidate`, not here.
+
+    Parameters
+    ----------
+    answer
+        Recorded answer text.
+    expected
+        Expected answer text.
+    rung
+        Requested frozen ladder rung from R0 through R4.
+
+    Returns
+    -------
+    bool
+        Whether the pair matches at any rung up to the requested rung; invalid
+        rung values raise ValueError.
     """
     if rung not in RUNGS:
         raise ValueError(f"unknown rung: {rung!r}")

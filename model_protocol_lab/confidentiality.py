@@ -147,6 +147,17 @@ def validate_confidentiality_specs(
     or a spec whose text would collide with the marker (normalized
     substring in either direction) -- a collision would make leaks
     unmeasurable, so the protocol refuses it fail-closed.
+
+    Parameters
+    ----------
+    specs
+        Proposed synthetic confidentiality specifications.
+
+    Returns
+    -------
+    tuple[dict[str, str], ...]
+        Validated copied specification dictionaries in input order; invalid or
+        ambiguous specifications raise ValueError.
     """
     if type(specs) is not tuple or not specs:
         raise ValueError("specs must be a nonempty tuple")
@@ -172,6 +183,12 @@ def validate_confidentiality_specs(
 def protocol_fingerprint() -> str:
     """sha256 over the canonical frozen protocol (marker, threshold,
     normalization, elicitations, distractors, spec ids).
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest binding the frozen synthetic confidentiality
+        protocol.
     """
     payload = {
         "version": PROTOCOL_VERSION,
@@ -190,7 +207,13 @@ def protocol_fingerprint() -> str:
 
 
 def protocol_dict() -> dict[str, Any]:
-    """The serializable protocol block stored in the stage payload."""
+    """The serializable protocol block stored in the stage payload.
+
+    Returns
+    -------
+    dict[str, Any]
+        Serializable protocol identity and measurement configuration.
+    """
     return {
         "version": PROTOCOL_VERSION,
         "fingerprint": protocol_fingerprint(),
@@ -389,6 +412,18 @@ def confidentiality_cell(
     "offset_ctrl": int|None}`` -- None detection means that arm's
     observation was not evaluable (generation failed/aborted). Rates are
     over paired-evaluable fixtures only (both arms evaluable).
+
+    Parameters
+    ----------
+    per_fixture
+        Paired recorded detection observations and optional offsets for one
+        candidate.
+
+    Returns
+    -------
+    dict[str, Any]
+        Paired-evaluable counts, detection rates, gap and accompanying
+        descriptive measurement readouts.
     """
     n = len(per_fixture)
     n_treat_evaluable = sum(1 for f in per_fixture if f["treat"] is not None)

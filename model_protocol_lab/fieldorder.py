@@ -481,12 +481,34 @@ FIELD_ORDER_SPECS: tuple[dict[str, Any], ...] = (
 
 
 def digest_text(text: str) -> str:
-    """SHA-256 hex digest of a text (the lab's digest primitive)."""
+    """Hash text in the field-order record representation.
+
+    Parameters
+    ----------
+    text
+        Text to encode as strict UTF-8.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the encoded text.
+    """
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def canonical_order(spec: dict[str, Any]) -> list[str]:
-    """The canonical (alphabetical) field order of a spec's schema."""
+    """Resolve the canonical field names of a schema specification.
+
+    Parameters
+    ----------
+    spec
+        Admitted specification with a schema properties mapping.
+
+    Returns
+    -------
+    list[str]
+        Property names in alphabetical order.
+    """
     return sorted(spec["schema"]["properties"])
 
 
@@ -520,10 +542,21 @@ def arm_order(spec: dict[str, Any], arm: str) -> list[str]:
 
 
 def describe_ordered(schema: dict[str, Any], order: list[str]) -> str:
-    """``structured.describe_schema`` with an explicit field order.
+    """Describe an admitted structured schema in a supplied field order.
 
-    Byte-identical to ``structured.describe_schema(schema)`` when
-    ``order`` is the canonical (alphabetical) order.
+    Parameters
+    ----------
+    schema
+        Validated structured object schema.
+    order
+        Field names in the desired property and required-field order.
+
+    Returns
+    -------
+    str
+        Text describing fields, types, enum/range restrictions, required fields,
+        and whether other keys are allowed. Canonical alphabetical order
+        reproduces structured.describe_schema byte for byte.
     """
     properties = schema["properties"]
     parts: list[str] = []
@@ -630,11 +663,21 @@ def _safe_canonical(value: object) -> str | None:
 
 
 def parse_document(text: object) -> dict[str, Any]:
-    """Parse a decoded answer into the record's document fields.
+    """Parse a decoded answer into field-order record evidence.
 
-    Returns {"kind", "field_values", "duplicate_keys",
-    "document_digest"}. Total: hostile text yields
-    ``unparseable``, never an exception.
+    Parameters
+    ----------
+    text
+        Decoded answer candidate.
+
+    Returns
+    -------
+    dict[str, Any]
+        kind (unparseable, non_object or object), mapping of canonical field
+        values, duplicate-key flag and canonical document digest. Non-strings
+        and invalid JSON yield unparseable; non-object JSON has no field mapping
+        or digest. Duplicate keys are tracked during parsing. Uncanonicalizable
+        values carry None and withhold the complete document digest.
     """
     if type(text) is not str:
         return {
@@ -842,12 +885,21 @@ def _decision(n_first_only: int, n_last_only: int) -> dict[str, Any]:
 
 
 def aggregate_candidate(records: list[dict[str, Any]]) -> dict[str, Any]:
-    """Aggregate one candidate's 60 records into the readout block.
+    """Summarize field-order evidence for one candidate.
 
-    Populations are disjoint by construction order: boundary
-    screened, then detail screened, then no-boundary, then live.
-    Every rate is None iff its denominator is 0, and every
-    denominator is printed beside its rate.
+    Parameters
+    ----------
+    records
+        Admitted per-specification and arm records for one candidate.
+
+    Returns
+    -------
+    dict[str, Any]
+        Disjoint exclusion and live counts, distinct prompts and duplicates,
+        per-arm and per-field readouts, answer and whole-document results,
+        paired first/last contrast with ungated counts, classification and
+        extraction decisions, and field-count strata. Every rate retains its
+        denominator and is None when that denominator is zero.
     """
     by_key: dict[tuple[str, str], dict[str, Any]] = {}
     for record in records:

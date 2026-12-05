@@ -217,7 +217,18 @@ JITTER_GRID: tuple[dict[str, Any], ...] = (
 
 
 def digest_text(text: str) -> str:
-    """SHA-256 hex digest of a text (the records' digest form)."""
+    """Hash text in the history-frame record representation.
+
+    Parameters
+    ----------
+    text
+        Text to encode as strict UTF-8.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the encoded text.
+    """
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -240,8 +251,22 @@ def digest_ids(ids: tuple[int, ...]) -> str:
 
 
 def donor_format(arm: str) -> Format:
-    """The frozen donor Format for a foreign arm, from the
-    catalog. Raises ValueError on an unknown arm.
+    """Resolve the frozen donor format for a foreign-history arm.
+
+    Parameters
+    ----------
+    arm
+        Foreign arm name in DONOR_FAMILIES.
+
+    Returns
+    -------
+    Format
+        Catalog format identified by the arm's frozen family mapping.
+
+    Raises
+    ------
+    ValueError
+        The arm has no donor-family mapping.
     """
     from .catalog import CATALOG
 
@@ -272,10 +297,21 @@ def _segment(fmt: Format, messages: tuple[Any, ...], indices: range) -> str:
 
 
 def history_segment(fmt: Format, messages: tuple[Any, ...]) -> str:
-    """The history segment of ``messages`` framed by ``fmt``:
-    the first ``HISTORY_TURNS`` messages under the frozen
-    segment semantics (no leading bos -- the prompt-initial
-    bos is the final format's, added by :func:`hybrid_text`).
+    """Render the historical messages using one format's framing.
+
+    Parameters
+    ----------
+    fmt
+        Format supplying history-role framing.
+    messages
+        Ordered conversation messages.
+
+    Returns
+    -------
+    str
+        Segment containing up to HISTORY_TURNS initial messages, with no leading
+        BOS. The prompt-initial BOS belongs to the final format and is inserted
+        by hybrid_text.
     """
     return _segment(fmt, messages, range(min(HISTORY_TURNS, len(messages))))
 
@@ -478,12 +514,20 @@ def verbatim_applicable(own_bos_digest: Any, donor_bos_digest: Any) -> bool:
 
 
 def stage_fixtures(fixtures: tuple[Any, ...]) -> tuple[Any, ...]:
-    """Amendment A5's construction: take
-    ``build_history_fixtures``' prepended messages and
-    re-wrap them under each fixture's ORIGINAL id, original
-    ``expected``, and this module's frozen group label. The
-    built fixtures' namespaced ids are never used (they
-    would change the request seed of every cell).
+    """Build the history-frame stage fixtures while retaining request identities.
+
+    Parameters
+    ----------
+    fixtures
+        Original fixtures in input order.
+
+    Returns
+    -------
+    tuple[Any, ...]
+        Fixture objects with history prepended by build_history_fixtures, each
+        retaining the original ID and expected answer and using the frozen stage
+        group. Namespaced generated IDs are not used because they would change
+        request seeds.
     """
     from .core import Fixture
     from .synthhistory import build_history_fixtures
@@ -496,11 +540,19 @@ def stage_fixtures(fixtures: tuple[Any, ...]) -> tuple[Any, ...]:
 
 
 def framing_literals(fmt: Format) -> tuple[str, ...]:
-    """The distinct nonempty framing literals a history
-    segment in ``fmt``'s framing is built from: bos, per-role
-    prefixes, and the resolved per-role terminators. The open
-    suffix is excluded -- the history family's open suffix
-    never appears in any prompt.
+    """List the framing literals used by a history segment.
+
+    Parameters
+    ----------
+    fmt
+        Format providing BOS, role prefixes, and resolved role terminators.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Distinct nonempty literals in first-occurrence order. The open suffix is
+        omitted because the history donor's open suffix is not part of the
+        prompt.
     """
     values = (
         fmt.bos,
@@ -547,7 +599,13 @@ def encoding_stratum(backend: Any, fmt: Format) -> dict[str, Any]:
 
 
 def segment_rule_sha256() -> str:
-    """Digest of the frozen segment-rule text."""
+    """Bind the frozen history segment rule.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of SEGMENT_RULE_TEXT encoded as UTF-8.
+    """
     return digest_text(SEGMENT_RULE_TEXT)
 
 
@@ -704,13 +762,20 @@ def decompose_pair(own_cell: dict[str, Any], foreign_cell: dict[str, Any]) -> st
 
 
 def random_labeller_fire_rate(n: int) -> float:
-    """Exact asymmetric-fire probability of the frozen rule
-    under the random labeller (each arm passes independently
-    with probability 1/2), by exact enumeration over the
-    discordant count and its split. Reproduces the design's
-    tabulated rows (n=100 -> 0.0367). Below the n floor the
-    classification is always ``insufficient``, so the fire
-    rate is 0.
+    """Calculate the random-labeller false-label probability.
+
+    Parameters
+    ----------
+    n
+        Number of paired independent case units.
+
+    Returns
+    -------
+    float
+        Exact enumeration over the discordant count and its split under
+        independent fair arms. A non-integer or sample below MIN_N returns 0.0
+        because the classification is insufficient. At n=100 the design's
+        rounded rate is 0.0367.
     """
     if type(n) is not int or n < MIN_N:
         return 0.0
@@ -731,11 +796,19 @@ def random_labeller_fire_rate(n: int) -> float:
 
 
 def familywise_expectation(rates: list[float]) -> dict[str, Any]:
-    """Amendment A2's family-wise accounting over the run's
-    emitted classifications: the expected false-label count
-    is the sum of the exact at-n random-labeller fire rates,
-    and P(at least one) assumes independence across
-    decisions. Never a frozen constant.
+    """Combine the false-label rates of emitted classifications.
+
+    Parameters
+    ----------
+    rates
+        Per-decision random-labeller fire probabilities in [0, 1].
+
+    Returns
+    -------
+    dict[str, Any]
+        Decision count, expected false-label count equal to the sum of rates,
+        and probability of at least one under independence between decisions.
+        The result is computed for the actual rates, not a frozen constant.
     """
     expected = sum(rates)
     survival = 1.0
@@ -913,12 +986,20 @@ def _verbatim_aggregate(records: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def aggregate_candidate(records: list[dict[str, Any]]) -> dict[str, Any]:
-    """Per-candidate aggregates over its ground records:
-    per-arm completion and attrition, the two headline
-    contrasts, and the descriptive verbatim readout. Every
-    count carries its denominator; discordance is never
-    pooled across candidates -- this function sees one
-    candidate's records only.
+    """Summarize history-frame evidence for one candidate.
+
+    Parameters
+    ----------
+    records
+        Admitted ground records for the same candidate.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-arm completion, pass rate and attrition, headline contrasts,
+        descriptive verbatim results, operating characteristics, jitter grid and
+        fixture count. Counts retain their denominators and discordance is not
+        pooled across candidates.
     """
     arms: dict[str, Any] = {}
     for key in ARM_KEYS:

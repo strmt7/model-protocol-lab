@@ -21,10 +21,23 @@ PassingMap = dict[str, tuple[str, ...]]
 
 
 def validate_fixture_ids(fixture_ids: object) -> tuple[str, ...]:
-    """Validate and return the ordered ``fixture_ids`` tuple.
+    """Validate the ordered fixture-ID tuple used by portfolio analysis.
 
-    Raise ValueError for an empty tuple, a duplicate ID, or a value other
-    than a tuple of nonempty strings.
+    Parameters
+    ----------
+    fixture_ids
+        Proposed nonempty tuple of unique nonempty strings.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Validated fixture IDs in their original order.
+
+    Raises
+    ------
+    ValueError
+        Input is not a nonempty tuple of nonempty strings or contains a
+        duplicate ID.
     """
     if type(fixture_ids) is not tuple or not fixture_ids:
         raise ValueError("fixture_ids must be a nonempty tuple")

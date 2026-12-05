@@ -90,7 +90,23 @@ def validate_demo_pool(fixtures: object) -> tuple[Fixture, ...]:
 
 
 def validate_eval_fixtures(fixtures: object) -> tuple[Fixture, ...]:
-    """Validate the held-out measurement fixtures; returns them as a tuple."""
+    """Validate the held-out few-shot measurement fixtures.
+
+    Parameters
+    ----------
+    fixtures
+        Proposed held-out fixture tuple.
+
+    Returns
+    -------
+    tuple[Fixture, ...]
+        Validated nonempty tuple of exact Fixture instances in input order.
+
+    Raises
+    ------
+    ValueError
+        The input is not a nonempty tuple or contains a non-Fixture value.
+    """
     return _fixture_tuple(fixtures, "eval fixtures")
 
 
@@ -113,16 +129,29 @@ def sample_demos(
     k: int = FEWSHOT_K,
     seed: int = FEWSHOT_SEED,
 ) -> tuple[Fixture, ...]:
-    """Seeded demo-set sampler over the search-split pool.
+    """Select a reproducible demonstration set from the search pool.
 
-    The k fixtures with the smallest keyed ``(sha256(seed, id), id)``
-    sort keys are returned in key order: the selected set is
-    independent of the caller's input order and reproducible for a
-    fixed seed. Returns exactly ``k`` demos in sampled (key) order.
-    Raises ``ValueError`` on a bad pool, a non-positive ``k``, a bad
-    seed, or a pool smaller than ``k`` (the caller -- the stage --
-    converts the too-small case into the fail-closed
-    ``insufficient_demo_pool`` detail instead of raising).
+    Parameters
+    ----------
+    pool
+        Nonempty search-split tuple of Fixture instances.
+    k
+        Positive number of demonstrations to select.
+    seed
+        Unsigned 64-bit integer selection seed.
+
+    Returns
+    -------
+    tuple[Fixture, ...]
+        Exactly k fixtures with the smallest keyed SHA-256 and fixture-ID sort
+        keys, returned in key order independently of caller input ordering for
+        distinct fixture identities.
+
+    Raises
+    ------
+    ValueError
+        The pool, k or seed is invalid, or the pool is smaller than k. The stage
+        translates a small pool to insufficient_demo_pool.
     """
     clean = validate_demo_pool(pool)
     if type(k) is not int or k <= 0:
@@ -156,10 +185,22 @@ def demo_permutations(demos: tuple[Fixture, ...]) -> tuple[tuple[Fixture, ...], 
 
 
 def demo_question_text(demo: Fixture) -> str:
-    """The demo's question text: its user-turn contents joined by newline.
+    """Extract the demonstration's question text.
 
-    Raises ``ValueError`` when the demo fixture has no user message (a
-    demo without a question is meaningless).
+    Parameters
+    ----------
+    demo
+        Demonstration fixture containing user messages.
+
+    Returns
+    -------
+    str
+        User-turn contents joined with newline separators in message order.
+
+    Raises
+    ------
+    ValueError
+        The fixture is invalid or has no user message.
     """
     if type(demo) is not Fixture:
         raise ValueError("demo must be a Fixture")
@@ -336,12 +377,26 @@ def change_rate(
 
 
 def order_sensitivity(rates: tuple[float | None, ...]) -> float | None:
-    """Population std of the per-order change rates; None when empty.
+    """Measure dispersion among demonstration-order change rates.
 
-    With the v1 two-orders design this is |r_a - r_b| / 2, in [0, 0.5].
-    None rates are skipped (an order with no evaluable fixture contributes
-    no information); None is returned when no order has a rate. Raises
-    ``ValueError`` on non-tuple input or rates outside [0, 1].
+    Parameters
+    ----------
+    rates
+        Tuple of per-order numeric change rates in [0, 1], or None for
+        unevaluable orders.
+
+    Returns
+    -------
+    float | None
+        Population standard deviation of present rates, or None when none are
+        available. For two present rates it is their absolute difference divided
+        by two, bounded by 0.5.
+
+    Raises
+    ------
+    ValueError
+        The input is not a tuple, or a non-None rate is not a finite numeric
+        value in [0, 1].
     """
     if type(rates) is not tuple:
         raise ValueError("rates must be a tuple")

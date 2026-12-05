@@ -205,7 +205,18 @@ class _StackUnreachable(Exception):
 
 
 def sha256_hex(data: bytes) -> str:
-    """SHA-256 hex digest of ``data`` (record digests are lowercase hex)."""
+    """Hash bytes for a serving receipt.
+
+    Parameters
+    ----------
+    data
+        Exact byte sequence to hash.
+
+    Returns
+    -------
+    str
+        Lowercase SHA-256 hexadecimal digest.
+    """
     return hashlib.sha256(data).hexdigest()
 
 
@@ -637,7 +648,14 @@ class StackCapabilities:
     include_stop_str_in_output: bool
 
     def as_dict(self) -> dict[str, bool]:
-        """Return the probed booleans under the serving receipt's capability keys."""
+        """Project probed capability flags into the serving receipt schema.
+
+        Returns
+        -------
+        dict[str, bool]
+            Mapping of the receipt's capability names to their observed Boolean
+            flags.
+        """
         return {
             "raw_token_ids": self.raw_token_ids,
             "stop_token_ids": self.stop_token_ids,
@@ -763,7 +781,14 @@ class ExecutionBackend(Protocol):
 
     @property
     def capabilities(self) -> StackCapabilities:
-        """Return the current capability flags for this backend."""
+        """Expose the execution backend's current capability flags.
+
+        Returns
+        -------
+        StackCapabilities
+            Capability record for the probed serving backend, used to gate supported
+            measurement paths.
+        """
         ...
 
     def probe(self) -> StackIdentity:
@@ -3345,7 +3370,14 @@ class RecordSink:
 
     @property
     def budget_tripped(self) -> bool:
-        """Return whether the sink has stopped admitting records at its byte limit."""
+        """Check whether the serving record sink has exhausted its byte allowance.
+
+        Returns
+        -------
+        bool
+            Whether the sink has stopped admitting records because the byte limit
+            was reached.
+        """
         return self._budget_tripped
 
     def finalize(self, summary: Mapping[str, Any]) -> None:

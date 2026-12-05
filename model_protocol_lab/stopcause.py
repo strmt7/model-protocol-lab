@@ -52,10 +52,24 @@ STOP_UNKNOWN = "stop_unknown"
 
 
 def first_position(output_ids: object, token_id: int) -> int | None:
-    """First index of ``token_id`` in ``output_ids``, or ``None``.
+    """Find the first occurrence of a token in a recorded continuation.
 
-    Raises ``ValueError`` when ``output_ids`` is not a tuple of
-    nonnegative ints or ``token_id`` is not a nonnegative int.
+    Parameters
+    ----------
+    output_ids
+        Tuple of exact nonnegative integer token IDs.
+    token_id
+        Exact nonnegative integer ID to locate.
+
+    Returns
+    -------
+    int | None
+        Zero-based index of the first match, or None if absent.
+
+    Raises
+    ------
+    ValueError
+        The sequence or token ID has the wrong type or a negative value.
     """
     if type(token_id) is not int or token_id < 0:
         raise ValueError("token_id must be a nonnegative int")
@@ -206,16 +220,26 @@ def cause_rates(causes: list[str]) -> dict[str, float]:
 
 
 def aggregate_cause_records(records: list[dict[str, object]]) -> dict[str, object]:
-    """Aggregate validated per-observation stop-cause records.
+    """Aggregate validated stop-cause observation records.
 
-    Each record is ``{"cause": str, "over_generated": int}``. Returns
-    ``{"n", "cause_counts", "cause_rates", "over_generation_rate",
-    "would_stop_early_rate", "max_length_rate"}`` where
-    ``would_stop_early_rate`` is the fraction of observations where a
-    stop-aware engine would have terminated before the cap (an EOS or
-    stop-string mechanism fired) and ``over_generation_rate`` is the
-    fraction with bleed tokens past the first EOT. Raises
-    ``ValueError`` on malformed records.
+    Parameters
+    ----------
+    records
+        Records carrying a stop cause and nonnegative over-generated token
+        count.
+
+    Returns
+    -------
+    dict[str, object]
+        Count, cause counts and rates, over-generation rate, would-stop-early
+        rate and max-length rate. Early termination denotes a stop-aware
+        mechanism firing before the cap; over-generation counts observations
+        with bleed past the first boundary. Empty denominators yield 0.0.
+
+    Raises
+    ------
+    ValueError
+        A record is malformed.
     """
     if type(records) is not list:
         raise ValueError("records must be a list")

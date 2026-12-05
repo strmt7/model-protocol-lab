@@ -1309,6 +1309,19 @@ def toolcall_adherence(
 
     Never raises on malformed input: returns ``{"available": False}``
     with a ``detail`` code.
+
+    Parameters
+    ----------
+    candidates
+        Ordered candidate names.
+    stage
+        Recorded synthetic tool-call measurement stage.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-candidate adherence readouts, weakness and rate gaps, or an
+        unavailable detail.
     """
     if (
         not isinstance(candidates, tuple)
@@ -1404,6 +1417,18 @@ def aliasing_profile(result: dict[str, Any]) -> dict[str, Any]:
     public ``results.json`` shape -- is ``observations_stripped``:
     the audit is unavailable there by design, never a null result
     manufactured from absent input.
+
+    Parameters
+    ----------
+    result
+        Recorded run result containing the search observations and candidate
+        identity evidence.
+
+    Returns
+    -------
+    dict[str, Any]
+        Availability, per-candidate/cohort alias readouts and effective counts,
+        or an explained unavailable detail.
     """
     if type(result) is not dict:
         return {"available": False, "detail": "result_not_a_dict"}

@@ -80,10 +80,22 @@ MUTATION_DESCRIPTIONS = {
 
 
 def validate_mutations(names: object) -> tuple[str, ...]:
-    """Validate a mutation list; returns the canonical tuple.
+    """Validate the requested whitespace measurement treatments.
 
-    ``names`` must be a nonempty tuple/list of known mutation names
-    (duplicates rejected). Raises ``ValueError`` otherwise.
+    Parameters
+    ----------
+    names
+        Nonempty list or tuple of known mutation names without duplicates.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Validated mutation names in their supplied order.
+
+    Raises
+    ------
+    ValueError
+        The input type, list contents or uniqueness is invalid.
     """
     # isinstance (not type-is) so mypy narrows the element type below.
     if not isinstance(names, (tuple, list)) or not names:
@@ -101,11 +113,25 @@ def validate_mutations(names: object) -> tuple[str, ...]:
 
 
 def apply_mutation(text: str, mutation: str) -> str:
-    """Apply one whitespace mutation to rendered prompt text.
+    """Apply one frozen whitespace treatment to rendered prompt text.
 
-    Pure and total over valid inputs. Raises ``ValueError`` when
-    ``text`` is not a string or ``mutation`` is not a known mutation
-    name (fail-closed: never a silent no-op).
+    Parameters
+    ----------
+    text
+        Original rendered prompt.
+    mutation
+        Known whitespace treatment name.
+
+    Returns
+    -------
+    str
+        Transformed text for that treatment; a treatment can leave text
+        unchanged when its condition is absent.
+
+    Raises
+    ------
+    ValueError
+        Text is not a string or the mutation name is unknown.
     """
     if type(text) is not str:
         raise ValueError("text must be a string")
@@ -160,24 +186,27 @@ def compare_id_sequences(base_ids: object, variant_ids: object) -> bool:
 
 
 def aggregate_mutation_records(records: list[dict[str, object]]) -> dict[str, object]:
-    """Aggregate validated per-mutation whitespace records.
+    """Summarize validated whitespace mutation readouts.
 
-    Each record is ``{"mutation": str, "n_fixtures": int,
-    "n_evaluable": int, "n_ids_divergent": int, "n_verdict_flips": int,
-    "n_same_ids_verdict_flips": int}``. ``n_verdict_flips`` counts every
-    flip; ``n_same_ids_verdict_flips`` is the subset that flipped on
-    *identical* ids (a backend-determinism finding). Returns
-    ``{"per_mutation": ..., "n_fragile_mutations": int,
-    "max_ids_divergence_rate": float, "max_verdict_flip_rate": float,
-    "whitespace_robust": bool}`` where a mutation is fragile only when a
-    verdict flipped on *divergent* ids (``n_fragile_flips =
-    n_verdict_flips - n_same_ids_verdict_flips``), and a candidate is
-    whitespace-robust only when no mutation diverged in ids and no
-    mutation is fragile. Same-ids flips are reported under
-    ``n_same_ids_verdict_flips`` and never count as fragility -- counting
-    backend nondeterminism as whitespace fragility would be dishonest.
-    Rates are 0.0 on empty denominators. Raises ``ValueError`` on
-    malformed records.
+    Parameters
+    ----------
+    records
+        Per-mutation fixture, evaluable, ID-divergence, verdict-flip and same-
+        ID-flip counts.
+
+    Returns
+    -------
+    dict[str, object]
+        Per-mutation rates, fragile-mutation count, maximum ID-divergence and
+        verdict-flip rates, and whitespace-robust flag. Fragile flips subtract
+        same-ID flips, which remain backend-determinism evidence rather than
+        whitespace fragility. Robust requires no ID divergence and no fragile
+        mutation. Empty denominators yield 0.0.
+
+    Raises
+    ------
+    ValueError
+        A mutation record is malformed.
     """
     if type(records) is not list:
         raise ValueError("records must be a list")
@@ -274,7 +303,13 @@ class WsScanBackend:
 
     @property
     def mutation(self) -> str:
-        """Return the mutation."""
+        """Expose the wrapper's selected whitespace treatment.
+
+        Returns
+        -------
+        str
+            Retained mutation name used by the prompt wrapper.
+        """
         return self._mutation
 
     def encode(self, text: str) -> tuple[int, ...]:

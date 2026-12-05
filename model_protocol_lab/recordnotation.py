@@ -355,7 +355,18 @@ OPERATING_CHARACTERISTICS: dict[str, Any] = {
 
 
 def digest_text(text: str) -> str:
-    """SHA-256 hex digest of a text (the records' digest form)."""
+    """Hash text in the record-notation record representation.
+
+    Parameters
+    ----------
+    text
+        Text to encode as strict UTF-8.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the encoded text.
+    """
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -377,24 +388,45 @@ def digest_ids(ids: tuple[int, ...]) -> str:
 
 
 def table_shape(index: int) -> tuple[int, tuple[str, ...]]:
-    """The frozen shape of case ``index``: records
-    4 + (index mod 3); three fields on even indices, four on
-    odd. Over index mod 6 the shapes are (4,3), (5,4), (6,3),
-    (4,4), (5,3), (6,4) -- every combination exactly once.
+    """Resolve the frozen table shape for an index.
+
+    Parameters
+    ----------
+    index
+        Case index whose parity and residue select the shape.
+
+    Returns
+    -------
+    tuple[int, tuple[str, ...]]
+        Row count equal to 4 + index modulo 3, followed by the three-field tuple
+        for even indices or four-field tuple for odd indices. A six-index cycle
+        covers every shape once.
     """
     return 4 + (index % 3), (FIELDS_4 if index % 2 else FIELDS_3)
 
 
 def generate_case(seed: int, index: int) -> dict[str, Any]:
-    """The frozen generated case ``index`` (0-23) at ``seed``.
+    """Generate a deterministic record-notation case.
 
-    The RNG call sequence is frozen (amendment A; see
-    GENERATOR_SPEC): per value draw, the word first
-    (``WORDS[rng.randrange(24)]``), then the number
-    (``rng.randrange(1000, 10000)``); duplicates are consumed
-    and discarded; the table fills row-major over the
-    alphabetical fields; the queried record index is the next
-    draw after the table is complete.
+    Parameters
+    ----------
+    seed
+        Exact integer seed.
+    index
+        Case index in the frozen 24-case panel.
+
+    Returns
+    -------
+    dict[str, Any]
+        Fixture ID, row-major table, queried row index, key and expected value.
+        Each RNG value draw chooses the word then number; collisions are
+        consumed and discarded, fields are alphabetical, and the queried row
+        index is drawn after filling the table.
+
+    Raises
+    ------
+    ValueError
+        The seed is not an exact integer.
     """
     if type(seed) is not int:
         raise ValueError("record-notation seed must be an int")
@@ -425,7 +457,18 @@ def generate_case(seed: int, index: int) -> dict[str, Any]:
 
 
 def generate_cases(seed: int) -> tuple[dict[str, Any], ...]:
-    """The full 24-case panel at ``seed``, in case order."""
+    """Generate the full frozen record panel.
+
+    Parameters
+    ----------
+    seed
+        Integer seed shared by the case generators.
+
+    Returns
+    -------
+    tuple[dict[str, Any], ...]
+        CASE_COUNT generated cases in ascending case-index order.
+    """
     return tuple(generate_case(seed, index) for index in range(CASE_COUNT))
 
 
@@ -474,16 +517,27 @@ def render_prose(table: list[dict[str, str]]) -> str:
 
 
 def parse_prose(text: str) -> list[dict[str, str]]:
-    """The exhibited inverse of render_prose (candidate
-    section 3.2): split the rendering into sentences at the
-    sentence boundaries; within a sentence, normalise the
-    join forms to the separator ``, the `` and split; each
-    segment has the unique form ``the <field> is <value>``.
-    Segmentation is unique because every separator contains a
-    space, a comma, a period, or an uppercase letter, and no
-    legal value or field name contains any of those
-    characters. Raises ValueError on text render_prose could
-    not have produced.
+    """Parse the structural inverse of the generated prose notation.
+
+    Parameters
+    ----------
+    text
+        Prose rendering in the frozen generated syntax.
+
+    Returns
+    -------
+    list[dict[str, str]]
+        One dictionary per sentence, with fields and values separated by the
+        frozen join and is phrases. The separators are unambiguous for admitted
+        generated fields and values. This is a structural parser, not a general
+        schema validator; validate_case checks exact regeneration and round-trip
+        equivalence.
+
+    Raises
+    ------
+    ValueError
+        The final period, sentence opening, or a required nonempty field/value
+        separator is absent.
     """
     if not text.endswith("."):
         raise ValueError("prose rendering must end with a period")
@@ -533,21 +587,17 @@ def arm_content(case: dict[str, Any], arm: str) -> str:
 
 
 def audit_answer_embedding() -> dict[str, Any]:
-    """The answer-embedding audit over the frozen lists
-    (amendment B, its guard set stated exactly).
+    """Audit lexical overlap in the frozen record-notation prompt material.
 
-    Template side: no field name, question-template token, or
-    contract token shares a 4-character prefix with, or is a
-    prefix of, any value word -- executed here over the frozen
-    lists (0 violations, asserted by the stage). Instantiated
-    side, printed and never hidden: the instantiated question
-    embeds the key value, whose word shares its own 4-character
-    prefix for every possible key word (24 of 24), and the
-    answer's word equals the key's word with analytic
-    probability 8999/215999 -- the answer value is uniform over
-    the 215,999 values distinct from the key's, 8,999 of which
-    share the key's word. Arm-symmetric (the question is
-    byte-identical across arms); no redraw rule is applied.
+    Returns
+    -------
+    dict[str, Any]
+        Count of template token/value-word violations (same four-character
+        prefix or either a prefix of the other), key-word prefix cases and
+        total, and analytic answer/key same-word rate 8999/215999 under the
+        distinct-value draw. The instantiated question contains the key value,
+        so its word shares its own prefix in all 24 key-word cases; the question
+        is identical across arms and no redraw removes that overlap.
     """
     tokens = set(FIELDS_4)
     tokens.update(re.findall(r"[a-z]+", QUESTION_TEMPLATE.replace("{key}", " ").lower()))
@@ -572,10 +622,14 @@ EMBEDDING_AUDIT: dict[str, Any] = audit_answer_embedding()
 
 
 def case_material_sha256() -> str:
-    """Digest over every frozen text and list the generator
-    draws from, so the protocol binds the population's
-    definition -- including the frozen RNG call sequence --
-    not just its seed.
+    """Bind the frozen record-notation material and generator.
+
+    Returns
+    -------
+    str
+        SHA-256 digest of compact key-sorted ASCII JSON including words, field
+        lists, key/answer fields, question and answer contract, RNG
+        specification, case count, arms, and embedding audit.
     """
     material = {
         "words": list(WORDS),
@@ -595,10 +649,19 @@ def case_material_sha256() -> str:
 
 
 def ground_sha256(seed: int) -> str:
-    """Digest over the seed's generated ground population
-    (canonical rows binding fixture id, the table in record
-    sequence, the queried index, the key, and the expected
-    answer of every case).
+    """Hash the generated record panel for a run seed.
+
+    Parameters
+    ----------
+    seed
+        Integer seed for deterministic panel generation.
+
+    Returns
+    -------
+    str
+        SHA-256 digest of ordered canonical JSON rows containing each fixture
+        ID, table in record order with fields sorted, queried index, key, and
+        expected value.
     """
     rows = [
         [
@@ -696,20 +759,23 @@ def records_bytes(records_by_candidate: dict[str, list[dict[str, Any]]]) -> int:
 
 
 def validate_case(case: dict[str, Any], seed: int) -> bool:
-    """The pre-generation invariant battery over one case
-    (candidate sections 2 and 3), executed by the stage before
-    any generation and re-executed on the frozen material in
-    the tests: the case equals its regeneration from the seed
-    (the frozen RNG sequence, amendment A); the shape schedule
-    holds; every value conforms to the alphabet with its word
-    in the frozen list and its number in [1000, 9999]; values
-    are pairwise distinct; the key (zone) is unique; the
-    expected answer appears in exactly one row; the two arm
-    renderings are byte-divergent; the JSON rendering contains
-    no backslash (escaping unreachable); parse_prose inverts
-    render_prose and json.loads inverts render_json on this
-    table; the arm contents carry the question and contract
-    exactly; the embedding audit's template side is clean.
+    """Check one case against the frozen pre-generation invariants.
+
+    Parameters
+    ----------
+    case
+        Candidate generated case.
+    seed
+        Original run seed for exact regeneration.
+
+    Returns
+    -------
+    bool
+        Whether the fixture ID and exact regeneration, scheduled shape, distinct
+        valid values, unique key and expected row, queried row, divergent
+        prose/JSON rendering, escape-free JSON, both parser inverses, exact
+        question/contract placement, and template embedding audit all agree.
+        Exceptions or malformed input return False.
     """
     try:
         fixture_id = str(case["fixture_id"])
@@ -916,24 +982,25 @@ def _regrade_verdict(cell: dict[str, Any], expected: str, transform: Any) -> boo
 def aggregate_candidate(
     records: list[dict[str, Any]], cases: tuple[dict[str, Any], ...]
 ) -> dict[str, Any]:
-    """Per-candidate aggregates over its ground records.
+    """Aggregate record-notation readouts for one candidate.
 
-    ``cases`` is the regenerated panel (``generate_cases`` of
-    the run seed): the section 4.4 diagnostics are functions
-    of the expected value and the carried answer texts, so the
-    aggregate takes the cases beside the records, matched by
-    fixture id. Readouts, in the report's printed order: the
-    audit counts; per-arm completion, pass rate, attrition,
-    decomposition, and (headline arms) the echo and
-    parsed-value rates; the headline population (live cases --
-    not closed-book screened -- with both headline cells
-    completed, minus same-ids anomalies) with its discordance
-    count, direction, decomposition, per-arm paired rates, and
-    resolution (amendment F); the id report; and the
-    sensitivities (discordance over the unscreened paired set;
-    R1 and fence regrade discordance over the headline
-    population). Discordance is never pooled across candidates
-    -- this function sees one candidate's records only.
+    Parameters
+    ----------
+    records
+        Admitted ground records for a single candidate.
+    cases
+        Regenerated panel for the run seed, matched to records by fixture ID.
+
+    Returns
+    -------
+    dict[str, Any]
+        Screening audit; per-arm completion, pass rate, attrition and
+        decomposition; headline failure echo and parsed-value readouts; paired
+        discordance direction and decomposition, rates and resolution over live
+        pairs excluding same-ID anomalies; input-ID diagnostics; unscreened and
+        R1/fence regrade sensitivities; operating characteristics and
+        completeness counts. Expected answers and carried texts support the
+        diagnostics, and discordance is never pooled across candidates.
     """
     from .scorerlens import _fence_strip, _norm_r1
 

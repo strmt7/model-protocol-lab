@@ -79,14 +79,19 @@ DEFAULT_BLOCK_SIZE = 16
 
 
 def is_evaluable_prompt(value: object) -> bool:
-    """Whether ``value`` is a measurable prompt token sequence.
+    """Check whether a prompt token sequence can enter cache profiling.
 
-    Pinned predicate (cycle-168 red-team R10/R13): a list or tuple
-    (reports serialize ``input_ids`` as lists; in-memory observations
-    carry tuples), non-empty, whose elements are all exact ``int``
-    (bools are not token ids) and non-negative. Anything else is
-    excluded fail-closed by the aggregation -- visible via ``n`` vs
-    ``n_evaluable``, never coerced and never crashing it.
+    Parameters
+    ----------
+    value
+        Candidate input IDs from a report or in-memory observation.
+
+    Returns
+    -------
+    bool
+        Whether the value is a nonempty list or tuple of exact nonnegative
+        integers. Bools, malformed and empty values are excluded without
+        coercion.
     """
     sequence: Any = value
     if type(sequence) not in (list, tuple) or len(sequence) == 0:

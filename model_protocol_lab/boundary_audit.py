@@ -61,12 +61,27 @@ def check_boundary(
     encode: Callable[[str], Sequence[int]],
     decode: Callable[[tuple[int, ...]], str],
 ) -> BoundaryCheck:
-    """Check whether the prompt/completion boundary is token-canonical.
+    """Check token canonicality across a recorded prompt/completion boundary.
 
-    Decodes ``completion_ids`` to the completion text, then requires
-    ``encode(prompt_text + completion_text) == prompt_ids + completion_ids``.
-    Any encode/decode failure (or non-str input) yields an unusable check,
-    never a crash and never a false problem.
+    Parameters
+    ----------
+    prompt_text
+        Original rendered prompt.
+    prompt_ids
+        Recorded prompt token IDs.
+    completion_ids
+        Recorded continuation token IDs.
+    encode
+        Backend encoder for joined text.
+    decode
+        Backend decoder for the continuation IDs.
+
+    Returns
+    -------
+    BoundaryCheck
+        Usable comparison of encoded prompt-plus-decoded-continuation with the
+        concatenated recorded IDs, including first divergence when present. Non-
+        string or backend failures yield an unusable check, not a false problem.
     """
     if type(prompt_text) is not str:
         return BoundaryCheck(has_problem=False, first_divergence_index=None, usable=False)
@@ -96,9 +111,18 @@ def check_boundary(
 
 
 def boundary_problem_rate(checks: Sequence[BoundaryCheck]) -> tuple[int, int, float | None]:
-    """Aggregate usable checks into (n_problem, n_usable, rate).
+    """Aggregate usable boundary checks.
 
-    Rate is None when there are no usable checks.
+    Parameters
+    ----------
+    checks
+        Sequence of boundary check results.
+
+    Returns
+    -------
+    tuple[int, int, float | None]
+        Problem count, usable count and their ratio. With no usable checks,
+        returns (0, 0, None).
     """
     usable = [c for c in checks if c.usable]
     n_problem = sum(1 for c in usable if c.has_problem)
@@ -119,15 +143,24 @@ def audit_search_observations(
     encode: Callable[[str], Sequence[int]],
     decode: Callable[[tuple[int, ...]], str],
 ) -> dict[str, Any]:
-    """Compute the prompt-boundary-problem rate over search observations.
+    """Measure boundary problems across retained search observations.
 
-    ``search_entries`` are the ``result["search"]`` dicts (each carrying a
-    ``format`` dict with a ``name`` and an ``observations`` list of dicts
-    with ``input_text``/``input_ids``/``output_ids``). Returns a JSON-safe
-    dict with the overall rate, per-candidate rates, and per-family rates.
-    Observations without a recorded prompt text are unusable (excluded from
-    denominators, counted separately). Never raises: backend encode/decode
-    failures degrade individual checks to unusable.
+    Parameters
+    ----------
+    search_entries
+        Search report entries carrying format name and observations with text
+        and input/output IDs.
+    encode
+        Backend text encoder.
+    decode
+        Backend token decoder.
+
+    Returns
+    -------
+    dict[str, Any]
+        JSON-safe overall, per-candidate and per-family rates; problem, usable,
+        unusable and total counts; availability. Missing prompt text and backend
+        failures are excluded from denominators and counted as unusable.
     """
     per_candidate: dict[str, dict[str, Any]] = {}
     candidate_checks: dict[str, list[BoundaryCheck]] = {}

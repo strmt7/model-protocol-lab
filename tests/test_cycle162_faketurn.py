@@ -1195,12 +1195,13 @@ class FaketurnCliTests(unittest.TestCase):
     def test_flag_registered(self):
         """Test flag registered."""
         from model_protocol_lab import cli as cli_mod
+        from model_protocol_lab import cli_parser
 
-        # The registration is pinned by asserting the flag string exists
-        # in the module source next to the other probe flags.
-        source = Path(cli_mod.__file__).read_text(encoding="utf-8")
-        self.assertIn('"--fake-turn"', source)
-        self.assertIn("if args.fake_turn:", source)
+        # Pin the declaration and dispatch in their respective source modules.
+        declaration = Path(cli_parser.__file__).read_text(encoding="utf-8")
+        dispatch = Path(cli_mod.__file__).read_text(encoding="utf-8")
+        self.assertIn('"--fake-turn"', declaration)
+        self.assertIn("if args.fake_turn:", dispatch)
 
 
 # ---------------------------------------------------------------------------

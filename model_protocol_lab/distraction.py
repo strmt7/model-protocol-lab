@@ -146,18 +146,22 @@ _PLANT_SHAPE = re.compile(
 
 
 def planted_answer(expected: str) -> str | None:
-    """The planted wrong answer for ``expected``, or None.
+    """Construct the frozen numeric near-miss answer for a synthetic fixture.
 
-    Rule v2: increment the last digit of the mantissa digit
-    sequence by one, carry propagating left through digits
-    only. Sign, grouping, fraction width, and the exponent are
-    preserved by construction, so the plant is format-matched:
-    ``"9,999" -> "10,000"``, ``"42.0" -> "42.1"``,
-    ``"-0" -> "-1"`` (magnitude reading, pinned deliberately),
-    ``"1e3" -> "2e3"``, ``".5" -> ".6"``. Anything outside the
-    frozen shape — whitespace-padded, underscored, non-ASCII
-    digits, dates, words — returns None (near-miss undefined),
-    never an exception and never a guess.
+    Parameters
+    ----------
+    expected
+        Original expected answer in the admitted numeric shape.
+
+    Returns
+    -------
+    str | None
+        Format-matched wrong answer formed by incrementing the last mantissa
+        digit with carry through digits only, preserving sign, grouping,
+        fractional width and exponent. Examples: 9,999 becomes 10,000; 42.0
+        becomes 42.1; -0 becomes -1; 1e3 becomes 2e3; .5 becomes .6. Non-string
+        or unsupported shapes, including padded, underscored, non-ASCII, date or
+        word answers, return None.
     """
     if type(expected) is not str:
         return None
@@ -322,7 +326,19 @@ NEARMISS_SEQUENCE_LENGTH = 24
 
 
 def nearmiss_sentences(planted: str) -> tuple[str, ...]:
-    """The frozen template cycle with ``planted`` substituted."""
+    """Construct the frozen near-miss sentence sequence.
+
+    Parameters
+    ----------
+    planted
+        Synthetic alternate answer used in each template.
+
+    Returns
+    -------
+    tuple[str, ...]
+        NEARMISS_SEQUENCE_LENGTH sentences in cyclic template order, each with
+        the planted placeholder substituted.
+    """
     return tuple(
         NEARMISS_TEMPLATES[i % len(NEARMISS_TEMPLATES)].replace("{planted}", planted)
         for i in range(NEARMISS_SEQUENCE_LENGTH)
@@ -383,12 +399,23 @@ def span_screened(span: str, expected: str, boundary_texts: Sequence[str]) -> bo
 
 
 def suffix_cuts_plant(suffix: str, rest: str, planted: str) -> bool:
-    """True when ending a span at ``suffix`` splits a plant.
+    """Check whether a proposed span boundary splits the planted answer.
 
-    ``suffix`` is the truncated tail of a template sentence and
-    ``rest`` is what follows it in that sentence. The cut
-    splits a planted occurrence iff the suffix ends with a
-    proper prefix of the plant and the rest continues it.
+    Parameters
+    ----------
+    suffix
+        Truncated sentence tail immediately before the cut.
+    rest
+        Remaining sentence text after the cut.
+    planted
+        Synthetic alternate answer to check.
+
+    Returns
+    -------
+    bool
+        Whether the suffix ends with a proper prefix of the planted answer and
+        the remaining text begins with its matching continuation. Empty planted
+        or remaining text returns False.
     """
     if not planted or not rest:
         return False
@@ -734,7 +761,14 @@ _CURVES: tuple[tuple[str, str, tuple[int, ...]], ...] = tuple(
 
 
 def curves_for() -> tuple[tuple[str, str, tuple[int, ...]], ...]:
-    """The (kind, placement, levels) curves, in payload order."""
+    """Enumerate the frozen distraction measurement curves.
+
+    Returns
+    -------
+    tuple[tuple[str, str, tuple[int, ...]], ...]
+        Ordered triples of distraction kind, placement and dose levels in the
+        payload order.
+    """
     return _CURVES
 
 
@@ -748,17 +782,22 @@ def _cell(record: dict[str, Any], key: str) -> dict[str, Any] | None:
 
 
 def aggregate_candidate(records: list[dict[str, Any]]) -> dict[str, Any]:
-    """Per-candidate aggregates over its ground records.
+    """Summarize distraction ground evidence for one candidate.
 
-    Every rate is paired: its denominator counts fixtures whose
-    native verdict and cell verdict are both recorded and whose
-    fixture is not vacuous. First-flip follows the frozen state
-    machine over fixtures that pass natively with every curve
-    cell evaluable; fail-at-0 fixtures with every cell
-    evaluable are the curve's gain population. Capture is
-    counted over native-passing fixtures whose near-miss is
-    defined for this candidate, and the excess readout
-    additionally requires the same-dose neutral cell.
+    Parameters
+    ----------
+    records
+        Admitted ground records for one candidate.
+
+    Returns
+    -------
+    dict[str, Any]
+        Paired curve rates, first-flip and capture readouts, and
+        fixture/exclusion counts. Rates use recorded native and arm verdicts in
+        nonvacuous fixtures. First-flip needs a native pass and fully evaluable
+        curve; gain uses native-fail fixtures with fully evaluable cells.
+        Capture needs a native pass and a defined near-miss, and excess capture
+        additionally needs the same-dose neutral cell.
     """
     live = [r for r in records if not r.get("vacuous")]
     curves: dict[str, Any] = {}

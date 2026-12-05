@@ -174,7 +174,14 @@ class CellResult:
     disposition: str | None
 
     def as_dict(self) -> dict[str, Any]:
-        """Return the as dict."""
+        """Project one stop-emulation cell into its serialized result.
+
+        Returns
+        -------
+        dict[str, Any]
+            Availability, firing flag and step, truncated IDs as a list, returned
+            text and disposition.
+        """
         return {
             "available": self.available,
             "fired": self.fired,
@@ -194,7 +201,13 @@ class Divergence:
     detail: str
 
     def as_dict(self) -> dict[str, Any]:
-        """Return the as dict."""
+        """Project a classified emulation divergence into a report record.
+
+        Returns
+        -------
+        dict[str, Any]
+            Divergence class, associated stop text and explanatory detail.
+        """
         return {"class": self.kind, "stop_text": self.stop_text, "detail": self.detail}
 
 
@@ -773,6 +786,25 @@ def divergence_section_data(
     :func:`diff_backends`; ValueError with a fixed code on violation.
     Deterministic: identical inputs produce identical output (truncation
     takes the same first-N prefix every run).
+
+    Parameters
+    ----------
+    observations
+        Recorded prompt/output ID evidence in input order.
+    stop_texts
+        Configured stop strings for emulation.
+    eos_id
+        Optional EOS token ID.
+    min_tokens
+        Minimum token setting used by the emulation.
+    backend
+        Backend decoder and stop-semantics support used for the diagnostic.
+
+    Returns
+    -------
+    dict[str, Any] | None
+        Aggregated JSON-safe divergence report, or None when no observation is
+        usable.
     """
     if type(observations) is tuple:
         candidates: list[Any] = list(observations)

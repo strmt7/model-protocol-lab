@@ -633,7 +633,14 @@ _CURRENT_CALL = threading.local()
 
 
 def current_call_event() -> _CallEvent | None:
-    """Return the current thread's tool cancellation event, or None outside a call."""
+    """Expose the cancellation event for the current tool call.
+
+    Returns
+    -------
+    _CallEvent | None
+        Current thread's tool cancellation event, or None outside an active
+        call.
+    """
     return getattr(_CURRENT_CALL, "event", None)
 
 
@@ -858,7 +865,13 @@ def handle_request(
 
 
 def self_test() -> int:
-    """Run the offline probe and discovery checks, returning zero on success."""
+    """Run the offline MCP discovery and probe checks.
+
+    Returns
+    -------
+    int
+        Zero when the self-test succeeds; one on a failed or unavailable check.
+    """
 
     backend = sn.SelfTestBackend()
     fixtures = (

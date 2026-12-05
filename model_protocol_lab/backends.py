@@ -1852,7 +1852,13 @@ class LocalHFBackend:
 
     @property
     def vocab_size(self) -> int:
-        """Return the model vocabulary size, the exclusive upper bound on token IDs."""
+        """Expose the loaded model's vocabulary bound.
+
+        Returns
+        -------
+        int
+            Vocabulary size, the exclusive upper bound on valid model token IDs.
+        """
         size: int = self._vocab_size
         return size
 

@@ -118,7 +118,14 @@ class CaseResult:
     detail: str
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize with a fixed key order (report determinism)."""
+        """Serialize one corpus case outcome in fixed key order.
+
+        Returns
+        -------
+        dict[str, Any]
+            Case name, target, expected/observed outcomes, conformance flag, outcome
+            kind and detail.
+        """
         return {
             "name": self.name,
             "target": self.target,
@@ -140,21 +147,46 @@ class FuzzReport:
 
     @property
     def total(self) -> int:
-        """Number of cases evaluated."""
+        """Count the evaluated loader-conformance cases.
+
+        Returns
+        -------
+        int
+            Number of retained case results.
+        """
         return len(self.results)
 
     @property
     def conforming(self) -> int:
-        """Number of cases whose observed outcome matched the contract."""
+        """Count the loader-conformance cases matching their contracts.
+
+        Returns
+        -------
+        int
+            Number of results whose observed outcome conformed.
+        """
         return sum(1 for result in self.results if result.conform)
 
     @property
     def ok(self) -> bool:
-        """True iff every case conformed (no findings)."""
+        """Check whether the complete loader corpus conformed.
+
+        Returns
+        -------
+        bool
+            Whether conforming count equals the total case count.
+        """
         return self.conforming == self.total
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize with a fixed key order (report determinism)."""
+        """Serialize the full loader-conformance report in fixed key order.
+
+        Returns
+        -------
+        dict[str, Any]
+            Schema, seed, corpus digest, total/conforming/finding counts, verdict,
+            per-target summaries and retained case results.
+        """
         by_target: dict[str, dict[str, int]] = {}
         for target in TARGETS:
             rows = [r for r in self.results if r.target == target]
@@ -450,11 +482,19 @@ def evaluate_case(
 
 
 def run_fuzz(seed: int = 0) -> FuzzReport:
-    """Generate the corpus for ``seed`` and evaluate every case.
+    """Execute the deterministic loader-conformance corpus.
 
-    Cases run on the calling thread in a fresh temp directory; the
-    report contains no paths and no timestamps, so the same seed
-    reproduces it byte-for-byte.
+    Parameters
+    ----------
+    seed
+        Seed selecting the frozen corpus variants.
+
+    Returns
+    -------
+    FuzzReport
+        Report carrying the seed, corpus digest and evaluated outcomes. Runs on
+        the calling thread in a fresh temporary directory; no paths or
+        timestamps enter the result.
     """
     cases = generate_cases(seed)
     with tempfile.TemporaryDirectory(prefix="mpl-fixture-fuzz-") as tmp:
@@ -1556,9 +1596,17 @@ def _file_cases() -> list[FuzzCase]:
 
 
 def generate_cases(seed: int = 0) -> tuple[FuzzCase, ...]:
-    """Build the full published corpus for ``seed``.
+    """Generate the published loader-conformance corpus.
 
-    Controls come first: if a control case ever fails, the harness --
-    not the loaders -- is the first suspect.
+    Parameters
+    ----------
+    seed
+        Seed selecting deterministic JSON and CSV variants.
+
+    Returns
+    -------
+    tuple[FuzzCase, ...]
+        JSON, CSV and filesystem conformance cases in the fixed order, including
+        the controls.
     """
     return tuple(_json_cases(seed) + _csv_cases(seed) + _file_cases())

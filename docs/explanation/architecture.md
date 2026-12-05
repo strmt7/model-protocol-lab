@@ -27,6 +27,8 @@ checkpoint, format, and fixtures. [Usage and interpretation](../USAGE.md)
 
 | Responsibility | Entry point or module | Contract |
 | --- | --- | --- |
+| Command declarations | `cli_parser` | Construct the argument parser and convert pure boundary arguments without importing execution or report orchestration. The historical `cli` imports remain aliases. |
+| Command execution | `cli.main`, `cli.console_main` | Dispatch validated arguments, own cancellation and preserve the console exit and stream contracts. |
 | Fixture admission and authoring | `datasets`, `fixtures build`, `fixtures fuzz` | Normalize and validate inputs with explicit case identities and an isolated split. |
 | Format rendering | `catalog`, `core.Format.render` | Frame an alternating conversation that ends in a user turn, then open its assistant reply. |
 | Local model execution | `backends.LocalHFBackend` | Load a local tokenizer and supported safetensors. Return raw greedy continuation IDs including any generated EOS token. |

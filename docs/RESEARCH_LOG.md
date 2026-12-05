@@ -13045,3 +13045,109 @@ invalid container. The already-imported module guard still executes
 under the test process, and a fresh real worker process now independently
 checks EOF, exit zero and empty streams. The focused tests passed on
 Python 3.11, 3.12, and 3.13. No broad warning suppression was added.
+
+## 2026-12-05 Native CPU serving qualification and dependency constraint
+
+The proposed vLLM 0.34.0 CPU wheel was installed in a separate
+Python 3.12 Linux CPU environment from 153 independently checked
+artifact hashes. The initial resolver selected the PyPI TorchAudio
+2.11.1 distribution, whose native import required a CUDA library
+absent on this CPU host. The original unavailable artifact and
+private import failure were retained. The official CPU TorchAudio
+2.11.0 wheel was selected instead, with its published hash. The
+[TorchAudio installation reference](https://docs.pytorch.org/audio/stable/installation.html)
+and [2.11.0 release](https://github.com/pytorch/audio/releases/tag/v2.11.0)
+explicitly state that its stable ABI supports Torch 2.11 and later.
+The corrected CPU import and full package consistency check passed.
+
+With only the admitted release constant changed in an isolated
+candidate, the actual vLLM 0.34.0+cpu engine using Torch 2.14.0+cpu
+and Transformers 5.22.1 produced 17 concordant records, six
+fidelity fixtures, 13 stop-matrix rows and the expected cache
+isolation on the pinned checkpoint. Its observed block size was
+128 tokens, with 512 MiB explicit KV storage. Cold and divergent
+controls reported zero cached tokens; repeated and shared-prefix
+arms reported 128. The independently implemented report mirror
+accepted the section. The abort probe's terminal result remained
+unobserved; this is not evidence of abort completion or GPU support.
+The unmodified previous admission refused the new version.
+
+The corrected closure then underwent a separate defensive advisory
+audit of all 153 package versions, with zero skipped queries.
+Public release versions were queried for local CPU-suffixed
+artifacts. The audit returned three advisory entries for setuptools
+78.1.1 (two distinct identifiers: PYSEC-2026-3447 and
+[GHSA-xmj3-9gf7-h52w](https://github.com/advisories/GHSA-xmj3-9gf7-h52w)).
+The reported fixed versions include 83.0.0 and 84.1.0. The official
+CPU wheel requires setuptools 78.1.1 exactly. The
+[0.33.0 CPU requirements](https://github.com/vllm-project/vllm/blob/v0.33.0/requirements/cpu.txt)
+and
+[0.34.0 CPU requirements](https://github.com/vllm-project/vllm/blob/v0.34.0/requirements/cpu.txt)
+both contain that pin; their common requirements also cap setuptools
+below 81 on Python versions later than 3.11.
+The official latest stable release was 0.34.0 on this review date.
+
+The successful inference evidence therefore does not establish a
+release-qualified optional native serving environment. Keep the
+admitted version unchanged. Before including native vLLM in a
+release, obtain an upstream supported build with compatible fixed
+dependency constraints, or explicitly decide whether the optional
+integration must be withheld from that candidate. Re-resolve the
+complete native closure, verify its official hashes, audit without
+skipped packages, repeat the CPU and independent-mirror controls,
+and qualify any GPU scope separately. Do not override incompatible
+dependency metadata to obtain a nominally green audit.
+
+## 2026-12-05 — Separate command declarations from execution
+
+The CLI declaration layer and executable orchestration were previously
+located in the same module. The Python 3.13
+[argparse reference](https://docs.python.org/3.13/library/argparse.html#the-parse-args-method)
+specifies that `parse_args` builds its namespace from the argument
+declarations. Its
+[abbreviation setting](https://docs.python.org/3.13/library/argparse.html#allow-abbrev)
+also explains the existing exact long-option matching policy. The
+[PyPA entry point specification](https://packaging.python.org/en/latest/specifications/entry-points/)
+defines the console-script function and exit-status contract.
+These primary documents and the Python
+[import-system reference](https://docs.python.org/3.13/reference/import.html#the-module-cache)
+were retrieved through the pinned local Crawl4AI tool on December 5.
+
+Move the argument converters and parser constructor into
+`model_protocol_lab.cli_parser`. Keep the existing `cli` imports as
+aliases to those same callables and keep the console entry point,
+dispatch functions, argument defaults, conversion functions, error
+handling, and all declarations unchanged. The parse-only module does
+not import model libraries or the dispatch, experiment, and reporting
+implementations.
+
+In the integrated comparison, all 66 original function/class ASTs
+matched exactly: 63 remained in dispatch and three moved. On each of
+Python 3.11.18, 3.12.14, and 3.13.18, the fingerprints of 21 parser
+nodes, 177 argument records, and 63 help/default/error cases matched
+byte for byte between the original and proposed source. The comparison
+preserves Python-version-specific help formatting rather than imposing
+one interpreter's output on all versions. A fresh-process regression
+test checks the import boundary; the focused suite passed 23 cases
+and 36 subtests. Scanner marker totals remained unchanged.
+
+One initial focused attempt exposed a mistaken relocation of a
+source-text test: the teacher-forced diagnostic description remains
+in dispatch. The original test was restored unchanged. The source-based checks that target moved argument declarations now
+read the declaration module, while dispatch assertions remain on the
+dispatch source. The first full suite exposed one additional legacy
+combined-source assertion; it retains both original checks in their
+respective modules. This is a
+structural change, not a new experiment, runtime or report contract.
+
+The accompanying callable pass clarifies 230 additional result and
+input contracts across 56 package modules. All 96 original package
+syntax trees match after removing docstrings. The parser relocation
+then preserves all 66 original definitions across its two modules.
+The final 97-module inventory has 1,040 public-named callables,
+no missing docstrings, 899 explicit parameter sections with zero
+declaration issues, and 41 result-style review targets. The remaining
+29 byte-bound protocol targets and 12 concise existing synthetic
+construction contracts are not rewritten merely to satisfy a stylistic
+count. The 1,024-case evaluator corpus, fixture validation, 2,124
+tokenized rows (347,439 tokens), and sample report bytes are unchanged.

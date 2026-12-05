@@ -68,13 +68,19 @@ BREVITY_IDEAL_MAX_CHARS = 32
 
 
 def is_brevity_ideal(expected: object) -> bool:
-    """Whether a fixture's expected answer qualifies as brevity-ideal.
+    """Select fixtures suitable for the brevity measurement.
 
-    Pinned rule: ``expected`` is a string whose stripped form is
-    non-empty, single-line, and at most
-    :data:`BREVITY_IDEAL_MAX_CHARS` characters. Non-string, empty, or
-    multi-line expected answers never qualify (fail-closed: they are
-    excluded from the verbosity measurement, never coerced).
+    Parameters
+    ----------
+    expected
+        Candidate expected answer.
+
+    Returns
+    -------
+    bool
+        Whether the value is an exact string whose stripped text is nonempty,
+        single-line and no longer than BREVITY_IDEAL_MAX_CHARS. Other values are
+        excluded without coercion.
     """
     if type(expected) is not str:
         return False
@@ -87,13 +93,25 @@ def is_brevity_ideal(expected: object) -> bool:
 
 
 def excess_tokens(generated: int, minimal: int) -> int:
-    """Over-generation for one observation: ``max(0, generated - minimal)``.
+    """Calculate one observation's nonnegative over-generation count.
 
-    Clamped at zero by construction -- emitting fewer tokens than the
-    minimal answer is under-generation, a different failure mode graded
-    by ``exact_match`` and out of scope here. Raises ``ValueError`` on
-    non-integer or negative inputs (fail-fast: token counts are never
-    negative and never bools).
+    Parameters
+    ----------
+    generated
+        Exact nonnegative integer generated-token count.
+    minimal
+        Exact nonnegative integer minimal-answer token count.
+
+    Returns
+    -------
+    int
+        Generated minus minimal count, clamped at zero; under-generation is
+        graded separately by exact match.
+
+    Raises
+    ------
+    ValueError
+        Either count has the wrong exact type or is negative.
     """
     if type(generated) is not int or generated < 0:
         raise ValueError(f"generated must be a nonnegative int, got {generated!r}")
@@ -117,13 +135,24 @@ def _quantile(sorted_values: list[int], q: float) -> float:
 
 
 def length_distribution(excesses: list[int]) -> dict[str, Any]:
-    """Distribution summary of per-observation excess token counts.
+    """Summarize the distribution of measured excess tokens.
 
-    Returns ``{"n", "median_excess", "p25_excess", "p75_excess",
-    "iqr_excess", "mean_excess", "max_excess"}``; the statistics are
-    ``None`` when ``excesses`` is empty. Quartiles use the pinned
-    linear-interpolation method (see module docstring). Raises
-    ``ValueError`` on non-list input or non-integer/negative elements.
+    Parameters
+    ----------
+    excesses
+        List of exact nonnegative integer excess counts.
+
+    Returns
+    -------
+    dict[str, Any]
+        Count, median, p25, p75, IQR, mean and maximum. Quartiles use the frozen
+        linear-interpolation method; empty inputs carry None for every
+        statistic.
+
+    Raises
+    ------
+    ValueError
+        Input is not a list or contains a non-integer or negative count.
     """
     if type(excesses) is not list:
         raise ValueError(f"excesses must be a list, got {type(excesses).__name__}")
@@ -159,20 +188,21 @@ def length_distribution(excesses: list[int]) -> dict[str, Any]:
 def candidate_verbosity(
     records: list[tuple[int, int, bool]],
 ) -> dict[str, Any]:
-    """Aggregate one candidate's per-observation verbosity records.
+    """Aggregate one candidate's verbosity observations.
 
-    Each record is ``(generated_tokens, minimal_tokens, capped)`` where
-    ``capped`` marks a generation that reached the token budget (its
-    measured length is a lower bound on true verbosity -- the cycle-155
-    stop-cause confound, reported not hidden). Malformed records are
-    excluded from the evaluable set (fail-closed: visible via ``n`` vs
-    ``n_evaluable``, never silently dropped and never crashing the
-    aggregation).
+    Parameters
+    ----------
+    records
+        Triples of generated-token count, minimal-answer token count and capped
+        flag. A capped generation's length is a lower bound on its true
+        verbosity.
 
-    Returns ``{"n", "n_evaluable", "median_excess", "p25_excess",
-    "p75_excess", "iqr_excess", "mean_excess", "max_excess",
-    "capped_share"}``; statistics and ``capped_share`` are ``None``
-    when nothing is evaluable.
+    Returns
+    -------
+    dict[str, Any]
+        Total and evaluable counts, excess distribution and capped share.
+        Malformed triples are excluded and visible in the two counts. Empty
+        evaluable population yields None for statistics and capped share.
     """
     if type(records) is not list:
         raise ValueError(f"records must be a list, got {type(records).__name__}")

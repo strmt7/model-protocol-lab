@@ -171,7 +171,19 @@ def invalid_forward_budget_field(
 
 
 def supports_report_schema(report: Mapping[str, Any]) -> bool:
-    """Return whether ``report`` is unstamped or declares integer schema version 1."""
+    """Check whether a report declares a supported schema version.
+
+    Parameters
+    ----------
+    report
+        Report mapping to inspect.
+
+    Returns
+    -------
+    bool
+        Whether the report is unstamped or declares exact integer schema version
+        1.
+    """
     version = report.get("schema_version", 1)
     return type(version) is int and version == 1
 

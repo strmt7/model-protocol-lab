@@ -187,7 +187,18 @@ NEUTRAL_POOL: tuple[str, ...] = (
 
 
 def digest_text(text: str) -> str:
-    """SHA-256 hex digest of a text (the records' digest form)."""
+    """Hash text in the canonical-form record representation.
+
+    Parameters
+    ----------
+    text
+        Text to encode as strict UTF-8.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the encoded text.
+    """
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -247,17 +258,25 @@ def _derive(seed: int, index: int, slot: int, counter: int) -> int:
 
 
 def generate_cases(seed: int) -> list[dict[str, Any]]:
-    """The frozen generated case set for a run seed, in
-    canonical index order. Pure and deterministic -- the same
-    seed regenerates the identical set across runs and
-    PYTHONHASHSEED values. A value colliding with an earlier
-    case's value redraws both value slots at the next counter,
-    so the 24 values are pairwise distinct strings by
-    construction. The two neutral sentences are distinct by a
-    frozen adjustment: when the second draw lands on the first
-    sentence's index, it advances by one (mod the pool size).
-    The authored content is NFC; the NFD arm is derived from it
-    by normalization, never independently authored.
+    """Generate the frozen Unicode canonical-form case panel.
+
+    Parameters
+    ----------
+    seed
+        Run seed for deterministic case construction.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Ordered generated cases with distinct values across the panel. Duplicate
+        values redraw both value slots; a colliding neutral index advances the
+        second index modulo the pool. The authored content is NFC, and the NFD
+        arm is derived by normalization rather than independently authored.
+
+    Raises
+    ------
+    ValueError
+        The seed is not an exact integer.
     """
     if type(seed) is not int:
         raise ValueError("canonical-form seed must be an int")
@@ -299,9 +318,25 @@ def generate_cases(seed: int) -> list[dict[str, Any]]:
 
 
 def form_content(case: dict[str, Any], arm: str) -> str:
-    """One arm's user-turn content for a case: the authored NFC
-    content, or its NFD derivation. The template is never
-    touched; only generated message text is transformed.
+    """Render the selected canonical form of one generated user message.
+
+    Parameters
+    ----------
+    case
+        Generated case carrying authored content.
+    arm
+        NFC or NFD treatment arm key.
+
+    Returns
+    -------
+    str
+        Content normalized to the chosen Unicode canonical form. Only message
+        text is transformed; the enclosing format template is unchanged.
+
+    Raises
+    ------
+    ValueError
+        The arm key is unknown.
     """
     if arm not in ARM_KEYS:
         raise ValueError("unknown canonical-form arm")
@@ -358,10 +393,13 @@ def ground_sha256(seed: int) -> str:
 
 
 def case_material_sha256() -> str:
-    """Digest of the frozen case material (templates, topics,
-    words, pool): the lists are bound by digest in the protocol,
-    so a payload cannot quietly carry a different instrument
-    under the same version number.
+    """Bind the frozen canonical-form case material.
+
+    Returns
+    -------
+    str
+        SHA-256 digest of canonical JSON containing the templates, topics, words
+        and neutral pool.
     """
     canonical = json.dumps(
         [FACT_TEMPLATE, QUESTION_TEMPLATE, list(TOPICS), list(WORDS), list(NEUTRAL_POOL)],
@@ -544,12 +582,19 @@ def invariance_falsified(classification: str) -> bool:
 
 
 def aggregate_candidate(records: list[dict[str, Any]]) -> dict[str, Any]:
-    """Per-candidate aggregates over its ground records.
+    """Summarize canonical-form evidence for one candidate.
 
-    Every count carries its denominator; a rate is None only
-    when its denominator is 0. The id-divergence magnitudes are
-    reported per case (in case order) so a reader can separate
-    "diverged by 1 id" from "diverged into byte ids" at a glance.
+    Parameters
+    ----------
+    records
+        Admitted ground records belonging to one candidate.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-arm counts and rates, input-ID identity and divergence magnitudes in
+        case order, paired decision readouts, operating counts and incomplete
+        cases. Rates use their recorded denominators and are None when empty.
     """
     arms: dict[str, Any] = {}
     for key in ARM_KEYS:

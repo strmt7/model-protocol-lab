@@ -256,7 +256,13 @@ class DebugShell(cmd.Cmd):
 
     @property
     def script_error_count(self) -> int:
-        """Command failures counted in script mode so far."""
+        """Expose the number of script-mode command failures.
+
+        Returns
+        -------
+        int
+            Accumulated script-mode failure count.
+        """
         return self._script_errors
 
     @contextmanager
@@ -265,6 +271,12 @@ class DebugShell(cmd.Cmd):
 
         The previous mode is restored on exit, so a script run from
         inside another script (``.read``) keeps the outer mode.
+
+        Yields
+        ------
+        None
+            The context runs with script-mode errors enabled; prior mode is restored
+            on exit.
         """
         previous = self._script_mode
         self._script_mode = True
@@ -293,7 +305,21 @@ class DebugShell(cmd.Cmd):
     # -- core loop -----------------------------------------------------
 
     def onecmd(self, line: str) -> bool:
-        """Run one line; capture its output into the transcript; never die."""
+        """Run one line through the debug command dispatcher.
+
+        Parameters
+        ----------
+        line
+            Input command line.
+
+        Returns
+        -------
+        bool
+            Whether the dispatcher requests shell termination. Blank lines and
+            command exceptions return False. Command output is captured in the
+            bounded UTF-8 transcript; exceptions are sanitized for display and
+            counted in script mode.
+        """
         if not line.strip():
             return False
         echo_prompt = self.prompt

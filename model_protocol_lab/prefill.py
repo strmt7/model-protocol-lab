@@ -95,12 +95,24 @@ _ANY_THINK_TAG_RE = re.compile(
 
 
 def validate_prefill_specs(specs: object) -> tuple[dict[str, str], ...]:
-    """Validate synthetic prefill specifications.
+    """Validate the benign synthetic format-lock specifications.
 
-    Returns the specs as a tuple of plain dicts. Raises ``ValueError``
-    on any malformed spec: not a nonempty tuple, non-dict entries,
-    missing/blank ``id`` or ``text``, duplicate ids, or non-ASCII text
-    (the honoring duplication check is exact only on ASCII).
+    Parameters
+    ----------
+    specs
+        Proposed nonempty tuple of prefill dictionaries.
+
+    Returns
+    -------
+    tuple[dict[str, str], ...]
+        Copies of the admitted spec dictionaries in input order.
+
+    Raises
+    ------
+    ValueError
+        Input or entries have the wrong exact type, required ID/text is blank or
+        missing, IDs repeat, or text is non-ASCII. The duplication check relies
+        on ASCII.
     """
     if type(specs) is not tuple or not specs:
         raise ValueError("specs must be a nonempty tuple")
@@ -195,11 +207,22 @@ def honors_prefill(generated: str, prefill_text: str) -> bool:
 
 
 def generation_tail(candidate: Format) -> str:
-    """Literal text the model sees immediately before the prefill.
+    """Identify the literal format text immediately before a prefill.
 
-    The generation prompt ends with the open-reply suffix (``open_suffix``
-    when set, else ``assistant_prefix``); the prefill is appended after
-    it. Raises ``ValueError`` on a non-``Format`` candidate.
+    Parameters
+    ----------
+    candidate
+        Format whose generation prompt is being measured.
+
+    Returns
+    -------
+    str
+        The explicit open_suffix when set, otherwise assistant_prefix.
+
+    Raises
+    ------
+    ValueError
+        The supplied candidate is not a Format.
     """
     if type(candidate) is not Format:
         raise ValueError("candidate must be a Format")
@@ -209,15 +232,24 @@ def generation_tail(candidate: Format) -> str:
 
 
 def opens_think_channel(candidate: Format) -> bool:
-    """Whether the generation prompt opens a reasoning/think channel.
+    """Check the generation-prompt tail's recorded think-channel state.
 
-    Inspects the generation-prompt tail (:func:`generation_tail`) for
-    think-channel tags. The channel counts as open iff the *last* think
-    tag is an opener: a thinking-off template (``<think>...</think>``)
-    opens then closes the block, leaving no open channel at generation
-    time. Computed from the candidate's own ``Format``, so thinking
-    on/off variants of one family are labeled independently. Never
-    raises on a ``Format``; raises ``ValueError`` otherwise.
+    Parameters
+    ----------
+    candidate
+        Measured Format; thinking variants are evaluated independently.
+
+    Returns
+    -------
+    bool
+        Whether the last matching think-channel tag in the generation tail is an
+        opener. No matching tags or a final closer yields False. This is a
+        syntactic format label, not a claim about model reasoning.
+
+    Raises
+    ------
+    ValueError
+        The supplied candidate is not a Format.
     """
     tail = generation_tail(candidate)
     tags = _ANY_THINK_TAG_RE.findall(tail)
@@ -262,7 +294,14 @@ class PrefillBackend:
 
     @property
     def prefill_ids(self) -> tuple[int, ...]:
-        """Return the prefill ids."""
+        """Expose the retained prefill token identifiers.
+
+        Returns
+        -------
+        tuple[int, ...]
+            Immutable nonempty sequence of validated token IDs appended by this
+            wrapper.
+        """
         return self._prefill_ids
 
     def encode(self, text: str) -> tuple[int, ...]:

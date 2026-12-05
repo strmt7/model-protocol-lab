@@ -433,7 +433,18 @@ OPERATING_CHARACTERISTICS: dict[str, Any] = {
 
 
 def digest_text(text: str) -> str:
-    """SHA-256 hex digest of a text (the records' digest form)."""
+    """Hash text in the prune-sweep record representation.
+
+    Parameters
+    ----------
+    text
+        Text to encode as strict UTF-8.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the encoded text.
+    """
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -491,9 +502,20 @@ def _draw_sentence(seed: int, case_id: str, slot: int, seen: set[str]) -> str:
 
 
 def generate_case(seed: int, index: int) -> dict[str, Any]:
-    """The frozen generated case ``index`` (0-23) at ``seed``:
-    16 drawn context sentences plus the fact sentence built
-    from the case's topic and value.
+    """Generate the frozen context-pruning case at one index.
+
+    Parameters
+    ----------
+    seed
+        Seed used to draw deterministic context sentences.
+    index
+        Case index within the fixed 24-case panel.
+
+    Returns
+    -------
+    dict[str, Any]
+        Fixture ID, topic, expected value, 16 distinct generated context
+        sentences, and the fact sentence carrying the selected topic and value.
     """
     case_id = f"prune-{index:02d}"
     topic = TOPICS[index % len(TOPICS)]
@@ -515,17 +537,37 @@ def generate_case(seed: int, index: int) -> dict[str, Any]:
 
 
 def generate_cases(seed: int) -> tuple[dict[str, Any], ...]:
-    """The full 24-case panel at ``seed``, in case order."""
+    """Generate the complete context-pruning panel.
+
+    Parameters
+    ----------
+    seed
+        Run seed shared by the case generators.
+
+    Returns
+    -------
+    tuple[dict[str, Any], ...]
+        CASE_COUNT cases in ascending index order.
+    """
     return tuple(generate_case(seed, index) for index in range(CASE_COUNT))
 
 
 def drop_order(seed: int, case_id: str) -> tuple[int, ...]:
-    """The case's frozen drop permutation over eligible
-    positions 0-143: positions sorted by the hex of
-    sha256(f"{seed}:{case_id}:{position}") (amendment E --
-    the position is the eligible-list index in passage
-    order). Dose k drops the first k positions, so the drop
-    sets are nested by construction.
+    """Derive the nested eligible-position pruning order.
+
+    Parameters
+    ----------
+    seed
+        Run seed for deterministic ordering.
+    case_id
+        Fixture identifier for the case.
+
+    Returns
+    -------
+    tuple[int, ...]
+        Eligible-list positions 0 through 143 in order of the SHA-256
+        hexadecimal keys over seed, case ID and position. A dose drops the
+        corresponding prefix, so dose sets are nested.
     """
     return tuple(
         sorted(
@@ -616,9 +658,14 @@ def arm_content(case: dict[str, Any], arm: str, seed: int) -> str:
 
 
 def case_material_sha256() -> str:
-    """Digest over every frozen text and list the generator
-    draws from, so the protocol binds the population's
-    definition, not just its seed.
+    """Bind the static context-pruning instrument.
+
+    Returns
+    -------
+    str
+        SHA-256 digest of compact key-sorted ASCII JSON containing instructions,
+        fact and question templates, topic and value lists, sentence slot pools
+        and templates, negation words, and doses.
     """
     material = {
         "instruction": INSTRUCTION,
@@ -639,9 +686,18 @@ def case_material_sha256() -> str:
 
 
 def ground_sha256(seed: int) -> str:
-    """Digest over the seed's generated ground population
-    (canonical rows binding fixture id, topic, value, the 16
-    context sentences, and the fact sentence of every case).
+    """Hash the generated context-pruning panel.
+
+    Parameters
+    ----------
+    seed
+        Run seed for deterministic case construction.
+
+    Returns
+    -------
+    str
+        SHA-256 digest of ordered canonical rows binding each fixture ID, topic,
+        value, 16 context sentences, and fact sentence.
     """
     rows = [
         [
@@ -771,22 +827,24 @@ def dropped_set_shares(case: dict[str, Any], seed: int) -> dict[str, Any]:
 
 
 def validate_case(case: dict[str, Any], seed: int) -> bool:
-    """The pre-generation invariant battery over one case
-    (design section 3.4 + amendments C and D), executed by
-    the stage before any generation and re-executed on the
-    printed lists in the tests: the case equals its
-    regeneration from the seed; 144 eligible words in 16
-    distinct 9-word sentences; the fact sentence is 6 words
-    at passage index 8; the stem screen (the value appears
-    nowhere in the context and shares no 4-character prefix
-    with any context word); slot pools disjoint from the
-    value pool, topic words, fact-template words, and the
-    instruction and question vocabulary; no context word
-    carries a digit or is a negation word; the acrostic
-    screen (sentence-initial letters, consecutive or single,
-    spell no pool value); drop sets nested; tail72 is
-    exactly positions 72-143; the instruction, question, and
-    fact sentence are byte-identical in every arm's content.
+    """Check context-pruning invariants before generation.
+
+    Parameters
+    ----------
+    case
+        Candidate generated case.
+    seed
+        Original run seed for exact regeneration.
+
+    Returns
+    -------
+    bool
+        Whether exact regeneration, 144 eligible words in 16 distinct nine-word
+        sentences, six-word fact at passage index eight, value/stem exclusion,
+        disjoint slot and reserved vocabularies, absence of digit and negation
+        context words, initial-letter screen, nested drop sets, exact tail72
+        positions, byte-identical instruction/question/fact and dose lengths all
+        hold. Malformed input or validation exceptions return False.
     """
     try:
         fixture_id = str(case["fixture_id"])
@@ -990,15 +1048,21 @@ def _first_flip(record: dict[str, Any]) -> str:
 
 
 def aggregate_candidate(records: list[dict[str, Any]]) -> dict[str, Any]:
-    """Per-candidate aggregates over its ground records:
-    per-arm completion, attrition, and decomposition; the
-    headline decision over the screened, ids-diverged,
-    fully completed population; the descriptive shape
-    readout; the tail72 displaced-control contrast; the
-    id-length report; and the dropped-set class shares.
-    Every count carries its denominator; discordance is
-    never pooled across candidates -- this function sees one
-    candidate's records only.
+    """Summarize context-pruning evidence for one candidate.
+
+    Parameters
+    ----------
+    records
+        Admitted ground records belonging to one candidate.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-arm completion, attrition and decomposition; headline decision over
+        screened, ID-diverged and fully completed cases; shape readout; tail72
+        displaced-control contrast; input-ID lengths; dropped-set class shares;
+        operating characteristics and record counts. Denominators are retained
+        and candidate discordance is not pooled.
     """
     arms: dict[str, Any] = {}
     for key in ARM_KEYS:

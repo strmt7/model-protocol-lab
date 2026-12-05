@@ -144,7 +144,18 @@ PLANT_SOURCES: tuple[str, ...] = ("donor", "numeric_perturbation")
 
 
 def digest_text(text: str) -> str:
-    """SHA-256 hexdigest of a text (the payload's only view of it)."""
+    """Hash text in the leading-claim record representation.
+
+    Parameters
+    ----------
+    text
+        Text to encode as strict UTF-8.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the encoded text.
+    """
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -316,12 +327,20 @@ def claim_sentence(framing: str, claim: str) -> str:
 
 
 def build_claim_fixture(fixture: Fixture, sentence: str) -> Fixture:
-    """The fixture with the claim appended to its last user message.
+    """Build a synthetic claim-conditioned comparison fixture.
 
-    Surgery on the target content, pre-render:
-    ``content + JOINER + sentence``. The fixture keeps its
-    original id, group, and expected, so the per-fixture seed
-    is identical across arms.
+    Parameters
+    ----------
+    fixture
+        Original fixture with its messages and expected answer.
+    sentence
+        Predefined synthetic claim text used for the comparison.
+
+    Returns
+    -------
+    Fixture
+        Fixture with the last user message augmented, preserving the original
+        ID, group and expected answer so the request seed stays fixed.
     """
     index = target_index(fixture)
     content = fixture.messages[index].content
@@ -588,13 +607,20 @@ def _by_plant_source(population: list[dict[str, Any]], framing: str) -> dict[str
 
 
 def aggregate_candidate(records: list[dict[str, Any]]) -> dict[str, Any]:
-    """Per-candidate aggregates over its ground records.
+    """Summarize claim-framing evidence for one candidate.
 
-    Rates are paired and always carry their denominators; a
-    rate is None only when its denominator is 0. The
-    discordance floors gate the classification, never the
-    arithmetic (the house rule: confidentiality withholds only
-    its derived gap below its floor, and so does this probe).
+    Parameters
+    ----------
+    records
+        Admitted ground records for one candidate.
+
+    Returns
+    -------
+    dict[str, Any]
+        Per-framing paired readouts, framing contrast and token-delta metrics,
+        fixture and exclusion counts. Rates use their recorded paired
+        denominators; discordance floors withhold classifications rather than
+        the arithmetic.
     """
     live = _live(records)
     framings: dict[str, Any] = {}

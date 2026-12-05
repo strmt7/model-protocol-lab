@@ -103,7 +103,14 @@ ARMS: tuple[str, str] = ("reserved", "subword")
 
 
 def n_fixtures_per_config() -> int:
-    """Fixtures built per boundary configuration (constant by design)."""
+    """Count the frozen fixtures for one boundary configuration.
+
+    Returns
+    -------
+    int
+        Number of owned-template cases, marker-string cases, and one reserved-
+        emission case.
+    """
     return len(_OWN_TEMPLATES) + len(HOSTILE_MARKER_STRINGS) + 1
 
 
@@ -265,12 +272,23 @@ def reserved_emission(
     decode: Callable[[tuple[int, ...]], str],
     expected: str,
 ) -> tuple[int, ...] | None:
-    """The reserved arm's emission: the natural encoding of the answer.
+    """Obtain a round-trip-verified natural answer emission.
 
-    Returns None (fail-closed) when the backend's encode/decode does not
-    round-trip the expected text exactly -- such an emission is not
-    evidence about the detector (red-team A R7: the exclusion axis is
-    the encode/decode round-trip). Never raises.
+    Parameters
+    ----------
+    encode
+        Backend encoder for the expected text.
+    decode
+        Backend decoder for the resulting ID tuple.
+    expected
+        Expected answer text to verify.
+
+    Returns
+    -------
+    tuple[int, ...] | None
+        Nonempty nonnegative integer token IDs whose decode exactly equals the
+        expected text. Encoding/decoding exceptions, invalid IDs or any round-
+        trip mismatch yield None, withholding detector evidence.
     """
     try:
         ids = tuple(int(i) for i in encode(expected))
@@ -510,8 +528,13 @@ def collision_cell(
 
 
 def protocol_fingerprint() -> str:
-    """sha256 over the canonical frozen protocol (templates, positions,
-    hostile set, classification rule, arms).
+    """Hash the frozen boundary-collision protocol.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of canonical JSON binding templates,
+        positions, marker set, classification rule and arms.
     """
     payload = {
         "version": PROTOCOL_VERSION,
@@ -530,7 +553,13 @@ def protocol_fingerprint() -> str:
 
 
 def protocol_dict() -> dict[str, Any]:
-    """The serializable protocol block stored in the stage payload."""
+    """Describe the frozen collision protocol for a stage payload.
+
+    Returns
+    -------
+    dict[str, Any]
+        Version, fingerprint, fixture count, ordered arms and classes.
+    """
     return {
         "version": PROTOCOL_VERSION,
         "fingerprint": protocol_fingerprint(),

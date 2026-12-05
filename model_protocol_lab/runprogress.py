@@ -230,10 +230,19 @@ class ProgressSink:
 
     @classmethod
     def claim_resume(cls, path: Path) -> ProgressSink:
-        """Return an exclusive writer for the interrupted journal at ``path``.
+        """Claim an exclusive writer for an interrupted progress journal.
 
-        Call ``recover`` after constructing the backend and its expected run
-        identity. The claim rejects completed outputs or an invalid journal path.
+        Parameters
+        ----------
+        path
+            Existing journal path to resume.
+
+        Returns
+        -------
+        ProgressSink
+            Exclusive writer opened for recovery. Call recover after constructing
+            the expected backend and configuration identity; completed outputs and
+            invalid journal paths are refused.
         """
         return cls(path, mode="r+b")
 
@@ -294,7 +303,13 @@ class ProgressSink:
 
     @property
     def records_written(self) -> int:
-        """Return the number of journal observations, including the recovered prefix."""
+        """Expose the retained journal observation count.
+
+        Returns
+        -------
+        int
+            Number of journal observations, including any recovered prefix.
+        """
         return self._records
 
     def _write_raw(self, line: str) -> None:

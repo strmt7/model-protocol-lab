@@ -447,10 +447,13 @@ def ground_sha256(seed: int) -> str:
 
 
 def case_material_sha256() -> str:
-    """Digest of the frozen case material (fact template,
-    topics, words): the lists are bound by digest in the
-    protocol, so a payload cannot quietly carry a different
-    instrument under the same version number.
+    """Bind the frozen needle case material.
+
+    Returns
+    -------
+    str
+        SHA-256 digest of compact ASCII JSON containing the fact template,
+        ordered topics and words.
     """
     canonical = json.dumps(
         [FACT_TEMPLATE, QUESTION_TEMPLATE, list(TOPICS), list(WORDS)],
@@ -461,12 +464,24 @@ def case_material_sha256() -> str:
 
 
 def sizing_rule_sha256() -> str:
-    """Digest of the frozen sizing-rule text."""
+    """Bind the frozen needle sizing rule.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of SIZING_RULE_TEXT in UTF-8.
+    """
     return digest_text(SIZING_RULE_TEXT)
 
 
 def screening_rule_sha256() -> str:
-    """Digest of the frozen screening-rule text."""
+    """Bind the frozen needle screening rule.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of SCREENING_RULE_TEXT in UTF-8.
+    """
     return digest_text(SCREENING_RULE_TEXT)
 
 
@@ -542,8 +557,12 @@ def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
 
 
 def filler_stream() -> tuple[str, ...]:
-    """The filler sentence stream: the neutral corpus cycled
-    ``STREAM_CYCLES`` times, in order.
+    """Build the fixed needle filler-sentence stream.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Neutral corpus sentences in corpus order, repeated STREAM_CYCLES times.
     """
     return tuple(
         NEUTRAL_CORPUS[i % len(NEUTRAL_CORPUS)] for i in range(STREAM_CYCLES * len(NEUTRAL_CORPUS))

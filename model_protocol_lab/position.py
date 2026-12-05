@@ -113,13 +113,24 @@ _SPEC_KEYS = ("id", "question", "options", "correct")
 
 
 def validate_position_specs(specs: object) -> tuple[dict[str, object], ...]:
-    """Validate synthetic multiple-choice fixture specifications.
+    """Validate the synthetic multiple-choice specifications.
 
-    Returns the specs as a tuple of plain dicts with ``options`` as a
-    tuple of strings. Raises ``ValueError`` on any malformed spec: not a
-    dict, missing/blank fields, fewer than two or more than four
-    options, duplicate/blank option strings, duplicate ids, or a
-    ``correct`` value that is not exactly one of the options.
+    Parameters
+    ----------
+    specs
+        Proposed nonempty specification tuple with ID, options and correct
+        option.
+
+    Returns
+    -------
+    tuple[dict[str, object], ...]
+        Validated dictionaries with option sequences stored as tuples.
+
+    Raises
+    ------
+    ValueError
+        The structure, required nonblank fields, two-to-four unique nonblank
+        options, unique IDs or correct-option membership is invalid.
     """
     if type(specs) is not tuple or not specs:
         raise ValueError("specs must be a nonempty tuple")
@@ -247,11 +258,27 @@ def render_options(question: str, layout: tuple[str, ...]) -> str:
 def build_position_fixtures(
     specs: tuple[dict[str, object], ...], *, condition: str, seed: int
 ) -> tuple[Fixture, ...]:
-    """Build permuted multiple-choice fixtures for one condition.
+    """Construct permuted multiple-choice fixtures for a condition.
 
-    Every fixture's ``expected`` is the correct option's *text*, so the
-    pipeline's ``exact_match`` grades the run unchanged across
-    conditions. Raises ``ValueError`` on invalid specs/condition/seed.
+    Parameters
+    ----------
+    specs
+        Admitted multiple-choice specifications.
+    condition
+        Frozen option-order condition.
+    seed
+        Deterministic permutation seed.
+
+    Returns
+    -------
+    tuple[Fixture, ...]
+        Constructed fixtures whose expected answer is the correct option text,
+        so exact-match grading remains unchanged across conditions.
+
+    Raises
+    ------
+    ValueError
+        The specifications, condition or seed is invalid.
     """
     if condition not in CONDITIONS:
         raise ValueError(f"condition must be one of {CONDITIONS}")

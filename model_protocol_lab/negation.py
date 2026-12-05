@@ -165,7 +165,18 @@ OPERATING_PARAGRAPH_TEMPLATE = (
 
 
 def digest_text(text: str) -> str:
-    """SHA-256 hex digest of a text (the records' digest form)."""
+    """Hash text in the negation record representation.
+
+    Parameters
+    ----------
+    text
+        Text to encode as strict UTF-8.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the encoded text.
+    """
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -188,7 +199,23 @@ def digest_ids(ids: tuple[int, ...]) -> str:
 
 
 def other_label(label: str) -> str:
-    """The other ASCII label of the frozen two-label set."""
+    """Resolve the other member of the frozen two-label set.
+
+    Parameters
+    ----------
+    label
+        The ASCII comparison label first or second.
+
+    Returns
+    -------
+    str
+        The complementary comparison label.
+
+    Raises
+    ------
+    ValueError
+        The label is neither first nor second.
+    """
     if label == "first":
         return "second"
     if label == "second":
@@ -249,24 +276,37 @@ def arm_content(arm: str, first: int, second: int) -> str:
 
 
 def echo_answers(expected: str) -> tuple[str, str]:
-    """The frozen negation_echo answer set for an expected
-    label: exactly "not " + other label and "not the " + other
-    label, byte-for-byte. Any other negated form is
-    ``non_label`` (other), never echo -- the set is frozen, and
-    enlarging it voids the design verdict.
+    """Enumerate the frozen negation-echo answer forms.
+
+    Parameters
+    ----------
+    expected
+        Expected comparison label.
+
+    Returns
+    -------
+    tuple[str, str]
+        The exact not and not the answer forms with the other label. Other
+        negated text remains non_label; this echo set is not expanded.
     """
     other = other_label(expected)
     return ("not " + other, "not the " + other)
 
 
 def cases_for(seed: int) -> list[dict[str, Any]]:
-    """The frozen generated case set for a run seed, in
-    canonical index order. Pure and deterministic: the shipped
-    numform compare generator (same seed, same value set),
-    re-expressed as negation cases. A case carries its
-    presentation operands, its larger-first flag, its margin
-    stratum, and its band; per-arm contents and expected
-    labels are derived from those, never stored as text.
+    """Derive the deterministic negation cases from the numeric comparison panel.
+
+    Parameters
+    ----------
+    seed
+        Run seed shared with the numform comparison generator.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Cases in canonical index order with presentation operands, larger-first
+        flag, margin stratum and band. Arm prompts and expected labels derive
+        from the records rather than being stored as text.
     """
     from .numform import generate_value_set
 
@@ -349,10 +389,12 @@ def ground_sha256(seed: int) -> str:
 
 
 def case_material_sha256() -> str:
-    """Digest of the frozen case material (the four
-    instruction strings, bound by digest in the protocol, so
-    a payload cannot quietly carry a different instrument
-    under the same version number).
+    """Bind the frozen negation instruction material.
+
+    Returns
+    -------
+    str
+        SHA-256 digest of the canonical four instruction strings.
     """
     canonical = json.dumps(
         [INSTRUCTIONS[arm] for arm in ARM_KEYS],
@@ -430,20 +472,22 @@ def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
 
 
 def decompose_cell(cell: dict[str, Any], expected: str) -> str:
-    """The decomposition class of one completed cell.
+    """Classify the outcome of one completed negation cell.
 
-    ``exact_pass``: the byte-exact verdict passed.
-    ``boundary_only``: the answer text equals the expected
-    label but the boundary was missed -- a boundary effect,
-    never a negation effect, and it cannot count toward J.
-    ``wrong_label``: the answer digest equals the other
-    label's digest -- the negation-drop signature.
-    ``negation_echo``: the answer is exactly one of the frozen
-    echo forms for the other label -- a subclass of non-label,
-    never pooled into ``wrong_label``, never a pass.
-    ``non_label``: anything else.
-    Callers must only invoke this on completed cells (cell
-    present); a missing cell is attrition, not a class.
+    Parameters
+    ----------
+    cell
+        Completed cell carrying verdict, answer digest and boundary evidence.
+    expected
+        Expected comparison label.
+
+    Returns
+    -------
+    str
+        exact_pass for a passing verdict; boundary_only when the expected answer
+        is present without its boundary; wrong_label for the other label's
+        digest; negation_echo for an exact frozen echo; otherwise non_label.
+        Missing cells are attrition and must not be classified.
     """
     if cell is None:
         raise ValueError("decomposition requires a completed cell")
@@ -513,16 +557,23 @@ def _rate(numerator: int, denominator: int) -> float | None:
 
 
 def aggregate_candidate(records: list[dict[str, Any]]) -> dict[str, Any]:
-    """Per-candidate aggregates over its ground records.
+    """Summarize negation readouts for one candidate.
 
-    Every count carries its denominator; a rate is None only
-    when its denominator is 0. The headline population is
-    cases completed in all three headline arms and NOT
-    ids-identical on the direct-negated pair; same-ids cases
-    are counted separately as a rendering anomaly, never as a
-    pass or a fail. Discordance is never pooled across
-    candidates or templates: this function sees one
-    candidate's records only.
+    Parameters
+    ----------
+    records
+        Admitted ground records belonging to the same candidate.
+
+    Returns
+    -------
+    dict[str, Any]
+        Arm counts and rates; headline population and joint decision with
+        order/stratum detail; descriptive alternate arm; token-ID identity and
+        divergence; discordance classes, operating characteristics and
+        completeness. Headline cases require all three headline cells and
+        divergent direct/negated IDs; identical IDs are a separate rendering
+        anomaly. Rates are None for zero denominators and discordance is not
+        pooled.
     """
     arms: dict[str, Any] = {}
     for key in ARM_KEYS:

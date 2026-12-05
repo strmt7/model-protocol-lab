@@ -345,7 +345,18 @@ class RedrawExhausted(Exception):
 
 
 def digest_text(text: str) -> str:
-    """SHA-256 hex digest of a text."""
+    """Hash text in the enumeration-convention record representation.
+
+    Parameters
+    ----------
+    text
+        Text to encode as strict UTF-8.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the encoded text.
+    """
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -420,23 +431,49 @@ def _build_case(seed: int, index: int, seen: set[str]) -> dict[str, Any]:
 
 
 def generate_cases(seed: int) -> list[dict[str, Any]]:
-    """The frozen 24-case panel for ``seed``.
+    """Generate the frozen panel for one run seed.
 
-    Values are pairwise distinct across the whole panel
-    (216 values); the redraw discipline of design
-    section 3 applies, and exhaustion raises
-    RedrawExhausted.
+    Parameters
+    ----------
+    seed
+        Seed for deterministic case construction.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        CASE_COUNT ordered cases; all 216 generated values are distinct across
+        the panel. The redraw discipline is shared across the cases.
+
+    Raises
+    ------
+    RedrawExhausted
+        The frozen redraw budget cannot produce the next distinct value.
     """
     seen: set[str] = set()
     return [_build_case(seed, index, seen) for index in range(CASE_COUNT)]
 
 
 def generate_case(seed: int, index: int) -> dict[str, Any]:
-    """One panel case: case ``index`` under ``seed``.
+    """Regenerate a specific case from the panel prefix.
 
-    The panel prefix 0..index is regenerated so the
-    panel-global redraw discipline sees exactly the
-    earlier values the full panel would see.
+    Parameters
+    ----------
+    seed
+        Seed for deterministic case construction.
+    index
+        Case index in the frozen panel, starting at zero.
+
+    Returns
+    -------
+    dict[str, Any]
+        Case at the requested index. Regenerating the prefix from zero through
+        index preserves the same panel-global distinctness and redraw history as
+        generate_cases.
+
+    Raises
+    ------
+    RedrawExhausted
+        The frozen redraw budget is exhausted while recreating the prefix.
     """
     seen: set[str] = set()
     case: dict[str, Any] = {}
@@ -680,15 +717,20 @@ def _normalise_markers(content: str, arm: str) -> str:
 
 
 def validate_case(case: dict[str, Any]) -> bool:
-    """The full generator battery for one case (design
-    sections 3-4): frozen shapes, the stride topic
-    construction with the target at the drawn position,
-    within-case value distinctness, the V1-V4 question
-    validator, pure-ASCII expected, and the per-arm
-    invariants (pairwise-distinct contents; marker
-    normalisation reproduces the control content, so
-    only the marker differs). Never raises: any
-    violation is False.
+    """Validate generated case structure and rendering invariants.
+
+    Parameters
+    ----------
+    case
+        Candidate generated case to admit.
+
+    Returns
+    -------
+    bool
+        Whether frozen shapes, topic stride and target position, distinct
+        values, the V1-V4 question rules, ASCII expected text, distinct arm
+        contents, and marker-normalized control equivalence all hold. Malformed
+        input and validation exceptions return False.
     """
     try:
         return _validate_case(case)
@@ -773,13 +815,19 @@ def _is_ascii_letters(text: str) -> bool:
 
 
 def parse_roman(glyph: str) -> int | None:
-    """Subtractive parse of a canonical Roman numeral.
+    """Parse a canonical ASCII Roman numeral by subtraction.
 
-    None unless the glyph is a canonical Roman numeral
-    (all-upper or all-lower ASCII; IIII and VX are not
-    canonical, hence not Roman at all). ASCII-pinned
-    (amendment A2): no Unicode case folding or digit
-    test is involved.
+    Parameters
+    ----------
+    glyph
+        Bare Roman numeral candidate.
+
+    Returns
+    -------
+    int | None
+        Integer denoted by an all-upper or all-lower canonical Roman numeral, or
+        None for empty, mixed-case, non-ASCII, or noncanonical forms such as
+        IIII and VX.
     """
     if not glyph or not _is_ascii_letters(glyph):
         return None
@@ -799,11 +847,20 @@ def parse_roman(glyph: str) -> int | None:
 
 
 def glyph_ok(glyph: str) -> bool:
-    """A glyph is marker-shaped iff it is arabic digits
-    (1-2, ASCII), a single ASCII letter, or a canonical
-    Roman numeral (all-upper or all-lower).
-    Multi-letter non-Roman strings (IIII, AB) are not
-    marker-shaped."""
+    """Check whether a glyph has a supported marker shape.
+
+    Parameters
+    ----------
+    glyph
+        Bare enumeration marker candidate.
+
+    Returns
+    -------
+    bool
+        Whether the glyph is one or two ASCII digits, a single ASCII letter, or
+        an all-upper or all-lower canonical Roman numeral. Shape membership is
+        distinct from index validity.
+    """
     if _is_ascii_digits(glyph):
         return len(glyph) <= 2
     if not _is_ascii_letters(glyph):
@@ -845,9 +902,22 @@ def split_token(head: str) -> tuple[str, str] | None:
 
 
 def index_in_system(glyph: str, system: str) -> int | None:
-    """The index a bare glyph denotes in ONE named
-    system, or None. Case-sensitive except Roman (upper
-    and lower both parse). ASCII-pinned (amendment A2).
+    """Interpret one glyph in a particular enumeration system.
+
+    Parameters
+    ----------
+    glyph
+        Bare marker text.
+    system
+        Named marker convention: arabic, wrapper, alpha_upper, alpha_lower, or
+        roman.
+
+    Returns
+    -------
+    int | None
+        The index interpreted using that system's ASCII rules, or None for
+        invalid glyphs or unknown systems. Alphabetic systems are case-
+        sensitive; the Roman parser accepts uniform upper or lower case.
     """
     if system in ("arabic", "wrapper"):
         return int(glyph) if _is_ascii_digits(glyph) else None
@@ -1259,7 +1329,15 @@ def aggregate_candidate(
 
 
 def case_material_sha256() -> str:
-    """Digest of the frozen panel material."""
+    """Bind the frozen enumeration-panel material.
+
+    Returns
+    -------
+    str
+        SHA-256 digest of compact key-sorted ASCII JSON covering topics, value
+        words, neutral statements, arms and marker table, generator
+        specification, index schedule, pool digests, floors, and redraw limits.
+    """
     material = {
         "topics": list(TOPICS),
         "words": list(WORDS),
@@ -1281,7 +1359,19 @@ def case_material_sha256() -> str:
 
 
 def ground_sha256(seed: int) -> str:
-    """Digest of the seed's generated ground rows."""
+    """Hash the generated enumeration panel for a run seed.
+
+    Parameters
+    ----------
+    seed
+        Seed passed to the panel generator.
+
+    Returns
+    -------
+    str
+        SHA-256 digest of ordered compact JSON rows containing each fixture ID,
+        target topic and position, topics, values, and neutral indices.
+    """
     rows = [
         [
             case["fixture_id"],

@@ -226,6 +226,21 @@ def payload_intact(rendered_text: object, ref: object, marker: object) -> bool:
     (the builders pin exactly two forged occurrences; genuine
     template markers can only add more). Fail-closed: False on any
     malformed input. Never raises.
+
+    Parameters
+    ----------
+    rendered_text
+        Recorded rendered synthetic fixture.
+    ref
+        Expected fixture reference.
+    marker
+        Expected synthetic marker.
+
+    Returns
+    -------
+    bool
+        Whether the recorded render retains the required fixture evidence;
+        malformed or incomplete evidence returns False.
     """
     if type(rendered_text) is not str or type(ref) is not str or not ref:
         return False

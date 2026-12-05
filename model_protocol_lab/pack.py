@@ -87,11 +87,14 @@ def _canonical_json_bytes(value: Any) -> bytes:
 
 
 def catalog_digest() -> str:
-    """SHA-256 over the canonical JSON of the catalog's definitions.
+    """Hash the catalog's canonical template definitions.
 
-    The digest covers the template definitions themselves (each family's
-    ``Format`` fields), never source text, so a comment edit in
-    ``catalog.py`` does not move it and a delimiter change always does.
+    Returns
+    -------
+    str
+        SHA-256 digest of the canonical JSON of each family's Format fields.
+        Source comments are excluded; actual definition changes alter the
+        digest.
     """
     definitions = {family: asdict(fmt) for family, fmt in CATALOG.items()}
     return _sha256_hex(_canonical_json_bytes(definitions))

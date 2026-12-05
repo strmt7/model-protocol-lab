@@ -280,6 +280,34 @@ class TestParserContract(unittest.TestCase):
             },
         )
 
+    def test_parser_facade_preserves_public_entry_points(self):
+        """The lightweight declarations and historical imports refer to one implementation."""
+        from model_protocol_lab import cli_parser
+
+        self.assertIs(build_parser, cli_parser.build_parser)
+        self.assertIs(parse_boundary, cli_parser.parse_boundary)
+        self.assertIs(parse_boundary_map, cli_parser.parse_boundary_map)
+        self.assertIsNot(build_parser(), build_parser())
+
+    def test_parser_module_has_no_dispatch_or_model_imports(self):
+        """A fresh parser process stays independent of experiment execution."""
+        code = (
+            "import json, sys; "
+            "from model_protocol_lab.cli_parser import build_parser; build_parser(); "
+            "print(json.dumps(sorted(set(sys.modules) & {"
+            "'model_protocol_lab.cli', 'model_protocol_lab.experiments_core', "
+            "'model_protocol_lab.reporting_core', 'torch', 'transformers'})))"
+        )
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", code],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), [])
+
     def test_command_required(self):
         """Test command required."""
         kind, code, _out, err = run_cli([])

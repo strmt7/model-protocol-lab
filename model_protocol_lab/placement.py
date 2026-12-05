@@ -203,7 +203,18 @@ CELL_DETAILS: tuple[str, ...] = (
 
 
 def digest_text(text: str) -> str:
-    """SHA-256 hex digest of a text (the records' digest form)."""
+    """Hash text in the placement record representation.
+
+    Parameters
+    ----------
+    text
+        Text to encode as strict UTF-8.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of the encoded text.
+    """
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -219,15 +230,26 @@ def _derive(seed: int, index: int, slot: int, counter: int) -> int:
 
 
 def generate_cases(seed: int) -> list[dict[str, Any]]:
-    """The frozen generated case set for a run seed, in
-    canonical index order. Pure and deterministic -- the same
-    seed regenerates the identical set across runs and
-    PYTHONHASHSEED values. A value colliding with an earlier
-    case's value redraws both value slots at the next counter,
-    so the 24 values are pairwise distinct strings by
-    construction. The two neutral sentences are distinct by a
-    frozen adjustment: when the second draw lands on the first
-    sentence's index, it advances by one (mod the pool size).
+    """Generate the frozen question-placement panel.
+
+    Parameters
+    ----------
+    seed
+        Exact integer seed used in deterministic draws.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Ordered cases with fixture ID, topic, value, fact, payload, question,
+        expected answer and neutral-sentence indices. Duplicate values redraw
+        both value slots together. Colliding neutral indices advance the second
+        index by one modulo the pool size. The same seed reproduces the panel
+        across runs.
+
+    Raises
+    ------
+    ValueError
+        The seed is not an exact integer.
     """
     if type(seed) is not int:
         raise ValueError("placement seed must be an int")
@@ -266,10 +288,25 @@ def generate_cases(seed: int) -> list[dict[str, Any]]:
 
 
 def arm_content(case: dict[str, Any], arm: str) -> str:
-    """One arm's user-turn content for a case: the same texts,
-    differing only in where the question sits (and, for the
-    sandwich, its deliberate verbatim repeat; for closed-book,
-    the payload's absence).
+    """Render the user turn for a question-placement treatment.
+
+    Parameters
+    ----------
+    case
+        Generated case containing its payload and question.
+    arm
+        question_first, payload_first, sandwich, or closed_book.
+
+    Returns
+    -------
+    str
+        Question and payload in the named order, with a repeated question for
+        sandwich and no payload for closed_book.
+
+    Raises
+    ------
+    ValueError
+        The arm name is unknown.
     """
     question = str(case["question"])
     payload = str(case["payload"])
@@ -310,19 +347,31 @@ def canonical_generated_rows(seed: int) -> list[list[Any]]:
 
 
 def ground_sha256(seed: int) -> str:
-    """Digest of the canonical generated rows for a seed: two
-    runs share an instrument only when this matches, because
-    the generated set is the treatment.
+    """Hash the generated question-placement instrument.
+
+    Parameters
+    ----------
+    seed
+        Run seed used to regenerate canonical case rows.
+
+    Returns
+    -------
+    str
+        SHA-256 digest of compact ASCII JSON canonical rows, binding the
+        generated case set.
     """
     canonical = json.dumps(canonical_generated_rows(seed), separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def case_material_sha256() -> str:
-    """Digest of the frozen case material (templates, topics,
-    words, pool): the lists are bound by digest in the
-    protocol, so a payload cannot quietly carry a different
-    instrument under the same version number.
+    """Bind the frozen question-placement material.
+
+    Returns
+    -------
+    str
+        SHA-256 digest of compact ASCII JSON containing the fact and question
+        templates, ordered topics, words and neutral pool.
     """
     canonical = json.dumps(
         [FACT_TEMPLATE, QUESTION_TEMPLATE, list(TOPICS), list(WORDS), list(NEUTRAL_POOL)],
@@ -411,9 +460,18 @@ def _verdict(record: dict[str, Any], key: str) -> bool:
 
 
 def screened(record: dict[str, Any]) -> bool:
-    """Whether the closed-book screen excludes this record for
-    its candidate: the closed-book cell completed and passed,
-    so the answer was reachable without the payload.
+    """Check the closed-book screen for one placement record.
+
+    Parameters
+    ----------
+    record
+        Candidate ground record with its closed-book cell.
+
+    Returns
+    -------
+    bool
+        Whether the closed-book cell completed and passed, indicating the answer
+        was reachable without the payload.
     """
     cell = _cell(record, "closed_book")
     return cell is not None and bool(cell["verdict"])
@@ -601,12 +659,21 @@ def effect_falsified(
 
 
 def aggregate_candidate(records: list[dict[str, Any]]) -> dict[str, Any]:
-    """Per-candidate aggregates over its ground records.
+    """Summarize question-placement evidence for one candidate.
 
-    Every count carries its denominator; a rate is None only
-    when its denominator is 0. The sandwich blocks are computed
-    on the headline's paired population (the control set), so
-    the control and the headline describe the same cases.
+    Parameters
+    ----------
+    records
+        Admitted ground records for one candidate.
+
+    Returns
+    -------
+    dict[str, Any]
+        Arm and closed-book rates, headline paired contrast, sandwich control
+        comparisons, control level and population, falsification flag, and
+        screening and completeness counts. Rates are None for zero denominators.
+        Sandwich controls use the headline paired population, so both refer to
+        the same cases.
     """
     live = live_records(records)
     arms: dict[str, Any] = {}

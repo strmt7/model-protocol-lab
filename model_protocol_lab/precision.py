@@ -74,12 +74,18 @@ _HEX64 = frozenset("0123456789abcdef")
 
 
 def text_digest(text: str) -> str:
-    """SHA-256 of a text (records carry digests, not texts).
+    """Hash precision-probe text without retaining its original content.
 
-    ``surrogatepass`` keeps a pathological expected (a lone surrogate
-    can survive the CSV loader) from crashing the probe; for every
-    well-formed string the digest is the plain UTF-8 digest. Same
-    construction as choiceaudit.text_digest.
+    Parameters
+    ----------
+    text
+        Text encoded as UTF-8 with surrogatepass.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest, including for lone surrogates; well-formed
+        strings use ordinary UTF-8. Matches choiceaudit.text_digest.
     """
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
 
@@ -195,7 +201,18 @@ def protocol_object(
 
 
 def protocol_fingerprint(protocol: dict[str, Any]) -> str:
-    """SHA-256 over the canonical protocol object (fingerprint field excluded)."""
+    """Hash the canonical precision protocol.
+
+    Parameters
+    ----------
+    protocol
+        JSON-serializable protocol fields; any existing fingerprint is excluded.
+
+    Returns
+    -------
+    str
+        SHA-256 hexadecimal digest of compact key-sorted ASCII JSON.
+    """
     body = {key: value for key, value in protocol.items() if key != "fingerprint"}
     canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()

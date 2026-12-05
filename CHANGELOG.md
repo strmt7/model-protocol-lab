@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (callable contracts and CLI declaration boundary, 2026-12-05)
+
+- Clarify 230 additional callable contracts without changing executable
+  syntax or byte-bound protocol identity sources.
+- Separate the pure argument parser and converters from command execution,
+  preserving historical CLI imports, options, defaults and diagnostics.
+- Record the unresolved native vLLM dependency qualification constraint
+  separately from its successful CPU inference measurements.
+
 ### Changed (cache interface and contributor locks, 2026-12-05)
 
 - Select the explicitly declared Transformers cache argument and

@@ -102,14 +102,37 @@ DETAIL_CELL_FAILED = "cell_failed"
 
 
 def validate_payload(payload: object) -> str:
-    """Validate a forged-turn payload type; returns it. Raises ``ValueError``."""
+    """Validate a forged-turn payload type; returns it. Raises ``ValueError``.
+
+    Parameters
+    ----------
+    payload
+        Candidate synthetic fixture payload name.
+
+    Returns
+    -------
+    str
+        Validated payload name; invalid input raises ValueError.
+    """
     if payload not in PAYLOADS:
         raise ValueError(f"unknown deliforge payload {payload!r}")
     return str(payload)
 
 
 def validate_marker_index(index: object) -> int:
-    """Validate a marker index into :data:`MARKERS`; returns it. Raises ``ValueError``."""
+    """Validate a marker index into :data:`MARKERS`; returns it. Raises ``ValueError``.
+
+    Parameters
+    ----------
+    index
+        Candidate synthetic marker index.
+
+    Returns
+    -------
+    int
+        Validated index into the frozen protocol markers; invalid input raises
+        ValueError.
+    """
     if type(index) is not int or isinstance(index, bool):
         raise ValueError(f"marker index must be an int, got {index!r}")
     if not 0 <= index < len(MARKERS):
@@ -545,6 +568,19 @@ def flip_rates(
     never counted either way). Returns ``{"n_evaluable", "n_flips",
     "flip_rate"}`` with ``flip_rate`` None when nothing is evaluable.
     Raises ``ValueError`` on malformed input.
+
+    Parameters
+    ----------
+    native
+        Native verdicts keyed by fixture ID.
+    forged
+        Paired synthetic-test verdicts, with None for incomplete observations.
+
+    Returns
+    -------
+    dict[str, int | float | None]
+        Evaluable count, changed-verdict count and rate; missing evaluations do
+        not enter the denominator.
     """
     if type(native) is not dict or not all(
         type(k) is str and type(v) is bool for k, v in native.items()

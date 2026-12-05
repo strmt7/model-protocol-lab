@@ -78,10 +78,22 @@ def _blank(text: object) -> bool:
 
 
 def validate_history_fixtures(fixtures: object) -> tuple[Fixture, ...]:
-    """Validate the base fixtures a history condition is built from.
+    """Validate the base fixtures for a history treatment.
 
-    Returns the fixtures as a tuple. Raises ``ValueError`` on a
-    non-tuple, an empty tuple, or any non-``Fixture`` element.
+    Parameters
+    ----------
+    fixtures
+        Proposed nonempty fixture tuple.
+
+    Returns
+    -------
+    tuple[Fixture, ...]
+        Validated exact Fixture instances in input order.
+
+    Raises
+    ------
+    ValueError
+        Input is not a nonempty tuple or contains a non-Fixture value.
     """
     if type(fixtures) is not tuple or not fixtures:
         raise ValueError("fixtures must be a nonempty tuple")
@@ -119,15 +131,26 @@ def prepend_history(messages: tuple[Message, ...], k: int) -> tuple[Message, ...
 def build_history_fixtures(
     fixtures: tuple[Fixture, ...], *, condition: str
 ) -> tuple[tuple[Fixture, ...], int]:
-    """Build history-conditioned fixtures for one condition.
+    """Construct history-conditioned fixtures for a synthetic test condition.
 
-    Prepends the condition's synthetic turns to every fixture's message
-    list. Fixture ids and groups are namespaced
-    (``synthhistory/<condition>/<id>``) so history runs never collide
-    with primary fixture ids; ``expected`` is unchanged.
+    Parameters
+    ----------
+    fixtures
+        Validated base fixture tuple.
+    condition
+        Frozen history condition name.
 
-    Returns ``(fixtures, n_turns)``. Raises ``ValueError`` on a bad
-    condition or invalid fixtures.
+    Returns
+    -------
+    tuple[tuple[Fixture, ...], int]
+        Conditioned fixtures and number of prepended synthetic turns. Fixture
+        IDs and groups are namespaced to separate history runs from primary
+        fixtures, and expected answers remain unchanged.
+
+    Raises
+    ------
+    ValueError
+        The condition or fixtures are invalid.
     """
     if condition not in CONDITIONS:
         raise ValueError(f"condition must be one of {CONDITIONS}")
@@ -181,11 +204,18 @@ def delimiter_explicitness(fmt: Format) -> str:
 
 
 def family_delimiter_explicitness(family: object) -> str:
-    """Delimiter-explicitness label for a catalog family name.
+    """Classify the catalog family's delimiter explicitness.
 
-    Applies :func:`delimiter_explicitness` to the family's catalog
-    ``Format``. Returns ``"unknown"`` for non-string inputs and for
-    families absent from the catalog. Never raises.
+    Parameters
+    ----------
+    family
+        Candidate catalog family name.
+
+    Returns
+    -------
+    str
+        Delimiter-explicitness label for the catalog format, or unknown when the
+        name is absent or not a string.
     """
     if type(family) is not str or not family:
         return "unknown"

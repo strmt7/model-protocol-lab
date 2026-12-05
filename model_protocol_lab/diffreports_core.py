@@ -2225,7 +2225,18 @@ def _compact(value: Any) -> str:
 
 
 def render_summary(diff: dict[str, Any]) -> str:
-    """Render the derived ``diff`` as text for the comparison summary stream."""
+    """Render a derived report comparison as text.
+
+    Parameters
+    ----------
+    diff
+        Derived diff object containing the comparison evidence and statuses.
+
+    Returns
+    -------
+    str
+        Multiline comparison summary for the text output stream.
+    """
     # Family functions, resolved lazily at call time:
     # the module graph stays acyclic (families import
     # core; core imports no family at module level).

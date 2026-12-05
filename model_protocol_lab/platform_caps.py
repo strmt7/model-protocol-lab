@@ -88,11 +88,24 @@ def discard_closed_output(stream: IO[str]) -> None:
 
 
 def make_fifo(path: Path) -> bool:
-    """Create a FIFO at ``path``; return ``False`` iff the platform cannot.
+    """Create a FIFO when the platform supports the operation.
 
-    ``False`` means no file was created. Errors from ``mkfifo`` itself
-    (permissions, an existing file) propagate, as they did when call
-    sites invoked ``os.mkfifo`` directly.
+    Parameters
+    ----------
+    path
+        Filesystem path where the FIFO should be created.
+
+    Returns
+    -------
+    bool
+        True when created; False when the platform cannot create a FIFO, with no
+        file created.
+
+    Raises
+    ------
+    OSError
+        The underlying mkfifo operation fails (including permissions or an
+        existing path).
     """
     if sys.platform == "win32":
         return False
@@ -103,12 +116,14 @@ def make_fifo(path: Path) -> bool:
 
 
 def alarm_available() -> bool:
-    """Whether a ``SIGALRM`` deadline can be armed from this thread.
+    """Check whether this thread can arm a real-time signal deadline.
 
-    The full conjunction the MCP sweep always required: the platform
-    is not Windows, ``SIGALRM``/``setitimer``/``getitimer`` all exist,
-    and this is the main thread (signals are main-thread-only). Names
-    no POSIX-only attribute, so it is safe to call anywhere.
+    Returns
+    -------
+    bool
+        Whether the platform is not Windows, SIGALRM, setitimer and getitimer
+        are available, and the caller is the main thread. The capability check
+        does not arm or read a timer.
     """
     return (
         sys.platform != "win32"
@@ -137,6 +152,18 @@ def alarm_deadline(seconds: float, on_expire: Callable[[], None]) -> Iterator[bo
     raiser (budget exception), the MCP sweep passes an event setter
     (cooperative cancellation). A pre-existing host timer is re-armed
     afterwards with its full original delay, not its remaining time.
+
+    Parameters
+    ----------
+    seconds
+        Requested one-shot real-time deadline in seconds.
+    on_expire
+        Callback executed by the installed alarm handler.
+
+    Yields
+    ------
+    bool
+        Whether the deadline was successfully armed for the context body.
     """
     if sys.platform == "win32":
         yield False
@@ -216,6 +243,19 @@ def address_space_cap(
     when the watchdog alarm lands mid-restore, instead of being
     swallowed by the cleanup guard and leaving the cap lowered
     process-wide with nothing signalling it.
+
+    Parameters
+    ----------
+    headroom_bytes
+        Requested additional bytes beyond the process's current VmSize.
+    reraise_on_restore
+        Exception types whose restore interruption must be retried and then
+        propagated.
+
+    Yields
+    ------
+    bool
+        Whether the transient address-space cap was successfully installed.
     """
     if sys.platform == "win32":
         yield False

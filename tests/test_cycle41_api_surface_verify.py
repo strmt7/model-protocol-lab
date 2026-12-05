@@ -1292,7 +1292,7 @@ class TestSensitivityControls(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             dest = Path(tmp) / "model_protocol_lab"
             shutil.copytree(pkg_src, dest, ignore=shutil.ignore_patterns("__pycache__"))
-            cli_py = dest / "cli.py"
+            cli_py = dest / "cli_parser.py"
             original = cli_py.read_text()
             widened = original.replace("1 <= len(parts) <= 16", "1 <= len(parts) <= 17", 1)
             self.assertNotEqual(widened, original, "anchor text for mutant not found")

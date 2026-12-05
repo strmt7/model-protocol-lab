@@ -13,14 +13,15 @@ The 0.2.0 release decision remains with the repository owner. An exact
 candidate needs the complete release-policy result, an executable
 artifact rehearsal, and current analyzer evidence. RR-05 is parked.
 
-The complete 0.2.0 release policy rejected `ee770de` on one required
+The complete 0.2.0 release policy rejected `f1d382d` on one required
 workflow, the Findings guard. Its original CodeQL archive verified
 against the exact workflow attempt, enforcement timestamps, and
 artifact digest. It recorded zero open CodeQL alerts. DeepSource was
 unconfigured. The prefix-cache, structured grading, fixture, serving journal,
 tokenizer, measurement, and MCP transport checkpoints recorded the same
 two analyzer outcomes.
-[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47502910202) ·
+[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47511460141) ·
+[Dependency contract guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47502910202) ·
 [Choice and readiness guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47496533827) ·
 [Scoring allocation guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47463944679) ·
 [Likelihood-report guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47456596990) ·
@@ -56,6 +57,17 @@ source checkout is the place for tracked edits. Research, source review,
 verification, and commits run in sequence. The hosted matrix supplies
 platform evidence through the existing workflows.
 
+The optional native vLLM serving route has a separate dependency
+qualification blocker. The complete 153-version advisory audit of the
+corrected 0.34.0 CPU closure reports two distinct known setuptools
+advisories; the official 0.33.0 and 0.34.0 CPU requirements pin the
+affected 78.1.1 version and do not admit the reported fixes. The
+successful CPU inference measurements are retained, but the optional
+route is not release-qualified. Resolve the compatible upstream
+dependency constraints or decide explicitly whether to withhold that
+optional integration from a release candidate.
+[Native CPU dependency research](RESEARCH_LOG.md#2026-12-05-native-cpu-serving-qualification-and-dependency-constraint)
+
 ## Read the evidence
 
 Treat each test count, wheel, and workflow result as evidence for the
@@ -72,6 +84,37 @@ modes. The artifact hashes bind the physical distributions.
 [Artifact rehearsal](STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)
 
 ## Latest verified checkpoint
+
+The `f1d382d` cache-interface and hash-lock checkpoint ran
+10,727 unittest cases with 5 skips and covered
+67,266 of 70,563 statements and branches. Pytest passed
+10,723 cases with 10 skips and 73,634 passing
+subtests. All ten hosted product jobs passed. Windows collected 10,103 cases and passed eight
+chunks on attempt 1.
+Strict MkDocs resolved 7,567 internal
+and 578 external links without a
+broken internal target.
+
+The exact installed wheel reproduced the current-runtime precision
+and choice reports, journals, model-forward and operation traces
+for both normal completion and first-scoring-forward interruption.
+The direct generation receipt matches both cache policies and
+batch/solo outputs. The source-distribution rehearsal ran all 207
+declared modules and rebuilt the wheel exactly. The historical
+template export retains its old runtime-bound hash; the new runtime
+export changes only the recorded Transformers version.
+
+The original CodeQL archive recorded zero open alerts. The
+non-publishing release-policy rehearsal rejected only the Findings
+guard under the policy on this commit; DeepSource remains
+unconfigured. The separate native vLLM dependency constraint below
+also requires owner resolution before a complete release.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/f1d382dcd5a7c7e4a0fee714cbb56b060ea1cac1) ·
+[Linux CI](https://github.com/strmt7/model-protocol-lab/actions/runs/47511459857) ·
+[Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47511459843) ·
+[Findings guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47511460141)
+
+### Dependency and callable-contract checkpoint
 
 The `ee770de` dependency and callable-contract checkpoint ran 10,726
 unittest cases with five skips and covered 67,246 of 70,543 statements
@@ -770,15 +813,17 @@ The third form compares the declarations in an existing NumPy-style
 Parameters section with signature order. It reports duplicate, missing,
 unknown, unrecognized and misordered declarations without requiring
 a multi-line section for a concise contract.
-The result inventory marks 271 of 1,025 annotated public callables for
-stylistic review, down from 328. The return-contract pass describes 57
-signatures in ablation, confidence, template probing, instruction
-distance, rotation, and density. The comparison removes docstrings from
-both syntax trees and checks equality of the remaining executable
-structure. The section inventory examined 729 explicit public parameter
-sections and found no declaration-review targets. Review the actual return
-behavior, preconditions, side effects, and argument meaning against source
-and tests.
+The preceding result-contract pass described 57 signatures across six
+modules and reduced the inventory from 328 to 271 stylistic targets.
+The additional 230 contracts across 56 modules now reduce that count
+to 41 of 1,025 annotated public callables. All 96 original package
+syntax trees match after removing docstrings. The 97-module final
+inventory has 899 explicit public parameter sections with zero
+declaration-review targets and no missing public docstrings. Preserve
+the 29 raw-source-bound result targets and 12 concise existing
+construction contracts; do not change a protocol identity or add
+redundant prose to satisfy a lexical count. The 21 argument-name review
+items remain in the byte-bound modules.
 
 The structured-output and prompt-only tool-call pass describes the
 fixture inputs, normalized schemas, response categories, and rate
@@ -1434,28 +1479,19 @@ in the previous update without suppressing updates or relaxing the
 existing cooldown. The first-match behavior and group scope are stated
 in the [upstream options reference](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#groups).
 
-### Next implementation checkpoints
+### Completed source refactor and next implementation checkpoints
 
-1. Finish the result-contract review without changing scientific
-   identity sources. The frozen candidate contains 230 additional
-   input/output contract clarifications across 56 modules. All 96
-   package syntax trees were independently compared after removing
-   docstrings; the 56 changed trees match. Its 899 explicit parameter
-   sections have no declaration-order review items. Retain concise
-   existing contracts and byte-bound protocol sources rather than
-   rewriting them solely to satisfy a lexical count. Apply this
-   candidate to the new clean main, rederive the actual audits, and
-   repeat exact artifact, report and CPU controls.
-2. Separate the pure CLI declaration layer from orchestration. The
-   prepared candidate moves three functions verbatim through a
-   lightweight module; the 63 remaining dispatch definitions are
-   unchanged. Parser fingerprints match within each of Python 3.11,
-   3.12 and 3.13 for 21 parser nodes, 177 action records and 63 help,
-   default and error cases. Preserve the legacy import paths and
-   console entry point, run the independent fresh-process import
-   regression, then verify the full installed and hosted gates. The
-   current candidate passed 23 focused tests and 36 subtests.
-3. Complete the optional development-tool updates by dependency
+The declaration layer now lives in `cli_parser.py`. The historical
+`cli.build_parser`, `parse_boundary` and `parse_boundary_map` imports
+refer to the same callables, while `cli.py` retains execution ownership.
+All 63 remaining dispatch definitions and three moved definitions are
+unchanged. On each supported Python series, 21 parser nodes, 177
+argument records and 63 help/default/error cases match the original
+declarations. The focused suite passed 23 cases and 36 subtests,
+including fresh-process import isolation. The callable changes are
+described above and the full gate remains the exact release criterion.
+
+1. Complete the optional development-tool updates by dependency
    family. Adopt the reviewed docs and scanner closures only after
    their exact artifact and site rehearsals. The browser closure's
    actual fresh install and official Chromium revision 1255 passed
@@ -1467,7 +1503,7 @@ in the [upstream options reference](https://docs.github.com/en/code-security/ref
    refinement binds installation and index state to the full lock,
    interpreter ABI and platform; 28 focused tests pass. Requalify
    the new receipt and path semantics with an actual installation.
-4. Keep native vLLM CPU and HF development environments separate.
+2. Keep native vLLM CPU and HF development environments separate.
    The official CPU wheel's distinct Torch/Transformers bounds
    require a dedicated environment. The corrected 153-package CPU closure
    ran 17 concordant records, six fidelity fixtures, 13 stop-matrix
@@ -1475,10 +1511,12 @@ in the [upstream options reference](https://docs.github.com/en/code-security/ref
    wheel failed native admission; the official CPU TorchAudio
    2.11.0 wheel uses the documented stable ABI and resolved it.
    The terminal abort result remains unobserved. The current
-   admitted product version remains unchanged pending a separate
-   exact gate and reproducible native install contract. Do not infer
-   GPU support or change the admitted version from metadata alone.
-5. Perform the outstanding owner-controlled findings configuration
+   admitted product version remains unchanged: the separate advisory
+   audit found a known setuptools dependency blocker in the official
+   CPU requirements. Obtain compatible fixed upstream constraints,
+   re-resolve and audit the full native closure, then repeat the exact
+   CPU, artifact and hosted checks. Do not infer GPU support.
+3. Perform the outstanding owner-controlled findings configuration
    and GPU-specific capacity, dtype, serving and reproducibility
    confirmations only when the required resources and approvals
    exist. Re-run the release policy on one exact final candidate.
