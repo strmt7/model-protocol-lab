@@ -13,7 +13,7 @@ The 0.2.0 release decision remains with the repository owner. An exact
 candidate needs the complete release-policy result, an executable
 artifact rehearsal, and current analyzer evidence. RR-05 is parked.
 
-The complete 0.2.0 release policy rejects `5fd9bc7` for two
+The complete 0.2.0 release policy rejects `44693c2` for two
 separate reasons: the required Findings guard is unsuccessful, and
 the exact candidate metadata declares the vLLM CPU integration with
 the known blocked setuptools pin. The former has zero open CodeQL
@@ -21,7 +21,7 @@ alerts but no configured DeepSource inventory. The original CodeQL
 archive verified against the exact workflow attempt, enforcement
 timestamps and artifact digest. Neither the passing product checks
 nor the offline policy receipt authorizes a release.
-[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47537167052) ·
+[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47547706397) ·
 [Dependency contract guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47502910202) ·
 [Choice and readiness guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47496533827) ·
 [Scoring allocation guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47463944679) ·
@@ -85,6 +85,43 @@ modes. The artifact hashes bind the physical distributions.
 [Artifact rehearsal](STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)
 
 ## Latest verified checkpoint
+
+The `44693c2` test-lifecycle checkpoint ran 10,747 unittest cases
+with five skips and covered 67,274 of 70,571 statements and branches
+(95.33%). The independent local Pytest run passed 10,743 cases with
+10 skips and 73,651 passing subtests. Linux passed the exact coverage
+gate on all three supported Python versions. On Windows, 10,123
+cases were collected and all eight chunks passed on attempt 1.
+The runner reported AVX2 but no AVX512 BF16 or AMX BF16 capability.
+This does not qualify the different native path that failed at the
+preceding checkpoint.
+
+The strict documentation site resolved 7,606 internal and 616
+external links across 70 pages without a broken internal target.
+All 417 Python files (419,505 physical lines) compiled on the
+three supported Python series, and strict typing covered 97
+package modules. All 207 declared source-distribution modules ran
+in isolation, and the built wheel and the wheel rebuilt from that
+sdist matched exactly. The artifact manifest and SBOM verified.
+Installed-wheel smoke passed on Python 3.11.18, 3.12.14 and 3.13.18.
+The ordinary pinned SmolLM CPU source and wheel runs reproduced
+the previous JSON, HTML and journal bytes; the package sources
+were unchanged.
+
+After cloud recovery, the verified 124-package code-search closure
+and its upstream 11-file embedding-model snapshot were restored.
+The full 123-file index completed with 8,034 chunks. Three bounded
+search observations (5, 5, and 1 hits) shared the exact runtime
+identity and source digest. This is development-tool evidence, not
+a substitute for source review. The original CodeQL archive
+verified zero open alerts. The release policy rejected the required
+Findings guard and the optional native dependency pin.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/44693c2cfcc6a6e7b20c070d027f80aa3d6fd188) ·
+[Linux CI](https://github.com/strmt7/model-protocol-lab/actions/runs/47547706400) ·
+[Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47547706429) ·
+[Findings guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47547706397)
+
+### Optional native dependency release-policy checkpoint
 
 The `5fd9bc7` release-policy checkpoint ran 10,746 unittest cases
 with five skips, covering 67,274 of 70,571 statements and branches.
@@ -793,13 +830,18 @@ and cleanup. The next exact native run verifies the correction.
 
 ## Remaining hardware and owner qualification
 
-1. Preserve the two Windows attempts as distinct observations. On a
-   Windows host that actually advertises AVX512 BF16 and AMX BF16,
-   reproduce only the ordinary precision fingerprint and its tiny
-   fixed-checkpoint control with the exact Torch build. Record
-   capabilities, process exit status and a native diagnostic if
-   available. Compare the same ordinary test on AVX2. Do not infer
-   an instruction-level cause from feature flags alone.
+1. Preserve the Windows attempts as distinct observations. The
+   portable workflow now isolates the existing FP32 fingerprint and
+   BF16 generation tests in separate Python processes. Each child
+   retains its output, exact numeric exit status and digest. The
+   capability observation and both passing controls are required
+   for the native step to pass; the separate full base layer still
+   runs after a terminal native failure. Check the attempt-scoped
+   artifact and exact commit before comparing machines. On a Windows
+   host that actually advertises AVX512 BF16 and AMX BF16, use the
+   same hash-pinned environment and isolated controls. See the
+   [Windows precision receipt contract](STABILITY_CONTRACT.md#windows-native-precision-evidence).
+   Do not infer an instruction-level cause from feature flags alone.
 2. If the same native failure recurs, isolate the responsible native
    component with a minimal benign inference case and consult its
    upstream support guidance before choosing a compatible dependency

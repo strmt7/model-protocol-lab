@@ -15,8 +15,15 @@ or unittest discovery.
 
 from __future__ import annotations
 
+import hashlib
+import io
+import json
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+from tools import native_precision_check as precision_check
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "windows.yml"
@@ -188,7 +195,7 @@ class TestWindowsPortableWorkflow(unittest.TestCase):
     def test_upload_ships_chunk_logs_and_junit(self) -> None:
         """Purpose: The failure evidence includes the chunk files
         Inputs: The job's upload step
-        Outputs: The single upload step's path covers the run
+        Outputs: The failure-log upload path covers the run
             step's per-chunk logs and per-chunk JUnit XML files
             (the -chunk- segment and the .xml extension), not
             only the Phase-1/2 whole-run logs.
@@ -197,6 +204,7 @@ class TestWindowsPortableWorkflow(unittest.TestCase):
             s
             for s in _steps(self.doc)
             if str(s.get("uses", "")).startswith("actions/upload-artifact@")
+            and s.get("name") == "upload logs on failure"
         ]
         self.assertEqual(len(uploads), 1)
         path = uploads[0]["with"]["path"]
@@ -238,7 +246,7 @@ class TestWindowsPortableWorkflow(unittest.TestCase):
     def test_upload_logs_step_survives(self) -> None:
         """Purpose: A failed collect or run stays diagnosable
         Inputs: The job's steps
-        Outputs: Exactly one actions/upload-artifact step, gated
+        Outputs: One dedicated failure-log upload step, gated
             on failure(), ordered after the run step (hence after
             the collect step too), and uploading the collect log
             and the run step's windows-base-run chunk logs. Job
@@ -247,7 +255,10 @@ class TestWindowsPortableWorkflow(unittest.TestCase):
         """
         steps = _steps(self.doc)
         uploads = [
-            s for s in steps if str(s.get("uses", "")).startswith("actions/upload-artifact@")
+            s
+            for s in steps
+            if str(s.get("uses", "")).startswith("actions/upload-artifact@")
+            and s.get("name") == "upload logs on failure"
         ]
         self.assertEqual(len(uploads), 1)
         upload = uploads[0]
@@ -257,6 +268,37 @@ class TestWindowsPortableWorkflow(unittest.TestCase):
         run_index = next(i for i, s in enumerate(steps) if "windows-base-run" in s.get("run", ""))
         self.assertGreater(steps.index(upload), run_index)
 
+    def test_native_control_failure_preserves_base_layer_and_evidence(self) -> None:
+        """Purpose: Independent precision control failure cannot hide the base layer.
+        Inputs: The Windows job steps.
+        Outputs: A fail-closed native step, a complete base-layer step sequence
+            after either terminal native outcome, and attempt-scoped diagnostic
+            artifacts regardless of the native verdict.
+        """
+        steps = _steps(self.doc)
+        native = next(s for s in steps if s.get("id") == "native_precision")
+        collect = next(s for s in steps if s.get("id") == "base_collect")
+        run = next(s for s in steps if "windows-base-run" in s.get("run", ""))
+        upload = next(s for s in steps if s.get("name") == "upload native precision evidence")
+        condition = (
+            "${{ !cancelled() && (steps.native_precision.outcome == 'success' || "
+            "steps.native_precision.outcome == 'failure') }}"
+        )
+        self.assertFalse(native.get("continue-on-error", False))
+        self.assertIn('tools/native_precision_check.py --commit "$GITHUB_SHA"', native["run"])
+        self.assertEqual(collect["if"], condition)
+        self.assertEqual(
+            run["if"], "${{ !cancelled() && steps.base_collect.outcome == 'success' }}"
+        )
+        self.assertEqual(upload["if"], condition)
+        self.assertIn("native-precision/receipt.json", upload["with"]["path"])
+        self.assertIn("native-precision/*.log", upload["with"]["path"])
+        self.assertEqual(upload["with"]["if-no-files-found"], "error")
+        self.assertIn("github.run_attempt", upload["with"]["name"])
+        self.assertEqual(len([s for s in steps if "upload-artifact@" in str(s.get("uses", ""))]), 2)
+        order = [steps.index(step) for step in (native, collect, run, upload)]
+        self.assertEqual(order, sorted(order))
+
     def test_not_the_gate_guard(self) -> None:
         """Purpose: This workflow must never grow into the gate
         Inputs: The job's run steps
@@ -265,6 +307,170 @@ class TestWindowsPortableWorkflow(unittest.TestCase):
         joined = "\n".join(_run_steps(self.doc))
         self.assertNotIn("coverage", joined)
         self.assertNotIn("unittest", joined)
+
+
+class TestNativePrecisionReceipt(unittest.TestCase):
+    """Check fixed child-process evidence separately from platform inference."""
+
+    def setUp(self) -> None:
+        """Inputs: None. Outputs: New temporary evidence directory."""
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.output = Path(temporary.name)
+        for stream in ("sys.stdout", "sys.stderr"):
+            patcher = patch(stream, new_callable=io.StringIO)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def _capabilities() -> dict:
+        """Inputs: None. Outputs: A synthetic complete capability observation."""
+        return {
+            "architecture": "x86_64",
+            "torch": "2.15.0+cpu",
+            "torch_dispatch": "AVX2",
+            "onednn": True,
+            "flags": dict.fromkeys(precision_check.FLAGS, False),
+        }
+
+    def test_actual_nonzero_child_retains_log_and_numeric_status(self) -> None:
+        """An ordinary child exit must retain exact combined bytes and status."""
+        log = self.output / "child.log"
+        with patch.dict("os.environ", {"PYTEST_ADDOPTS": "-k unexpected_selection"}):
+            result = precision_check.run_child(
+                [
+                    "-c",
+                    "import os, tempfile, sys; assert 'PYTEST_ADDOPTS' not in os.environ; "
+                    "tempfile.NamedTemporaryFile(delete=False).close(); "
+                    "print('child', flush=True); sys.exit(7)",
+                ],
+                log,
+            )
+        self.assertEqual(result["status"], "nonzero_exit")
+        self.assertEqual(result["returncode"], 7)
+        self.assertEqual(log.read_text().strip(), "child")
+        self.assertEqual(result["sha256"], hashlib.sha256(log.read_bytes()).hexdigest())
+        self.assertEqual(result["bytes"], log.stat().st_size)
+        self.assertEqual(list(self.output.iterdir()), [log])
+
+    def test_actual_timeout_is_not_a_passing_result(self) -> None:
+        """A bounded ordinary child reports timeout rather than a success."""
+        result = precision_check.run_child(
+            ["-c", "import time; time.sleep(5)"], self.output / "timeout.log", timeout=0.1
+        )
+        self.assertEqual(result["status"], "timeout")
+        self.assertIsNone(result["returncode"])
+        self.assertTrue((self.output / "timeout.log").is_file())
+
+    def test_capability_evidence_rejects_missing_and_wrong_types(self) -> None:
+        """Report actual Boolean flags or null, never inferred capability."""
+        log = self.output / "capability.log"
+        valid = self._capabilities()
+        log.write_text(json.dumps(valid))
+        self.assertEqual(precision_check.capability_observation(log), valid)
+        for invalid in (
+            {**valid, "onednn": 1},
+            {**valid, "flags": {}},
+            {**valid, "flags": {**valid["flags"], "avx2": "true"}},
+            {**valid, "architecture": None},
+        ):
+            with self.subTest(invalid=invalid):
+                log.write_text(json.dumps(invalid))
+                with self.assertRaises(ValueError):
+                    precision_check.capability_observation(log)
+
+    def test_zero_exit_requires_one_executed_case(self) -> None:
+        """A skipped, deselected or absent case is not a passing control."""
+        log = self.output / "control.log"
+        for summary, expected in (
+            ("1 passed in 1.00s", True),
+            ("1 passed, 1 warning in 1.00s", True),
+            ("1 skipped in 1.00s", False),
+            ("2 passed in 1.00s", False),
+            ("1 passed, 1 deselected in 1.00s", False),
+            ("1 passed, 1 skipped in 1.00s", False),
+            ("1 passed, 1 failed in 1.00s", False),
+            ("", False),
+            ("no result", False),
+        ):
+            with self.subTest(summary=summary):
+                log.write_text(summary + "\n")
+                self.assertIs(precision_check.control_passed(log), expected)
+
+    def test_receipt_requires_unchanged_source_and_new_external_directory(self) -> None:
+        """The receipt binds only a new evidence directory to unchanged source."""
+        commit, tree = "a" * 40, "b" * 40
+        dest = self.output / "receipt"
+        argv = ["--commit", commit, "--output", str(dest)]
+        with (
+            patch.object(precision_check, "source_identity", return_value=tree),
+            patch.object(precision_check, "qualify", return_value={"verdict": "pass"}),
+        ):
+            self.assertEqual(precision_check.main(argv), 0)
+        self.assertEqual(
+            json.loads((dest / "receipt.json").read_text()),
+            {"schema": 1, "commit": commit, "tree": tree, "verdict": "pass"},
+        )
+        with (
+            patch.object(precision_check, "source_identity", return_value=tree),
+            patch.object(precision_check, "qualify") as qualify,
+        ):
+            self.assertEqual(precision_check.main(argv), 1)
+            qualify.assert_not_called()
+        changed = self.output / "changed"
+        with (
+            patch.object(precision_check, "source_identity", side_effect=[tree, "c" * 40]),
+            patch.object(precision_check, "qualify", return_value={"verdict": "pass"}),
+        ):
+            self.assertEqual(
+                precision_check.main(["--commit", commit, "--output", str(changed)]), 1
+            )
+        self.assertFalse((changed / "receipt.json").exists())
+
+    def test_nonzero_first_control_does_not_erase_second_control(self) -> None:
+        """A simulated native exit cannot erase the independent control."""
+        for failed in ("fp32", "bf16", "capabilities", "invalid_capabilities", None):
+            with self.subTest(failed=failed):
+                directory = self.output / str(failed)
+                directory.mkdir()
+
+                def child(args, log, failed=failed):
+                    """Inputs: Fixed args and log. Outputs: Synthetic child observation."""
+                    if log.stem == "capabilities":
+                        log.write_text(
+                            "missing observation"
+                            if failed == "invalid_capabilities"
+                            else json.dumps(self._capabilities())
+                        )
+                    else:
+                        self.assertIn(precision_check.TEST_CLASS, args[-1])
+                        log.write_text("1 passed in 1.00s\n")
+                    code = 3221225501 if log.stem == failed else 0
+                    return {
+                        "returncode": code,
+                        "status": "nonzero_exit" if code else "completed",
+                        "log": log.name,
+                        "bytes": log.stat().st_size,
+                        "sha256": hashlib.sha256(log.read_bytes()).hexdigest(),
+                    }
+
+                with patch.object(precision_check, "run_child", side_effect=child) as run:
+                    receipt = precision_check.qualify(directory)
+                self.assertEqual(run.call_count, 3)
+                probe_status = {
+                    "capabilities": "nonzero_exit",
+                    "invalid_capabilities": "invalid_evidence",
+                }.get(failed, "pass")
+                self.assertEqual(receipt["probe"]["status"], probe_status)
+                self.assertIs(receipt["capabilities"] is None, probe_status != "pass")
+                self.assertEqual(receipt["verdict"], "fail" if failed else "pass")
+                for label in ("fp32", "bf16"):
+                    status = "nonzero_exit" if label == failed else "pass"
+                    self.assertEqual(receipt["controls"][label]["status"], status)
+                if failed in ("fp32", "bf16"):
+                    self.assertEqual(receipt["controls"][failed]["returncode"], 3221225501)
+                elif failed == "capabilities":
+                    self.assertEqual(receipt["probe"]["returncode"], 3221225501)
 
 
 if __name__ == "__main__":

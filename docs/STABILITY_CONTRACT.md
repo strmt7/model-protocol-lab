@@ -199,6 +199,52 @@ deadline the parent enforces on every platform; what still degrades
 off-Unix is only the worker's own memory cap, whose absence can kill
 the worker but never the parent process.
 
+#### Windows native precision evidence
+
+A successful Windows job qualifies only the host capability class that
+actually ran it. In December 2026, the BF16 fingerprint and ordinary
+four-token generation test failed with native illegal instruction on
+a Windows host advertising AVX512 BF16 and AMX BF16. The unchanged
+retry and the next full run passed on AVX2 hosts lacking those flags.
+Those successes do not establish a fix for the affected native path.
+
+The Windows workflow now runs a distinct, bounded capability probe
+and the two existing ordinary precision tests in separate processes
+before collecting the full base layer. The Python child has
+faulthandler enabled, a 120-second subprocess timeout, an external temporary
+workspace and a retained combined output log. The parent preserves
+the exact returned process status even if the child terminates.
+Zero exit does not establish a passing control unless the output
+reports exactly one executed passing case. A timeout, launch failure,
+missing or invalid result, or nonzero exit fails the native step.
+A terminal native failure does not skip collection and the full
+chunked base layer; it still fails the job.
+
+The same control can be run from a clean checkout with the exact
+hash-pinned dev-hf environment. In PowerShell, choose a new directory
+outside the checkout:
+
+```powershell
+python tools/native_precision_check.py --commit (git rev-parse HEAD) --output "$env:TEMP/mpl-native-precision"
+```
+
+The new directory contains `receipt.json`, `capabilities.log`,
+`fp32.log` and `bf16.log`. The receipt binds the exact commit and
+Git tree to the reported architecture, Torch version and dispatch,
+oneDNN availability and observed feature flags. Each child record
+contains its outcome, numeric process return code (or null when no
+return code is available), log name, byte count and SHA-256. Both
+controls and the capability observation must pass for a passing
+receipt. It is not a general CPU or GPU qualification.
+
+The portable workflow uploads this evidence for either terminal
+native result. Both the precision artifact and the separate base
+failure artifact include the run-attempt number in their names.
+Verify exact run and attempt metadata and artifact digests before
+comparing results; retain earlier failure evidence separately, since
+GitHub retention and reruns can make earlier artifacts unavailable.
+Do not infer an instruction-level cause from capability flags alone.
+
 ### 1.6 Schemas, versions, artifacts
 
 | Artifact | Version identity | Producer → consumer |

@@ -457,6 +457,33 @@ W0's census, as their verification cells state.
 
 ## 3. Local release rehearsal
 
+### Exact test-lifecycle checkpoint (2026-12-05)
+
+The verified `44693c2` checkpoint binds wheel SHA-256
+`f84b1e511093eb2d48f6de7842da54ec75fd47eefbe8babf72a924007340c0fd`
+and sdist SHA-256
+`b016ae91c07226dd82ab77a98f6884f84a96c800709c40902f5f1d913ccfcde2`.
+All 207 declared source-distribution modules ran, the wheel rebuilt
+exactly, and its manifest, SBOM and isolated installed-wheel smoke
+verified. The ordinary pinned CPU source and wheel replay retained
+the result JSON, HTML and journal bytes from the preceding checkpoint.
+
+The exact unittest gate ran 10,747 tests with five skips and covered
+67,274 of 70,571 statements and branches. The independent Pytest run
+passed 10,743 cases, with 10 skips and 73,651 passing subtests.
+All ten hosted product jobs passed; Windows collected 10,123 cases
+and passed eight chunks on attempt 1 (AVX2, no AVX512 BF16 or AMX BF16).
+The previously failing native dispatch path remains unqualified.
+The restored code-search installation verified its exact 124-package
+closure, 123 indexed files and three bounded search receipts.
+
+The original CodeQL archive recorded zero open alerts; DeepSource
+was unconfigured. The exact release policy rejected the Findings
+guard and the known blocked vLLM 0.33.0 CPU dependency.
+[Exact checkpoint](https://github.com/strmt7/model-protocol-lab/commit/44693c2cfcc6a6e7b20c070d027f80aa3d6fd188) ·
+[Findings guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47547706397) ·
+[Detailed status](STATUS_AND_IMPLEMENTATION_PLAN.md#latest-verified-checkpoint)
+
 ### Exact optional native dependency release-policy checkpoint (2026-12-05)
 
 The verified `5fd9bc7` checkpoint binds wheel SHA-256

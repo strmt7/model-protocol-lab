@@ -5,6 +5,15 @@ links the newest verified commits, hosted jobs, local artifact rehearsals,
 and remaining release gates. The dated entries below retain their original
 source and test scope.
 
+The Windows native precision check isolates the two existing ordinary
+FP32 and BF16 controls and the capability probe in distinct processes.
+A zero exit is insufficient without the expected executed test result.
+Native or ordinary exits, timeouts and invalid evidence retain the
+combined log digest, byte count and exact process return code where
+available. The full base-layer collection and execution remain
+mandatory after either terminal native verdict. The new check
+adds evidence, not a capability claim or a release-policy exception.
+
 The test-quality checkpoint registers directory cleanup at acquisition
 for 30 fixture classes across 11 modules. Actual instance and class
 setup failures leave the original directories present and remove them
@@ -127,7 +136,7 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**10,753 tests** with the hashed `dev-hf` lock.
+**10,760 tests** with the hashed `dev-hf` lock.
 
 A controlled December 3 probe reproduced false search flips when only the
 primary run's held-out label changed, including all three option-position

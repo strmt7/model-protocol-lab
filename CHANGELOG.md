@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (native Windows precision evidence, 2026-12-05)
+
+- Isolate the existing ordinary FP32 and BF16 controls in separate
+  bounded Python processes, retaining capability observations, exact return
+  codes and output digests.
+- Require both executed precision controls and a valid capability receipt
+  without suppressing the mandatory Windows base layer after a native failure.
+- Upload attempt-scoped precision evidence on success or failure, while
+  retaining the full base-layer failure logs separately. This does not
+  change the model runtime or claim qualification of unobserved hardware.
+
 ### Fixed (fixture lifecycle and deterministic deadline tests, 2026-12-05)
 
 - Register 30 temporary fixture cleanups immediately after allocation, before

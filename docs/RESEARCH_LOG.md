@@ -13304,3 +13304,54 @@ local scratch files are unavailable after replacement; the committed
 ledgers, independently obtained hosted records, restored artifact bytes,
 and fresh executed verification distinguish earlier observations from
 reconstructed evidence. No release or package publication took place.
+
+## 2026-12-05 Isolate the Windows CPU precision evidence
+
+The [CPython 3.12 subprocess reference](https://docs.python.org/3.12/library/subprocess.html#subprocess.run)
+documents that a timed-out `run` kills and waits for its child before
+raising `TimeoutExpired`; initial process creation is not guaranteed
+to be interruptible. Its return-code contract identifies negative
+signal numbers only on POSIX. Retain the actual numeric observation
+rather than translating a Windows process status into a causal diagnosis.
+Use separate children for the existing ordinary FP32 and BF16 controls,
+enable faulthandler and preserve their combined outputs outside the
+checkout. The parent removes each child's temporary workspace even
+when the child exits abnormally.
+
+The [GitHub Actions status-check reference](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#status-check-functions)
+documents the implicit `success()` condition and recommends
+`!cancelled()` when work should proceed after a failure. The
+[steps context](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#steps-context)
+distinguishes the original outcome from the conclusion after
+`continue-on-error`. The Windows workflow uses the original outcome
+and does not use continue-on-error: either terminal native outcome
+permits the existing base collection, and a successful collection
+permits the complete unchanged chunked base layer. Artifact names
+include the run attempt. A failed native control remains a job
+failure and the evidence is uploaded even on a successful attempt.
+
+All three upstream documents were actually read through the restored
+pinned Crawl4AI launcher, with its robots-check option. The extracted
+markdown sizes were 101,136, 48,140 and 100,995 bytes respectively.
+The Linux AVX2 host (Torch 2.15.0+cu132, oneDNN available, neither
+AVX512 BF16 nor AMX BF16) ran the actual capability probe and both
+independent tiny-checkpoint controls successfully. Focused tests
+also exercise ordinary nonzero exit, elapsed subprocess timeout,
+invalid or skipped evidence, successful controls following an
+independent simulated native failure, unchanged-source binding and
+temporary-workspace cleanup. This is a diagnostic improvement, not
+observed Windows qualification or a change to the precision runtime.
+
+The official [vLLM latest stable release](https://github.com/vllm-project/vllm/releases/tag/v0.34.0)
+remains 0.34.0 (published November 16). Fresh GitHub API reads of the
+[v0.33.0](https://github.com/vllm-project/vllm/blob/v0.33.0/requirements/cpu.txt),
+[v0.34.0](https://github.com/vllm-project/vllm/blob/v0.34.0/requirements/cpu.txt)
+and [current main snapshot](https://github.com/vllm-project/vllm/blob/281bfa5e317d9d821582b712efc3c2cb8959caaa/requirements/cpu.txt)
+each retained the exact CPU requirement `setuptools==78.1.1`.
+The returned file bytes matched their Git blob digests. No compatible
+upstream fixed constraints were observed. The optional native dependency
+release refusal remains in effect; changing the pin alone would not
+qualify the native closure. The configured GitHub integration also
+returned HTTP 403 when querying repository-secret metadata. The
+DeepSource gate is unchanged and still requires the owner's actual
+credential and exact analyzer inventory.
