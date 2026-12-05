@@ -13,7 +13,7 @@ The 0.2.0 release decision remains with the repository owner. An exact
 candidate needs the complete release-policy result, an executable
 artifact rehearsal, and current analyzer evidence. RR-05 is parked.
 
-The complete 0.2.0 release policy rejects `44693c2` for two
+The complete 0.2.0 release policy rejects `b9001af` for two
 separate reasons: the required Findings guard is unsuccessful, and
 the exact candidate metadata declares the vLLM CPU integration with
 the known blocked setuptools pin. The former has zero open CodeQL
@@ -21,7 +21,7 @@ alerts but no configured DeepSource inventory. The original CodeQL
 archive verified against the exact workflow attempt, enforcement
 timestamps and artifact digest. Neither the passing product checks
 nor the offline policy receipt authorizes a release.
-[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47547706397) ·
+[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47558197582) ·
 [Dependency contract guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47502910202) ·
 [Choice and readiness guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47496533827) ·
 [Scoring allocation guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47463944679) ·
@@ -85,6 +85,53 @@ modes. The artifact hashes bind the physical distributions.
 [Artifact rehearsal](STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)
 
 ## Latest verified checkpoint
+
+The `b9001af` Windows precision-evidence checkpoint ran 10,754
+unittest cases with five skips, covering 67,274 of 70,571 statements
+and branches. The independent local Pytest run passed 10,750 cases,
+with 10 skips and 73,669 passing subtests. All three Linux versions
+passed the exact coverage gate; all ten hosted product jobs and
+the hosted Zizmor check passed. Windows collected 10,130 cases
+and passed all eight base-layer chunks on attempt 1.
+
+The actual Windows precision artifact (15948987739) matched its
+official SHA-256
+`4f50bcc856b7df1aaa21b3a2ea5da49a72348cfc4e934c2d533d80ee29377a90`,
+exact run, attempt, job, commit and Git tree. Its capability
+observation and both independent controls passed with return code
+zero and matching retained log hashes. The Windows runner reported
+AVX512 dispatch, AVX512 BF16, no AMX BF16, oneDNN, and Torch
+2.15.0+cpu. This broadens actual qualification beyond AVX2 but
+does not qualify the earlier failing combined AVX512/AMX BF16
+capability class. The original negative observations remain recorded.
+
+All 418 Python files (419,967 physical lines) compiled on three
+supported interpreters; strict typing covered 97 package modules
+and the new diagnostic tool. The 70-page site resolved 7,618
+internal and 629 external links with no broken internal target.
+All 207 declared source-distribution modules ran; the manifest,
+SBOM and exact rebuilt wheel verified. Fresh installed-wheel
+smoke passed on Python 3.11.18, 3.12.14 and 3.13.18. The ordinary
+CPU replay retained the previous results JSON, HTML and journal
+bytes. The scientific package remained unchanged.
+
+The restored Crawl4AI installation verified the exact 95-package
+closure and Chromium revision 1255, and read three upstream
+references. The code-only index added the new diagnostic tool,
+retaining 124 indexed files and 8,046 chunks; two bounded searches
+returned one and five hits with the exact same source and runtime
+identity. The original CodeQL archive verified zero open alerts;
+the release policy still rejected the Findings guard and the known
+optional native dependency pin. One implicit directory-cleanup
+warning appeared during the local unittest run; its source was
+not established. The following test-isolation review independently
+reproduced setup-failure resource retention in older fixtures.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/b9001af66c9e3711d9f9cac514ef666946d67683) ·
+[Linux CI](https://github.com/strmt7/model-protocol-lab/actions/runs/47558197548) ·
+[Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47558197581) ·
+[Findings guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47558197582)
+
+### Test-lifecycle checkpoint
 
 The `44693c2` test-lifecycle checkpoint ran 10,747 unittest cases
 with five skips and covered 67,274 of 70,571 statements and branches

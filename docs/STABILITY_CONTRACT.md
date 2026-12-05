@@ -245,6 +245,15 @@ comparing results; retain earlier failure evidence separately, since
 GitHub retention and reruns can make earlier artifacts unavailable.
 Do not infer an instruction-level cause from capability flags alone.
 
+The first exact hosted run of this check, at `b9001af`, passed
+both isolated controls and the complete 10,130-case base layer on
+an AVX512 BF16 runner with oneDNN and no AMX BF16. The original
+precision archive independently matched its GitHub artifact size,
+digest, exact run, attempt, job, commit, Git tree and all three
+retained log digests. This qualifies that observed capability class
+for those tests; the combined AVX512/AMX BF16 class remains open.
+[Windows precision run](https://github.com/strmt7/model-protocol-lab/actions/runs/47558197581)
+
 ### 1.6 Schemas, versions, artifacts
 
 | Artifact | Version identity | Producer → consumer |

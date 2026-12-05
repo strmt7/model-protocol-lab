@@ -5,6 +5,18 @@ links the newest verified commits, hosted jobs, local artifact rehearsals,
 and remaining release gates. The dated entries below retain their original
 source and test scope.
 
+The remaining fixture-ownership pass checks all direct
+`TemporaryDirectory` acquisition sites in the test modules. Twelve
+ordinary setup-failure controls on the baseline retain their directories;
+the revised fixtures remove them before implicit cleanup. Two controls
+also expose retained process-wide output redirects and fake-module state
+on the baseline and verify exact restoration on the revised fixture.
+The scratch-construction helpers register cleanup before writing files
+or starting Git. Four added tests exercise failure paths; all 371
+existing test definitions in the eight changed modules retain their
+original AST. These observations do not attribute any unrelated
+resource warning to a particular fixture.
+
 The Windows native precision check isolates the two existing ordinary
 FP32 and BF16 controls and the capability probe in distinct processes.
 A zero exit is insufficient without the expected executed test result.
@@ -136,7 +148,7 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**10,760 tests** with the hashed `dev-hf` lock.
+**10,764 tests** with the hashed `dev-hf` lock.
 
 A controlled December 3 probe reproduced false search flips when only the
 primary run's held-out label changed, including all three option-position

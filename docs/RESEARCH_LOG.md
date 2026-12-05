@@ -13355,3 +13355,43 @@ qualify the native closure. The configured GitHub integration also
 returned HTTP 403 when querying repository-secret metadata. The
 DeepSource gate is unchanged and still requires the owner's actual
 credential and exact analyzer inventory.
+
+## 2026-12-05 Complete direct test-fixture cleanup ownership
+
+The [CPython unittest cleanup contract](https://docs.python.org/3.12/library/unittest.html#unittest.TestCase.addCleanup)
+runs registered cleanups even when setup fails and teardown is skipped.
+[TestCase.enterContext](https://docs.python.org/3.12/library/unittest.html#unittest.TestCase.enterContext)
+registers exit after successful acquisition. For a context that acquires
+multiple resources, [ExitStack.pop_all](https://docs.python.org/3.12/library/contextlib.html#contextlib.ExitStack.pop_all)
+allows successful acquisitions to be transferred only after all entries
+succeed, while a partial failure unwinds the entries already acquired.
+Both upstream reference pages were freshly read through the pinned
+Crawl4AI launcher with robots checking (150,282 and 56,463 extracted
+markdown bytes respectively).
+
+An exact AST allocation census of the test modules found ten remaining
+direct temporary-directory fixtures with cleanup-only teardown hooks, two
+fixtures that also modified process-wide state, and two scratch helpers
+that returned their temporary owners only after additional construction.
+On the frozen preceding checkpoint, all ten ordinary setup-failure
+controls retained their directories before implicit finalization; the
+revised tests removed all ten with unchanged error and test counts.
+The report-comparison fixture independently retained its directory and
+both output redirects on setup failure. The doctor fixture retained
+its directory, fake module and registry. After the change, both actual
+controls restored all resources, including the prior module entry.
+The scratch-helper controls deliberately failed benign file or Git
+construction before a context could be returned; the preceding version
+retained both directories after case cleanups, while the revised version
+removed both. No scanner or network was invoked by those controls.
+
+Use immediate cleanup registration, reverse-order stream restoration,
+and exact preservation of absent, explicit None and existing module
+entries. Four regression tests cover setup and partial acquisition
+failure. AST comparison preserves all 371 pre-existing test definitions
+in the eight affected modules. The exact allocation census then found
+no remaining non-context TemporaryDirectory call lacking a same-function
+cleanup reference. This is a test-isolation change; measurement code,
+fixtures, assertions and existing results are unchanged. The earlier
+implicit cleanup warning is not attributed to these findings without
+a causal observation.

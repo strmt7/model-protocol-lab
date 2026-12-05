@@ -457,6 +457,37 @@ W0's census, as their verification cells state.
 
 ## 3. Local release rehearsal
 
+### Exact Windows precision-evidence checkpoint (2026-12-05)
+
+The verified `b9001af` checkpoint binds wheel SHA-256
+`50eb802119aac0c93101eb52edd4c6dd2393c67210feeecfc3195cd1d36e23d5`
+and sdist SHA-256
+`c40a582caf6af358b3fe2f1ca4beba01be9e6bb2d7497d3517655d31b1c9a73c`.
+All 207 declared source-distribution modules ran, the wheel rebuilt
+exactly, and the artifact manifest, SBOM and installed-wheel smoke
+on three Python series verified. Ordinary pinned CPU source and
+wheel replays reproduced the preceding results JSON, HTML and journal.
+
+The exact unittest gate ran 10,754 tests with five skips and covered
+67,274 of 70,571 statements and branches. Pytest independently
+passed 10,750 cases with 10 skips and 73,669 passing subtests.
+All ten hosted product jobs and the hosted workflow lint passed.
+Windows collected 10,130 cases and passed eight chunks on attempt 1.
+Its original precision archive (15948987739, SHA-256
+`4f50bcc856b7df1aaa21b3a2ea5da49a72348cfc4e934c2d533d80ee29377a90`)
+verified against exact GitHub run and job metadata, commit, tree and
+each retained log digest. Both isolated controls passed on an
+AVX512 BF16 host without AMX BF16. This is not qualification of the
+earlier failing combined capability class.
+
+The original CodeQL archive recorded zero open alerts; DeepSource
+was unconfigured. The non-publishing release policy rejected the
+Findings guard and the optional vLLM 0.33.0 CPU dependency.
+[Exact checkpoint](https://github.com/strmt7/model-protocol-lab/commit/b9001af66c9e3711d9f9cac514ef666946d67683) ·
+[Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47558197581) ·
+[Findings guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47558197582) ·
+[Detailed status](STATUS_AND_IMPLEMENTATION_PLAN.md#latest-verified-checkpoint)
+
 ### Exact test-lifecycle checkpoint (2026-12-05)
 
 The verified `44693c2` checkpoint binds wheel SHA-256

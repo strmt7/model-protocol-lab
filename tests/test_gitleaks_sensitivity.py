@@ -131,6 +131,7 @@ class GitleaksSensitivityTests(unittest.TestCase):
 
     def _scratch_dir(self, files: dict[str, str]) -> tempfile.TemporaryDirectory[str]:
         scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
         root = Path(scratch.name)
         for name, text in files.items():
             (root / name).write_text(text, encoding="utf-8")
@@ -138,6 +139,7 @@ class GitleaksSensitivityTests(unittest.TestCase):
 
     def _scratch_repo(self, commits: list[dict[str, str]]) -> tempfile.TemporaryDirectory[str]:
         scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
         root = Path(scratch.name)
         git_bin = shutil.which("git")
         assert git_bin is not None  # callers skip when git is unavailable
@@ -212,6 +214,39 @@ class GitleaksSensitivityTests(unittest.TestCase):
                 re.search(pattern, canary),
                 f"allowlist pattern {pattern!r} matches the sensitivity canary",
             )
+
+
+class TestScratchFixtureCleanup(unittest.TestCase):
+    """Temporary scratch ownership survives errors before a helper returns."""
+
+    def test_failed_scratch_construction_registers_cleanup_at_acquisition(self) -> None:
+        """Use benign fixture failures without requiring the external scanner."""
+        from unittest.mock import patch
+
+        for helper in ("_scratch_dir", "_scratch_repo"):
+            with self.subTest(helper=helper):
+                case = GitleaksSensitivityTests("test_canary_detected_by_default_rules")
+                scratch = tempfile.TemporaryDirectory()
+                try:
+                    with patch.object(tempfile, "TemporaryDirectory", return_value=scratch):
+                        if helper == "_scratch_dir":
+                            with (
+                                patch.object(Path, "write_text", side_effect=OSError("fixture")),
+                                self.assertRaises(OSError),
+                            ):
+                                case._scratch_dir({"notes.txt": "ordinary fixture"})
+                        else:
+                            with (
+                                patch.object(shutil, "which", return_value="git"),
+                                patch.object(subprocess, "run", side_effect=OSError("fixture")),
+                                self.assertRaises(OSError),
+                            ):
+                                case._scratch_repo([{"notes.txt": "ordinary fixture"}])
+                    self.assertTrue(Path(scratch.name).exists())
+                    self.assertTrue(case.doCleanups())
+                    self.assertFalse(Path(scratch.name).exists())
+                finally:
+                    scratch.cleanup()
 
 
 if __name__ == "__main__":

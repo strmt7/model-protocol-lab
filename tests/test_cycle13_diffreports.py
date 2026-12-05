@@ -18,6 +18,7 @@ All result files are synthetic dicts; no model, no network.
 
 import json
 import os
+import sys
 import time
 import unittest
 
@@ -146,13 +147,18 @@ class _CaptureShim:
         self._err_ctx = contextlib.redirect_stderr(self._err)
 
     def __enter__(self) -> "_CaptureShim":
-        self._out_ctx.__enter__()
-        self._err_ctx.__enter__()
+        """Acquire both streams, restoring the first if the second fails."""
+        from contextlib import ExitStack
+
+        with ExitStack() as stack:
+            stack.enter_context(self._out_ctx)
+            stack.enter_context(self._err_ctx)
+            self._stack = stack.pop_all()
         return self
 
     def __exit__(self, *exc: object) -> None:
-        self._err_ctx.__exit__(None, None, None)
-        self._out_ctx.__exit__(None, None, None)
+        """Restore the captured streams in reverse acquisition order."""
+        self._stack.close()
 
     def readouterr(self):
         """Readouterr."""
@@ -171,18 +177,13 @@ class DiffreportsTests(unittest.TestCase):
         from pathlib import Path
 
         self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
         self.tmp_path = Path(self._td.name)
-        self._cap = _CaptureShim()
-        self._cap.__enter__()
+        self._cap = self.enterContext(_CaptureShim())
         # capsys stand-in exposing readouterr(); helpers call it directly.
         from types import SimpleNamespace
 
         self.capsys = SimpleNamespace(readouterr=self._cap.readouterr)
-
-    def tearDown(self) -> None:
-        """Tear down the test fixture."""
-        self._cap.__exit__()
-        self._td.cleanup()
 
     def test_decision_and_winner_flip(self):
         """Test decision and winner flip."""
@@ -806,6 +807,62 @@ def _expect_code(tmp_path, filename, data, code):
 # ---------------------------------------------------------------------------
 # Red-team findings 2-5 (cycle 13): regression pins
 # ---------------------------------------------------------------------------
+
+
+class TestDiffreportsFixtureCleanup(unittest.TestCase):
+    """Verify the fixture's process-wide resources even when setup raises."""
+
+    def test_second_capture_acquisition_failure_restores_first_stream(self):
+        """An exception during stderr capture must undo the stdout redirection."""
+
+        class RefusedCapture:
+            def __enter__(self):
+                """Simulate a failed second resource acquisition."""
+                raise RuntimeError("deliberate capture failure")
+
+            def __exit__(self, *exc):
+                """The failed acquisition must not require release."""
+                raise AssertionError("unacquired resource unexpectedly released")
+
+        before_out, before_err = sys.stdout, sys.stderr
+        shim = _CaptureShim()
+        shim._err_ctx = RefusedCapture()
+        try:
+            with self.assertRaises(RuntimeError):
+                shim.__enter__()
+            restored = sys.stdout is before_out and sys.stderr is before_err
+        finally:
+            sys.stdout, sys.stderr = before_out, before_err
+        self.assertTrue(restored)
+
+    def test_setup_failure_restores_streams_and_removes_directory(self):
+        """An unsuccessful setup must not hide later test output or retain files."""
+        from pathlib import Path
+
+        class FailedSetup(DiffreportsTests):
+            def setUp(self):
+                """Acquire the ordinary fixture, then stop before the test body."""
+                super().setUp()
+                raise RuntimeError("deliberate setup failure")
+
+            def runTest(self):
+                """The failed setup prevents this body from running."""
+                raise AssertionError("test body unexpectedly ran")
+
+        before_out, before_err = sys.stdout, sys.stderr
+        case = FailedSetup("runTest")
+        result = unittest.TestResult()
+        try:
+            case.run(result)
+            removed = not Path(case._td.name).exists()
+            streams_restored = sys.stdout is before_out and sys.stderr is before_err
+        finally:
+            # A regression must not contaminate the rest of the enclosing suite.
+            sys.stdout, sys.stderr = before_out, before_err
+            case._td.cleanup()
+        self.assertEqual((result.testsRun, len(result.errors)), (1, 1))
+        self.assertTrue(removed)
+        self.assertTrue(streams_restored)
 
 
 if __name__ == "__main__":

@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (remaining fixture ownership and process-state cleanup, 2026-12-05)
+
+- Register cleanup at acquisition in the remaining ten direct temporary
+  directory fixtures and both scratch-construction helpers.
+- Restore captured output streams, the exact previous module entry and the
+  original fake registry even when fixture setup fails only partway through.
+- Add four regression tests for partial resource acquisition and setup
+  failure. Retain all 371 existing test definitions in the changed modules.
+
 ### Fixed (native Windows precision evidence, 2026-12-05)
 
 - Isolate the existing ordinary FP32 and BF16 controls in separate

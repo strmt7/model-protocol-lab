@@ -621,13 +621,27 @@ class DoctorPortabilityAuditTests(unittest.TestCase):
 
         # tmp_path fixture
         self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
         self.tmp_path = Path(self._td.name)
-        # fake_transformers fixture: install fake module, yield registry
+        # Register restoration before replacing process-wide state.
         self.fake_transformers = {}
+        self.addCleanup(
+            setattr, _FakePreTrainedTokenizerFast, "registry", _FakePreTrainedTokenizerFast.registry
+        )
         _FakePreTrainedTokenizerFast.registry = self.fake_transformers
         module = ModuleType("transformers")
         module.PreTrainedTokenizerFast = _FakePreTrainedTokenizerFast
-        self._orig_transformers = sys.modules.get("transformers")
+        had_module = "transformers" in sys.modules
+        original = sys.modules.get("transformers")
+
+        def restore_module() -> None:
+            """Restore the exact prior entry, including an explicit None sentinel."""
+            if had_module:
+                sys.modules["transformers"] = original
+            else:
+                sys.modules.pop("transformers", None)
+
+        self.addCleanup(restore_module)
         sys.modules["transformers"] = module
         # check_dirs fixture
         base = self.tmp_path / "check"
@@ -637,17 +651,6 @@ class DoctorPortabilityAuditTests(unittest.TestCase):
         bad = _write_ckpt(base / "ref_bad", {})
         (bad / "tokenizer.json").write_text("{not json", encoding="utf-8")
         self.check_dirs = {"good": good, "nofile": nofile, "bad": bad, "base": base}
-
-    def tearDown(self) -> None:
-        """Tear down the test fixture."""
-
-        # Undo fake module installation (monkeypatch.setitem equivalent)
-        if self._orig_transformers is None:
-            sys.modules.pop("transformers", None)
-        else:
-            sys.modules["transformers"] = self._orig_transformers
-        _FakePreTrainedTokenizerFast.registry = {}
-        self._td.cleanup()
 
     def test_check_none_primary(self):
         """Test check none primary."""
@@ -1702,6 +1705,56 @@ def _fuzz_matrix_stimulus(
         return apply(emap.get(text, default_kind), text)
 
     return doc, attrs, convert, raw_encode
+
+
+class TestDoctorFixtureCleanup(unittest.TestCase):
+    """Verify exact restoration of module and registry state on setup failure."""
+
+    def test_partial_setup_failure_restores_module_registry_and_directory(self):
+        """Fail during fixture creation after the fake module has been installed."""
+        from unittest.mock import patch
+
+        class FailedSetup(DoctorPortabilityAuditTests):
+            def runTest(self):
+                """The partially failed setup prevents this body from running."""
+                raise AssertionError("test body unexpectedly ran")
+
+        absent = object()
+        previous = sys.modules.get("transformers", absent)
+        previous_registry = _FakePreTrainedTokenizerFast.registry
+        try:
+            for original in (absent, None, ModuleType("transformers")):
+                with self.subTest(original=original):
+                    if original is absent:
+                        sys.modules.pop("transformers", None)
+                    else:
+                        sys.modules["transformers"] = original
+                    registry = {}
+                    _FakePreTrainedTokenizerFast.registry = registry
+                    case = FailedSetup("runTest")
+                    result = unittest.TestResult()
+                    try:
+                        with patch(
+                            __name__ + "._write_ckpt",
+                            side_effect=RuntimeError("deliberate partial setup failure"),
+                        ):
+                            case.run(result)
+                        removed = not Path(case._td.name).exists()
+                        restored = sys.modules.get("transformers", absent) is original
+                        registry_restored = _FakePreTrainedTokenizerFast.registry is registry
+                    finally:
+                        case._td.cleanup()
+                    self.assertEqual((result.testsRun, len(result.errors)), (1, 1))
+                    self.assertTrue(removed)
+                    self.assertTrue(restored)
+                    self.assertTrue(registry_restored)
+        finally:
+            # Keep the containing suite clean even when a regression is present.
+            if previous is absent:
+                sys.modules.pop("transformers", None)
+            else:
+                sys.modules["transformers"] = previous
+            _FakePreTrainedTokenizerFast.registry = previous_registry
 
 
 if __name__ == "__main__":

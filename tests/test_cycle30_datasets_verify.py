@@ -1514,11 +1514,8 @@ class TestRedTeam(unittest.TestCase):
     def setUp(self):
         """Set up the test fixture."""
         self._td = tempfile.TemporaryDirectory(prefix="mpl-c107-")
+        self.addCleanup(self._td.cleanup)
         self.tmp_path = Path(self._td.name)
-
-    def tearDown(self):
-        """Tear down the test fixture."""
-        self._td.cleanup()
 
 
 if __name__ == "__main__":

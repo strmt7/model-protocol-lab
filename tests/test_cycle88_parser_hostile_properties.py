@@ -205,11 +205,8 @@ class ParserHostilePropertiesTests(unittest.TestCase):
 
         # PID-scoped temp dir; tempfile picks the location (no hard-coded /tmp).
         self._td = tempfile.TemporaryDirectory(prefix=f"mpl88-{os.getpid()}-")
+        self.addCleanup(self._td.cleanup)
         self.pid_tmpdir = Path(self._td.name)
-
-    def tearDown(self) -> None:
-        """Tear down the test fixture."""
-        self._td.cleanup()
 
     @staticmethod
     def test_valid_text_sanity():
