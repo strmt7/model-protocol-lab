@@ -5,6 +5,16 @@ links the newest verified commits, hosted jobs, local artifact rehearsals,
 and remaining release gates. The dated entries below retain their original
 source and test scope.
 
+The DeepSource GitHub-only diagnostic observed the public repository's
+exact `9913ec7` suite 128641894948 and run 145845792563 without
+`GITHUB_TOKEN` or `GH_TOKEN`. The provider's completed skipped
+analysis explicitly reported exhausted quota. The focused offline
+controls distinguish that observation from missing or pending suites,
+GitHub HTTP access/rate limits, inconsistent pagination, app/source
+mismatch and ordinary completed checks. The full gate retains unknown
+findings on quota skips; a failed analysis with an empty inventory
+cannot pass. The existing CodeQL receipt schema remains unchanged.
+
 The hosted native precision verifier authenticates the original
 Actions ZIP against exact candidate, attempt, job and upload metadata.
 It validates the four expected bounded members, their digests and
@@ -165,7 +175,7 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**10,776 tests** with the hashed `dev-hf` lock.
+**10,790 tests** with the hashed `dev-hf` lock.
 
 A controlled December 3 probe reproduced false search flips when only the
 primary run's held-out label changed, including all three option-position

@@ -21,6 +21,7 @@ from email.message import Message
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from tools import deepsource_github as ds
 from tools import findings_guard as guard
 
 REPO = "strmt7/model-protocol-lab"
@@ -136,6 +137,9 @@ class CodeQLInventoryTests(unittest.TestCase):
         api = _github([[_analysis(PREVIOUS)]], [[]], heads=(COMMIT,))
         with (
             patch.object(guard, "_github_get", api),
+            patch.object(
+                guard.deepsource_github, "_get", return_value={"total_count": 0, "check_suites": []}
+            ),
             patch.object(guard.time, "monotonic", side_effect=[10, 11, 25]),
             patch.object(guard.time, "sleep") as sleep,
             self.assertRaisesRegex(guard.CodeQLEvidenceError, "no processed CodeQL analysis"),
@@ -193,6 +197,9 @@ class CodeQLInventoryTests(unittest.TestCase):
         with (
             patch.dict("os.environ", {"GITHUB_TOKEN": "fixture", "GITHUB_SHA": COMMIT}, clear=True),
             patch.object(guard, "_github_get", api),
+            patch.object(
+                guard.deepsource_github, "_get", return_value={"total_count": 0, "check_suites": []}
+            ),
             patch.object(guard, "deepsource_status", return_value=("ok", 0)) as inventory,
             redirect_stdout(stdout),
             redirect_stderr(stderr),
@@ -208,6 +215,9 @@ class CodeQLInventoryTests(unittest.TestCase):
         with (
             patch.dict("os.environ", {"GITHUB_TOKEN": "fixture", "GITHUB_SHA": COMMIT}, clear=True),
             patch.object(guard, "_github_get", api),
+            patch.object(
+                guard.deepsource_github, "_get", return_value={"total_count": 0, "check_suites": []}
+            ),
             patch.object(guard, "deepsource_status", return_value=("not-configured", None)),
             redirect_stdout(stdout),
             redirect_stderr(stderr),
@@ -241,6 +251,11 @@ class CodeQLInventoryTests(unittest.TestCase):
             with (
                 patch.dict("os.environ", env, clear=True),
                 patch.object(guard, "_github_get", api),
+                patch.object(
+                    guard.deepsource_github,
+                    "_get",
+                    return_value={"total_count": 0, "check_suites": []},
+                ),
                 patch.object(guard, "deepsource_status", side_effect=unavailable),
                 redirect_stdout(io.StringIO()),
                 redirect_stderr(io.StringIO()),
@@ -260,6 +275,9 @@ class CodeQLInventoryTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as tmp,
             patch.dict("os.environ", {"GITHUB_TOKEN": "fixture", "GITHUB_SHA": COMMIT}, clear=True),
             patch.object(guard, "_github_get", api),
+            patch.object(
+                guard.deepsource_github, "_get", return_value={"total_count": 0, "check_suites": []}
+            ),
             patch.object(guard, "deepsource_status") as inventory,
             redirect_stderr(io.StringIO()) as stderr,
         ):
@@ -274,6 +292,9 @@ class CodeQLInventoryTests(unittest.TestCase):
         with (
             patch.dict("os.environ", {"GITHUB_TOKEN": "fixture", "GITHUB_SHA": COMMIT}, clear=True),
             patch.object(guard, "_github_get", api),
+            patch.object(
+                guard.deepsource_github, "_get", return_value={"total_count": 0, "check_suites": []}
+            ),
             patch.object(guard, "_write_codeql_receipt", side_effect=PermissionError),
             patch.object(guard, "deepsource_status", return_value=("ok", 0)),
             redirect_stdout(io.StringIO()) as stdout,
@@ -296,14 +317,20 @@ def _fetch(pages):
     return fetch
 
 
-def _runner(total: int | None, complete: bool = True):
+def _runner(total: int | None, complete: bool = True, *, status="SUCCESS", commit=COMMIT):
     """Build a runner stub writing a manifest with the given total and completeness."""
 
     def run(cmd, **kwargs):
         """Stub run: create the output directory and write the manifest the guard reads."""
         out = Path(cmd[cmd.index("--output") + 1])
         out.mkdir(parents=True, exist_ok=True)
-        manifest = {"complete": complete}
+        manifest = {
+            "schema_version": 1,
+            "complete": complete,
+            "requested_repository": cmd[cmd.index("--repository") + 1],
+            "requested_commit": commit,
+            "repository": {"analysis": {"commitOid": commit, "status": status}},
+        }
         if total is not None:
             manifest["total_count"] = total
         (out / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
@@ -406,6 +433,249 @@ class GuardTests(unittest.TestCase):
         report = self._evaluate([[]], _runner(None, complete=False), {"DEEPSOURCE_TOKEN": "x"})
         self.assertFalse(report["pass"])
         self.assertEqual(report["deepsource_state"], "error")
+
+    def test_failed_analysis_with_zero_occurrences_does_not_pass(self):
+        report = self._evaluate([[]], _runner(0, status="FAILURE"), {"DEEPSOURCE_TOKEN": "x"})
+        self.assertEqual(report["deepsource_state"], "error")
+        self.assertFalse(report["pass"])
+        self.assertIsNone(report["deepsource_total"])
+
+    def test_invalid_or_wrong_source_count_never_passes(self):
+        for runner in (_runner(-1), _runner(0, commit=PREVIOUS)):
+            with self.subTest(runner=runner):
+                report = self._evaluate([[]], runner, {"DEEPSOURCE_TOKEN": "x"})
+                self.assertEqual(report["deepsource_state"], "error")
+                self.assertFalse(report["pass"])
+
+    def test_quota_skip_does_not_request_inventory_or_claim_zero(self):
+        observation = ds.observe(REPO, COMMIT, fetch=_checks([_suite()], [_run()]))
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(guard, "deepsource_status") as inventory,
+        ):
+            report = guard._evaluate_inventory(
+                REPO, COMMIT, [], Path(tmp), github_observation=observation
+            )
+        inventory.assert_not_called()
+        self.assertEqual(report["deepsource_state"], "quota-exhausted")
+        self.assertIsNone(report["deepsource_total"])
+        self.assertFalse(report["pass"])
+        self.assertEqual(report["deepsource_github"], observation)
+
+    def test_successful_app_check_is_not_a_complete_inventory(self):
+        observation = ds.observe(
+            REPO,
+            COMMIT,
+            fetch=_checks([_suite(conclusion="success")], [_run(conclusion="success")]),
+        )
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(guard, "deepsource_status", return_value=("not-configured", None)),
+        ):
+            report = guard._evaluate_inventory(
+                REPO, COMMIT, [], Path(tmp), github_observation=observation
+            )
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                guard._evaluate_inventory(
+                    REPO, PREVIOUS, [], Path(tmp), github_observation=observation
+                )
+        self.assertEqual(report["deepsource_state"], "not-configured")
+        self.assertFalse(report["pass"])
+
+
+def _suite(identifier=1, *, status="completed", conclusion="skipped", count=1, **fields):
+    return {
+        "id": identifier,
+        "head_sha": COMMIT,
+        "status": status,
+        "conclusion": conclusion,
+        "latest_check_runs_count": count,
+        "app": {"id": ds.APP_ID, "slug": ds.APP_SLUG},
+        **fields,
+    }
+
+
+def _run(identifier=2, *, suite=1, status="completed", conclusion="skipped", **fields):
+    return {
+        "id": identifier,
+        "head_sha": COMMIT,
+        "status": status,
+        "conclusion": conclusion,
+        "name": ds.ANALYSIS_NAME,
+        "check_suite": {"id": suite},
+        "app": {"id": ds.APP_ID, "slug": ds.APP_SLUG},
+        "output": {"title": ds.QUOTA_TITLE, "summary": ds.QUOTA_SUMMARY, "annotations_count": 0},
+        **fields,
+    }
+
+
+def _checks(suites, runs):
+    def fetch(path, query):
+        if path == f"commits/{COMMIT}/check-suites":
+            return {"total_count": len(suites), "check_suites": suites}
+        assert path.startswith("check-suites/") and query["filter"] == "latest"
+        suite = int(path.split("/")[1])
+        selected = [run for run in runs if run["check_suite"]["id"] == suite]
+        return {"total_count": len(selected), "check_runs": selected}
+
+    return fetch
+
+
+class DeepSourceGitHubTests(unittest.TestCase):
+    def test_provider_quota_distinct_from_pending_missing_and_completed(self):
+        cases = [
+            ([], [], False, "unobserved", False),
+            ([_suite(status="queued", conclusion=None, count=0)], [], True, "pending", False),
+            ([_suite(count=0)], [], True, "unobserved", False),
+            ([_suite()], [_run()], True, "quota-exhausted", True),
+            (
+                [_suite()],
+                [_run(output={"title": ds.QUOTA_TITLE, "summary": "other reason"})],
+                True,
+                "completed",
+                False,
+            ),
+            (
+                [_suite(conclusion="success")],
+                [_run(conclusion="success")],
+                True,
+                "completed",
+                False,
+            ),
+            (
+                [_suite(), _suite(3, status="queued", conclusion=None, count=0)],
+                [_run()],
+                True,
+                "mixed",
+                True,
+            ),
+            (
+                [_suite(status="in_progress", conclusion=None)],
+                [_run(status="in_progress", conclusion=None)],
+                True,
+                "pending",
+                False,
+            ),
+            ([_suite()], [_run(name="another analyzer")], True, "unobserved", False),
+        ]
+        for suites, runs, present, state, quota in cases:
+            with self.subTest(state=state, present=present, quota=quota):
+                report = ds.observe(REPO, COMMIT, fetch=_checks(suites, runs))
+                self.assertEqual(report["access"], "observed")
+                self.assertEqual(report["app_observed"], present)
+                self.assertEqual(report["analysis"], state)
+                self.assertEqual(report["quota_reported"], quota)
+                self.assertNotIn("total_count", report)
+
+    def test_other_app_not_confused_with_quota_message(self):
+        unrelated = _suite(app={"id": 8, "slug": "another-app"})
+        report = ds.observe(REPO, COMMIT, fetch=_checks([unrelated], [_run()]))
+        self.assertFalse(report["app_observed"])
+        self.assertFalse(report["quota_reported"])
+
+    def test_inconsistent_identity_and_partial_reads_do_not_claim_quota(self):
+        cases = [
+            ([_suite(head_sha=PREVIOUS)], [_run()]),
+            ([_suite(app={"id": 8, "slug": ds.APP_SLUG})], [_run()]),
+            ([_suite(count=2)], [_run()]),
+            ([_suite()], [_run(head_sha=PREVIOUS)]),
+            ([_suite()], [_run(app={"id": 8, "slug": ds.APP_SLUG})]),
+            ([_suite()], [_run(status="queued")]),
+            ([_suite()], [_run(id=False)]),
+            ([_suite(), _suite()], [_run()]),
+        ]
+        for suites, runs in cases:
+            with self.subTest(suites=suites, runs=runs):
+                report = ds.observe(REPO, COMMIT, fetch=_checks(suites, runs))
+                self.assertEqual(report["access"], "unavailable")
+                self.assertNotEqual(report["app_observed"], False)
+                self.assertFalse(report["quota_reported"])
+
+    def test_known_app_remains_observed_when_reading_runs_is_denied(self):
+        fetch = Mock(
+            side_effect=[{"total_count": 1, "check_suites": [_suite()]}, ds.ChecksError("denied")]
+        )
+        report = ds.observe(REPO, COMMIT, fetch=fetch)
+        self.assertEqual(report["access"], "denied")
+        self.assertTrue(report["app_observed"])
+        self.assertEqual(report["analysis"], "unobserved")
+        self.assertFalse(report["quota_reported"])
+
+    def test_page_census_rejects_drift_and_duplicates(self):
+        rows = [_suite(identifier=i + 1, app=None) for i in range(100)]
+        for second in (
+            {"total_count": 101, "check_suites": [_suite(101, app=None)]},
+            {"total_count": 102, "check_suites": [_suite(101, app=None)]},
+            {"total_count": 101, "check_suites": [_suite(100, app=None)]},
+        ):
+            fetch = Mock(side_effect=[{"total_count": 101, "check_suites": rows}, second])
+            report = ds.observe(REPO, COMMIT, fetch=fetch)
+            expected = (
+                "observed"
+                if second["total_count"] == 101 and second["check_suites"][0]["id"] == 101
+                else "unavailable"
+            )
+            self.assertEqual(report["access"], expected)
+            self.assertEqual(fetch.call_count, 2)
+
+    def test_http_access_distinct_from_provider_quota(self):
+        cases = (
+            (401, {}, "denied"),
+            (403, {}, "denied"),
+            (404, {}, "not-found"),
+            (429, {}, "rate-limited"),
+            (403, {"X-RateLimit-Remaining": "0"}, "rate-limited"),
+            (403, {"Retry-After": "60"}, "rate-limited"),
+            (500, {}, "unavailable"),
+        )
+        for code, values, expected in cases:
+            with self.subTest(code=code, values=values):
+                headers = Message()
+                for key, value in values.items():
+                    headers[key] = value
+                error = urllib.error.HTTPError(
+                    "https://api.github.com/", code, "fixture", headers, io.BytesIO()
+                )
+                with patch.object(ds.OPENER, "open", side_effect=error):
+                    report = ds.observe(REPO, COMMIT)
+                self.assertEqual(report["access"], expected)
+                self.assertFalse(report["quota_reported"])
+                self.assertIsNone(report["app_observed"])
+
+    def test_public_http_read_does_not_need_authorization(self):
+        response = Mock()
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        response.status = 200
+        response.read.return_value = b'{"total_count":0,"check_suites":[]}'
+        with patch.object(ds.OPENER, "open", return_value=response) as read:
+            report = ds.observe(REPO, COMMIT)
+        request = read.call_args.args[0]
+        self.assertFalse(request.has_header("Authorization"))
+        self.assertTrue(
+            request.full_url.startswith(f"https://api.github.com/repos/{REPO}/commits/{COMMIT}/")
+        )
+        self.assertEqual(report["access"], "observed")
+
+    def test_invalid_request_identity_never_fetches(self):
+        for repository, commit in ((REPO, "main"), ("../model", COMMIT), ("owner/..", COMMIT)):
+            fetch = Mock()
+            with self.assertRaises(ValueError):
+                ds.observe(repository, commit, fetch=fetch)
+            fetch.assert_not_called()
+
+    def test_cli_operational_state_not_release_approval(self):
+        for access, expected in (("observed", 0), ("denied", 2)):
+            output = io.StringIO()
+            with (
+                patch.object(ds, "_get", side_effect=ds.ChecksError(access))
+                if access != "observed"
+                else patch.object(ds, "_get", return_value={"total_count": 0, "check_suites": []}),
+                patch.dict("os.environ", {}, clear=True),
+                redirect_stdout(output),
+            ):
+                self.assertEqual(ds.main(["--repository", REPO, "--commit", COMMIT]), expected)
+            self.assertEqual(json.loads(output.getvalue())["access"], access)
 
 
 if __name__ == "__main__":

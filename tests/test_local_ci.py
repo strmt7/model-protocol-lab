@@ -703,6 +703,21 @@ class RemoteEvidenceTests(unittest.TestCase):
         local_ci._analyzers(None, lane, None, None)
         self.assertEqual(lane.receipt()["status"], "blocked")
 
+    def test_analyzer_quota_reports_provider_skip_without_inventory_read(self):
+        lane = local_ci.Lane("analyzers", SHA)
+        observation = {
+            "repository": local_ci.REPOSITORY,
+            "commit": SHA,
+            "analysis": "quota-exhausted",
+            "access": "observed",
+        }
+        with patch.object(local_ci_checks, "read_deepsource_capture") as inventory:
+            local_ci._analyzers(None, lane, None, Path("unused"), observation)
+        inventory.assert_not_called()
+        self.assertEqual(lane.receipt()["status"], "blocked")
+        self.assertIn("quota exhausted", lane.evidence[-1]["reason"])
+        self.assertEqual(lane.evidence[-1]["github"], observation)
+
     def test_local_capture_replays_the_native_pages_and_checks_the_manifest(self):
         record = page(range(0), 0)
         record["data"]["run"]["status"] = "SUCCESS"

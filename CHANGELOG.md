@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (analyzer availability and developer tooling, 2026-12-06)
+
+- Observe the connected DeepSource GitHub App directly through exact-commit
+  check suites and runs, distinguishing quota exhaustion, pending analysis,
+  missing observations and GitHub access failures without a DeepSource token.
+- Preserve the full findings gate; do not treat a quota skip, successful
+  commit check, incomplete inventory or failed analysis as zero findings.
+- Refresh the hashed coverage and Hypothesis development pins and the PEP 751
+  wheel records from official release metadata.
+
 ### Fixed (hosted native evidence and manual fixture lifecycle, 2026-12-05)
 
 - Authenticate the original Windows precision archive against the exact

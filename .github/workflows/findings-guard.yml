@@ -7,14 +7,11 @@
 #   - any DeepSource finding exists for the audited commit, read
 #     through tools/deepsource_inventory.py (complete manifest,
 #     total_count >= 1).
-# A missing DeepSource credential is NOT-CONFIGURED: the leg fails
-# explicitly and never reports a silent zero. The credential is the
-# DEEPSOURCE_TOKEN repo secret (DeepSource dashboard PAT); adding it
-# is the one owner step that turns the leg from NOT-CONFIGURED to
-# a live reading. The audited commit is the push/schedule/dispatch
-# head (GITHUB_SHA); if DeepSource has not finished analysing that
-# exact commit, the inventory fails closed with its diagnostic
-# rather than passing — see tools/deepsource_inventory.py.
+# The GitHub App reports analysis availability through checks:read using
+# the existing GitHub token. An explicit quota skip is QUOTA-EXHAUSTED,
+# not a missing connection or a zero-findings result. The optional
+# DEEPSOURCE_TOKEN secret is only for the complete findings inventory.
+# Missing or incomplete inventory evidence still fails closed.
 #
 # The script is standard-library only, so this workflow installs
 # nothing. CodeQL and this guard start independently. The guard waits
@@ -33,6 +30,7 @@ on:
 permissions:
   contents: read # checkout
   security-events: read # CodeQL leg: open code-scanning alerts
+  checks: read # DeepSource GitHub App: exact-commit analysis availability
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -56,7 +54,7 @@ jobs:
       # Tokens reach the script through env only, never by template
       # expansion inside the script (cycle-215 template-injection
       # discipline). An absent DEEPSOURCE_TOKEN secret yields an
-      # empty value, which the script reports as NOT-CONFIGURED.
+      # empty value; GitHub App status remains independently observable.
       - name: enforce findings thresholds after CodeQL processing
         id: guard
         env:

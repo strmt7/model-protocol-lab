@@ -40,7 +40,11 @@ the mandates above.
   `deepsource-io` GitHub App with no repo config file; read its
   presence from GitHub check suites, never from check runs alone
   (2026-10-27 lesson: suites sit queued with zero runs on push
-  commits). A missing credential is NOT-CONFIGURED, never zero
+  commits). Run `python tools/deepsource_github.py --commit FULL_SHA`
+  to distinguish an exact provider quota skip from GitHub access
+  failure, a queued suite, or a suite not observed. This needs no
+  DeepSource token; the full inventory is a separate input. Missing
+  credentials, quota skips, and incomplete analyses never mean zero
   findings.
 
 ## Commands (run from the repository root)

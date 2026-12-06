@@ -8,9 +8,9 @@ Stratos's spec, implemented literally:
 - FAIL when even one DeepSource finding exists for the audited
   commit, read through the ported ``tools/deepsource_inventory.py``
   (its ``total_count`` for a complete, source-matched manifest).
-- A missing DeepSource credential is NOT-CONFIGURED: an explicit
-  failure, never a silent pass. The guard cannot report "zero
-  findings" for a signal it could not read.
+- Observe DeepSource availability via GitHub Checks, independently of
+  inventory credentials. An explicit quota skip or unavailable inventory
+  fails closed; neither is a zero-findings result.
 
 The script is standard-library only so the guard workflow needs no
 pip install. GitHub authentication comes from ``GITHUB_TOKEN``;
@@ -37,8 +37,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 if TYPE_CHECKING or __package__:
+    from tools import deepsource_github
     from tools.github_http import OPENER
 else:
+    import deepsource_github
     from github_http import OPENER
 
 CODEQL_LIMIT = 2
@@ -70,6 +72,7 @@ FindingsReport = TypedDict(
         "codeql_analysis": NotRequired[dict[str, Any]],
         "codeql_observed_at": NotRequired[str],
         "deepsource_state": str,
+        "deepsource_github": NotRequired[deepsource_github.Observation],
         "deepsource_total": int | None,
         "deepsource_pass": bool,
         "pass": bool,
@@ -352,13 +355,34 @@ def deepsource_status(
     manifest_path = output / "manifest.json"
     if not manifest_path.exists():
         return "error", None
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if not manifest.get("complete"):
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
         return "error", None
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("schema_version") != 1
+        or manifest.get("complete") is not True
+        or manifest.get("requested_repository") != repository
+        or manifest.get("requested_commit") != commit
+    ):
+        return "error", None
+    identity = manifest.get("repository")
+    analysis = identity.get("analysis") if isinstance(identity, dict) else None
     total = manifest.get("total_count")
-    if type(total) is not int:
+    if (
+        not isinstance(analysis, dict)
+        or analysis.get("commitOid") != commit
+        or analysis.get("status") not in ("SUCCESS", "FAILURE")
+        or type(total) is not int
+        or total < 0
+    ):
         return "error", None
-    return ("findings" if total >= 1 else "ok"), total
+    if total:
+        return "findings", total
+    # Traversal of a failed analysis is complete only for the findings it
+    # produced; zero occurrences do not establish successful analysis.
+    return ("ok", 0) if analysis["status"] == "SUCCESS" else ("error", None)
 
 
 def evaluate(
@@ -380,21 +404,32 @@ def _evaluate_inventory(
     codeql_alerts: list[dict[str, object]],
     output_root: Path,
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    *,
+    github_observation: deepsource_github.Observation | None = None,
 ) -> FindingsReport:
     codeql_count = len(codeql_alerts)
     codeql_pass = codeql_count <= CODEQL_LIMIT
-    ds_state, ds_total = deepsource_status(repository, commit, output_root, runner)
+    if github_observation is not None and (
+        github_observation["repository"] != repository or github_observation["commit"] != commit
+    ):
+        raise ValueError("DeepSource GitHub observation does not match the audited source")
+    if github_observation is not None and github_observation["analysis"] == "quota-exhausted":
+        ds_state, ds_total = "quota-exhausted", None
+    else:
+        ds_state, ds_total = deepsource_status(repository, commit, output_root, runner)
     ds_pass = ds_state == "ok"
     failures = []
     if not codeql_pass:
         failures.append(f"CodeQL code findings {codeql_count} exceed limit {CODEQL_LIMIT}")
     if ds_state == "findings":
         failures.append(f"DeepSource findings {ds_total} exist (limit 0)")
+    elif ds_state == "quota-exhausted":
+        failures.append("DeepSource QUOTA-EXHAUSTED: GitHub App skipped analysis; wait for refill")
     elif ds_state == "not-configured":
-        failures.append("DeepSource NOT-CONFIGURED: no DEEPSOURCE_TOKEN or CLI login")
+        failures.append("DeepSource inventory NOT-CONFIGURED: no DEEPSOURCE_TOKEN or CLI login")
     elif ds_state == "error":
         failures.append("DeepSource inventory failed; see its retained manifest")
-    return {
+    report: FindingsReport = {
         "repository": repository,
         "commit": commit,
         "codeql_open": codeql_count,
@@ -413,6 +448,9 @@ def _evaluate_inventory(
         "pass": codeql_pass and ds_pass,
         "failures": failures,
     }
+    if github_observation is not None:
+        report["deepsource_github"] = github_observation
+    return report
 
 
 def _write_codeql_receipt(
@@ -497,7 +535,13 @@ def main(argv: list[str] | None = None) -> int:
                     f"findings-guard: could not save the CodeQL receipt ({type(error).__name__})",
                     file=sys.stderr,
                 )
-        report = _evaluate_inventory(args.repository, args.commit, alerts, args.output_root)
+        report = _evaluate_inventory(
+            args.repository,
+            args.commit,
+            alerts,
+            args.output_root,
+            github_observation=deepsource_github.observe(args.repository, args.commit, token),
+        )
     except (ValueError, OSError, subprocess.TimeoutExpired) as error:
         print(f"findings-guard: {error}", file=sys.stderr)
         return 2

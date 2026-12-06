@@ -13,15 +13,19 @@ The 0.2.0 release decision remains with the repository owner. An exact
 candidate needs the complete release-policy result, an executable
 artifact rehearsal, and current analyzer evidence. RR-05 is parked.
 
-The complete 0.2.0 release policy rejects `64a9645` for two
+The complete 0.2.0 release policy rejects `9913ec7` for two
 separate reasons: the required Findings guard is unsuccessful, and
 the exact candidate metadata declares the vLLM CPU integration with
-the known blocked setuptools pin. The former has zero open CodeQL
-alerts but no configured DeepSource inventory. The original CodeQL
-archive verified against the exact workflow attempt, enforcement
-timestamps and artifact digest. Neither the passing product checks
-nor the offline policy receipt authorizes a release.
-[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47566616278) ·
+the known blocked setuptools pin. The original CodeQL archive
+verified zero open CodeQL alerts against the exact workflow attempt,
+enforcement timestamps and artifact digest. A direct, token-free
+GitHub Checks observation now independently confirms DeepSource's
+provider-reported quota exhaustion for this commit, correcting the
+older guard's inventory NOT-CONFIGURED diagnosis. No passing analysis
+or complete inventory exists for that commit. Neither the passing
+product checks nor the offline policy receipt authorizes a release.
+[Current guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47574876633) ·
+[Prior guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47566616278) ·
 [Dependency contract guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47502910202) ·
 [Choice and readiness guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47496533827) ·
 [Scoring allocation guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47463944679) ·
@@ -85,6 +89,75 @@ modes. The artifact hashes bind the physical distributions.
 [Artifact rehearsal](STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)
 
 ## Latest verified checkpoint
+
+The `9913ec7` hosted-evidence checkpoint ran 10,770 unittest cases
+with five skips, covering 67,274 of 70,571 statements and branches
+(95.328%). Independent Pytest passed 10,766 cases, 10 skips and
+73,685 subtests. An allocation-only trace counted 2,938 temporary
+directory acquisitions and no resource warnings. All ten hosted
+product jobs passed, including all eight Windows base-layer chunks
+(10,146 collected cases, attempt 1). The original Windows native ZIP
+15956846168 matched SHA-256
+`7d3c408284a0a9101b1eaf950941a3a1078c506f892d15993070a41eaf2e7b0c`;
+both precision controls passed with AVX512 BF16 present and AMX BF16
+absent. The original CodeQL archive 15956191209 matched SHA-256
+`6f3ed1fef55642f8268722a6dd8b69ffe073decfeb89ae28c8568dcb3e1607cc`
+and verified zero open alerts.
+
+All 421 Python files (420,947 lines) compiled on Python 3.11, 3.12 and
+3.13; strict typing covered 97 product and five evidence-tool modules.
+The 70-page strict site resolved 7,635 internal and 650 external
+links. All 207 isolated sdist modules and installed wheel smoke on
+three Python series passed. Wheel and sdist SHA-256 were
+`4e0cfcae0812384fb910029aa920cd1557e06fd2fdc74d8c3dd66c1734ee26a0`
+and `eaf5a6d3cf72a3a399d8a2e4e61b6acfe57db3bafd0b097b9040214a13a04f8e`.
+The ordinary CPU source/wheel replay retained matching JSON, HTML and
+journal bytes. The scientific package was unchanged.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/9913ec75b6d639a3455c8fec42dfbe05d79930ea) ·
+[Linux](https://github.com/strmt7/model-protocol-lab/actions/runs/47574876655) ·
+[Windows](https://github.com/strmt7/model-protocol-lab/actions/runs/47574876674) ·
+[Findings guard](https://github.com/strmt7/model-protocol-lab/actions/runs/47574876633)
+
+### Dependency and analyzer continuation (2026-12-06)
+
+1. Preserve RR-05 as an external quota block, not an app installation
+   or GitHub credential failure. The GitHub-only observation directly
+   checks the new candidate; a successful check or empty annotation
+   set alone never authorizes the findings gate.
+2. Monitor the provider. After refill, wait for successful analysis of
+   the exact candidate and capture/replay the complete inventory.
+   Require zero active findings, the normal CodeQL threshold, and
+   all other hosted and local gates. No new login or installation
+   is needed merely to diagnose availability.
+3. A fresh official PyPI version census examined 217 distinct pinned
+   distributions and 231 name/version pairs across the maintained
+   lock files; 59 distributions had a newer non-yanked stable
+   release. Start with independent test tooling (coverage 7.18.0
+   and Hypothesis 6.170.29). Other updates are candidates, not
+   qualified versions. Resolve dependency-coupled groups together;
+   verify Python 3.11/3.12/3.13 and OS markers, published artifact hashes,
+   advisory status, and exact closure before applying. The 290
+   version-specific metadata reads and all 99 baseline marker cells
+   succeeded. Candidate groups and blockers are recorded in the
+   [research log](RESEARCH_LOG.md#2026-12-06-distinguish-deepsource-github-availability-from-inventory-credentials).
+4. Qualify the HF stack with an ordinary pinned CPU checkpoint before
+   altering its measurement environment. Upgrade documentation and
+   audit tools in their separate locks; verify site, security scan and
+   resolver. Rebuild and exercise the agent search and crawler runtimes
+   before accepting their changed pins. Do not independently replace
+   CUDA transitives constrained by Torch or claim execution of absent
+   GPU hardware.
+5. vLLM 0.34.0 is the newest observed stable release. The official
+   CPU requirements for 0.32.0, 0.33.0, 0.34.0 and upstream main still
+   pin setuptools 78.1.1, which has active advisories with fixes at
+   83.0.0 and 84.1.0. The older 0.30.0 and 0.31.0 CPU releases pin
+   77.0.3, affected additionally by the 2025 advisory. Keep the
+   native-runtime gate intact. Await an official compatible fixed
+   CPU wheel or a separately qualified upstream-supported resolution;
+   do not override the wheel's dependency contract or remove the
+   optional serving route merely to satisfy the gate.
+
+### Previous fixture-ownership checkpoint
 
 The `64a9645` fixture-ownership checkpoint ran 10,758 unittest
 cases with five skips, covering 67,274 of 70,571 statements and
@@ -1815,8 +1888,9 @@ described above and the full gate remains the exact release criterion.
    Linux exact coverage, native Windows execution chunks, cross-OS wheel
    smoke, CodeQL, Docs, secret scanning, Scorecard, and bounded Fuzz. Verify
    run, attempt, job, file digest, and source identity for stored receipts.
-5. Keep RR-05 parked until the owner resolves it. Once resolved, obtain the
-   current exact-commit analyzer and release-policy result. Use the
+5. Keep RR-05 parked until the provider quota refills. Use the GitHub-only
+   status diagnostic for the exact candidate; after a successful
+   analysis, obtain the current complete inventory and release-policy result. Use the
    non-publishing readiness workflow after the required checks finish.
    Compare its original artifact with the published digest and retained
    receipt. A failed or absent required result keeps the candidate open.

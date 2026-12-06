@@ -23,7 +23,12 @@ disposition and the evidence required to advance a candidate.
    Keep the candidate frozen during the full suite. Source mutation
    tests temporarily change files, so only one suite may use that
    checkout at a time.
-5. Update the status and reference docs where the change affects a
+5. Use `python tools/deepsource_github.py --commit FULL_SHA` to observe
+   DeepSource availability directly via GitHub. An explicit quota skip
+   is blocked-external (RR-05); do not troubleshoot credentials or retry
+   inventory retrieval for a proven quota skip. After refill, require
+   successful analysis and the complete exact-commit inventory.
+6. Update the status and reference docs where the change affects a
    public contract. Preserve dated observations in the research and
    validation records. Link each new result to its test scope and
    exact commit.

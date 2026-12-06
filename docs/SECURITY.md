@@ -432,6 +432,44 @@ of check *runs* does not mean the app is absent — the app registers
 a check *suite* on each commit that may sit queued with zero runs.
 Read app presence from check suites, never from runs alone.
 
+**GitHub-only availability diagnostic.** The DeepSource GitHub App is
+already connected to this repository; installing a second integration,
+adding a repository configuration file, or supplying a DeepSource
+token is not required to observe its check status.
+
+```sh
+python tools/deepsource_github.py --commit "$(git rev-parse HEAD)"
+```
+
+The diagnostic lists the exact commit's check suites and the provider's
+latest check runs. Public repository checks are readable without any
+token; for private repositories use existing GitHub authentication
+(`GITHUB_TOKEN` or `GH_TOKEN`) authorized for Checks read. Actions uses
+its built-in token with `checks: read`. GitHub's documented
+[check suites](https://docs.github.com/en/rest/checks/suites?apiVersion=2022-11-28#list-check-suites-for-a-git-reference)
+and [check runs](https://docs.github.com/en/rest/checks/runs?apiVersion=2022-11-28#list-check-runs-in-a-check-suite)
+endpoints identify the app independently of any DeepSource API login.
+
+The response distinguishes two independent dimensions:
+
+| Observation | Meaning |
+| --- | --- |
+| `access: observed`, `app_observed: true`, `analysis: quota-exhausted` | The exact DeepSource App (ID 16372) reported a completed, skipped analysis with the provider's quota message. Wait for the provider's refill; this is not an authentication problem. |
+| `analysis: pending` | A suite or analysis is queued/in progress; even a suite with no runs is evidence of app presence. |
+| `analysis: mixed` | Multiple source-matched signals disagree; the receipt retains their outcomes and does not assert quota as the current sole blocker. |
+| `access: observed`, `app_observed: false` | No DeepSource suite was observed for this commit, not proof of a missing installation. |
+| `access: denied`, `not-found`, `rate-limited`, or `unavailable` | GitHub could not supply a complete observation. A verified suite can still establish app presence if run retrieval fails. A GitHub rate limit is separate from the provider's analysis quota. |
+| `analysis: completed` | A non-quota terminal check outcome, not a finding inventory or release verdict. |
+
+A successful diagnostic is an observation, not release approval. It
+never counts findings or claims that zero check annotations means
+zero active issues. Retain the exact SHA, observation timestamp and
+suite/run IDs; re-observe when a new commit or provider retry runs.
+The DeepSource [analysis-run API](https://docs.deepsource.com/docs/developers/api/analysis-run)
+reports run-specific introduced/resolved counts; the
+[GraphQL API](https://docs.deepsource.com/docs/developers/api#authentication)
+documents its separate inventory authentication.
+
 The findings guard (`.github/workflows/findings-guard.yml`) fails on
 any DeepSource finding for the audited commit and on more than two
 open CodeQL alerts on `main`. It waits up to 12 minutes for GitHub to
@@ -441,14 +479,20 @@ the analysis and observation time. GitHub serves the open inventory as
 a live branch view. The release policy requires the successful guard
 step that performs these checks. [Code scanning API](https://docs.github.com/en/rest/code-scanning/code-scanning?apiVersion=2022-11-28)
 
-For DeepSource, acceptance requires a complete, source-matched inventory
-manifest. When the credential is absent, the guard reports
-NOT-CONFIGURED explicitly and fails closed; that is a missing input,
-not a passing check, and the input is the `DEEPSOURCE_TOKEN` secret
-in the repo's Actions settings. Since 2026-11-10 the operative
-blocker is not the credential: the DeepSource quota is exhausted,
-the item is parked as blocked-external (ledger RR-05) with a refill
-watch armed, and the guard stays fail-closed meanwhile.
+For DeepSource, acceptance requires successful analysis and a complete,
+source-matched inventory manifest. GitHub-only observation occurs
+first. An explicit quota skip is QUOTA-EXHAUSTED; no inventory query
+is attempted, the findings count remains unknown, and the guard
+fails closed. On 2026-12-06 a credential-free GitHub read confirmed
+this repository's quota skip at `9913ec7` (suite 128641894948,
+run 145845792563). This independently verifies the owner's
+2026-11-10 quota report. RR-05 stays blocked-external pending refill.
+When no quota skip is established and the inventory credential is
+absent, the guard reports inventory NOT-CONFIGURED, independently
+of GitHub App presence. The optional Actions `DEEPSOURCE_TOKEN`
+secret or official CLI login is for the complete inventory only.
+A completed traversal of a failed analysis with zero reported
+occurrences is not a successful zero-finding result.
 
 ### DeepSource remediation (cycle 222)
 

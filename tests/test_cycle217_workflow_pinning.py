@@ -113,7 +113,7 @@ class WorkflowPinningTests(unittest.TestCase):
                         self.assertRegex(uses, _SHA_RE, f"{path.name}: unpinned action: {uses}")
 
     def test_findings_guard_workflow_shape(self):
-        """Guard waits for processing under its existing read grants."""
+        """Guard waits for processing with only the required read grants."""
         from tools.release_policy import FINDINGS_GUARD_STEP
 
         doc = _load_yaml(REPO_ROOT / ".github" / "workflows" / "findings-guard.yml")
@@ -122,7 +122,9 @@ class WorkflowPinningTests(unittest.TestCase):
         self.assertIn("schedule", on)
         self.assertIn("workflow_dispatch", on)
         permissions = doc.get("permissions") or {}
-        self.assertEqual(permissions, {"contents": "read", "security-events": "read"})
+        self.assertEqual(
+            permissions, {"contents": "read", "security-events": "read", "checks": "read"}
+        )
         steps = doc["jobs"]["findings-guard"]["steps"]
         gate = [step for step in steps if step.get("name") == FINDINGS_GUARD_STEP]
         self.assertEqual(len(gate), 1)

@@ -1,6 +1,6 @@
 # PEP 751 lock for the DEVELOPMENT environment (the [dev] extra),
 # generated 2026-10-30 with pip 26.2.2 on CPython 3.12 / Linux x86_64.
-# Five wheel records refreshed from official PyPI release metadata on 2026-12-05.
+# Wheel records refreshed from official PyPI release metadata on 2026-12-05 and 2026-12-06.
 # It pins what a contributor's dev venv resolves to, with wheel hashes.
 # It does not constrain library consumers (they get the pyproject
 # ranges), and CI does not install from it: CI installs the hashed
@@ -43,25 +43,25 @@ sha256 = "9f99786e0d62082a5b121b3437f3167562133711df22128de1e9886f57f0b226"
 
 [[packages]]
 name = "coverage"
-version = "7.17.4"
+version = "7.18.0"
 
 [[packages.wheels]]
-name = "coverage-7.17.4-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl"
-url = "https://files.pythonhosted.org/packages/69/88/6c914de233301045d27176d2006bbe748e8547b864e71eea49c77bbce147/coverage-7.17.4-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl"
+name = "coverage-7.18.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl"
+url = "https://files.pythonhosted.org/packages/38/06/14603f50a8424cbb276163059b1de82159e50843f487ce322fc65b2ceed9/coverage-7.18.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl"
 
 [packages.wheels.hashes]
-sha256 = "e98a2382f5c26b8e17628ae832aab59ed642490b37514525f9983b312e98819e"
+sha256 = "d1a1a25e4b1090df14e09d75f6d9d72540533861ddc1c42e496aa00a92a49155"
 
 [[packages]]
 name = "hypothesis"
-version = "6.170.17"
+version = "6.170.29"
 
 [[packages.wheels]]
-name = "hypothesis-6.170.17-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
-url = "https://files.pythonhosted.org/packages/c6/c0/e464032ee87a05410f5349f8d66d9e89bb0ba1426fcb8b152328be91165b/hypothesis-6.170.17-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+name = "hypothesis-6.170.29-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+url = "https://files.pythonhosted.org/packages/09/6e/65639b3d8def23cf19e0ce6237278d471a4e4a8e1bbdacf7e645d9e88118/hypothesis-6.170.29-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
 
 [packages.wheels.hashes]
-sha256 = "fd5f7feb13c275bb4672c5ef651ab6df1cb4a054c54d14aa44e578274241587a"
+sha256 = "bd7a26e6582618d2a4683182c5535b5358c1b07c3b1e83bc83ef705cbed26d4c"
 
 [[packages]]
 name = "iniconfig"

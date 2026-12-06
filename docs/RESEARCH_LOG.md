@@ -13444,3 +13444,89 @@ retention while preserving the fixture error observation. The revised
 callers invoke teardown only after successful setup and run registered
 cleanups even after setup failure. Existing measurement and test body
 behavior is unchanged apart from the new cleanup assertions.
+
+
+## 2026-12-06 Distinguish DeepSource GitHub availability from inventory credentials
+
+Official [GitHub check suites](https://docs.github.com/en/rest/checks/suites?apiVersion=2022-11-28#list-check-suites-for-a-git-reference)
+and [check runs](https://docs.github.com/en/rest/checks/runs?apiVersion=2022-11-28#list-check-runs-in-a-check-suite)
+documentation was freshly read with the pinned local crawler and
+robots checking (89,102 and 72,427 extracted markdown bytes).
+Both endpoints permit unauthenticated reads of public resources and
+document Checks read permission for other authorized reads. Suite
+identity establishes the registered app even before any run exists.
+Check-run annotations are app-supplied line information, not a
+documented complete active inventory.
+
+The owner's 14 accessible repositories were inspected at their exact
+default-branch tips with complete GitHub suite and run pagination.
+Thirteen had observed DeepSource App ID 16372; nine had an explicit
+completed/skipped quota outcome, four had a queued suite with no runs,
+and one had no observed suite. The latter two cases establish neither
+quota exhaustion nor a missing installation. No other repository was
+modified. The lab's exact `9913ec7` suite 128641894948 and
+run 145845792563 gave the provider title "Analysis quota is exhausted."
+and summary "Your current Analysis quota has been exhausted." A second
+live observation using the new diagnostic with both GitHub token
+variables unset confirmed the same exact suite and run. This is direct
+GitHub App evidence, not a DeepSource API authentication failure.
+An absent `.deepsource.toml` also did not prevent observed App suites
+in the public comparison repositories.
+
+DeepSource's [CLI usage](https://docs.deepsource.com/docs/developers/cli/usage),
+[analysis run](https://docs.deepsource.com/docs/developers/api/analysis-run),
+[history](https://docs.deepsource.com/docs/platform/dashboard/repository/history)
+and [API authentication](https://docs.deepsource.com/docs/developers/api#authentication)
+were read through the same crawler (16,391, 23,708, 12,399 and
+9,692 bytes). The CLI distinguishes commit, PR and default-branch
+scopes; the GraphQL API documents PAT authentication, and a run
+contains introduced/resolved occurrence counts. The history page
+distinguishes PR report cards from default-branch analyzer results.
+No documented GitHub-only route establishes a complete source-matched
+active occurrence inventory. Use GitHub for availability and the
+existing inventory path for acceptance after refill. A green check
+or zero annotations from a skipped run cannot replace that gate.
+
+A separate current version recheck used official PyPI release metadata
+for 217 distinct pinned distributions (231 version pairs; no read
+failures), identifying 59 newer stable releases. The coverage 7.18.0
+and Hypothesis 6.170.29 candidates admit all supported Python series,
+retain the prior non-extra dependencies, and have no returned active
+advisory. Both requirements lock blocks and the single-target PEP 751
+wheel records were regenerated from official hashes. The native route
+still requires separate qualification: upstream
+[vLLM 0.34.0 CPU requirements](https://github.com/vllm-project/vllm/blob/v0.34.0/requirements/cpu.txt)
+and the inspected upstream main commit retain setuptools 78.1.1.
+PyPI release advisory metadata confirms active
+[PYSEC-2026-3447](https://osv.dev/vulnerability/PYSEC-2026-3447) and
+[GHSA-xmj3-9gf7-h52w](https://github.com/advisories/GHSA-xmj3-9gf7-h52w)
+for that pin; setuptools 84.1.0 returned no active advisories.
+Do not replace an exact upstream CPU wheel dependency by force.
+
+
+The complete public no-token adapter comparison subsequently returned
+11 of 11 observed app suites, eight quota skips and three pending
+suites. This directly tests the new implementation independently of
+the original authenticated GitHub repository survey.
+
+The next dependency qualification pass retrieved 290 exact official
+version metadata records (231 current pairs plus 59 newer releases),
+with no read failures or active advisories in those records.
+A marker/dependency check across all 11 maintained requirements
+locks, three Python series and Linux/Windows/macOS found no missing
+or incompatible baseline dependency in the 99 metadata cells.
+It found independent and coupled upgrade candidates, but replacing
+all pins by the latest version would break specific contracts.
+For example, Torch 2.15.0 requires the CUDA toolkit 13.2.2 and exact
+related native libraries; SymPy 1.14.0 requires mpmath below 1.4;
+CocoIndex Code 0.2.44 still requires CocoIndex below 1.1; Crawl4AI
+requires snowballstemmer 2.x and xxhash 3.x, and Patchright requires
+pyee below 15. The newest releases admitted by those upper bounds
+are already present in the corresponding locks. HTTPX2 and HTTPCore2
+must move together, as must boto3 and botocore. Transformers 5.25/5.26
+introduce a required kernels dependency whereas 5.24.1 does not;
+Typer 0.29 introduces Pydantic into the HF-only lock. These are
+qualification decisions, not evidence that the new releases break
+runtime behavior. The coverage and Hypothesis updates resolved all
+15 dev, 65 dev-HF and 15 single-target PEP 751 wheel records; the
+installed suite reports no broken requirements.

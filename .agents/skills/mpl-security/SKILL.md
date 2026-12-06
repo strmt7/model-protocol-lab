@@ -39,8 +39,12 @@ complete, source-matched manifest; a green commit check or a capped
 CLI export does not establish repository-wide disposition. The
 connection is the `deepsource-io` GitHub App with no repo config
 file; read app presence from GitHub check suites, never from check
-runs alone. A missing credential is NOT-CONFIGURED, never zero
-findings. The enabled analyzer set is read from the repo's own
+runs alone. Use `tools/deepsource_github.py --commit FULL_SHA` to
+observe the provider's exact-commit quota skip, pending suite, or
+GitHub access state without a DeepSource credential. A missing
+inventory credential is NOT-CONFIGURED; quota exhaustion is
+QUOTA-EXHAUSTED. Neither establishes zero findings. The enabled
+analyzer set is read from the repo's own
 DeepSource configuration (`configJson` in the inventory manifest);
 never copy another repository's set.
 

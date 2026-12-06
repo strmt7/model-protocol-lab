@@ -28,6 +28,7 @@ from typing import Any, BinaryIO
 if __package__:
     from . import (
         coverage_gate,
+        deepsource_github,
         findings_guard,
         hosted_codeql,
         hosted_native_precision,
@@ -37,6 +38,7 @@ if __package__:
     from . import local_ci_checks as checks
 else:
     import coverage_gate
+    import deepsource_github
     import findings_guard
     import hosted_codeql
     import hosted_native_precision
@@ -901,16 +903,35 @@ def _platforms(lane: Lane, bundle: dict[str, Any] | None, token: str | None) -> 
 
 
 def _analyzers(
-    runner: Runner, lane: Lane, bundle: dict[str, Any] | None, capture: Path | None
+    runner: Runner,
+    lane: Lane,
+    bundle: dict[str, Any] | None,
+    capture: Path | None,
+    observation: deepsource_github.Observation | None = None,
 ) -> None:
+    """Record the analyzer gate without equating app checks with full findings."""
     run = bundle["runs"].get("codeql") if bundle is not None else None
     jobs = bundle["workflow_jobs"].get("codeql") if bundle is not None else None
     if run and run["status"] == "completed" and run["conclusion"] == "failure":
         lane.add("CodeQL workflow", "fail", run_id=run["id"], conclusion="failure")
     _job(lane, "CodeQL (Python)", run, jobs)
+    if observation is not None:
+        if observation["commit"] != lane.sha or observation["repository"] != REPOSITORY:
+            raise ValueError("DeepSource GitHub observation does not match the audited source")
+        if observation["analysis"] == "quota-exhausted":
+            lane.add(
+                "DeepSource",
+                "blocked",
+                reason="RR-05: provider-reported analysis quota exhausted",
+                github=observation,
+            )
+            return
     if capture is None:
         lane.add(
-            "DeepSource", "blocked", reason="RR-05: a current exact-commit inventory is required"
+            "DeepSource",
+            "blocked",
+            reason="RR-05: a current exact-commit inventory is required",
+            github=observation,
         )
         return
     try:
@@ -1001,7 +1022,13 @@ def _remote(
             bundle = None
     except release_policy.PolicyError:
         bundle = None
-    _analyzers(runner, lanes["analyzers"], bundle, capture)
+    _analyzers(
+        runner,
+        lanes["analyzers"],
+        bundle,
+        capture,
+        deepsource_github.observe(REPOSITORY, runner.sha, token),
+    )
     if codeql_archive is not None:
         _archived_codeql(lanes["analyzers"], codeql_archive, token)
     _platforms(lanes["platforms"], bundle, token)

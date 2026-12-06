@@ -17,8 +17,8 @@ select additional dependencies; this table follows pylock.toml.
 | Package | Version | License |
 | --- | --- | --- |
 | ast-serialize | 0.13.1 | MIT |
-| coverage | 7.17.4 | Apache-2.0 |
-| hypothesis | 6.170.17 | MPL-2.0 |
+| coverage | 7.18.0 | Apache-2.0 |
+| hypothesis | 6.170.29 | MPL-2.0 |
 | iniconfig | 2.3.1 | MIT |
 | librt | 0.17.0 | MIT |
 | mypy | 2.4.1 | MIT |
