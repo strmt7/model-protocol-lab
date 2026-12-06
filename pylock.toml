@@ -1,6 +1,8 @@
 # PEP 751 lock for the DEVELOPMENT environment (the [dev] extra),
 # generated 2026-10-30 with pip 26.2.2 on CPython 3.12 / Linux x86_64.
-# Wheel records refreshed from official PyPI release metadata on 2026-12-05 and 2026-12-06.
+# Five wheel records refreshed from official PyPI release metadata on 2026-12-05.
+# Three more refreshed the same way on 2026-12-06 (coverage 7.17.5,
+# hypothesis 6.170.23, packaging 26.4 — Dependabot #44).
 # It pins what a contributor's dev venv resolves to, with wheel hashes.
 # It does not constrain library consumers (they get the pyproject
 # ranges), and CI does not install from it: CI installs the hashed
@@ -43,25 +45,25 @@ sha256 = "9f99786e0d62082a5b121b3437f3167562133711df22128de1e9886f57f0b226"
 
 [[packages]]
 name = "coverage"
-version = "7.18.0"
+version = "7.17.5"
 
 [[packages.wheels]]
-name = "coverage-7.18.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl"
-url = "https://files.pythonhosted.org/packages/38/06/14603f50a8424cbb276163059b1de82159e50843f487ce322fc65b2ceed9/coverage-7.18.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl"
+name = "coverage-7.17.5-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl"
+url = "https://files.pythonhosted.org/packages/3c/a6/cb2e35022af7f3ffc37c0cdaae660e6468bf1e598f9e0c7810e15afe6dc9/coverage-7.17.5-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl"
 
 [packages.wheels.hashes]
-sha256 = "d1a1a25e4b1090df14e09d75f6d9d72540533861ddc1c42e496aa00a92a49155"
+sha256 = "f3c892bf8861acd9e8fe18060672ad736d0ec983ad1f64c12eb0abd6cf17b02e"
 
 [[packages]]
 name = "hypothesis"
-version = "6.170.29"
+version = "6.170.23"
 
 [[packages.wheels]]
-name = "hypothesis-6.170.29-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
-url = "https://files.pythonhosted.org/packages/09/6e/65639b3d8def23cf19e0ce6237278d471a4e4a8e1bbdacf7e645d9e88118/hypothesis-6.170.29-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+name = "hypothesis-6.170.23-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+url = "https://files.pythonhosted.org/packages/16/1a/87fe5372aa51034d8ba3a51e5323d13e6ed6d47fb64006ad19d2cc955f33/hypothesis-6.170.23-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
 
 [packages.wheels.hashes]
-sha256 = "bd7a26e6582618d2a4683182c5535b5358c1b07c3b1e83bc83ef705cbed26d4c"
+sha256 = "f2d70a195a8eeb131e5a0d6f6790a0920c0f8dc16cb1ae34e13e48beac13fff8"
 
 [[packages]]
 name = "iniconfig"
@@ -109,14 +111,14 @@ sha256 = "993e7a20aa5671eb41a7132cf555af30062da99729601601b9a8382b11cae768"
 
 [[packages]]
 name = "packaging"
-version = "26.3"
+version = "26.4"
 
 [[packages.wheels]]
-name = "packaging-26.3-py3-none-any.whl"
-url = "https://files.pythonhosted.org/packages/63/34/ba1c580383c9eada3711951fef0795c80b829a078d72188184bcab9dd527/packaging-26.3-py3-none-any.whl"
+name = "packaging-26.4-py3-none-any.whl"
+url = "https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl"
 
 [packages.wheels.hashes]
-sha256 = "d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c"
+sha256 = "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2"
 
 [[packages]]
 name = "pathspec"

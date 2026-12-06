@@ -6,15 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### Fixed (analyzer availability and developer tooling, 2026-12-06)
+### Changed (dependency locks — Dependabot #38/#39/#43/#44 dispositioned, 2026-12-06)
 
-- Observe the connected DeepSource GitHub App directly through exact-commit
-  check suites and runs, distinguishing quota exhaustion, pending analysis,
-  missing observations and GitHub access failures without a DeepSource token.
-- Preserve the full findings gate; do not treat a quota skip, successful
-  commit check, incomplete inventory or failed analysis as zero findings.
-- Refresh the hashed coverage and Hypothesis development pins and the PEP 751
-  wheel records from official release metadata.
+- Land #38 (huggingface-hub 2.5.0 in cocoindex, crawl4ai and dev-hf locks),
+  #39 (github/codeql-action v4.39.4 to v4.39.5, SHA-verified against the
+  upstream tags), #43 (requirements-docs.txt minor-patch group, 9 updates)
+  and #44 (minor-patch group, 13 updates across audit, build, cocoindex,
+  crawl4ai, dev-hf and dev locks). Every changed package's lock hashes were
+  verified against what PyPI serves and every affected manifest was checked
+  against current PyPI metadata (0 new violations, individually and on the
+  four-PR union). DEPENDENCIES.md rows move with the locks (coverage 7.17.5,
+  hypothesis 6.170.23, packaging 26.4). `pylock.toml`'s three affected wheel
+  records are refreshed from official PyPI release metadata to match
+  (coverage 7.17.5, hypothesis 6.170.23, packaging 26.4). No conflicts:
+  Dependabot alerts open remain 0.
 
 ### Fixed (hosted native evidence and manual fixture lifecycle, 2026-12-05)
 
