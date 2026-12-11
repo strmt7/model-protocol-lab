@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (vLLM 0.34.0 qualification re-executed; admission unchanged, 2026-12-11)
+
+- Re-ran the vLLM 0.34.0 CPU qualification independently: the official
+  CPU wheel is a GitHub release asset (the PyPI wheel is CUDA-only),
+  its digest matches the release, and an isolated candidate with only
+  the admitted-release constant changed re-passed the full conformance
+  battery through the shipped CLI — every measured quantity identical
+  to the recorded 0.33.0 summary, abort terminal still unobserved,
+  CPU block size still 128 despite the upstream default moving to 64.
+  Admission stays at vLLM 0.33.0: the 0.34.0 CPU wheel metadata and
+  the 0.35.0 CPU requirements (published 2026-12-08) still pin
+  setuptools 78.1.1 exactly, which carries two known advisories whose
+  fixes (83.0.0, 84.1.0) the pin excludes. USAGE, the status plan and
+  the research log record the re-verification.
+
 ### Changed (dependency locks — Dependabot #47–#52 dispositioned, 2026-12-11)
 
 - Land the conflict-free parts, proven by execution against current PyPI

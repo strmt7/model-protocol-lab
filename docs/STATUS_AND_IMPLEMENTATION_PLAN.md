@@ -65,8 +65,9 @@ platform evidence through the existing workflows.
 The optional native vLLM serving route has a separate dependency
 qualification blocker. The complete 153-version advisory audit of the
 corrected 0.34.0 CPU closure reports two distinct known setuptools
-advisories; the official 0.33.0 and 0.34.0 CPU requirements pin the
-affected 78.1.1 version and do not admit the reported fixes. The
+advisories; the official 0.33.0, 0.34.0 and 0.35.0 CPU requirements
+pin the affected 78.1.1 version and do not admit the reported fixes
+(re-verified December 11). The
 successful CPU inference measurements are retained, but the optional
 route is not release-qualified. Resolve the compatible upstream
 dependency constraints or decide explicitly whether to withhold that
@@ -147,10 +148,12 @@ journal bytes. The scientific package was unchanged.
    before accepting their changed pins. Do not independently replace
    CUDA transitives constrained by Torch or claim execution of absent
    GPU hardware.
-5. vLLM 0.34.0 is the newest observed stable release. The official
-   CPU requirements for 0.32.0, 0.33.0, 0.34.0 and upstream main still
-   pin setuptools 78.1.1, which has active advisories with fixes at
-   83.0.0 and 84.1.0. The older 0.30.0 and 0.31.0 CPU releases pin
+5. vLLM 0.35.0 is the newest observed stable release (December 8).
+   The official CPU requirements for 0.32.0, 0.33.0, 0.34.0, 0.35.0
+   and upstream main still pin setuptools 78.1.1, which has active
+   advisories with fixes at 83.0.0 and 84.1.0 (re-verified
+   December 11; the 0.34.0 engine re-passed conformance the same
+   day, but admission stays at 0.33.0). The older 0.30.0 and 0.31.0 CPU releases pin
    77.0.3, affected additionally by the 2025 advisory. Keep the
    native-runtime gate intact. Await an official compatible fixed
    CPU wheel or a separately qualified upstream-supported resolution;

@@ -13530,3 +13530,50 @@ qualification decisions, not evidence that the new releases break
 runtime behavior. The coverage and Hypothesis updates resolved all
 15 dev, 65 dev-HF and 15 single-target PEP 751 wheel records; the
 installed suite reports no broken requirements.
+
+
+## 2026-12-11 Re-qualify the vLLM 0.34.0 CPU candidate; admission unchanged
+
+The December 5 native qualification left one question open: whether a
+later upstream release clears the setuptools constraint. It does not.
+vLLM 0.35.0 was published on December 8, and its official CPU
+requirements still pin setuptools 78.1.1 exactly, as do the 0.34.0 CPU
+requirements and the 0.34.0 CPU wheel's own metadata. A fresh advisory
+query on December 11 returns the same two distinct setuptools
+advisories for 78.1.1, with reported fixes at 83.0.0 and 84.1.0, both
+excluded by the exact pin. The admitted window therefore stays at
+vLLM 0.33.0; moving it would make a known-vulnerable exact pin the
+qualified CPU route. This is a dependency-closure verdict, not an
+engine verdict.
+
+The engine evidence was re-executed independently on December 11. The
+official 0.34.0 CPU wheel is a GitHub release asset, not a PyPI file:
+the PyPI x86-64 wheel contains the CUDA extension, while the release
+asset `vllm-0.34.0+cpu-cp38-abi3-manylinux_2_39_x86_64.whl`
+(163,849,325 bytes, SHA-256 matching the release digest) contains the
+CPU extensions. Installed in an isolated Python 3.12 environment
+(Torch 2.14.0+cpu, Transformers 5.22.2, setuptools 78.1.1 as its
+metadata requires), the unmodified lab refused the new version at the
+identity gate, and an isolated candidate with only the admitted
+release constant changed ran the full conformance battery through the
+shipped CLI on the pinned GPT-2 checkpoint: identity read-backs
+(block size 128, 113 blocks at 512 MiB, bfloat16, `CpuPlatform`),
+sentinel echo, stop-text arms including both `min_tokens` forms,
+cache positions (cold and divergent 0 cached, warm and shared 128),
+cache-salt isolation, prefix-cache reset, and five identical greedy
+streams. Every measured quantity matched the recorded 0.33.0
+conformance summary; only version, module digest, Transformers
+version, and abort elapsed time differed. The abort probe's terminal
+result remained unobserved, so no abort claim is made. The upstream
+default block size moved from 16 to 64 in 0.34.0, but the CPU platform
+still resolves its effective block size to 128 at both releases, which
+the executed read-back confirms; the cache-profile modeling default
+is a separate lab choice and does not move with admission.
+[vLLM 0.34.0 release](https://github.com/vllm-project/vllm/releases/tag/v0.34.0) ·
+[vLLM 0.35.0 CPU requirements](https://github.com/vllm-project/vllm/blob/v0.35.0/requirements/cpu.txt) ·
+[0.34.0 CPU requirements](https://github.com/vllm-project/vllm/blob/v0.34.0/requirements/cpu.txt)
+
+Keep the native-runtime gate intact. Admission moves when an official
+CPU closure admits a fixed setuptools, or when the owner explicitly
+decides to withhold the optional integration from a release candidate;
+conformance evidence alone does not override the dependency contract.

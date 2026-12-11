@@ -3534,11 +3534,14 @@ measured on one stack is never comparable to the other — the diff
 mirror keys every expectation by the section's own stack and
 reports cross-stack pairs as not comparable.
 
-**Native dependency qualification (December 5).** The historical
-CPU measurements remain valid for their recorded environment. The
-upstream 0.33.0 and 0.34.0 CPU requirement sets currently pin a
-setuptools version with known advisories and exclude the reported
-fixed versions. A new native vLLM installation is not release-qualified
+**Native dependency qualification (December 5, re-verified
+December 11).** The historical CPU measurements remain valid for
+their recorded environment. The upstream 0.33.0, 0.34.0 and 0.35.0
+CPU requirement sets currently pin a setuptools version with known
+advisories and exclude the reported fixed versions; the 0.34.0
+engine itself re-passed the full conformance battery on December 11,
+but admission stays at 0.33.0 until the dependency closure clears.
+A new native vLLM installation is not release-qualified
 until a compatible dependency closure has been reviewed. Do not
 override the package metadata to force an incompatible version.
 See the [current dependency and release plan](STATUS_AND_IMPLEMENTATION_PLAN.md).
