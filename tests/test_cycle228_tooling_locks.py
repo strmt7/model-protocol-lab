@@ -130,11 +130,11 @@ class TestCocoindexLock(unittest.TestCase):
     def test_top_level_pin_and_closure(self) -> None:
         """Purpose: Pin the reviewed CLI and its closure size
         Inputs: Lock entries
-        Outputs: cocoindex-code 0.2.42 plus a full transitive closure.
+        Outputs: cocoindex-code 0.2.44 plus a full transitive closure.
         """
         code = _entry(self.entries, "cocoindex-code")
         self.assertEqual(len(code), 1)
-        self.assertEqual(code[0][0], "cocoindex-code==0.2.42")
+        self.assertEqual(code[0][0], "cocoindex-code==0.2.44")
         self.assertEqual(
             _entry(self.entries, "sentence-transformers")[0][0], "sentence-transformers==6.3.0"
         )

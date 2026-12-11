@@ -66,7 +66,7 @@ class CocoIndexAgentSearchTests(unittest.TestCase):
                     {
                         "source_digest": digest,
                         "config_digest": CONFIG_DIGEST,
-                        "cocoindex_code": "0.2.42",
+                        "cocoindex_code": "0.2.44",
                         "schema": 2,
                         "runtime": _runtime_identity(),
                     }
@@ -124,7 +124,7 @@ class CocoIndexAgentSearchTests(unittest.TestCase):
                     {
                         "source_digest": source_digest(entries),
                         "config_digest": CONFIG_DIGEST,
-                        "cocoindex_code": "0.2.42",
+                        "cocoindex_code": "0.2.44",
                         "schema": 2,
                         "runtime": _runtime_identity(),
                     }
@@ -212,7 +212,7 @@ class CocoIndexAgentSearchTests(unittest.TestCase):
             marker = base / "active" / (mirror.name + ".json")
             marker.parent.mkdir()
             marker.write_text(
-                json.dumps({"source_digest": "incorrect", "cocoindex_code": "0.2.42"}),
+                json.dumps({"source_digest": "incorrect", "cocoindex_code": "0.2.44"}),
                 encoding="utf-8",
             )
             with (
@@ -492,7 +492,7 @@ class CocoIndexRuntimeIdentityTests(unittest.TestCase):
             def run(args, **_kwargs):
                 calls.append(args)
                 return subprocess.CompletedProcess(
-                    args, 0, stdout="0.2.42" if args[-1] == "version" else ""
+                    args, 0, stdout="0.2.44" if args[-1] == "version" else ""
                 )
 
             with (
@@ -568,7 +568,7 @@ class CocoIndexRuntimeIdentityTests(unittest.TestCase):
                             "schema": 2,
                             "source_digest": source_digest(entries),
                             "config_digest": CONFIG_DIGEST,
-                            "cocoindex_code": "0.2.42",
+                            "cocoindex_code": "0.2.44",
                             "runtime": _runtime_identity(),
                         }
                     ),
@@ -606,7 +606,7 @@ class CocoIndexRuntimeIdentityTests(unittest.TestCase):
                     if "--require-hashes" in args:
                         lock.write_text("sample==2\n", encoding="utf-8")
                     return subprocess.CompletedProcess(
-                        args, 0, stdout="0.2.42" if args[-1] == "version" else ""
+                        args, 0, stdout="0.2.44" if args[-1] == "version" else ""
                     )
 
                 with (
@@ -635,7 +635,7 @@ class CocoIndexRuntimeIdentityTests(unittest.TestCase):
                         "schema": 1,
                         "source_digest": source_digest(entries),
                         "config_digest": CONFIG_DIGEST,
-                        "cocoindex_code": "0.2.42",
+                        "cocoindex_code": "0.2.44",
                     }
                 ),
                 encoding="utf-8",
@@ -715,7 +715,7 @@ class CocoIndexSearchResultTests(unittest.TestCase):
                         "schema": 2,
                         "source_digest": source_digest(entries),
                         "config_digest": CONFIG_DIGEST,
-                        "cocoindex_code": "0.2.42",
+                        "cocoindex_code": "0.2.44",
                         "runtime": _runtime_identity(),
                     }
                 ),

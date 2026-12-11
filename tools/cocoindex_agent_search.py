@@ -39,7 +39,7 @@ _GIT = shutil.which("git")
 if _GIT is None:
     raise RuntimeError("git executable not found on PATH")
 _GIT_BIN: str = _GIT
-VERSION = "0.2.42"
+VERSION = "0.2.44"
 LOCK = ROOT / "tools" / "requirements" / "cocoindex.txt"
 MODEL = "Snowflake/snowflake-arctic-embed-xs"
 INDEX_SUFFIXES = (
@@ -571,7 +571,8 @@ def search(base: Path, query: str, limit: int, repo: Path = ROOT, path: str | No
         raise ValueError("search requires a query and limit between 1 and 10")
     if path and any(mark in path for mark in "*?["):
         raise ValueError(
-            "wildcard path filters are unreliable in CocoIndex Code 0.2.42; "
+            "wildcard path filters were unreliable in CocoIndex Code 0.2.42 "
+            "and are refused here; "
             "search broadly, then validate files with rg"
         )
     identity = _runtime_identity()

@@ -828,11 +828,11 @@ class AdversarialLoaderTests(unittest.TestCase):
             self.assertEqual(len(set(search_ids)), len(search_ids))
             self.assertEqual(len(set(held_ids)), len(held_ids))
             self.assertFalse(set(search_ids) & set(held_ids))
-            for case in (*split_result.search, *split_result.held_out):
-                self.assertTrue(case.id)
-                self.assertTrue(case.messages)
-                self.assertEqual(case.messages[0].role, "user")
-                self.assertEqual(case.messages[-1].role, "user")
+            for entry in (*split_result.search, *split_result.held_out):
+                self.assertTrue(entry.id)
+                self.assertTrue(entry.messages)
+                self.assertEqual(entry.messages[0].role, "user")
+                self.assertEqual(entry.messages[-1].role, "user")
 
     @given(
         payload=st.sampled_from(

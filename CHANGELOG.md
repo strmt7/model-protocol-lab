@@ -6,6 +6,29 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (dependency locks — Dependabot #47–#52 dispositioned, 2026-12-11)
+
+- Land the conflict-free parts, proven by execution against current PyPI
+  metadata (0 new violations on the landed union): #48 transformers 5.24.1
+  (cocoindex and dev-hf locks); #51 soupsieve 4.1.3 (crawl4ai lock — the
+  PR's header claim of a crawl4ai 0.9.6 closure was not taken, because its
+  own pin line still reads Crawl4AI 0.9.5, the reviewed release; the
+  header's stale playwright version is corrected to the pinned 1.65.2);
+  #52 typer 0.29.3 in the cocoindex lock only (dev-hf stays at 0.27.3:
+  typer 0.29.3 requires pydantic, which dev-hf does not pin); #50
+  cocoindex-code 0.2.44 and litellm 1.111.1 (cocoindex lock; the wrapper's
+  enforced version and its test fixtures move with the pin — the PR's
+  cocoindex-code block carried the 0.2.42 hashes under the 0.2.44 version
+  line, 0 of 2 matching PyPI; the landed hashes are PyPI's published
+  0.2.44 digests, verified in full). Closed with
+  resolver evidence: #47 (torch 2.15.0 still exact-pins cuda-toolkit
+  13.2.2 and four nvidia-* releases, sympy 1.14.0 still caps mpmath<1.4 —
+  8 new metadata violations in each lock), #49 (the serve extra pins the
+  admitted vLLM 0.33.0 release exactly; 0.34.0 has no admission evidence),
+  and the cocoindex 1.3.1 part of #50 (cocoindex-code 0.2.44 still caps
+  cocoindex<1.1.0). Dependabot alerts open remain 0. One test loop
+  variable is renamed for ruff 0.17.7's new F402 check.
+
 ### Changed (dependency locks — Dependabot #38/#39/#43/#44 dispositioned, 2026-12-06; reconciled with the 2026-12-06 test-tooling refresh)
 
 - Land #38 (huggingface-hub 2.5.0 in cocoindex, crawl4ai and dev-hf locks),
