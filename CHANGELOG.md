@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cache-profile block-size wording decoupled from vLLM, 2026-12-12)
+
+- The shipped CLI help described the cache-profile modeling default of
+  16 as "vLLM's block size". Execution refutes that coupling: the
+  admitted vLLM CPU engine read back a block size of 128 at both
+  0.33.0 and 0.34.0, and the upstream default moved from 16 to 64 in
+  0.34.0, so 16 never matched the admitted engine. The help for
+  `--cache-profile` and `--cache-profile-block-size` now calls 16 the
+  lab's modeling default and tells the reader to set it to match the
+  deployment being modeled (USAGE §8.33 already said this). The
+  `cacheprofile` module docstring and the pinning test's name follow
+  suit. No behaviour changes: the default stays 16, the fraction
+  arithmetic, stored-report schema, and sample report are untouched.
+  The three hardcoded 16 defaults (CLI parser, run-level stage, CLI
+  probe) now reference `cacheprofile.DEFAULT_BLOCK_SIZE`, so the
+  modeling default has one source.
+
 ### Changed (vLLM 0.34.0 qualification re-executed; admission unchanged, 2026-12-11)
 
 - Re-ran the vLLM 0.34.0 CPU qualification independently: the official

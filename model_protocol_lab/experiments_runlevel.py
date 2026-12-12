@@ -11,8 +11,8 @@ from threading import Event
 from typing import Any
 
 from .backends import TokenHealingBackend
+from .cacheprofile import DEFAULT_BLOCK_SIZE, candidate_cache_profile
 from .cacheprofile import _cache_profile_cell_valid as _cache_profile_cell_valid
-from .cacheprofile import candidate_cache_profile
 from .core import Backend, Fixture, Format, Message, _valid_token_ids, evaluate, first_boundary
 from .deliforge import (
     DETAIL_CELL_FAILED,
@@ -3506,7 +3506,7 @@ def serving_backends_analysis(stage: dict[str, Any]) -> dict[str, Any]:
 def cache_profile_stage(
     *,
     observations: tuple[dict[str, Any], ...] | list[dict[str, Any]],
-    block_size: int = 16,
+    block_size: int = DEFAULT_BLOCK_SIZE,
 ) -> dict[str, Any]:
     """Measure per-candidate prefix-cache sharability from recorded IDs.
 

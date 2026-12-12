@@ -14,6 +14,7 @@ from typing import Any, TextIO
 
 from . import __version__ as __version__
 from . import platform_caps
+from .cacheprofile import DEFAULT_BLOCK_SIZE
 from .catalog import CATALOG, candidates
 from .cli_parser import build_parser as build_parser
 from .cli_parser import parse_boundary as parse_boundary
@@ -2092,7 +2093,7 @@ def _run_cache_profile_probe(
     result: Any,
     formats: Any,
     *,
-    block_size: int = 16,
+    block_size: int = DEFAULT_BLOCK_SIZE,
 ) -> None:
     """Run the prefix-cache sharability probe; never raises.
 

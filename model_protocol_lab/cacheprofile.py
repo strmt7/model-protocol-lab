@@ -28,8 +28,8 @@ candidate's evaluable prompts (see :func:`is_evaluable_prompt`).
   every realizable order (fragmented sharing inflates potential more);
   red-team B failed to break the formula (300 random prompt sets, all
   orders, zero mismatches).
-- Block level models vLLM APC: blocks of ``block_size`` tokens
-  (default 16) with chained content hashes -- block b of a prompt is
+- Block level models vLLM-style APC: blocks of ``block_size`` tokens
+  (lab default 16, recorded with the result) with chained content hashes -- block b of a prompt is
   reusable iff the whole prefix through block b was seen before, i.e.
   iff that block-length prefix is shared. Partial trailing blocks are
   never cached (vLLM design doc: "We only cache full blocks"), so they

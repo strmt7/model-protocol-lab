@@ -13577,3 +13577,23 @@ Keep the native-runtime gate intact. Admission moves when an official
 CPU closure admits a fixed setuptools, or when the owner explicitly
 decides to withhold the optional integration from a release candidate;
 conformance evidence alone does not override the dependency contract.
+
+### Cache-profile block-size wording decoupled from vLLM (2026-12-12)
+
+The 0.34.0 qualification's tree census left one loose end: shipped CLI
+help called the lab's cache-profile modeling default of 16 "vLLM's
+block size". The qualification's own executed read-backs refute the
+coupling — the CPU engine resolved its effective block size to 128 at
+both 0.33.0 and 0.34.0, and the upstream default moved from 16 to 64
+in 0.34.0 — so the modeling default never matched the admitted
+engine. This cycle fixes the wording only: the `--cache-profile` and
+`--cache-profile-block-size` help, the `cacheprofile` docstring, and
+the pinning test's name now describe 16 as the lab's modeling
+default, to be set to match the deployment being modeled (the
+wording USAGE §8.33 already used). The default value, the fraction
+arithmetic, the stored-report schema, and the sample report are
+unchanged; the three hardcoded 16 defaults now reference
+`cacheprofile.DEFAULT_BLOCK_SIZE` so the default has one source.
+Historical entries in this log that couple 16 to vLLM are left as
+written: they record what was believed when they were written, and
+this entry is the correction.

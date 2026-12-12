@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 
 from . import __version__
+from .cacheprofile import DEFAULT_BLOCK_SIZE
 from .catalog import CATALOG
 
 
@@ -1368,17 +1369,19 @@ def build_parser() -> argparse.ArgumentParser:
         "idea 2): per template family, measure the fraction of prompt tokens "
         "that exact-prefix KV-cache reuse (vLLM automatic prefix caching) "
         "could skip -- computed offline from the run's recorded input_ids, "
-        "zero extra model calls, with block quantization for vLLM-style "
-        "16-token blocks. Headline: exact achievable block fraction (cost "
+        "zero extra model calls, with block quantization into blocks of "
+        "--cache-profile-block-size tokens (16 by default). Headline: "
+        "exact achievable block fraction (cost "
         "input, not a cost verdict). Informational only -- never changes "
         "selection. The stage never fails the run.",
     )
     run.add_argument(
         "--cache-profile-block-size",
         type=int,
-        default=16,
+        default=DEFAULT_BLOCK_SIZE,
         help="Block size in tokens for --cache-profile block quantization "
-        "(default 16, vLLM's block size). Recorded in the output.",
+        "(default 16, the lab's modeling default; set it to match the "
+        "deployment being modeled). Recorded in the output.",
     )
     run.add_argument(
         "--confidentiality",

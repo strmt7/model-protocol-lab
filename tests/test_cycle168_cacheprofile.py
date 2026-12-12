@@ -235,8 +235,8 @@ class CacheProfilePureTests(unittest.TestCase):
         self.assertEqual(cell["n_evaluable"], 0)
         self.assertIsNone(cell["achievable_block_fraction"])
 
-    def test_default_block_size_is_vllm_16(self):
-        """Test default block size is vllm 16."""
+    def test_default_block_size_is_lab_default_16(self):
+        """Test default block size is the lab default 16."""
         self.assertEqual(DEFAULT_BLOCK_SIZE, 16)
         explicit = candidate_cache_profile([[1, 2], [1, 2]])
         self.assertEqual(explicit["block_cacheable_blocks"], 0)
