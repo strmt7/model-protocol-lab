@@ -13597,3 +13597,31 @@ unchanged; the three hardcoded 16 defaults now reference
 Historical entries in this log that couple 16 to vLLM are left as
 written: they record what was believed when they were written, and
 this entry is the correction.
+
+### Real-checkpoint matrix accounting rolled to eight rows (2026-12-12)
+
+A planned local rerun of the TinyLlama × llama3 battery row was
+adjudicated unnecessary before any compute was spent: the row had
+already executed to completion on 2026-12-01 during the Nov 30 –
+Dec 5 cloud work, under the frozen cycle-240 settings (same
+weights digest, fixture digest, boundary ids, seed and 64-token
+budget), with the chained journal reconciled, first/last cells
+replayed to identical output IDs, and the report pair verified.
+The launch brief had been prepared from the cycle-240 records and
+the empty local output directory and missed the Dec 1 section
+already in the tree. What remained genuinely defective was the
+accounting: the validation page's TinyLlama table, matrix reading
+and remainder section still presented the cell as not completed,
+contradicting the Dec 1 section on the same page. This cycle
+rolls the accounting to eight rows, 384 generations, all
+`no_candidate`, with the Dec 1 row's different-host environment
+disclosed wherever its figures appear, and supersedes — does not
+rewrite — the cycle-240 remainder record. Every published figure
+was re-derived from `docs/evidence/2026-12-01-tinyllama/measurement.json`
+(failure-mode sums 41/19, stop causes 41/8/11, boundary audit
+41/60, replay 2/2 cells) rather than copied from the narrative.
+The gated Llama-3.2 rows remain the only unrun R2 items. Lesson
+recorded for future briefs: a launch brief prepared from cycle
+records must be checked against the current tree's evidence pages
+before execution — the tree had already answered the question the
+brief was asking.

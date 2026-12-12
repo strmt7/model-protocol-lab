@@ -404,12 +404,12 @@ after three host reboots killed the earlier ones mid-flight
 (no partial result from a killed attempt is counted anywhere
 on this page — that rule is the same one cycle 235 applied).
 
-### TinyLlama-1.1B-Chat — chatml row completed (cycle 240); llama3 row not completed
+### TinyLlama-1.1B-Chat — chatml row completed (cycle 240); llama3 row completed 2026-12-01 (frozen battery above)
 
 | Family | Candidates | Generations | Exact-and-boundary passes | Decision | Wall time |
 |---|---|---|---|---|---|
 | chatml | 3 | 36 (3 × 12 search) | 0/12 per candidate | `no_candidate` | 8,736 s |
-| llama3 | — | not completed (see "Remainder") | — | — | — |
+| llama3 | 5 | 60 (5 × 12 search) | 0/12 per candidate | `no_candidate` | 4,871 s |
 
 Run record (chatml): backend fingerprint
 `sha256:0ac30fca97222743e85ac1aa…` — identical to the
@@ -436,19 +436,49 @@ What the instruments recorded (chatml):
   neither supports alone.
 - **Held-out:** not evaluated.
 
-Reading across both cycles, scoped to the recorded fields:
-the completed matrix is seven rows, 324 generations over
-four checkpoints, and every candidate in every row scored
-0/12 exact-and-boundary passes, so all seven decisions are
-`no_candidate` with no held-out generation. The
-failing component the taxonomy records is uniformly the
-token-ID boundary; the variation between checkpoints is in
-how the generations end — GPT-2 rows overwhelmingly produce
-the marker text (a string-level stop would have terminated
-most of them), while the TinyLlama chatml row mostly never
-reaches the marker text inside the token budget. As in cycle
-235, the records are digest-only: this page claims nothing
-about how often the bare answer text alone was right.
+Run record (llama3): executed 2026-12-01 under the frozen
+settings of the Dec 1 section above, on a different host from
+the lab rows (Intel Xeon Platinum 8573C, 2 threads, Python
+3.12.14, Torch 2.15.0+cu132 in CPU execution, Transformers
+5.22.1); backend fingerprint `sha256:f11f5010f0d1a02f…`,
+configuration digest `sha256:e321fc19e4bdf2fe…`. Full digests,
+the replay record and the environment are in
+`docs/evidence/2026-12-01-tinyllama/measurement.json`.
+
+What the instruments recorded (llama3):
+
+- **Failure taxonomy:** 41 generations are classified
+  `eos-without-boundary` and 19 `no-boundary-in-N`; all
+  other modes are 0.
+- **Stop-cause:** 41/60 generations are `eos_id`, 8/60
+  `stop_string` and 11/60 `max_length`. This runtime
+  recognizes the model-declared EOS ID 2, which can change
+  diagnostic classifications relative to the lab-host rows
+  above; every generation retained its full 64 tokens, so
+  the classification difference does not change the
+  recorded outputs.
+- **Boundary audit:** 60 observations, overall rate 0.6833.
+  The configured token-boundary sequence occurred in zero
+  outputs.
+- **Held-out:** not evaluated (no candidate passed search).
+
+Reading across both cycles and the 2026-12-01 completion,
+scoped to the recorded fields: the completed matrix is
+eight rows, 384 generations over four checkpoints, and
+every candidate in every row scored 0/12 exact-and-boundary
+passes, so all eight decisions are `no_candidate` with no
+held-out generation. The failing component the taxonomy
+records is uniformly the token-ID boundary; the variation
+between checkpoints is in how the generations end — GPT-2
+rows overwhelmingly produce the marker text (a string-level
+stop would have terminated most of them), the TinyLlama
+chatml row mostly never reaches the marker text inside the
+token budget, and the TinyLlama llama3 row mostly ends on
+EOS (41/60) with the marker text appearing as a string in
+8/60 — in neither TinyLlama row does the token-ID boundary
+sequence occur. As in cycle 235, the records are
+digest-only: this page claims nothing about how often the
+bare answer text alone was right.
 
 ### Cost record
 
@@ -463,9 +493,12 @@ killed attempts the reboot regime consumed across the
 cycle (more than 12 hours on the TinyLlama llama3 row's
 six attempts alone, and further killed attempts on four
 other rows), which produced no records and are counted
-nowhere above. These are the shipped adapter's
-real operating costs on commodity CPU and are part of the
-evidence for any deployment decision.
+nowhere above. The TinyLlama llama3 row's 4,871 s ran on a
+shared Intel Xeon Platinum 8573C host with two threads, not
+on this 4-core host; it is recorded for completeness and is
+not directly comparable to the lab-host figures above. These
+are the shipped adapter's real operating costs on commodity
+CPU and are part of the evidence for any deployment decision.
 
 ## Remainder — what these cycles did not establish
 
@@ -491,7 +524,13 @@ more than they do:
   the TinyLlama chatml row and both gpt2-medium/gpt2-large
   row pairs as not established; those five rows are
   established by the cycle-240 records above, and this row
-  alone carries forward.
+  alone carries forward. **Completed 2026-12-01:** the row
+  ran to completion on a cloud host under the frozen
+  settings and fixtures of the Dec 1 section above (60
+  search cells, every candidate 0/12, decision
+  `no_candidate`); the host-reboot block is closed by that
+  execution. The kill evidence above stands as the
+  cycle-240 record.
 - **Gated rows: not run** (licence decided by the owner; HF
   token not yet present on this machine; the 3B row is
   additionally RAM-blocked at float32, and Gemma is outside
@@ -503,7 +542,11 @@ more than they do:
 - CPU/GPU parity and VRAM fit remain unmeasured (no GPU on
   this host).
 
-The cloud result above uses these frozen settings and fixtures.
+The 2026-12-01 completion above used these frozen settings
+and fixtures; with it, the matrix is eight rows, 384
+generations, and the TinyLlama llama3 item is closed. The
+gated rows, second-ring families and CPU/GPU parity remain
+as stated.
 
 ## Appendix — the R2 fixture set
 

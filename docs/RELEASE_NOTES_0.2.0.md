@@ -111,7 +111,9 @@ tree that was never tagged. The headline additions:
   0 times in 96 generations while a string-level stop would
   have fired in 95). A later CPU run completed all 60 search cells
   for TinyLlama's Llama 3 row. Each candidate scored 0/12 and the
-  decision was `no_candidate`. A separate pinned SmolLM CPU run
+  decision was `no_candidate`. With that row, the frozen battery
+  totals eight rows, 384 generations, every decision
+  `no_candidate`. A separate pinned SmolLM CPU run
   selected ChatML and passed both held-out fixtures. Gated Llama-3.2,
   the 3B row that exceeded available RAM, and Gemma remain outside
   these measurements.

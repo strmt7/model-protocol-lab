@@ -1183,6 +1183,27 @@ same directory's expanded path as different strings. A local alias
 reproduced the failing assertion and passed with the corrected check.
 [Windows failure receipt](https://github.com/strmt7/model-protocol-lab/actions/runs/47243486369/artifacts/15798935056)
 
+## Matrix accounting reconciliation (2026-12-12)
+
+The real-checkpoint matrix accounting in
+`docs/REAL_CHECKPOINT_VALIDATION.md` is rolled to include the
+2026-12-01 TinyLlama Llama 3 completion recorded above: the
+TinyLlama table now carries the llama3 row (5 candidates, 60
+search generations, 0/12 exact-and-boundary passes per candidate,
+`no_candidate`, 4,871 s on the shared Xeon host), the matrix
+reading totals eight rows and 384 generations with all eight
+decisions `no_candidate`, and the cycle-240 remainder bullet is
+superseded by a dated completion note (the six killed November
+attempts stand as that cycle's record). Every figure was
+re-verified against
+`docs/evidence/2026-12-01-tinyllama/measurement.json` before
+publication: failure-mode sums 41 `eos-without-boundary` and 19
+`no-boundary-in-N`, stop causes 41/8/11, boundary audit 41/60,
+replay matched on both recorded cells. No measurement was
+re-run; the Dec 1 execution is the evidence. The release notes
+state the same rolled total. The gated Llama-3.2 rows remain
+the only unrun R2 items.
+
 ## Cloud checks (2026-12-04)
 
 - `python -m pytest --collect-only -q -p no:cacheprovider` collected

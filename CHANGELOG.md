@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (real-checkpoint matrix accounting rolled to eight rows, 2026-12-12)
+
+- `docs/REAL_CHECKPOINT_VALIDATION.md` now accounts for the
+  2026-12-01 TinyLlama Llama 3 completion in its matrix: the
+  TinyLlama table carries the llama3 row (60 search generations,
+  every candidate 0/12, `no_candidate`), the matrix reading
+  totals eight rows and 384 generations, the cost record names
+  the row's 4,871 s on its shared Xeon host, and the cycle-240
+  remainder bullet is superseded by a dated completion note.
+  The figures were re-verified against the Dec 1 measurement
+  record (`docs/evidence/2026-12-01-tinyllama/measurement.json`);
+  no measurement was re-run. The 0.2.0 release notes state the
+  same rolled total. Documentation only; no behaviour changes.
+
 ### Changed (cache-profile block-size wording decoupled from vLLM, 2026-12-12)
 
 - The shipped CLI help described the cache-profile modeling default of
