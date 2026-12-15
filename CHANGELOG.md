@@ -6,6 +6,37 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (dependency locks — Dependabot #53–#58 dispositioned, 2026-12-14)
+
+- Land the conflict-free parts, proven by execution against current PyPI
+  metadata (0 new violations on the landed union across the 9-cell
+  platform/python matrix; every landed hash verified against PyPI in
+  full; `pip --dry-run --require-hashes` exit 0 on all four landed
+  locks): #53 idna 3.21 (docs lock); #55 huggingface-hub 2.6.0
+  (cocoindex, crawl4ai and dev-hf locks); #56 litellm 1.112.2
+  (cocoindex lock); #57 soupsieve 4.1.4 and playwright 1.65.3
+  (crawl4ai lock — the PR's playwright block carried the 1.65.2 hashes
+  under the 1.65.3 version line, 0 of 9 matching PyPI; the landed
+  hashes are PyPI's published 1.65.3 digests, verified 9 of 9. The
+  PR's header claim of a crawl4ai 0.9.6 closure was not taken, because
+  its own pin line still reads Crawl4AI 0.9.5, the reviewed release;
+  the header now names the pinned playwright 1.65.3); #54 cuda-bindings
+  13.5.0, cuda-pathfinder 1.9.1, nvidia-cuda-cccl 13.3.5.0.6 and
+  nvidia-nvjitlink 13.5.37 (cocoindex and dev-hf locks — the four
+  torch-runtime updates that clear every standing pin). Closed with
+  resolver evidence: the other fifteen #54 updates (torch 2.15.0 still
+  exact-pins cuda-toolkit 13.2.2 and four nvidia-* releases,
+  cuda-toolkit 13.2.2 exact-pins eight more components through the
+  extras torch requests, sympy 1.14.0 still caps mpmath<1.4, and
+  cuda-toolkit 13.5.0 itself requires nvidia-cublas 13.10.0.20.* where
+  the PR pins 13.10.1.6 — 8 new metadata violations in each lock as
+  proposed); the transformers 5.26.0 part of #55 (5.26.0 requires
+  kernels>=0.19.1 unconditionally, which neither lock pins — an
+  incomplete closure until the locks are regenerated); the cocoindex
+  1.3.1 part of #56 (cocoindex-code 0.2.44 still caps cocoindex<1.1.0);
+  and #58 (typer 0.29.3 requires pydantic>=2.5.3, which dev-hf does
+  not pin). Dependabot alerts open remain 0.
+
 ### Changed (real-checkpoint matrix accounting rolled to eight rows, 2026-12-12)
 
 - `docs/REAL_CHECKPOINT_VALIDATION.md` now accounts for the
