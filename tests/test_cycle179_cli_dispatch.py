@@ -1220,5 +1220,66 @@ class AblationMutationGateTests(unittest.TestCase):
         )
 
 
+class CliValidationTests(unittest.TestCase):
+    """Run-stage scalars are validated up front (wave 16,
+    BH16-13/21): an operator typo is an argparse refusal
+    (exit 2) before any output claim, never a degraded
+    *_unavailable section after the primary run."""
+
+    def _argv(self, tmp, extra):
+        dataset = _write_fixture_file(tmp)
+        outdir = Path(tmp) / "report"
+        return [
+            "run",
+            "--model",
+            tmp,
+            "--dataset",
+            str(dataset),
+            "--family",
+            "chatml",
+            "--boundary-ids",
+            "999",
+            "--max-new-tokens",
+            "8",
+            "--output",
+            str(outdir),
+            "--device",
+            "cpu",
+            *extra,
+        ], outdir
+
+    def test_invalid_stage_scalars_refused_up_front(self):
+        cases = [
+            (["--max-total-tokens", "0"], "--max-total-tokens"),
+            (["--perturb", "9"], "--perturb"),
+            (["--perturb", "-1"], "--perturb"),
+            (["--cache-profile", "--cache-profile-block-size", "0"], "--cache-profile-block-size"),
+            (["--cache-profile-block-size", "16"], "requires --cache-profile"),
+            (
+                [
+                    "--transfer-model",
+                    "a",
+                    "--transfer-model",
+                    "b",
+                    "--transfer-model",
+                    "c",
+                    "--transfer-model",
+                    "d",
+                    "--transfer-model",
+                    "e",
+                ],
+                "at most 4",
+            ),
+            (["--transfer-model", "x/model", "--transfer-model", "y/model"], "unique"),
+        ]
+        for extra, needle in cases:
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as tmp:
+                argv, outdir = self._argv(tmp, extra)
+                kind, code, _out, err = _run_cli(argv)
+                self.assertEqual((kind, code), ("exit", 2), err)
+                self.assertIn(needle, err)
+                self.assertFalse(outdir.exists(), "validation must precede the output claim")
+
+
 if __name__ == "__main__":
     unittest.main()

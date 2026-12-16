@@ -298,6 +298,9 @@ class RenderSession:
         template: str,
         bos_token: str | None,
         *,
+        eos_token: str | None = None,
+        pad_token: str | None = None,
+        unk_token: str | None = None,
         budget_s: float = _DEFAULT_BUDGET_S,
         argv: tuple[str, ...] | None = None,
     ) -> None:
@@ -313,6 +316,9 @@ class RenderSession:
         self._tokenizer_file = tokenizer_file
         self._template = template
         self._bos_token = bos_token
+        self._eos_token = eos_token
+        self._pad_token = pad_token
+        self._unk_token = unk_token
         self._budget_s = budget_s
         self._argv = argv if argv is not None else WORKER_ARGV
         self._proc: subprocess.Popen[bytes] | None = None
@@ -450,6 +456,9 @@ class RenderSession:
                     "tokenizer_file": self._tokenizer_file,
                     "template": self._template,
                     "bos_token": self._bos_token,
+                    "eos_token": self._eos_token,
+                    "pad_token": self._pad_token,
+                    "unk_token": self._unk_token,
                 }
             )
             if len(frame) > _MAX_FRAME_BYTES:
@@ -610,12 +619,17 @@ def _init_worker(frame: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
             clean_up_tokenization_spaces=False,
         )
         tokenizer.chat_template = str(frame["template"])
-        bos_token = frame.get("bos_token")
-        if type(bos_token) is str and bos_token:
-            # The template may not reference bos_token; a setter
-            # failure must not fail the init.
-            with contextlib.suppress(Exception):
-                tokenizer.bos_token = bos_token
+        # A bare tokenizer.json load leaves every special-token role
+        # unset, and transformers then omits the corresponding Jinja
+        # variable entirely: a template referencing eos_token raises
+        # UndefinedError on every render (TinyLlama, BH16-1). Restore
+        # each config-declared special the parent plumbed through. A
+        # setter failure must not fail the init.
+        for name in ("bos_token", "eos_token", "pad_token", "unk_token"):
+            value = frame.get(name)
+            if type(value) is str and value:
+                with contextlib.suppress(Exception):
+                    setattr(tokenizer, name, value)
         versions: dict[str, str] = {"python": platform.python_version()}
         for package in ("transformers", "jinja2"):
             try:

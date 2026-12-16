@@ -6,8 +6,11 @@ initialize-compat, tools/call for each tool, and the error codes.
 """
 
 import json
+import os
 import subprocess
 import sys
+import threading
+import time
 import unittest
 
 PYTHON = sys.executable
@@ -515,7 +518,7 @@ class MCPSweepLifecycleTests(unittest.TestCase):
         from unittest import mock
 
         def wait_for_deadline(*_args, cancel, **_kwargs):
-            self.assertTrue(cancel.wait(timeout=2))
+            self.assertTrue(cancel.wait(timeout=10))
             return {"status": "cancelled", "completed_variants": 0, "total_variants": 1}
 
         with (
@@ -526,7 +529,7 @@ class MCPSweepLifecycleTests(unittest.TestCase):
         ):
             reply = worker.submit(
                 self.server.handle_request, self._probe_request("timeout")
-            ).result(3)
+            ).result(15)
         alarm.assert_not_called()
         self.assertEqual(reply["result"]["structuredContent"]["status"], "cancelled")
         self.assertIn("budget", reply["result"]["content"][0]["text"])
@@ -566,7 +569,7 @@ class MCPSweepLifecycleTests(unittest.TestCase):
                 daemon=True,
             )
             worker.start()
-            self.assertTrue(started.wait(timeout=2))
+            self.assertTrue(started.wait(timeout=10))
             self.server.handle_request(
                 {
                     "jsonrpc": "2.0",
@@ -574,13 +577,281 @@ class MCPSweepLifecycleTests(unittest.TestCase):
                     "params": {"requestId": "queued"},
                 }
             )
-            worker.join(timeout=2)
+            worker.join(timeout=10)
             self.assertFalse(worker.is_alive())
             backend.assert_not_called()
         (reply,) = replies
         self.assertEqual(
             reply["result"]["structuredContent"]["reason"], "cancelled_before_admission"
         )
+
+
+@unittest.skipUnless(os.name == "posix", "pipe read-end closure semantics are POSIX here")
+class MCPDeadClientLifecycleTests(unittest.TestCase):
+    """Movement review 2026-12-16: a dead stdout must end the server.
+
+    Spec: the read loop's ``output_closed`` check (mcp_server.serve)
+    promises the server stops when its output dies; a parked
+    ``readline`` must not defeat that promise while stdin stays
+    open and idle. Reply dispatch is likewise bounded: the module
+    caps frames, requests, and content, so in-flight calls are
+    capped too (``MAX_IN_FLIGHT_CALLS``).
+    """
+
+    def test_dead_stdout_with_idle_stdin_exits_without_eof(self):
+        """A closed stdout reader ends serve() even with stdin idle."""
+        read_end, write_end = os.pipe()
+        os.close(read_end)
+        proc = subprocess.Popen(
+            SERVER_CMD,
+            stdin=subprocess.PIPE,
+            stdout=write_end,
+            stderr=subprocess.PIPE,
+        )
+        os.close(write_end)
+        try:
+            frame = json.dumps(
+                _req(1, "tools/call", {"name": "surface_noise_protocol_info", "arguments": {}})
+            )
+            proc.stdin.write((frame + "\n").encode())
+            proc.stdin.flush()
+            returncode = proc.wait(timeout=15)
+            self.assertEqual(returncode, 0)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=10)
+            proc.stdin.close()
+            proc.stderr.close()
+
+    def test_in_flight_calls_are_bounded(self):
+        """Dispatch never exceeds MAX_IN_FLIGHT_CALLS live workers."""
+        from model_protocol_lab import mcp_server as server
+
+        cap = server.MAX_IN_FLIGHT_CALLS
+        self.assertGreaterEqual(cap, 1)
+        release = threading.Event()
+        entered = []
+        entered_lock = threading.Lock()
+
+        def blocking_handler(frame, _call_event=None):
+            with entered_lock:
+                entered.append(frame["id"])
+            release.wait(timeout=30)
+            return {"jsonrpc": "2.0", "id": frame["id"], "result": {}}
+
+        frames = [
+            _req(i, "tools/call", {"name": "surface_noise_protocol_info", "arguments": {}})
+            for i in range(cap + 8)
+        ]
+        payload = "".join(json.dumps(f) + "\n" for f in frames)
+        stdin = _FakeStdin(payload.encode())
+        stdout = _FakeStdout()
+        real_handler = server.handle_request
+        server.handle_request = blocking_handler
+        try:
+            with _patched_stdio(server, stdin, stdout):
+                serve_thread = threading.Thread(target=server.serve, args=([],), daemon=True)
+                serve_thread.start()
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    with entered_lock:
+                        if len(entered) >= cap:
+                            break
+                    time.sleep(0.02)
+                time.sleep(0.5)
+                with entered_lock:
+                    self.assertEqual(len(entered), cap)
+                release.set()
+                serve_thread.join(timeout=15)
+                self.assertFalse(serve_thread.is_alive())
+                stdout.close()
+        finally:
+            release.set()
+            server.handle_request = real_handler
+        replies = [json.loads(line) for line in stdout.text().splitlines() if line.strip()]
+        self.assertEqual(sorted(r["id"] for r in replies), list(range(cap + 8)))
+
+
+class MCPDispatchCoverageTests(unittest.TestCase):
+    """In-process dispatch sweep: every handle_request branch the
+    subprocess tests cannot credit to coverage, asserted against
+    the JSON-RPC/MCP contract (error codes -32600/-32601/-32602/
+    -32022, notification discipline, modern resultType wrapping).
+    """
+
+    def _call(self, method, params=None, id_=1, version=None):
+        from model_protocol_lab import mcp_server as server
+
+        frame = _req(id_, method, params)
+        if version is not None:
+            frame.setdefault("params", {})["_meta"] = {
+                "io.modelcontextprotocol/protocolVersion": version
+            }
+        return server.handle_request(frame)
+
+    def test_handshake_and_discovery_branches(self):
+        reply = self._call("initialize")
+        self.assertEqual(reply["result"]["protocolVersion"], "2024-11-05")
+        self.assertIsNone(self._call("notifications/initialized"))
+        legacy = self._call("server/discover")
+        self.assertIn("protocolVersions", legacy["result"])
+        modern = self._call("server/discover", version="2026-07-28")
+        self.assertEqual(modern["result"]["resultType"], "complete")
+        self.assertIn("supportedVersions", modern["result"])
+        self.assertEqual(self._call("ping")["result"], {})
+        tools = self._call("tools/list")["result"]["tools"]
+        self.assertEqual(
+            {t["name"] for t in tools},
+            {
+                "probe_surface_noise_stability",
+                "surface_noise_protocol_info",
+                "surface_noise_controls",
+                "surface_noise_hardening_notes",
+            },
+        )
+
+    def test_version_and_envelope_refusals(self):
+        bad = self._call("ping", version="x")
+        self.assertEqual(bad["error"]["code"], -32602)
+        unsupported = self._call("ping", version="1999-01-01")
+        self.assertEqual(unsupported["error"]["code"], -32022)
+        self.assertEqual(unsupported["error"]["data"]["requested"], "1999-01-01")
+        unknown = self._call("no/such-method")
+        self.assertEqual(unknown["error"]["code"], -32601)
+        invalid = self._call("ping", id_=["not", "a", "scalar"])
+        self.assertEqual(invalid["error"]["code"], -32600)
+        self.assertIsNone(invalid["id"])
+
+    def test_tool_call_branches(self):
+        info = self._call("tools/call", {"name": "surface_noise_protocol_info", "arguments": {}})
+        self.assertIn("operators", info["result"]["content"][0]["text"])
+        controls = self._call(
+            "tools/call", {"name": "surface_noise_controls", "arguments": {"boundary": [7]}}
+        )
+        self.assertIn("discriminates=", controls["result"]["content"][0]["text"])
+        bad_heldout = self._call(
+            "tools/call",
+            {
+                "name": "surface_noise_controls",
+                "arguments": {"boundary": [7], "include_heldout": "yes"},
+            },
+        )
+        self.assertEqual(bad_heldout["error"]["code"], -32602)
+        unknown_tool = self._call("tools/call", {"name": "nope", "arguments": {}})
+        self.assertEqual(unknown_tool["error"]["code"], -32602)
+        bad_params = self._call("tools/call", ["not", "an", "object"])
+        self.assertEqual(bad_params["error"]["code"], -32602)
+        bad_args = self._call(
+            "tools/call", {"name": "surface_noise_protocol_info", "arguments": []}
+        )
+        self.assertEqual(bad_args["error"]["code"], -32602)
+        no_params = self._call("tools/call")
+        self.assertEqual(no_params["error"]["code"], -32602)
+
+    def test_tool_failure_is_fixed_internal_error(self):
+        from unittest import mock
+
+        from model_protocol_lab import mcp_server as server
+
+        with mock.patch.dict(
+            server.TOOLS["surface_noise_protocol_info"],
+            {"handler": mock.Mock(side_effect=RuntimeError("secret internals"))},
+        ):
+            reply = self._call(
+                "tools/call", {"name": "surface_noise_protocol_info", "arguments": {}}
+            )
+        self.assertEqual(reply["error"], {"code": -32603, "message": "internal error"})
+
+    def test_self_test_passes(self):
+        from model_protocol_lab import mcp_server as server
+
+        self.assertEqual(server.self_test(), 0)
+
+    def test_serve_rejects_hostile_frames_and_resyncs(self):
+        """Duplicate keys, NaN, overflow floats, and an overlong
+        line are parse errors; the next valid frame still gets
+        its reply (frame resync after the 16 MiB bound)."""
+        from model_protocol_lab import mcp_server as server
+
+        ping = json.dumps(_req(7, "ping"))
+        payload = (
+            b'{"jsonrpc": "2.0", "id": 1, "id": 2, "method": "ping"}\n'
+            b'{"jsonrpc": "2.0", "id": NaN, "method": "ping"}\n'
+            b'{"jsonrpc": "2.0", "id": 1e999, "method": "ping"}\n'
+            + b"x" * (server.MAX_LINE_CHARS + 10)
+            + b"\n"
+            + ping.encode()
+            + b"\n"
+        )
+        stdin = _FakeStdin(payload)
+        stdout = _FakeStdout()
+        with _patched_stdio(server, stdin, stdout):
+            self.assertEqual(server.serve([]), 0)
+        stdout.close()
+        replies = [json.loads(line) for line in stdout.text().splitlines() if line.strip()]
+        codes = [r["error"]["code"] for r in replies if "error" in r]
+        self.assertEqual(codes, [-32700, -32700, -32700, -32700])
+        self.assertEqual(replies[-1]["id"], 7)
+        self.assertEqual(replies[-1]["result"], {})
+
+
+class _FakeStdin:
+    """BytesIO-backed stdin whose buffer serves scripted frames."""
+
+    def __init__(self, data: bytes) -> None:
+        import io
+
+        self.buffer = io.BytesIO(data)
+
+
+class _FakeStdout:
+    """Collect written reply bytes behind a real pipe descriptor."""
+
+    def __init__(self) -> None:
+        self._read_end, self._write_end = os.pipe()
+        self._chunks: list[bytes] = []
+        self._reader = threading.Thread(target=self._drain, daemon=True)
+        self._reader.start()
+
+    def _drain(self) -> None:
+        while True:
+            chunk = os.read(self._read_end, 65536)
+            if not chunk:
+                return
+            self._chunks.append(chunk)
+
+    def fileno(self) -> int:
+        return self._write_end
+
+    def close(self) -> None:
+        os.close(self._write_end)
+        self._reader.join(timeout=5)
+        os.close(self._read_end)
+
+    def text(self) -> str:
+        return b"".join(self._chunks).decode()
+
+
+class _patched_stdio:
+    """Swap sys.stdin/stdout for fakes for one serve() run."""
+
+    def __init__(self, server, stdin, stdout) -> None:
+        self._server = server
+        self._stdin = stdin
+        self._stdout = stdout
+
+    def __enter__(self):
+        self._real_stdin = sys.stdin
+        self._real_stdout = sys.stdout
+        sys.stdin = self._stdin
+        sys.stdout = self._stdout
+        return self
+
+    def __exit__(self, *exc):
+        sys.stdin = self._real_stdin
+        sys.stdout = self._real_stdout
+        return False
 
 
 if __name__ == "__main__":

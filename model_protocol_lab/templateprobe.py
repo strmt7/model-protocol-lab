@@ -199,10 +199,13 @@ _ROLES: tuple[str, ...] = ("user", "assistant", "system")
 
 # Classes that make a section inconclusive when they dominate: the
 # probe could not see the template, which must not read as quiet.
+# render_error belongs here (wave 16, BH16-6): a template whose
+# renders all raise was reported ok with zero pairs exercised.
 _INCONCLUSIVE: tuple[str, ...] = (
     "span_unresolvable",
     "unexercised",
     "nondeterministic_render",
+    "render_error",
 )
 
 

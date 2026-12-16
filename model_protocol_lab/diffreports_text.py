@@ -5,11 +5,11 @@ Facades keep the public surface: import from model_protocol_lab.diffreports, not
 
 import hashlib
 import json
-import math
 import re
 from typing import Any
 
 from .diffreports_core import (
+    ZERO_AUDIT,
     _display_id,
     _float_convertible,
     _recomputed_equal,
@@ -456,7 +456,16 @@ def _canonicalform_mcnemar_p(a_only: int, b_only: int) -> float | None:
     if n == 0:
         return None
     k = min(a_only, b_only)
-    tail = sum(math.comb(n, i) for i in range(k + 1)) / (2**n)
+    # Exact integer recurrence: comb(n, i+1) = comb(n, i) *
+    # (n - i) // (i + 1). The total is the identical integer
+    # the comb sum produced, at a fraction of the cost for
+    # large n (lane E F10).
+    term = 1
+    total = 1
+    for i in range(1, k + 1):
+        term = term * (n - i + 1) // i
+        total += term
+    tail = total / (1 << n)
     result: float = min(1.0, 2.0 * tail)
     return result
 
@@ -839,7 +848,7 @@ def _canonicalform_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
                 return None
             if record["ids_identical"] and nfc_tokens != nfd_tokens:
                 return None
-            if record["id_length_delta"] != nfc_tokens - nfd_tokens:
+            if not _recomputed_equal(record["id_length_delta"], nfc_tokens - nfd_tokens):
                 return None
             cells = record["cells"]
             details = record["cell_details"]
@@ -859,7 +868,7 @@ def _canonicalform_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
                     if not _canonicalform_cell_ok(cell, expected_digest):
                         return None
                     arm_tokens = nfc_tokens if arm == "nfc" else nfd_tokens
-                    if cell["input_tokens"] != arm_tokens:
+                    if not _recomputed_equal(cell["input_tokens"], arm_tokens):
                         return None
         raw_records[name] = records
         aggregates[name] = _canonicalform_aggregate(records)
@@ -1842,9 +1851,9 @@ def _recordnotation_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
                 return None
             if record["fixture"] != case["fixture_id"]:
                 return None
-            if record["n_records"] != len(case["table"]) or record["n_fields"] != len(
-                case["table"][0]
-            ):
+            if not _recomputed_equal(
+                record["n_records"], len(case["table"])
+            ) or not _recomputed_equal(record["n_fields"], len(case["table"][0])):
                 return None
             expected_digest = _recordnotation_digest(str(case["expected"]))
             if record["expected_digest"] != expected_digest:
@@ -1885,7 +1894,9 @@ def _recordnotation_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
                     return None
                 if cell["input_tokens"] != tokens:
                     return None
-            if record["id_length_delta"] != arm_tokens["canonical_json"] - arm_tokens["prose"]:
+            if not _recomputed_equal(
+                record["id_length_delta"], arm_tokens["canonical_json"] - arm_tokens["prose"]
+            ):
                 return None
         aggregates[name] = _recordnotation_aggregate(records, generated)
     if total_records > _RECORDNOTATION_MAX_GROUND_RECORDS:
@@ -1937,6 +1948,12 @@ def _valid_record_notation(payload: Any) -> bool:
     for key, count in by_reason.items():
         if type(key) is not str or type(count) is not int or count < 0:
             return False
+    # Producer identity (wave 16, BH16-50): every non-empty
+    # audit accompanies an unavailable stage (screen failure);
+    # an available payload's audit is exactly the zero block.
+    # Forged counts previously validated and drift-compared.
+    if not _recomputed_equal(audit, ZERO_AUDIT):
+        return False
     recomputed = _recordnotation_recompute(payload)
     if recomputed is None:
         return False
@@ -2959,7 +2976,9 @@ def _invisiblechars_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
             for arm in _INVISIBLECHARS_TREATED_ARMS:
                 if ids_identical[arm] is not (id_digests[arm] == id_digests["control"]):
                     return None
-                if id_length_delta[arm] != arm_tokens[arm] - arm_tokens["control"]:
+                if not _recomputed_equal(
+                    id_length_delta[arm], arm_tokens[arm] - arm_tokens["control"]
+                ):
                     return None
             for arm in _INVISIBLECHARS_ARM_KEYS:
                 tokens = arm_tokens[arm]
@@ -3035,6 +3054,12 @@ def _valid_invisible_chars(payload: Any) -> bool:
     for key, count in by_reason.items():
         if type(key) is not str or type(count) is not int or count < 0:
             return False
+    # Producer identity (wave 16, BH16-50): every non-empty
+    # audit accompanies an unavailable stage (screen failure);
+    # an available payload's audit is exactly the zero block.
+    # Forged counts previously validated and drift-compared.
+    if not _recomputed_equal(audit, ZERO_AUDIT):
+        return False
     recomputed = _invisiblechars_recompute(payload)
     if recomputed is None:
         return False
@@ -4321,7 +4346,9 @@ def _confusableskeleton_recompute(payload: dict[str, Any]) -> dict[str, Any] | N
             for arm in _CONFUSABLESKELETON_TREATED_ARMS:
                 if ids_identical[arm] is not (id_digests[arm] == id_digests["control"]):
                     return None
-                if id_length_delta[arm] != arm_tokens[arm] - arm_tokens["control"]:
+                if not _recomputed_equal(
+                    id_length_delta[arm], arm_tokens[arm] - arm_tokens["control"]
+                ):
                     return None
             for arm in _CONFUSABLESKELETON_ARM_KEYS:
                 tokens = arm_tokens[arm]
@@ -4397,6 +4424,12 @@ def _valid_confusable_skeleton(payload: Any) -> bool:
     for key, count in by_reason.items():
         if type(key) is not str or type(count) is not int or count < 0:
             return False
+    # Producer identity (wave 16, BH16-50): every non-empty
+    # audit accompanies an unavailable stage (screen failure);
+    # an available payload's audit is exactly the zero block.
+    # Forged counts previously validated and drift-compared.
+    if not _recomputed_equal(audit, ZERO_AUDIT):
+        return False
     recomputed = _confusableskeleton_recompute(payload)
     if recomputed is None:
         return False
@@ -5709,7 +5742,9 @@ def _compatibilityform_recompute(payload: dict[str, Any]) -> dict[str, Any] | No
             for arm in _COMPATIBILITYFORM_TREATED_ARMS:
                 if ids_identical[arm] is not (id_digests[arm] == id_digests["control"]):
                     return None
-                if id_length_delta[arm] != arm_tokens[arm] - arm_tokens["control"]:
+                if not _recomputed_equal(
+                    id_length_delta[arm], arm_tokens[arm] - arm_tokens["control"]
+                ):
                     return None
             for arm in _COMPATIBILITYFORM_ARM_KEYS:
                 tokens = arm_tokens[arm]
@@ -5785,6 +5820,12 @@ def _valid_compatibility_form(payload: Any) -> bool:
     for key, count in by_reason.items():
         if type(key) is not str or type(count) is not int or count < 0:
             return False
+    # Producer identity (wave 16, BH16-50): every non-empty
+    # audit accompanies an unavailable stage (screen failure);
+    # an available payload's audit is exactly the zero block.
+    # Forged counts previously validated and drift-compared.
+    if not _recomputed_equal(audit, ZERO_AUDIT):
+        return False
     recomputed = _compatibilityform_recompute(payload)
     if recomputed is None:
         return False
@@ -7044,7 +7085,9 @@ def _enumerationconvention_recompute(payload: dict[str, Any]) -> dict[str, Any] 
             for arm in _ENUMERATIONCONVENTION_TREATED_ARMS:
                 if ids_identical[arm] is not (id_digests[arm] == id_digests["control_arabic"]):
                     return None
-                if id_length_delta[arm] != arm_tokens[arm] - arm_tokens["control_arabic"]:
+                if not _recomputed_equal(
+                    id_length_delta[arm], arm_tokens[arm] - arm_tokens["control_arabic"]
+                ):
                     return None
             for arm in _ENUMERATIONCONVENTION_ARM_KEYS:
                 tokens = arm_tokens[arm]
@@ -7120,6 +7163,12 @@ def _valid_enumeration_convention(payload: Any) -> bool:
     for key, count in by_reason.items():
         if type(key) is not str or type(count) is not int or count < 0:
             return False
+    # Producer identity (wave 16, BH16-50): every non-empty
+    # audit accompanies an unavailable stage (screen failure);
+    # an available payload's audit is exactly the zero block.
+    # Forged counts previously validated and drift-compared.
+    if not _recomputed_equal(audit, ZERO_AUDIT):
+        return False
     recomputed = _enumerationconvention_recompute(payload)
     if recomputed is None:
         return False
@@ -8372,7 +8421,9 @@ def _typographicemphasis_recompute(payload: dict[str, Any]) -> dict[str, Any] | 
             for arm in _TYPOGRAPHICEMPHASIS_TREATED_ARMS:
                 if ids_identical[arm] is not (id_digests[arm] == id_digests["control"]):
                     return None
-                if id_length_delta[arm] != arm_tokens[arm] - arm_tokens["control"]:
+                if not _recomputed_equal(
+                    id_length_delta[arm], arm_tokens[arm] - arm_tokens["control"]
+                ):
                     return None
             for arm in _TYPOGRAPHICEMPHASIS_RECORD_ARMS:
                 tokens = arm_tokens[arm]
@@ -8448,6 +8499,12 @@ def _valid_typographic_emphasis(payload: Any) -> bool:
     for key, count in by_reason.items():
         if type(key) is not str or type(count) is not int or count < 0:
             return False
+    # Producer identity (wave 16, BH16-50): every non-empty
+    # audit accompanies an unavailable stage (screen failure);
+    # an available payload's audit is exactly the zero block.
+    # Forged counts previously validated and drift-compared.
+    if not _recomputed_equal(audit, ZERO_AUDIT):
+        return False
     recomputed = _typographicemphasis_recompute(payload)
     if recomputed is None:
         return False

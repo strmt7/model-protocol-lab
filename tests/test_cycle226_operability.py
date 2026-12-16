@@ -149,6 +149,37 @@ class SigpipeTests(unittest.TestCase):
         self.assertIn("Operation failed.", stderr.getvalue())
         self.assertNotIn("internal detail", stderr.getvalue())
 
+    def test_closed_stderr_keeps_the_documented_exit_codes(self):
+        """A dead stderr pipe must not rewrite the exit vocabulary.
+
+        Movement review 2026-12-16: console_main guarded stdout
+        only, so a closed stderr pipe made CPython's shutdown
+        flush fail and the process exited 120 — outside the
+        documented {0, 1, 2, 3, 130} (USAGE section 6). The
+        command's own status is the contract; undeliverable
+        diagnostics are discarded like a closed stdout.
+        """
+        for args, expected in (
+            (["inspect", "/nonexistent.json"], 1),
+            (["bogus"], 2),
+            (["catalog"], 0),
+        ):
+            with self.subTest(args=args):
+                read_fd, write_fd = os.pipe()
+                os.close(read_fd)
+                try:
+                    result = subprocess.run(
+                        [sys.executable, "-m", "model_protocol_lab", *args],
+                        cwd=REPO_ROOT,
+                        stdout=subprocess.PIPE,
+                        stderr=write_fd,
+                        timeout=30,
+                        check=False,
+                    )
+                finally:
+                    os.close(write_fd)
+                self.assertEqual(result.returncode, expected)
+
     def test_console_without_stdout_preserves_the_command_status(self):
         from model_protocol_lab import cli
 

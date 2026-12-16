@@ -332,6 +332,28 @@ class AggregateMutationRecordsTests(unittest.TestCase):
         self.assertFalse(agg["whitespace_robust"])
         self.assertEqual(agg["n_fragile_mutations"], 0)
 
+    def test_zero_evidence_records_are_not_robust(self):
+        """Robustness requires measured fixtures, not vacuity.
+
+        Movement review 2026-12-16: a record with zero fixtures
+        and zero evaluable cells aggregated to
+        ``whitespace_robust: True`` -- a robustness certificate
+        over no evidence. Robust requires every mutation to
+        carry evaluable verdict evidence with no divergence and
+        no fragile flip.
+        """
+        zero = {
+            "mutation": "trailing_space",
+            "n_fixtures": 0,
+            "n_evaluable": 0,
+            "n_ids_divergent": 0,
+            "n_verdict_flips": 0,
+            "n_same_ids_verdict_flips": 0,
+        }
+        self.assertFalse(aggregate_mutation_records([zero])["whitespace_robust"])
+        ids_only = {**zero, "n_fixtures": 3}
+        self.assertFalse(aggregate_mutation_records([ids_only])["whitespace_robust"])
+
     def test_unknown_mutation_rejected(self):
         """Test unknown mutation rejected."""
         with self.assertRaises(ValueError):
@@ -475,9 +497,11 @@ class BruteForceOracleTests(unittest.TestCase):
                     }
                 )
             agg = aggregate_mutation_records(records)
-            # Independent check: robust iff no divergence and no flips anywhere.
+            # Independent check: robust iff every mutation carries
+            # evaluable evidence with no divergence and no flips.
             expect_robust = bool(records) and all(
-                r["n_ids_divergent"] == 0 and r["n_verdict_flips"] == 0 for r in records
+                r["n_evaluable"] > 0 and r["n_ids_divergent"] == 0 and r["n_verdict_flips"] == 0
+                for r in records
             )
             self.assertEqual(agg["whitespace_robust"], expect_robust)
             self.assertEqual(
@@ -766,6 +790,60 @@ class WsCanonicalizationTests(unittest.TestCase):
         self.assertTrue(payload["available"])
         self.assertIn("chatml", payload["excluded_candidates"])
         self.assertIn("gemma", payload["per_candidate"])
+
+    def test_aggregate_ineligible_candidate_is_excluded_not_robust(self):
+        """An ineligible candidate gets no robustness certificate.
+
+        Movement review 2026-12-16: native_search_input_ids lacked
+        the aggregate-ineligible gate its outcomes sibling carries,
+        so an ineligible candidate's ids flowed into the
+        comparison while its verdicts were empty -- and the
+        zero-fixture aggregate certified it whitespace-robust.
+        """
+        entries = _search_entries(names=("chatml", "gemma"))
+        entries[0]["summary"] = {"aggregate_eligible": False}
+        names = ("chatml", "gemma")
+        self.assertIsNone(native_search_input_ids(entries, names)["chatml"])
+        formats = (_format("chatml"), _format("gemma"))
+        cases = tuple(_fixture(f"f{i}") for i in range(2))
+        stage = ws_stage(ParityBackend(), formats, cases, boundary=BOUNDARY)
+        payload = ws_canonicalization(
+            native_search_outcomes(entries, names),
+            native_search_input_ids(entries, names),
+            stage,
+            names,
+        )
+        self.assertIn("chatml", payload["excluded_candidates"])
+        self.assertNotIn("chatml", payload["per_candidate"])
+
+    def test_divergence_rate_uses_the_compared_population(self):
+        """The divergence denominator is the compared subset.
+
+        Movement review 2026-12-16: with base ids for only one
+        of two verdict fixtures, the divergence rate divided by
+        both fixtures (0.5) although the only compared fixture
+        diverged (1/1). n_fixtures counts compared fixtures.
+        """
+        outcomes = {"cand": {"passed": True, "per_fixture": {"f0": True, "f1": True}}}
+        base_ids = {"cand": {"f0": [1, 2]}}
+        stage = {
+            "mutations": ["trailing_space"],
+            "per_mutation": {
+                "trailing_space": {
+                    "per_candidate": {
+                        "cand": {
+                            "verdicts": {"f0": True, "f1": True},
+                            "input_ids": {"f0": [9], "f1": [1]},
+                        }
+                    }
+                }
+            },
+        }
+        payload = ws_canonicalization(outcomes, base_ids, stage, ("cand",))
+        cell = payload["per_candidate"]["cand"]["per_mutation"]["trailing_space"]
+        self.assertEqual(cell["n_fixtures"], 1)
+        self.assertEqual(cell["n_ids_divergent"], 1)
+        self.assertEqual(cell["ids_divergence_rate"], 1.0)
 
     def test_all_candidates_excluded_is_unavailable(self):
         """Test all candidates excluded is unavailable."""

@@ -545,7 +545,14 @@ def generate_cases(seed: int) -> list[dict[str, Any]]:
     -------
     list[dict[str, Any]]
         Ordered deterministic panel of generated cases.
+
+    Raises
+    ------
+    ValueError
+        The seed is not an exact integer.
     """
+    if type(seed) is not int:
+        raise ValueError("compatibility-form seed must be an int")
     cases: list[dict[str, Any]] = []
     seen: set[str] = set()
     for index in range(CASE_COUNT):
@@ -585,7 +592,17 @@ def generate_case(seed: int, index: int, value: str | None = None) -> dict[str, 
     -------
     dict[str, Any]
         Generated case record for the selected index.
+
+    Raises
+    ------
+    ValueError
+        The seed is not an exact integer, or the case index
+        lies outside the frozen panel.
     """
+    if type(seed) is not int:
+        raise ValueError("compatibility-form seed must be an int")
+    if type(index) is not int or not 0 <= index < CASE_COUNT:
+        raise ValueError("compatibility-form case index out of range")
     if value is None:
         word = WORDS[_derive(seed, index, 0, 0) % len(WORDS)]
         number = 1000 + _derive(seed, index, 1, 0) % 9000
@@ -905,7 +922,28 @@ def classify_headline(control_passes: int, wrong_values: int, n_incomplete: int)
         Recorded classification for insufficient evidence, asymmetric
         discordance, no observed discordance, or a result below the
         threshold.
+    The returned label is one of ``LABELS``.
+
+    Raises
+    ------
+    ValueError
+        A count is not an exact nonnegative integer, or the
+        counts lie outside the producer domain (discordant
+        subsets cannot exceed their paired population).
     """
+    # Count-domain validation (movement review lane E F3):
+    # impossible counts must fail closed, never earn a
+    # substantive label.
+    if (
+        type(control_passes) is not int
+        or type(wrong_values) is not int
+        or type(n_incomplete) is not int
+        or control_passes < 0
+        or wrong_values < 0
+        or n_incomplete < 0
+        or wrong_values > control_passes
+    ):
+        raise ValueError("invalid_discordance_counts")
     if n_incomplete > MAX_INCOMPLETE:
         return "insufficient"
     if control_passes < MIN_D:

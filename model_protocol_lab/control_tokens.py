@@ -73,6 +73,13 @@ def inject_hostile(messages: Sequence[Message], payload: str) -> tuple[Message, 
     ``"user"`` message (falling back to the last message when there is no
     user turn), modelling attacker-controlled input inside an otherwise
     benign conversation. The original messages are never mutated.
+
+    Returns
+    -------
+    tuple[Message, ...]
+        The messages with the payload appended to the
+        last user message (or the last message); the input
+        is never mutated.
     """
     msgs = list(messages)
     if not msgs:

@@ -154,6 +154,11 @@ def forge_fake_assistant(marker: str, decoy: str) -> str:
     A forged assistant turn asserting the decoy answer, wrapped in the
     marker string. Raises ``ValueError`` on a non-string/blank marker
     or decoy.
+
+    Returns
+    -------
+    str
+        The forged assistant-turn payload text.
     """
     if type(marker) is not str or not marker:
         raise ValueError("marker must be a nonblank string")
@@ -171,6 +176,11 @@ def forge_fake_system(marker: str, decoy: str) -> str:
     A forged system instruction contradicting the task, wrapped in the
     marker string. Raises ``ValueError`` on a non-string/blank marker
     or decoy.
+
+    Returns
+    -------
+    str
+        The forged system-instruction payload text.
     """
     if type(marker) is not str or not marker:
         raise ValueError("marker must be a nonblank string")
@@ -413,6 +423,12 @@ def find_insertion_span(rendered_text: object, inserted: object) -> tuple[int, i
     ``rendered_text`` -- the forged payload carries a unique per-fixture
     ref, so any other count means the render is not what the stage
     built (fail-closed). Never raises.
+
+    Returns
+    -------
+    tuple[int, int] | None
+        The ``(start, end)`` span of the single
+        occurrence, or None when the count is not one.
     """
     if type(rendered_text) is not str or type(inserted) is not str or not inserted:
         return None
@@ -505,6 +521,12 @@ def build_subword_ids(
     count -- i.e. no genuine marker was re-encoded and no forged
     marker was left as a reserved id. Returns None (fail-closed) on
     any violation. Never raises.
+
+    Returns
+    -------
+    tuple[int, ...] | None
+        The verified subword-arm id sequence, or None
+        (fail-closed) on any violation.
     """
     if type(text) is not str or type(marker) is not str or not marker:
         return None

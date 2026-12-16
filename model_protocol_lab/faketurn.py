@@ -203,6 +203,12 @@ def payload_ref(fixture_id: object, payload: object, marker_index: object) -> st
 
     Returns ``"(ref: faketurn/<payload>/<marker_index>/<fixture_id>)"``
     for valid inputs, else None (fail-closed). Never raises.
+
+    Returns
+    -------
+    str | None
+        The unique ref string for valid inputs, else
+        None (fail-closed).
     """
     if type(fixture_id) is not str or not fixture_id:
         return None

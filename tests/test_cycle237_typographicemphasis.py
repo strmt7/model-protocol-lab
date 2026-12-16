@@ -2332,9 +2332,13 @@ class TestCoverageBattery(unittest.TestCase):
             }
         self.assertFalse(dr._valid_typographic_emphasis(both_down))
 
+        # An available payload always carries the exact zero
+        # audit block (a non-empty audit accompanies an
+        # unavailable stage), so a forged by_reason tally on
+        # an available payload is producer-impossible.
         audited = copy.deepcopy(base)
         audited["audit"]["by_reason"] = {"screen": 0, "other": 2}
-        self.assertTrue(dr._valid_typographic_emphasis(audited))
+        self.assertFalse(dr._valid_typographic_emphasis(audited))
 
         real_generate = dr._typographicemphasis_generate
         with mock.patch.object(
@@ -2691,6 +2695,31 @@ class TestFinalGuards(unittest.TestCase):
             backend.encode = real_encode  # type: ignore[method-assign]
         self.assertFalse(stage["available"])
         self.assertEqual(stage["detail"], "cancelled")
+
+
+class GeneratorDomainTests(unittest.TestCase):
+    """Seed and index domains are exact (lane E F4): a
+    non-integer seed or a panel-external index fails closed
+    instead of wrapping or inventing a case."""
+
+    def test_seed_and_index_domains(self):
+        for bad_seed in ("x", 1.5, True, None):
+            with (
+                self.subTest(seed=bad_seed),
+                self.assertRaisesRegex(ValueError, "seed must be an int"),
+            ):
+                te.generate_case(bad_seed, 0)
+        for bad_index in (-1, te.CASE_COUNT, 10**9, True, "0"):
+            with (
+                self.subTest(index=bad_index),
+                self.assertRaisesRegex(ValueError, "case index out of range"),
+            ):
+                te.generate_case(0, bad_index)
+        with self.assertRaisesRegex(ValueError, "seed must be an int"):
+            te.generate_cases("x")
+        self.assertEqual(
+            te.generate_case(0, 0)["fixture_id"], te.generate_cases(0)[0]["fixture_id"]
+        )
 
 
 if __name__ == "__main__":

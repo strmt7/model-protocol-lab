@@ -56,6 +56,7 @@ import contextlib
 import hashlib
 import http.client
 import json
+import math
 import os
 import struct
 import threading
@@ -989,6 +990,16 @@ class LlamacppHttpBackend:
             or hardware_class not in HARDWARE_CLASSES
         ):
             raise ValueError("stack_endpoint_refused")
+        # The timeout reaches socket settimeout: nan/negative
+        # raise ValueError and inf/huge raise OverflowError
+        # outside the transport classification (wave 16,
+        # BH16-2). Refuse with the fixed vocabulary.
+        if (
+            type(timeout_s) not in (int, float)
+            or not math.isfinite(timeout_s)
+            or not 0 < timeout_s <= 86400
+        ):
+            raise ValueError("stack_timeout_invalid")
         self._base = base_url.rstrip("/")
         self._api_key = api_key
         self._gguf_path = Path(gguf_path)
@@ -1085,7 +1096,18 @@ class LlamacppHttpBackend:
                     status = int(exc.code)
             except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException):
                 raise _StackUnreachable from None
-        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException):
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            OSError,
+            http.client.HTTPException,
+            # settimeout's own refusals (wave 16, BH16-2
+            # defense-in-depth; the ctor already bounds the
+            # value, but a transport refusal must never escape
+            # as a raw traceback or a CPython error string).
+            ValueError,
+            OverflowError,
+        ):
             raise _StackUnreachable from None
         if len(raw) > _MAX_RESPONSE_BYTES:
             return status, None
@@ -1676,11 +1698,14 @@ def _read_declared_eos_ids(model_dir: Path) -> tuple[int, ...]:
     checkpoint declares, from whichever file declares it)."""
     found: set[int] = set()
     for name in ("generation_config.json", "config.json"):
+        # Strict asset-JSON discipline (wave 16, BH16-25):
+        # bounded, duplicate-rejecting, finite-only -- the
+        # sibling HF arm's reader, not a bare json.loads.
+        from .backends import _read_json
+
         try:
-            payload = json.loads((model_dir / name).read_text(encoding="utf-8"))
+            payload = _read_json(model_dir / name)
         except (OSError, ValueError):
-            continue
-        if type(payload) is not dict:
             continue
         raw = payload.get("eos_token_id")
         values = raw if type(raw) is list else [raw]
@@ -1699,8 +1724,10 @@ def _resolve_max_model_len(model_dir: Path, explicit: int | None) -> int:
         if type(explicit) is not int or isinstance(explicit, bool) or explicit <= 0:
             raise ValueError("stack_checkpoint_unavailable")
         return explicit
+    from .backends import _read_json
+
     try:
-        payload = json.loads((model_dir / "config.json").read_text(encoding="utf-8"))
+        payload = _read_json(model_dir / "config.json")
     except (OSError, ValueError):
         payload = None
     if type(payload) is dict:
@@ -3415,6 +3442,21 @@ def _reject_artifact_constant(value: str) -> Any:
     raise ValueError(f"non-finite JSON constant in records artifact: {value!r}")
 
 
+def _unique_artifact_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """``object_pairs_hook``: duplicate JSON keys are not strict JSON.
+
+    Last-wins parsing would let a duplicated key silently rewrite
+    a record's identity fields; the sibling readers
+    (``backends._read_json``, ``runprogress``) reject duplicates.
+    """
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key in records artifact: {key!r}")
+        result[key] = value
+    return result
+
+
 def load_records_artifact(path: Path) -> dict[str, Any]:
     """Load a finalized or interrupted serving execution artifact.
 
@@ -3456,7 +3498,11 @@ def load_records_artifact(path: Path) -> dict[str, Any]:
     stripped = text.strip()
     if stripped.startswith("{") and "\n" not in stripped:
         try:
-            doc = json.loads(stripped, parse_constant=_reject_artifact_constant)
+            doc = json.loads(
+                stripped,
+                parse_constant=_reject_artifact_constant,
+                object_pairs_hook=_unique_artifact_object,
+            )
         except ValueError:
             raise ValueError("serving_backends_artifact_invalid") from None
         if type(doc) is dict and type(doc.get("serving_backends")) is dict:
@@ -3468,33 +3514,67 @@ def load_records_artifact(path: Path) -> dict[str, Any]:
                 "header": None,
                 "records": stored_records if type(stored_records) is list else [],
                 "missing": [],
+                "torn_lines": 0,
             }
         # A run can stop after its header and before the first record.
         # The journal reader below handles that single-line prefix.
+    # Torn tail (movement review 2026-12-16): the sink emits each
+    # line plus its LF in one flushed, synced write, so a final
+    # segment without the LF terminator was torn by a kill or
+    # power loss mid-append. Like the sibling progress journal,
+    # drop exactly that tail and count it; the cell it belonged
+    # to reads back as unexecuted. Corruption in any terminated
+    # line stays fatal.
+    torn_lines = 0
+    segments = text.split("\n")
+    if text and not text.endswith("\n"):
+        segments.pop()
+        torn_lines = 1
     header: dict[str, Any] | None = None
     records: list[dict[str, Any]] = []
     complete = False
     budget_exceeded = False
-    for line in text.splitlines():
+    footer_seen = False
+    for line in segments:
         if not line.strip():
             continue
+        if footer_seen:
+            raise ValueError("serving_backends_artifact_invalid")
         try:
-            payload = json.loads(line, parse_constant=_reject_artifact_constant)
+            payload = json.loads(
+                line,
+                parse_constant=_reject_artifact_constant,
+                object_pairs_hook=_unique_artifact_object,
+            )
         except ValueError:
             raise ValueError("serving_backends_artifact_invalid") from None
-        if type(payload) is not dict:
+        if type(payload) is not dict or len(payload) != 1:
             raise ValueError("serving_backends_artifact_invalid")
-        if type(payload.get("header")) is dict:
+        if "header" in payload:
+            if header is not None or type(payload["header"]) is not dict:
+                raise ValueError("serving_backends_artifact_invalid")
             header = payload["header"]
-        elif type(payload.get("record")) is dict:
+        elif "record" in payload:
+            if header is None or budget_exceeded or type(payload["record"]) is not dict:
+                raise ValueError("serving_backends_artifact_invalid")
             records.append(payload["record"])
-        elif payload.get("budget_exceeded") is True:
+        elif "budget_exceeded" in payload:
+            if header is None or budget_exceeded or payload["budget_exceeded"] is not True:
+                raise ValueError("serving_backends_artifact_invalid")
             budget_exceeded = True
-        elif type(payload.get("footer")) is dict:
-            complete = payload["footer"].get("complete") is True
+        elif "footer" in payload:
+            footer = payload["footer"]
+            if header is None or type(footer) is not dict or footer.get("complete") is not True:
+                raise ValueError("serving_backends_artifact_invalid")
+            complete = True
+            footer_seen = True
+        else:
+            raise ValueError("serving_backends_artifact_invalid")
     if header is None:
         raise ValueError("serving_backends_artifact_invalid")
     plan = header.get("plan")
+    if type(plan) is not list:
+        raise ValueError("serving_backends_artifact_invalid")
     # Dedup/matching keys are built only from validated string fields
     # (RTI-04 / wave-9 A8): an unhashable key field (a list candidate)
     # raised TypeError here. Such a record can never key a plan cell
@@ -3502,32 +3582,54 @@ def load_records_artifact(path: Path) -> dict[str, Any]:
     # accounted missing like any other unexecuted cell; a descriptor
     # with non-string key fields is likewise unmatchable by
     # construction and reports missing.
-    seen = {
-        (record.get("candidate"), record.get("fixture"), record.get("cache_position"))
-        for record in records
-        if type(record.get("candidate")) is str
-        and type(record.get("fixture")) is str
-        and type(record.get("cache_position")) is str
-    }
+    plan_keys: set[tuple[str, str, str]] = set()
+    for descriptor in plan:
+        if type(descriptor) is not dict:
+            continue
+        cand = descriptor.get("candidate")
+        fix = descriptor.get("fixture")
+        pos = descriptor.get("cache_position")
+        if type(cand) is str and type(fix) is str and type(pos) is str:
+            key = (cand, fix, pos)
+            if key in plan_keys:
+                raise ValueError("serving_backends_artifact_invalid")
+            plan_keys.add(key)
+    seen: set[tuple[str, str, str]] = set()
+    for record in records:
+        cand = record.get("candidate")
+        fix = record.get("fixture")
+        pos = record.get("cache_position")
+        if type(cand) is not str or type(fix) is not str or type(pos) is not str:
+            continue
+        key = (cand, fix, pos)
+        # A keyed record the plan never declared, or the same cell
+        # journaled twice, is structurally impossible: the driver
+        # executes each planned cell at most once.
+        if key in seen or key not in plan_keys:
+            raise ValueError("serving_backends_artifact_invalid")
+        seen.add(key)
     missing: list[dict[str, Any]] = []
-    if type(plan) is list:
-        for descriptor in plan:
-            if type(descriptor) is not dict:
-                continue
-            key = (
-                descriptor.get("candidate"),
-                descriptor.get("fixture"),
-                descriptor.get("cache_position"),
-            )
-            if not all(type(part) is str for part in key) or key not in seen:
-                detail = EXECUTION_BUDGET_DETAIL if budget_exceeded else "cell_not_executed"
-                missing.append({**descriptor, "cell_detail": detail})
+    for descriptor in plan:
+        if type(descriptor) is not dict:
+            continue
+        cand = descriptor.get("candidate")
+        fix = descriptor.get("fixture")
+        pos = descriptor.get("cache_position")
+        descriptor_key: tuple[str, str, str] | None = (
+            (cand, fix, pos)
+            if type(cand) is str and type(fix) is str and type(pos) is str
+            else None
+        )
+        if descriptor_key is None or descriptor_key not in seen:
+            detail = EXECUTION_BUDGET_DETAIL if budget_exceeded else "cell_not_executed"
+            missing.append({**descriptor, "cell_detail": detail})
     return {
         "finalized": False,
         "complete": complete,
         "header": header,
         "records": records,
         "missing": missing,
+        "torn_lines": torn_lines,
     }
 
 
@@ -3843,16 +3945,16 @@ def _tokenizer_fingerprint(model_dir: Path) -> str:
 
 
 def _parse_id_list(text: str) -> tuple[int, ...] | None:
+    # ASCII digits only, capped below 2**31 (wave 16, BH16-40):
+    # bare int() coerces Unicode digits and signs, which the
+    # sibling boundary parsers reject by explicit design.
     out: list[int] = []
     for part in text.split(","):
         part = part.strip()
-        if not part:
+        if not part or not all("0" <= ch <= "9" for ch in part):
             return None
-        try:
-            value = int(part)
-        except ValueError:
-            return None
-        if value < 0:
+        value = int(part)
+        if value >= 2**31:
             return None
         out.append(value)
     return tuple(out)
@@ -3929,6 +4031,19 @@ def _validate_stack_args(args: Any, parser: argparse.ArgumentParser) -> str:
                 "exec-backends: --kv-cache-mib and --max-model-len belong to "
                 "the vllm stack and are rejected with --stack llamacpp"
             )
+        # The timeout reaches socket settimeout, which raises
+        # ValueError/OverflowError outside the transport
+        # classification for nan/negative/inf/huge values
+        # (wave 16, BH16-2): validate up front, exit 2.
+        if timeout is not None and (
+            type(timeout) not in (int, float)
+            or not math.isfinite(timeout)
+            or not 0 < timeout <= 86400
+        ):
+            parser.error(
+                "exec-backends: --timeout must be a finite positive "
+                "number of seconds (at most 86400)"
+            )
     else:
         parser.error(f"exec-backends: unknown --stack {stack!r}")
     return stack
@@ -3977,26 +4092,33 @@ def run_exec_backends(args: Any, parser: argparse.ArgumentParser) -> int:
         except ValueError as exc:
             print(f"exec-backends: {exc}", file=sys.stderr)
             return 2
+    # Scalar validation is unconditional (wave 16, BH16-23):
+    # eos/min/max_new/seed previously validated only when
+    # --prompt-ids was present, so invalid scalars in probe or
+    # results mode reached the backend or diffed late as rc1.
+    # The run seed is an unsigned 64-bit value, as on `run`.
+    if type(args.seed) is not int or not 0 <= args.seed < 2**64:
+        parser.error("exec-backends: --seed must be an unsigned 64-bit integer")
     prompt_ids: tuple[int, ...] | None = None
     if args.prompt_ids is not None:
         prompt_ids = _parse_id_list(args.prompt_ids)
         if not prompt_ids:
             parser.error("exec-backends: --prompt-ids must be a comma-separated list of token ids")
-        try:
-            # Provisional construction validates the request's scalar
-            # fields now; the binding construction after the probe
-            # resolves the eos default from the probed identity.
-            StackRequest(
-                prompt_ids=prompt_ids,
-                seed=request_seed_for(int(args.seed), "exec:standalone"),
-                max_new_tokens=int(args.max_new_tokens),
-                stop_texts=stops,
-                eos_id=args.eos_id if args.eos_id is not None else 0,
-                min_tokens=int(args.min_tokens),
-            )
-        except ValueError as exc:
-            print(f"exec-backends: {exc}", file=sys.stderr)
-            return 2
+    try:
+        # Provisional construction validates the request's scalar
+        # fields now; the binding construction after the probe
+        # resolves the eos default from the probed identity.
+        StackRequest(
+            prompt_ids=prompt_ids if prompt_ids is not None else (0,),
+            seed=request_seed_for(int(args.seed), "exec:standalone"),
+            max_new_tokens=int(args.max_new_tokens),
+            stop_texts=stops,
+            eos_id=args.eos_id if args.eos_id is not None else 0,
+            min_tokens=int(args.min_tokens),
+        )
+    except ValueError as exc:
+        print(f"exec-backends: {exc}", file=sys.stderr)
+        return 2
     observations: list[dict[str, Any]] | None = None
     if args.results is not None:
         if not stops:
@@ -4179,6 +4301,14 @@ def run_exec_backends(args: Any, parser: argparse.ArgumentParser) -> int:
     except (ExecutionCancelled, ValueError) as exc:
         sink.close()
         print(f"exec-backends: run interrupted: {exc}", file=sys.stderr)
+        return 1
+    except OSError:
+        # A journal write failure (disk full, sync error) mid-stage:
+        # every record already appended was fsynced, so the journal
+        # on disk stays consistent. Close the sink and refuse
+        # cleanly instead of escaping as a traceback.
+        sink.close()
+        print("exec-backends: cannot write the output artifact", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         sink.close()

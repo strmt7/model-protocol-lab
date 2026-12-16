@@ -288,6 +288,39 @@ class VllmHoldbackDifferentialTests(unittest.TestCase):
         self.assertEqual(result.detail, "decode_unavailable")
         self.assertEqual(result.truncated_ids, ids)
 
+    def test_same_length_utf8_completion_fires(self) -> None:
+        """A stop completing via byte-fragment replacement fires.
+
+        Wave 16 BH16-5: batch prefix decode goes "�" -> "é"
+        (length delta 0) when a byte fragment completes the
+        character; upstream's incremental stream yields "é" as
+        new text. The length-delta gate skipped the search and
+        missed the stop.
+        """
+
+        class FragmentBackend:
+            fingerprint = "fragment"
+            vocab_size = 4
+
+            @staticmethod
+            def decode(ids):
+                table = {(): "", (1,): "�", (1, 2): "é", (1, 2, 3): "éx"}
+                return table[tuple(ids)]
+
+            @staticmethod
+            def encode(text):
+                return ()
+
+            @staticmethod
+            def generate(input_ids, *, max_new_tokens, seed, cancel):
+                raise NotImplementedError
+
+        result = emulate_vllm_holdback(_as_backend(FragmentBackend()), (1, 2, 3), "é")
+        self.assertTrue(result.available)
+        self.assertTrue(result.fired)
+        self.assertEqual(result.detail, "fired_at_step_2")
+        self.assertEqual(result.truncated_ids, (1, 2))
+
     def test_fuzz_matches_upstream_reference(self) -> None:
         """Test fuzz matches upstream reference."""
         rng = random.Random(20261015)  # noqa: S311 -- seeded deterministic fuzz, not crypto
@@ -300,6 +333,43 @@ class VllmHoldbackDifferentialTests(unittest.TestCase):
             min_tokens = rng.randint(0, 3)
             with self.subTest(trial=trial):
                 self.check_case(f"fuzz-{trial}", texts, stop, include, min_tokens)
+
+
+class EmulatorInvalidInputTests(unittest.TestCase):
+    """Invalid emulation inputs degrade to unavailable
+    outcomes, never TypeError or a phantom firing
+    (BH16-45)."""
+
+    def test_eos_stop_invalid_ids(self):
+        from model_protocol_lab.backends import emulate_eos_stop
+
+        for bad in ("12", 5, None, (True, 1), (1.5,), (-1,)):
+            with self.subTest(bad=bad):
+                outcome = emulate_eos_stop(bad, 1)
+                self.assertFalse(outcome.available)
+                self.assertFalse(outcome.fired)
+                self.assertEqual(outcome.detail, "invalid_emulation_input")
+        # A bool token must not fire as EOS 1; a genuine EOS does.
+        self.assertTrue(emulate_eos_stop((2, 1, 3), 1).fired)
+        self.assertFalse(emulate_eos_stop((2, 3), 1).fired)
+
+    def test_text_emulators_invalid_ids_do_not_raise(self):
+        from model_protocol_lab.backends import (
+            emulate_hf_stop_string,
+            emulate_sglang_stop,
+            emulate_vllm_holdback,
+        )
+
+        class _Backend:
+            def decode(self, ids):
+                return "".join(chr(97 + (i % 26)) for i in ids)
+
+        backend = _Backend()
+        for bad in ("12", 5, None, (True,)):
+            with self.subTest(bad=bad):
+                self.assertFalse(emulate_hf_stop_string(backend, (1,), bad, "b").available)
+                self.assertFalse(emulate_vllm_holdback(backend, bad, "b").available)
+                self.assertFalse(emulate_sglang_stop(backend, bad, "b").available)
 
 
 if __name__ == "__main__":

@@ -430,6 +430,8 @@ def generate_case(seed: int, index: int) -> dict[str, Any]:
     """
     if type(seed) is not int:
         raise ValueError("record-notation seed must be an int")
+    if type(index) is not int or not 0 <= index < CASE_COUNT:
+        raise ValueError("record-notation case index out of range")
     n_records, fields = table_shape(index)
     rng = random.Random(seed * 1000 + index)  # noqa: S311 # nosec B311
     values: list[str] = []

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from bisect import bisect_left
 from collections.abc import Sequence
@@ -485,14 +486,30 @@ def span_candidates(
         Candidate spans as whole sentences, suffix characters, and total
         characters. Equal distances retain the order of those triples.
         The caller checks rendered token counts to decide which span fits.
+
+    Raises
+    ------
+    ValueError
+        The target is not a nonnegative integer, the ratio
+        is not a finite number, or the limit is invalid.
     """
+    if type(target) is not int or target < 0 or target.bit_length() > 1024:
+        raise ValueError("target must be a nonnegative integer")
+    if type(chars_per_token) is bool or not isinstance(chars_per_token, (int, float)):
+        raise ValueError("chars_per_token must be a finite number")
+    try:
+        ratio = float(chars_per_token)
+    except OverflowError:
+        raise ValueError("chars_per_token must be a finite number") from None
+    if not math.isfinite(ratio):
+        raise ValueError("chars_per_token must be a finite number")
     if limit is not None and (type(limit) is not int or limit < 0):
         raise ValueError("limit must be a nonnegative integer")
     if limit == 0:
         return []
 
     def estimate(chars: int) -> float:
-        return chars / chars_per_token if chars_per_token > 0 else float(chars)
+        return chars / ratio if ratio > 0 else float(chars)
 
     target_tokens = float(target)
     prefix = tuple(accumulate(map(len, sentences), initial=0))

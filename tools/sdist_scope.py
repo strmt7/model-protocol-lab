@@ -532,16 +532,96 @@ def run_scope(
     )
     report.append("collection: zero errors")
     if phase == "run":
+        junit_path = work / "sdist-run-junit.xml"
         _run(
-            pytest,
+            [*pytest, f"--junitxml={junit_path}"],
             cwd=root,
             env=env,
             label="sdist-only run",
             timeout=4 * _COMMAND_TIMEOUT,
             failure_output=work / "sdist-run-failure.log",
         )
+        # Exit 0 alone is skip-blind: an all-skipped run exits 0,
+        # so a module that gained a checkout dependency behind a
+        # skipIf guard would report green without executing
+        # (movement review 2026-12-16). The junit record must
+        # show executed tests in every selected module; a module
+        # with zero executed tests fails the run by name.
+        executed, skipped = _verify_executed(junit_path, selected)
+        report.append(f"run: executed {executed}, skipped {skipped}")
         report.append("run: green")
     return report
+
+
+def _verify_executed(junit_path: Path, selected: list[str]) -> tuple[int, int]:
+    """Require executed (non-skipped) tests in every selected module.
+
+    Returns (executed, skipped) totals. A selected module whose
+    tests all skipped -- the signature of a checkout dependency
+    hiding behind a skip guard -- fails the run by name, as do
+    a missing/unreadable junit record and any failure or error
+    the exit code somehow masked.
+    """
+    import xml.etree.ElementTree as element_tree
+
+    try:
+        raw = junit_path.read_bytes()
+        # The junit record is pytest's own output in our temp
+        # dir; reject any DTD/entity machinery outright so the
+        # parse below has no XXE or expansion surface.
+        if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
+            raise ScopeFailure(
+                "the sdist-only run record carries a document type declaration",
+                stage="sdist-only run",
+                reason="subprocess failed",
+            )
+        tree = element_tree.ElementTree(
+            element_tree.fromstring(raw)  # noqa: S314 # nosec B314 -- DTD rejected above
+        )
+    except (OSError, element_tree.ParseError) as error:
+        raise ScopeFailure(
+            "the sdist-only run produced no readable junit record",
+            stage="sdist-only run",
+            reason="subprocess failed",
+        ) from error
+    executed_by_module: dict[str, int] = {}
+    executed = 0
+    skipped = 0
+    for case in tree.getroot().iter("testcase"):
+        classname = case.get("classname", "")
+        if case.find("skipped") is not None:
+            skipped += 1
+            continue
+        if case.find("failure") is not None or case.find("error") is not None:
+            raise ScopeFailure(
+                "the sdist-only run record carries a failure the exit code masked",
+                stage="sdist-only run",
+                reason="subprocess failed",
+            )
+        executed += 1
+        # Classname is the dotted module for plain functions and
+        # module.Class for methods; credit both readings.
+        for module in {classname, classname.rsplit(".", 1)[0]}:
+            executed_by_module[module] = executed_by_module.get(module, 0) + 1
+    if executed == 0:
+        raise ScopeFailure(
+            "the sdist-only run executed no tests",
+            stage="sdist-only run",
+            reason="subprocess failed",
+        )
+    silent = [
+        path
+        for path in selected
+        if executed_by_module.get("tests." + Path(path).stem, 0) == 0
+        and executed_by_module.get(Path(path).stem, 0) == 0
+    ]
+    if silent:
+        raise ScopeFailure(
+            "selected modules executed no tests: " + ", ".join(silent[:5]),
+            stage="sdist-only run",
+            reason="subprocess failed",
+        )
+    return executed, skipped
 
 
 def _archive_identity(sdist: Path) -> dict[str, str]:

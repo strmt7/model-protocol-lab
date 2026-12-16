@@ -1240,6 +1240,21 @@ class HypothesisProperties(unittest.TestCase):
         self.assertEqual(len(lint["checks"]), 5)
 
 
+class InertModelTests(unittest.TestCase):
+    """An inert --model with --backend selftest is refused,
+    never silently ignored (BH16-42)."""
+
+    def test_model_rejected_with_selftest_backend(self):
+        import argparse
+
+        from model_protocol_lab.surfacenoise import SelfTestBackend, _build_cli_backend
+
+        with self.assertRaisesRegex(ValueError, "rejected with --backend selftest"):
+            _build_cli_backend(argparse.Namespace(backend="selftest", model="some-model"))
+        backend = _build_cli_backend(argparse.Namespace(backend="selftest", model=None))
+        self.assertIsInstance(backend, SelfTestBackend)
+
+
 if __name__ == "__main__":
     unittest.main()
 

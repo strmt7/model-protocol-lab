@@ -568,6 +568,24 @@ class DiffContaminationTest(unittest.TestCase):
         self.assertFalse(diff["changed"])
         self.assertEqual(diff["pairs_added"], [])
 
+    def test_deadline_bounds_repetitive_pair(self):
+        """The deadline binds inside the longest-match search.
+
+        Wave 16 BH16-17: one uninterruptible find_longest_match
+        on a repetitive pair ran 17-208 s against the deadline.
+        The bounded ratio now returns None at the deadline.
+        """
+        import time
+
+        from model_protocol_lab.contamination import _bounded_ratio
+
+        left = "ab" * 8000
+        start = time.monotonic()
+        result = _bounded_ratio(left, left, start + 0.5)
+        elapsed = time.monotonic() - start
+        self.assertIsNone(result)
+        self.assertLess(elapsed, 5.0)
+
     def test_feeds_identical(self):
         """Test feeds identical."""
         old = {"decision": "selected", "contamination": _contamination_payload()}

@@ -338,7 +338,10 @@ class TemplateConformanceTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             write_template_model_dir(Path(tmp), template=LLAMA3_TEMPLATE)
             outcome = template_conformance(tmp, (CATALOG["llama3"],), (bad,))
-        self.assertEqual(outcome["status"], "ok")
+        # No comparison computed: the section is unavailable,
+        # never ok on zero computed diffs (BH16-11).
+        self.assertEqual(outcome["status"], "unavailable")
+        self.assertEqual(outcome["detail"], "no_comparisons_computed")
         self.assertEqual(outcome["diffs"][0]["status"], "unavailable")
 
     def test_invalid_arguments_raise(self):
@@ -384,7 +387,8 @@ class TemplateConformanceTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             write_template_model_dir(Path(tmp), template="{{ 'x' * 2000000 }}")
             outcome = template_conformance(tmp, (CATALOG["llama3"],), (llama_case("hi"),))
-        self.assertEqual(outcome["status"], "ok")
+        self.assertEqual(outcome["status"], "unavailable")
+        self.assertEqual(outcome["detail"], "no_comparisons_computed")
         self.assertEqual(len(outcome["diffs"]), 1)
         self.assertEqual(outcome["diffs"][0]["status"], "unavailable")
 
@@ -1966,9 +1970,12 @@ class DoctorBranchTests(unittest.TestCase):
             del config["bos_token"]
             (root / "tokenizer_config.json").write_text(json.dumps(config), encoding="utf-8")
             outcome = template_conformance(tmp, (CATALOG["llama3"],), (llama_case("hi"),))
-        # bos_token is unset so the template renders without it; the check
-        # still runs to completion instead of crashing.
-        self.assertEqual(outcome["status"], "ok")
+        # bos_token is unset, so the template's bos_token
+        # reference is undefined and the render fails: the pair
+        # degrades and the section reports unavailable (BH16-11)
+        # instead of crashing or reading ok.
+        self.assertEqual(outcome["status"], "unavailable")
+        self.assertEqual(outcome["detail"], "no_comparisons_computed")
         self.assertEqual(len(outcome["diffs"]), 1)
 
 

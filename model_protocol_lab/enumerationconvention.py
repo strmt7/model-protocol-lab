@@ -448,7 +448,11 @@ def generate_cases(seed: int) -> list[dict[str, Any]]:
     ------
     RedrawExhausted
         The frozen redraw budget cannot produce the next distinct value.
+    ValueError
+        The seed is not an exact integer.
     """
+    if type(seed) is not int:
+        raise ValueError("enumeration-convention seed must be an int")
     seen: set[str] = set()
     return [_build_case(seed, index, seen) for index in range(CASE_COUNT)]
 
@@ -474,7 +478,14 @@ def generate_case(seed: int, index: int) -> dict[str, Any]:
     ------
     RedrawExhausted
         The frozen redraw budget is exhausted while recreating the prefix.
+    ValueError
+        The seed is not an exact integer, or the case index
+        lies outside the frozen panel.
     """
+    if type(seed) is not int:
+        raise ValueError("enumeration-convention seed must be an int")
+    if type(index) is not int or not 0 <= index < CASE_COUNT:
+        raise ValueError("enumeration-convention case index out of range")
     seen: set[str] = set()
     case: dict[str, Any] = {}
     for i in range(index + 1):
@@ -731,6 +742,7 @@ def validate_case(case: dict[str, Any]) -> bool:
         values, the V1-V4 question rules, ASCII expected text, distinct arm
         contents, and marker-normalized control equivalence all hold. Malformed
         input and validation exceptions return False.
+    Never raises.
     """
     try:
         return _validate_case(case)
@@ -1081,7 +1093,28 @@ def classify_headline(control_passes: int, wrong_values: int, n_incomplete: int)
         Recorded classification for insufficient evidence, asymmetric
         discordance, no observed discordance, or a result below the
         decision threshold.
+    The returned label is one of ``LABELS``.
+
+    Raises
+    ------
+    ValueError
+        A count is not an exact nonnegative integer, or the
+        counts lie outside the producer domain (discordant
+        subsets cannot exceed their paired population).
     """
+    # Count-domain validation (movement review lane E F3):
+    # impossible counts must fail closed, never earn a
+    # substantive label.
+    if (
+        type(control_passes) is not int
+        or type(wrong_values) is not int
+        or type(n_incomplete) is not int
+        or control_passes < 0
+        or wrong_values < 0
+        or n_incomplete < 0
+        or wrong_values > control_passes
+    ):
+        raise ValueError("invalid_discordance_counts")
     if n_incomplete > MAX_INCOMPLETE:
         return "insufficient"
     if control_passes < MIN_D:

@@ -1,0 +1,267 @@
+{
+ "backend_fingerprint": "sha256:b12161f729aa6ee0f2b56dd533ffdcffa76d2fd09061a289cb6f4b73becd5f07",
+ "boundary_audit": {
+  "available": true,
+  "n_observations": 60,
+  "n_problem": 0,
+  "n_unusable": 0,
+  "n_usable": 60,
+  "per_candidate": {
+   "llama3": {
+    "n_observations": 12,
+    "n_problem": 0,
+    "n_usable": 12,
+    "rate": 0.0
+   },
+   "llama3/no-bos": {
+    "n_observations": 12,
+    "n_problem": 0,
+    "n_usable": 12,
+    "rate": 0.0
+   },
+   "llama3/prefix-newline": {
+    "n_observations": 12,
+    "n_problem": 0,
+    "n_usable": 12,
+    "rate": 0.0
+   },
+   "llama3/prefix-trim": {
+    "n_observations": 12,
+    "n_problem": 0,
+    "n_usable": 12,
+    "rate": 0.0
+   },
+   "llama3/toggle-bos": {
+    "n_observations": 12,
+    "n_problem": 0,
+    "n_usable": 12,
+    "rate": 0.0
+   }
+  }
+ },
+ "boundary_token_ids": [
+  27,
+  91,
+  68,
+  313,
+  62,
+  312,
+  91,
+  29
+ ],
+ "checkpoint_repo": "openai-community/gpt2",
+ "checkpoint_revision": "607a30d783dfa663caf39e06633721c8d4cfcd7e",
+ "configuration_digest": "sha256:6fed5f3fcd682a7170d07b8d302a2b58a4316a5f478c560a003c0ace4022e4e8",
+ "decision": "no_candidate",
+ "eos_token_id": null,
+ "executed_in": "cycle 235 (2026-11-05)",
+ "failure_taxonomy": {
+  "eos_id_considered": false,
+  "held_out": null,
+  "modes": [
+   "no-boundary-in-N",
+   "boundary-text-mismatch",
+   "eos-without-boundary",
+   "held-out-divergence",
+   "backend-error"
+  ],
+  "per_candidate": {
+   "llama3": {
+    "backend-error": 0,
+    "boundary-text-mismatch": 0,
+    "eos-without-boundary": 0,
+    "held-out-divergence": 0,
+    "no-boundary-in-N": 12
+   },
+   "llama3/no-bos": {
+    "backend-error": 0,
+    "boundary-text-mismatch": 0,
+    "eos-without-boundary": 0,
+    "held-out-divergence": 0,
+    "no-boundary-in-N": 12
+   },
+   "llama3/prefix-newline": {
+    "backend-error": 0,
+    "boundary-text-mismatch": 0,
+    "eos-without-boundary": 0,
+    "held-out-divergence": 0,
+    "no-boundary-in-N": 12
+   },
+   "llama3/prefix-trim": {
+    "backend-error": 0,
+    "boundary-text-mismatch": 0,
+    "eos-without-boundary": 0,
+    "held-out-divergence": 0,
+    "no-boundary-in-N": 12
+   },
+   "llama3/toggle-bos": {
+    "backend-error": 0,
+    "boundary-text-mismatch": 0,
+    "eos-without-boundary": 0,
+    "held-out-divergence": 0,
+    "no-boundary-in-N": 12
+   }
+  }
+ },
+ "family": "llama3",
+ "held_out": null,
+ "max_new_tokens": 64,
+ "provenance": "Derived 2026-12-16 from the banked run outputs (results.json default projection and report.html) retained in the cycles work logs; digests below bind this record to those exact bytes. Per-observation records were not retained (raw_evidence_included=false): boundary occurrence counts cannot be re-derived from this record, and no such claim is made from it.",
+ "raw_evidence_included": false,
+ "record_kind": "r2_matrix_row_evidence",
+ "report_html_sha256": "aedd76dc07742d712fd26e59cc60f9243c894a0769994fceba0f918d2dca21a4",
+ "results_json_sha256": "98fdf2244c29b824475c96656e453a0cae4a4bed26bd36eb23aa8f3a735ee887",
+ "row": "gpt2_llama3",
+ "schema_version": 1,
+ "search": [
+  {
+   "candidate": "llama3",
+   "candidate_fingerprint": "sha256:0e179291fe08d23c543392e96f40cd992c3ed44be652b1c0ce66502d949cb239",
+   "summary": {
+    "aggregate_eligible": true,
+    "attempted": 12,
+    "encoded_input_tokens": 803,
+    "exact_and_boundary_passes": 0,
+    "failure_code": null,
+    "planned": 12,
+    "rate": 0.0,
+    "retained_output_tokens": 768,
+    "status": "completed"
+   }
+  },
+  {
+   "candidate": "llama3/toggle-bos",
+   "candidate_fingerprint": "sha256:baa67d317067af3bd5836025bd054a559a911b12d147739ef69b4780382e2744",
+   "summary": {
+    "aggregate_eligible": true,
+    "attempted": 12,
+    "encoded_input_tokens": 899,
+    "exact_and_boundary_passes": 0,
+    "failure_code": null,
+    "planned": 12,
+    "rate": 0.0,
+    "retained_output_tokens": 768,
+    "status": "completed"
+   }
+  },
+  {
+   "candidate": "llama3/no-bos",
+   "candidate_fingerprint": "sha256:def95617a480818cd22b55a5f9f3292c931cca8806bf1180bc5bf213d40086fc",
+   "summary": {
+    "aggregate_eligible": true,
+    "attempted": 12,
+    "encoded_input_tokens": 707,
+    "exact_and_boundary_passes": 0,
+    "failure_code": null,
+    "planned": 12,
+    "rate": 0.0,
+    "retained_output_tokens": 768,
+    "status": "completed"
+   }
+  },
+  {
+   "candidate": "llama3/prefix-newline",
+   "candidate_fingerprint": "sha256:9c86511ce3b0bdaf45e1e0876b68162ef1bc4dc9de14f07e3b131dd2d00de266",
+   "summary": {
+    "aggregate_eligible": true,
+    "attempted": 12,
+    "encoded_input_tokens": 815,
+    "exact_and_boundary_passes": 0,
+    "failure_code": null,
+    "planned": 12,
+    "rate": 0.0,
+    "retained_output_tokens": 768,
+    "status": "completed"
+   }
+  },
+  {
+   "candidate": "llama3/prefix-trim",
+   "candidate_fingerprint": "sha256:47a8468e43a6f5daea0f8d3571957dc0bada87f1515174167b633568d902ed0b",
+   "summary": {
+    "aggregate_eligible": true,
+    "attempted": 12,
+    "encoded_input_tokens": 791,
+    "exact_and_boundary_passes": 0,
+    "failure_code": null,
+    "planned": 12,
+    "rate": 0.0,
+    "retained_output_tokens": 768,
+    "status": "completed"
+   }
+  }
+ ],
+ "seed": 0,
+ "selected_candidate": null,
+ "stop_cause_overall": {
+  "cause_counts": {
+   "eos_id": 0,
+   "max_length": 1,
+   "stop_string": 59,
+   "stop_unknown": 0
+  },
+  "cause_rates": {
+   "eos_id": 0.0,
+   "max_length": 0.016666666666666666,
+   "stop_string": 0.9833333333333333,
+   "stop_unknown": 0.0
+  },
+  "max_length_rate": 0.016666666666666666,
+  "n": 60,
+  "over_generation_rate": 0.0,
+  "would_stop_early_rate": 0.9833333333333333
+ },
+ "stop_cause_per_candidate": {
+  "llama3": {
+   "cause_counts": {
+    "eos_id": 0,
+    "max_length": 0,
+    "stop_string": 12,
+    "stop_unknown": 0
+   },
+   "n_observations": 12,
+   "would_stop_early_rate": 1.0
+  },
+  "llama3/no-bos": {
+   "cause_counts": {
+    "eos_id": 0,
+    "max_length": 1,
+    "stop_string": 11,
+    "stop_unknown": 0
+   },
+   "n_observations": 12,
+   "would_stop_early_rate": 0.9166666666666666
+  },
+  "llama3/prefix-newline": {
+   "cause_counts": {
+    "eos_id": 0,
+    "max_length": 0,
+    "stop_string": 12,
+    "stop_unknown": 0
+   },
+   "n_observations": 12,
+   "would_stop_early_rate": 1.0
+  },
+  "llama3/prefix-trim": {
+   "cause_counts": {
+    "eos_id": 0,
+    "max_length": 0,
+    "stop_string": 12,
+    "stop_unknown": 0
+   },
+   "n_observations": 12,
+   "would_stop_early_rate": 1.0
+  },
+  "llama3/toggle-bos": {
+   "cause_counts": {
+    "eos_id": 0,
+    "max_length": 0,
+    "stop_string": 12,
+    "stop_unknown": 0
+   },
+   "n_observations": 12,
+   "would_stop_early_rate": 1.0
+  }
+ },
+ "wall_seconds": 2808,
+ "wall_seconds_source": "cycle battery log END line (cycle 240 rows) / cycle 235 work log (gpt2 rows)"
+}

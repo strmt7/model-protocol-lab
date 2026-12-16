@@ -40,6 +40,7 @@ real regressions.
 
 from __future__ import annotations
 
+import atexit
 import importlib.util
 import json
 import re
@@ -634,6 +635,9 @@ class SyntheticCheckpointMixin:
             )
         )
         cls._model_dir = root
+        # One shared dir per process by design; remove it at
+        # exit instead of leaking it (lane F F2).
+        atexit.register(shutil.rmtree, root, True)
         return root
 
 

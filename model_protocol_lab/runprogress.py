@@ -50,6 +50,13 @@ from .core import Format, Observation, RunStatus, Split
 PROGRESS_SCHEMA = "mpl-progress-1"
 PROGRESS_FILENAME = "progress.jsonl"
 
+# Per-line read cap (movement review 2026-12-16): genuine journal
+# lines are plan-bounded observation records; the serving sibling
+# caps its whole artifact read at the same order of magnitude. A
+# line past the cap is corrupt, and the reader never materialises
+# more than the cap plus one byte of it.
+_MAX_PROGRESS_LINE_BYTES = 16 * 1024 * 1024
+
 _RECORD_FIELDS = frozenset(
     {
         "candidate",
@@ -432,8 +439,8 @@ def _read_progress(
     all-completed search stage. A caller may also supply the digest
     it computes for a legacy diagnostic configuration of the same plan.
     """
-    header_line = handle.readline()
-    if not header_line.endswith(b"\n"):
+    header_line = handle.readline(_MAX_PROGRESS_LINE_BYTES + 1)
+    if len(header_line) > _MAX_PROGRESS_LINE_BYTES or not header_line.endswith(b"\n"):
         raise ValueError("resume_progress_corrupt")
     try:
         first = json.loads(header_line)
@@ -468,7 +475,12 @@ def _read_progress(
     held_index = 0
     search_terminal = False
 
-    for raw_line in handle:
+    while True:
+        raw_line = handle.readline(_MAX_PROGRESS_LINE_BYTES + 1)
+        if not raw_line:
+            break
+        if len(raw_line) > _MAX_PROGRESS_LINE_BYTES:
+            raise ValueError("resume_progress_corrupt")
         if footer is not None:
             raise ValueError("resume_progress_corrupt")
         if not raw_line.endswith(b"\n"):

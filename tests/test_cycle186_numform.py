@@ -540,7 +540,7 @@ class TestContrastClassification(unittest.TestCase):
     def test_truth_table(self):
         """Test truth table."""
         cases = [
-            ((3, 5, 0), "insufficient"),
+            ((3, 3, 0), "insufficient"),
             ((6, 0, 0), "no_difference_observed"),
             ((16, 1, 0), "below_threshold"),
             ((16, 5, 1), "a_advantage"),
@@ -1915,11 +1915,19 @@ class TestGapCoverage(unittest.TestCase):
         for n_paired in (0, 3, 6, 16):
             for a_only in (0, 1, 2, 4):
                 for b_only in (0, 1, 2, 4):
+                    if a_only + b_only > n_paired:
+                        continue
                     self.assertEqual(
                         dr._numform_classify_contrast(n_paired, a_only, b_only),
                         nf.classify_contrast(n_paired, a_only, b_only),
                         (n_paired, a_only, b_only),
                     )
+        # Discordants partition a subset of the paired cases:
+        # counts outside that domain fail closed (lane E F3).
+        with self.assertRaisesRegex(ValueError, "invalid_discordance_counts"):
+            nf.classify_contrast(3, 5, 0)
+        with self.assertRaisesRegex(ValueError, "invalid_discordance_counts"):
+            nf.classify_contrast(6, 4, 4)
         records = []
         for index in range(16):
             for form, verdict in (

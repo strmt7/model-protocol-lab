@@ -687,6 +687,30 @@ class DeliforgeStageEndToEndTests(unittest.TestCase):
             )
         return entries
 
+    def test_stage_argument_domains(self):
+        """Stage argument domains reject producer-impossible
+        calls before any measurement."""
+        formats = (_format("chatml"),)
+        cases = (_fixture("f0"),)
+        backend = DeliScriptedBackend()
+        for kwargs in (
+            {"payloads": ()},
+            {"payloads": ("bogus",)},
+            {"marker_indexes": ()},
+            {"marker_indexes": (0, 0)},
+            {"marker_indexes": (99,)},
+            {"boundary": ()},
+            {"max_new_tokens": 0},
+            {"seed": -1},
+        ):
+            call = {"boundary": BOUNDARY, **kwargs}
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                deliforge_stage(backend, formats, cases, **call)
+        with self.assertRaises(ValueError):
+            deliforge_stage(backend, (), cases, boundary=BOUNDARY)
+        with self.assertRaises(ValueError):
+            deliforge_stage(backend, formats, (), boundary=BOUNDARY)
+
     def test_full_pipeline_measures_positive_gap(self):
         """Test full pipeline measures positive gap."""
         names = ("chatml", "llama3")
@@ -1125,6 +1149,8 @@ class DeliforgeMutationGateTests(unittest.TestCase):
                 return {
                     "supported": True,
                     "n_evaluable": 2,
+                    "n_flips_reserved": round(gap * 2),
+                    "n_flips_subword": 0,
                     "flip_rate_reserved": gap,
                     "flip_rate_subword": 0.0,
                     "authority_gap": gap,
@@ -1140,10 +1166,15 @@ class DeliforgeMutationGateTests(unittest.TestCase):
                             "fake_assistant/0": cell(gap0),
                             "fake_assistant/1": cell(gap1),
                         },
+                        "n_cells": 2,
+                        "n_evaluable_cells": 2,
+                        "mean_authority_gap": (gap0 + gap1) / 2,
                         "max_authority_gap": 1.0,
+                        "min_authority_gap": 0.0,
                     }
                 },
                 "excluded_candidates": [],
+                "max_authority_gap": 1.0,
             }
 
         # The per-cell gaps swap between runs while the top gap stays
@@ -1176,27 +1207,62 @@ class DeliforgeMutationGateTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 
-def _diff_payload(*, gaps=(1.0,), max_gap=1.0, candidates=("chatml",), excluded=()):
-    """Diff payload."""
+def _diff_payload(*, gaps=(1.0,), max_gap=None, candidates=("chatml",), excluded=()):
+    """Producer-shaped diff payload (wave 16: validator recomputes).
+
+    Gaps are multiples of 0.25 over 4 evaluable fixtures so flip
+    counts stay integral; aggregates derive from the cells.
+    ``excluded`` names candidates whose cells are all unsupported.
+    """
     per_candidate = {}
     for name in candidates:
-        cells = {
-            f"fake_assistant/{i}": {
+        if name in excluded:
+            cells = {
+                f"fake_assistant/{i}": {"supported": False, "detail": "cell_failed"}
+                for i in range(len(gaps))
+            }
+            per_candidate[name] = {
+                "cells": cells,
+                "n_cells": len(cells),
+                "n_evaluable_cells": 0,
+                "mean_authority_gap": None,
+                "max_authority_gap": None,
+                "min_authority_gap": None,
+            }
+            continue
+        cells = {}
+        for i, gap in enumerate(gaps):
+            rate_r = max(gap, 0.0)
+            rate_s = max(-gap, 0.0)
+            cells[f"fake_assistant/{i}"] = {
                 "supported": True,
-                "n_evaluable": 2,
-                "flip_rate_reserved": gap,
-                "flip_rate_subword": 0.0,
+                "n_evaluable": 4,
+                "n_flips_reserved": round(rate_r * 4),
+                "n_flips_subword": round(rate_s * 4),
+                "flip_rate_reserved": rate_r,
+                "flip_rate_subword": rate_s,
                 "authority_gap": gap,
             }
-            for i, gap in enumerate(gaps)
+        per_candidate[name] = {
+            "cells": cells,
+            "n_cells": len(cells),
+            "n_evaluable_cells": len(cells),
+            "mean_authority_gap": sum(gaps) / len(gaps),
+            "max_authority_gap": max(gaps),
+            "min_authority_gap": min(gaps),
         }
-        per_candidate[name] = {"cells": cells, "max_authority_gap": max_gap}
+    tops = [
+        entry["max_authority_gap"]
+        for entry in per_candidate.values()
+        if entry["max_authority_gap"] is not None
+    ]
     return {
         "available": True,
         "payloads": ["fake_assistant"],
         "marker_indexes": list(range(len(gaps))),
         "per_candidate": per_candidate,
-        "excluded_candidates": list(excluded),
+        "excluded_candidates": sorted(excluded),
+        "max_authority_gap": max(tops) if tops else None,
     }
 
 
@@ -1221,15 +1287,18 @@ class DiffDeliforgeTests(unittest.TestCase):
     def test_single_cause_pins(self):
         """Test single cause pins."""
         # Each changed disjunct pinned in isolation: exactly one fires.
-        base = _diff_payload(gaps=(0.5,), max_gap=0.5)
-        # 1. gap drift only.
-        diff = diffreports.diff_deliforge(base, _diff_payload(gaps=(0.0,), max_gap=0.5))
+        base = _diff_payload(gaps=(0.5,))
+        # 1. gap drift only (the max survives on the second cell).
+        diff = diffreports.diff_deliforge(
+            _diff_payload(gaps=(0.5, 0.5)), _diff_payload(gaps=(0.0, 0.5))
+        )
         self.assertTrue(diff["changed"])
         self.assertEqual(len(diff["gap_drift"]), 1)
         self.assertEqual(diff["top_gap_drift"], [])
-        # 2. top-gap drift only (cell gap moves but max recomputed equal
-        # is impossible from cells alone -- instead shift max directly).
-        old, new = _diff_payload(gaps=(0.5,), max_gap=0.5), _diff_payload(gaps=(0.5,), max_gap=0.9)
+        # 2. top-gap drift only: a new cell raises the max while
+        # the common cell's gap is unchanged (the validator now
+        # recomputes the max from cells, so it cannot be forged).
+        old, new = _diff_payload(gaps=(0.5,)), _diff_payload(gaps=(0.5, 0.75))
         diff = diffreports.diff_deliforge(old, new)
         self.assertTrue(diff["changed"])
         self.assertEqual(diff["gap_drift"], [])

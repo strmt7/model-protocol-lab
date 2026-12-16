@@ -29,7 +29,8 @@ candidate's evaluable prompts (see :func:`is_evaluable_prompt`).
   red-team B failed to break the formula (300 random prompt sets, all
   orders, zero mismatches).
 - Block level models vLLM-style APC: blocks of ``block_size`` tokens
-  (lab default 16, recorded with the result) with chained content hashes -- block b of a prompt is
+  (lab default ``DEFAULT_BLOCK_SIZE``, recorded with the result) with chained content hashes --
+  block b of a prompt is
   reusable iff the whole prefix through block b was seen before, i.e.
   iff that block-length prefix is shared. Partial trailing blocks are
   never cached (vLLM design doc: "We only cache full blocks"), so they
@@ -189,10 +190,24 @@ def _cache_profile_cell_valid(entry: Any, block_size: int | None = None) -> bool
             return False
     evaluable = entry["n_evaluable"]
     total = entry["total_tokens"]
+    # Producer count invariants (movement review 2026-12-16): each
+    # evaluable prompt carries at least one token; every shared
+    # prefix node has passing count >= 2, so cacheable tokens sum
+    # to at least twice the shared count and block-cacheable
+    # blocks to at least twice the distinct block count, with
+    # distinct block prefixes a subset of the shared prefixes;
+    # duplicate multiplicities are >= 2, so the duplicate count
+    # is never one and duplicates imply sharing.
     if (
         evaluable > entry["n"]
+        or total < evaluable
         or entry["n_duplicate_prompts"] > evaluable
+        or entry["n_duplicate_prompts"] == 1
+        or (entry["n_duplicate_prompts"] > 0 and entry["shared_prefixes"] == 0)
         or entry["cacheable_tokens"] > total
+        or entry["cacheable_tokens"] < 2 * entry["shared_prefixes"]
+        or entry["distinct_block_prefixes"] > entry["shared_prefixes"]
+        or entry["block_cacheable_blocks"] < 2 * entry["distinct_block_prefixes"]
         or entry["achievable_tokens"] != entry["cacheable_tokens"] - entry["shared_prefixes"]
         or entry["achievable_blocks"]
         != entry["block_cacheable_blocks"] - entry["distinct_block_prefixes"]
@@ -206,7 +221,18 @@ def _cache_profile_cell_valid(entry: Any, block_size: int | None = None) -> bool
     achievable_block = entry.get("achievable_block_fraction")
     fractions = (potential_token, achievable_token, potential_block, achievable_block)
     if evaluable == 0:
-        return mean is None and all(value is None for value in fractions)
+        return (
+            mean is None
+            and all(value is None for value in fractions)
+            and total == 0
+            and entry["cacheable_tokens"] == 0
+            and entry["shared_prefixes"] == 0
+            and entry["achievable_tokens"] == 0
+            and entry["block_cacheable_blocks"] == 0
+            and entry["distinct_block_prefixes"] == 0
+            and entry["achievable_blocks"] == 0
+            and entry["n_duplicate_prompts"] == 0
+        )
     if (
         total == 0
         or type(mean) not in (int, float)
@@ -273,8 +299,10 @@ def candidate_cache_profile(
     """
     if type(records) is not list:
         raise ValueError(f"records must be a list, got {type(records).__name__}")
-    if type(block_size) is not int or block_size < 1:
-        raise ValueError(f"block_size must be a positive int, got {block_size!r}")
+    if type(block_size) is not int or block_size < 1 or not _float_convertible(block_size):
+        # Matches the profile validator's domain (wave 16,
+        # BH16-30); never repr the value into the message.
+        raise ValueError("block_size must be a positive float-convertible int")
     n = len(records)
     prompts = [tuple(record) for record in records if is_evaluable_prompt(record)]
     n_evaluable = len(prompts)

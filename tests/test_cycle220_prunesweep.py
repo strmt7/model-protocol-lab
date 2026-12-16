@@ -472,7 +472,10 @@ class ClassificationTests(unittest.TestCase):
         """classify_decision reproduces the frozen truth table over completed, discordant and p
         inputs.
         """
-        self.assertEqual(ps.classify_decision(11, 24, 0), "insufficient")
+        # Drop cases are a subset of the direct passes, so the
+        # insufficient arm is exercised at the producer boundary
+        # (every direct pass dropped, still below the floor).
+        self.assertEqual(ps.classify_decision(11, 11, 0), "insufficient")
         self.assertEqual(ps.classify_decision(0, 0, 0), "insufficient")
         # (5, 0) does not fire: p = 0.0625 -- the A >= 5 floor
         # is the rule's text, the McNemar conjunct is binding.
@@ -492,7 +495,7 @@ class ClassificationTests(unittest.TestCase):
         grid.
         """
         for c in range(0, 25):
-            for a in range(0, 25):
+            for a in range(0, c + 1):
                 for b in range(0, 6):
                     self.assertIn(ps.classify_decision(c, a, b), ps.DECISIONS)
 
@@ -2215,6 +2218,31 @@ class GapCoverageTests(unittest.TestCase):
         }
         section = reporting._prune_sweep_section({"prune_sweep": payload})
         self.assertIn("prune-sweep", section)
+
+
+class GeneratorDomainTests(unittest.TestCase):
+    """Seed and index domains are exact (lane E F4): a
+    non-integer seed or a panel-external index fails closed
+    instead of wrapping or inventing a case."""
+
+    def test_seed_and_index_domains(self):
+        for bad_seed in ("x", 1.5, True, None):
+            with (
+                self.subTest(seed=bad_seed),
+                self.assertRaisesRegex(ValueError, "seed must be an int"),
+            ):
+                ps.generate_case(bad_seed, 0)
+        for bad_index in (-1, ps.CASE_COUNT, 10**9, True, "0"):
+            with (
+                self.subTest(index=bad_index),
+                self.assertRaisesRegex(ValueError, "case index out of range"),
+            ):
+                ps.generate_case(0, bad_index)
+        with self.assertRaisesRegex(ValueError, "seed must be an int"):
+            ps.generate_cases("x")
+        self.assertEqual(
+            ps.generate_case(0, 0)["fixture_id"], ps.generate_cases(0)[0]["fixture_id"]
+        )
 
 
 if __name__ == "__main__":

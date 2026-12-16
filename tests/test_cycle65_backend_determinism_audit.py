@@ -149,6 +149,52 @@ class ForwardCacheKeywordTests(unittest.TestCase):
                 self.assertIs(backend._cache_from_output(result), sentinel)
                 self.assertIsNone(backend._cache_from_output(SimpleNamespace()))
 
+    def test_cache_from_output_falls_back_to_the_historical_field(self):
+        """A renamed input spelling must not hide the output cache.
+
+        Movement review 2026-12-16: _cache_from_output read the
+        output attribute under the input keyword's spelling, so a
+        model accepting ``cache=`` but exposing the historical
+        ``past_key_values`` output field yielded no cache and the
+        request failed. The output read falls back to the
+        historical field when the selected spelling is absent; a
+        present-but-None selected field still means no cache.
+        """
+        from types import SimpleNamespace
+
+        from model_protocol_lab.backends import LocalHFBackend
+
+        sentinel = object()
+        backend = object.__new__(LocalHFBackend)
+        backend._forward_cache_keyword = "cache"
+        self.assertIs(
+            backend._cache_from_output(SimpleNamespace(past_key_values=sentinel)), sentinel
+        )
+        self.assertIsNone(
+            backend._cache_from_output(SimpleNamespace(cache=None, past_key_values=sentinel))
+        )
+        self.assertIs(
+            backend._cache_from_output(SimpleNamespace(cache=sentinel, past_key_values=None)),
+            sentinel,
+        )
+
+    def test_forward_position_caps_reject_non_mappings_with_the_fixed_code(self):
+        """Non-mapping caps raise the documented ValueError.
+
+        Movement review 2026-12-16: a list or string caps argument
+        raised AttributeError from ``caps.items()`` instead of the
+        documented ``invalid_forward_position_caps`` ValueError.
+        """
+        from model_protocol_lab.backends import LocalHFBackend
+
+        backend = object.__new__(LocalHFBackend)
+        for caps in (["search"], "search", None, 42, {("search",): 1}):
+            with (
+                self.subTest(caps=caps),
+                self.assertRaisesRegex(ValueError, "invalid_forward_position_caps"),
+            ):
+                backend.configure_forward_position_caps(caps)  # type: ignore[arg-type]
+
 
 @unittest.skipUnless(HAS_HF, "the 'hf' extra is not installed")
 class BackendDeterminismAuditTests(unittest.TestCase):
@@ -809,6 +855,30 @@ class BackendDeterminismAuditTests(unittest.TestCase):
             with self.subTest(ids=ids):
                 self.assertEqual(left.decode(ids), right.decode(ids))
                 self.assertEqual(left.decode(ids), self.backend_a.decode(ids))
+
+
+class CompareTokenIdsTests(unittest.TestCase):
+    """Exact sequence comparison (lane F F3): a strict-prefix
+    replay is a divergence at the shared-prefix length, never
+    a match -- pinned here so this file kills the prefix-match
+    mutant itself instead of borrowing cycle 173's kill."""
+
+    def test_prefix_replay_is_not_a_match(self):
+        from model_protocol_lab.determinism import compare_token_ids
+
+        longer = compare_token_ids((1, 2, 3), (1, 2, 3, 4))
+        self.assertFalse(longer["match"])
+        self.assertEqual(longer["first_divergence"], 3)
+        self.assertEqual(longer["shared_prefix"], 3)
+        shorter = compare_token_ids((1, 2, 3, 4), (1, 2, 3))
+        self.assertFalse(shorter["match"])
+        self.assertEqual(shorter["first_divergence"], 3)
+        exact = compare_token_ids((1, 2, 3), (1, 2, 3))
+        self.assertTrue(exact["match"])
+        self.assertIsNone(exact["first_divergence"])
+        mid = compare_token_ids((1, 2, 3), (1, 9, 3))
+        self.assertFalse(mid["match"])
+        self.assertEqual(mid["first_divergence"], 1)
 
 
 if __name__ == "__main__":

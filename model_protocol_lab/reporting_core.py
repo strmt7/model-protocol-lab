@@ -1549,7 +1549,9 @@ def _valid_rate(rate: Any) -> float | None:
         value = float(rate)
     except OverflowError:
         return None
-    return value if math.isfinite(value) else None
+    # A pass rate outside [0, 1] is forged, not a rate: 2.0
+    # rendered as "200%" (wave 16, BH16-16).
+    return value if math.isfinite(value) and 0.0 <= value <= 1.0 else None
 
 
 def _fixture_total(data: dict[str, Any]) -> int:

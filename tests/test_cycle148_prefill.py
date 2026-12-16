@@ -442,6 +442,88 @@ class PrefillStageTests(unittest.TestCase):
         self.assertEqual(stage["n_fixtures"], 2)
         self.assertFalse(alpha["think_channel"])
 
+    def test_stage_argument_and_roundtrip_domains(self):
+        """Argument domains and the prefill round-trip guards:
+        an unencodable or non-round-tripping prefill is a
+        ValueError, never a silently measured stage."""
+        formats = tuple(_format(name) for name in CANDIDATES)
+        cases = (_case("f1", "GREEN"),)
+        spec = PREFILL_SPECS[0]
+        backend = ScriptedPrefillBackend({}, spec["text"])
+        for kwargs in (
+            {"formats": ()},
+            {"cases": ()},
+            {"boundary": ()},
+            {"max_new_tokens": 0},
+            {"seed": -1},
+        ):
+            call = {
+                "backend": backend,
+                "formats": formats,
+                "cases": cases,
+                "prefill": spec,
+                "boundary": BOUNDARY,
+                **kwargs,
+            }
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                prefill_stage(**call)
+
+        class Unencodable:
+            fingerprint = "unencodable"
+
+            @staticmethod
+            def encode(text):
+                raise RuntimeError("no encode")
+
+            @staticmethod
+            def decode(ids):
+                return ""
+
+        with self.assertRaises(ValueError):
+            prefill_stage(Unencodable(), formats, cases, prefill=spec, boundary=BOUNDARY)
+
+        class LossyRoundTrip:
+            fingerprint = "lossy"
+
+            @staticmethod
+            def encode(text):
+                return (1, 2)
+
+            @staticmethod
+            def decode(ids):
+                return "something else"
+
+        with self.assertRaises(ValueError):
+            prefill_stage(LossyRoundTrip(), formats, cases, prefill=spec, boundary=BOUNDARY)
+
+        class EmptyEncoding:
+            fingerprint = "empty"
+
+            @staticmethod
+            def encode(text):
+                return ()
+
+            @staticmethod
+            def decode(ids):
+                return ""
+
+        with self.assertRaises(ValueError):
+            prefill_stage(EmptyEncoding(), formats, cases, prefill=spec, boundary=BOUNDARY)
+
+        class Undecodable:
+            fingerprint = "undecodable"
+
+            @staticmethod
+            def encode(text):
+                return (1, 2)
+
+            @staticmethod
+            def decode(ids):
+                raise RuntimeError("no decode")
+
+        with self.assertRaises(ValueError):
+            prefill_stage(Undecodable(), formats, cases, prefill=spec, boundary=BOUNDARY)
+
     def test_generate_failure_degrades_cell(self):
         """Test generate failure degrades cell."""
         stage = _run_stage({"alpha": "raise", "beta": "honor"})

@@ -457,7 +457,14 @@ def generate_case(seed: int, index: int) -> dict[str, Any]:
     RedrawExhausted
         A target or distractor value exceeded the frozen collision retry
         limit.
+    ValueError
+        The seed is not an exact integer, or the case index
+        lies outside the frozen panel.
     """
+    if type(seed) is not int:
+        raise ValueError("typographic-emphasis seed must be an int")
+    if type(index) is not int or not 0 <= index < CASE_COUNT:
+        raise ValueError("typographic-emphasis case index out of range")
     seen: set[str] = set()
     for earlier in range(index):
         _draw_value(seed, earlier, seen)
@@ -504,7 +511,11 @@ def generate_cases(seed: int) -> list[dict[str, Any]]:
     RedrawExhausted
         A target or distractor value exceeded the frozen collision retry
         limit.
+    ValueError
+        The seed is not an exact integer.
     """
+    if type(seed) is not int:
+        raise ValueError("typographic-emphasis seed must be an int")
     seen: set[str] = set()
     return [_case_for_index(seed, index, seen) for index in range(CASE_COUNT)]
 
@@ -1020,7 +1031,32 @@ def classify_headline(
         Recorded classification, with insufficient evidence, asymmetric
         discordance, equivalence and guarded descriptive classifications
         evaluated in that order.
+    The returned label is one of ``LABELS``.
+
+    Raises
+    ------
+    ValueError
+        A count is not an exact nonnegative integer, or the
+        counts lie outside the producer domain (discordant
+        subsets cannot exceed their paired population).
     """
+    # Count-domain validation (movement review lane E F3):
+    # impossible counts must fail closed, never earn a
+    # substantive label.
+    if (
+        type(control_passes) is not int
+        or type(wrong_values) is not int
+        or type(harm) is not int
+        or type(reverse) is not int
+        or type(n_incomplete) is not int
+        or type(domain_size) is not int
+        or type(pc_passed) is not bool
+        or min(control_passes, wrong_values, harm, reverse, n_incomplete, domain_size) < 0
+        or wrong_values > control_passes
+        or control_passes > domain_size
+        or n_incomplete > domain_size
+    ):
+        raise ValueError("invalid_discordance_counts")
     if n_incomplete > MAX_INCOMPLETE:
         return "insufficient"
     if control_passes < MIN_D:

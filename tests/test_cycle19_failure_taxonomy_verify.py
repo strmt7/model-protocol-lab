@@ -864,5 +864,61 @@ class SensitivityTests(unittest.TestCase):
         self.assertGreater(_count_taxonomy_mismatches(self.mut_heldout), 0)
 
 
+class TaxonomyLabelConflationTests(unittest.TestCase):
+    """The `no-boundary-in-N` label covers two distinct
+    situations (claims sweep HIGH #1): a missing boundary
+    sequence AND a present boundary with a wrong answer.
+    Taxonomy counts therefore never determine a
+    boundary-occurrence count; this pin keeps the two paths
+    explicit so no doc derivation can treat the label as an
+    occurrence measurement."""
+
+    def _classify(self, obs, eos_id=None):
+        from model_protocol_lab.experiments_core import classify_observation
+
+        return classify_observation(obs, eos_id)
+
+    def test_present_boundary_wrong_answer_is_no_boundary_in_n(self):
+        obs = {
+            "exact_match": False,
+            "boundary_found": True,
+            "boundary_text_match": True,
+            "output_ids": [1, 2],
+        }
+        self.assertEqual(self._classify(obs), "no-boundary-in-N")
+
+    def test_missing_boundary_is_the_same_label(self):
+        obs = {
+            "exact_match": False,
+            "boundary_found": False,
+            "boundary_text_match": False,
+            "output_ids": [1, 2],
+        }
+        self.assertEqual(self._classify(obs), "no-boundary-in-N")
+
+    def test_distinct_modes_stay_distinct(self):
+        text_only = {
+            "exact_match": False,
+            "boundary_found": False,
+            "boundary_text_match": True,
+            "output_ids": [1],
+        }
+        self.assertEqual(self._classify(text_only), "boundary-text-mismatch")
+        eos = {
+            "exact_match": False,
+            "boundary_found": False,
+            "boundary_text_match": False,
+            "output_ids": [1, 7],
+        }
+        self.assertEqual(self._classify(eos, eos_id=7), "eos-without-boundary")
+        passing = {
+            "exact_match": True,
+            "boundary_found": True,
+            "boundary_text_match": True,
+            "output_ids": [1],
+        }
+        self.assertIsNone(self._classify(passing))
+
+
 if __name__ == "__main__":
     unittest.main()

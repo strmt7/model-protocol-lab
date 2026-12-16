@@ -1,0 +1,108 @@
+{
+  "verdict": "ok",
+  "model": {
+    "checks": {
+      "directory": {
+        "status": "ok",
+        "detail": "/home/hatch/workspace/checkpoints/tinyllama-1.1b-chat-v1.0"
+      },
+      "asset_layout": {
+        "status": "ok",
+        "detail": "3 assets"
+      },
+      "asset_manifest": {
+        "status": "ok",
+        "detail": "sha256 recorded"
+      },
+      "weight_headers": {
+        "status": "ok",
+        "detail": "safetensors headers valid"
+      },
+      "config": {
+        "status": "ok",
+        "detail": "model_type=llama"
+      },
+      "tokenizer_file": {
+        "status": "ok",
+        "detail": "standalone tokenizer.json"
+      },
+      "tokenizer_deep": {
+        "status": "ok",
+        "detail": "vocab_size=32000, 3 added tokens"
+      }
+    },
+    "assets": [
+      {
+        "name": "config.json",
+        "bytes": 608,
+        "sha256": "486bedda3a6988332e60d9638a09ca4b260d34ebcf1b19e22cf3b140b63d8fe9"
+      },
+      {
+        "name": "generation_config.json",
+        "bytes": 124,
+        "sha256": "18046d04f5bd8b4998095ecabdd17a1bf0053d9acdccead4a05be4a3575f3c5c"
+      },
+      {
+        "name": "model.safetensors",
+        "bytes": 2200119864,
+        "sha256": "6e6001da2106d4757498752a021df6c2bdc332c650aae4bae6b0c004dcf14933"
+      }
+    ],
+    "special_tokens": {},
+    "added_tokens": {
+      "<unk>": 0,
+      "<s>": 1,
+      "</s>": 2
+    },
+    "context_window": 2048
+  },
+  "template_probe": {
+    "status": "ok",
+    "detail": "",
+    "protocol": {
+      "version": 1,
+      "fingerprint": "394097c32bc7c7df60ac28a93ae1d266b2c7f275cfeaf22db9d604986a04ef35",
+      "pairs": 8,
+      "role_arms": 2,
+      "max_renders": 128,
+      "wall_clock_s": 120.0,
+      "sentinel_alphabet": "uppercase_ascii_alphanumeric",
+      "versions": {
+        "transformers": "5.22.1",
+        "jinja2": "3.1.6"
+      },
+      "run_date_utc": "2026-12-16"
+    },
+    "template_sha256": "66291cf0045c2425a3a667cf3cbb7af2b11f09e025c02f97245323ab79119362",
+    "sentinel_in_template_source": false,
+    "renders_used": 40,
+    "counts": {
+      "clean": 8,
+      "extra_span_change": 0,
+      "span_content_mismatch": 0,
+      "transform_unverifiable": 0,
+      "content_dropped": 0,
+      "span_unresolvable": 0,
+      "unexercised": 0,
+      "nondeterministic_render": 0,
+      "render_error": 0
+    },
+    "role_arms": [
+      {
+        "arm_id": "add_system",
+        "facts": [
+          "unchanged"
+        ]
+      },
+      {
+        "arm_id": "promote_first_user",
+        "facts": [
+          "unchanged"
+        ]
+      }
+    ],
+    "findings": [],
+    "findings_overflow": 0
+  },
+  "suggestion": null
+}

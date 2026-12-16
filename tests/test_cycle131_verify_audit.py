@@ -62,6 +62,7 @@ def _obs(fixture: str, passed: bool) -> dict:
             "status": "completed",
             "exact_match": True,
             "boundary_found": True,
+            "input_ids": [1, 2],
             "output_ids": [1, 2, 7, 3],
         }
     return {
@@ -69,6 +70,7 @@ def _obs(fixture: str, passed: bool) -> dict:
         "status": "completed",
         "exact_match": False,
         "boundary_found": False,
+        "input_ids": [1, 2],
         "output_ids": [1, 2, 3],
     }
 
@@ -87,8 +89,10 @@ def _entry(name: str, n_pass: int, n_total: int = 2) -> dict:
             "aggregate_eligible": True,
             "exact_and_boundary_passes": n_pass,
             "rate": n_pass / n_total,
-            "encoded_input_tokens": 10,
-            "retained_output_tokens": 20,
+            # Counters recomputed from the observations
+            # (wave 16, BH16-16): verify binds them.
+            "encoded_input_tokens": sum(len(o["input_ids"]) for o in observations),
+            "retained_output_tokens": sum(len(o["output_ids"]) for o in observations),
             "failure_code": "none" if n_pass == n_total else "answer_mismatch",
         },
         "observations": observations,
@@ -106,8 +110,8 @@ def _held_out(n_pass: int, n_total: int = 2) -> dict:
             "aggregate_eligible": True,
             "exact_and_boundary_passes": n_pass,
             "rate": n_pass / n_total,
-            "encoded_input_tokens": 5,
-            "retained_output_tokens": 8,
+            "encoded_input_tokens": sum(len(o["input_ids"]) for o in observations),
+            "retained_output_tokens": sum(len(o["output_ids"]) for o in observations),
             "failure_code": "none" if n_pass == n_total else "answer_mismatch",
         },
         "observations": observations,
@@ -176,6 +180,26 @@ def _artifact(
             "available": False,
             "detail": "held_out_incomplete",
         }
+    # The producer writes the token-budget ledger on every return
+    # path, summed from the stored observations (movement review
+    # 2026-12-16: verify now recomputes it).
+    actual = 0
+    cells = 0
+    lists = [entry["observations"] for entry in entries]
+    if held_out is not None:
+        lists.append(held_out["observations"])
+    for observations in lists:
+        for obs in observations:
+            actual += len(obs["input_ids"]) + len(obs["output_ids"])
+            cells += 1
+    data["budget"] = {
+        "max_total_tokens": None,
+        "estimated_total_tokens": None,
+        "actual_total_tokens": actual,
+        "cells_planned": cells,
+        "cells_executed": cells,
+        "estimate_includes_held_out": True,
+    }
     return data
 
 
@@ -266,6 +290,7 @@ class TestValidArtifacts(unittest.TestCase):
         """Test search abort failed is rederivable."""
         entry = _entry("alpha", 0)
         entry["summary"]["aggregate_eligible"] = False
+        entry["summary"]["rate"] = None
         entry["summary"]["status"] = "failed"
         data = _artifact("failed", [entry], None, None)
         report = verify.verify_results(data)
@@ -320,6 +345,20 @@ class TestTamperDetection(unittest.TestCase):
         self.assertEqual(_check_status(verdict, "summaries_consistent"), "failed")
         self.assertFalse(diff_reports(baseline, artifact)["summary"]["identical"])
 
+    def test_forged_headline_rate_diffs_not_identical(self) -> None:
+        """A stored rate that disagrees with passes/planned
+        degrades the diff verdict to unknown (BH16-16): the
+        forged artifact must not diff identical against the
+        genuine one."""
+        baseline = _compatible()
+        artifact = json.loads(json.dumps(baseline))
+        summary = artifact["search"][0]["summary"]
+        genuine = summary["exact_and_boundary_passes"] / summary["planned"]
+        summary["rate"] = 0.5 if genuine != 0.5 else 0.25
+        self.assertFalse(diff_reports(baseline, artifact)["summary"]["identical"])
+        verdict = verify.verify_results(artifact)
+        self.assertEqual(_check_status(verdict, "summaries_consistent"), "failed")
+
     def test_flipped_decision_detected(self) -> None:
         """Test flipped decision detected."""
         data = _artifact("ambiguous", [_entry("alpha", 2), _entry("beta", 2)], None, None)
@@ -354,6 +393,102 @@ class TestTamperDetection(unittest.TestCase):
         report = verify.verify_results(data)
         self.assertEqual(report["verdict"], "failed")
         self.assertEqual(_check_status(report, "held_out_floor_replay"), "failed")
+
+    def test_budget_ledger_bound_to_observations(self) -> None:
+        """The token-budget ledger is recomputed, not merely shaped.
+
+        Movement review 2026-12-16: a tampered ledger
+        (actual_total_tokens inflated), a non-object budget, and
+        an empty forward-work receipt beside completed
+        observations all verified ok. The ledger now recomputes
+        from the stored observations and the receipt must
+        account for phases that stored them.
+        """
+
+        def ledger_for(data):
+            actual = 0
+            cells = 0
+            lists = [entry["observations"] for entry in data["search"]]
+            lists.append(data["held_out"]["observations"])
+            for observations in lists:
+                for obs in observations:
+                    actual += len(obs["input_ids"]) + len(obs["output_ids"])
+                    cells += 1
+            return {
+                "max_total_tokens": None,
+                "estimated_total_tokens": None,
+                "actual_total_tokens": actual,
+                "cells_planned": cells,
+                "cells_executed": cells,
+                "estimate_includes_held_out": True,
+            }
+
+        data = _compatible()
+        data["budget"] = ledger_for(data)
+        report = verify.verify_results(data)
+        self.assertEqual(_check_status(report, "budget_ledger"), "passed")
+
+        data["budget"]["actual_total_tokens"] = 999999
+        report = verify.verify_results(data)
+        self.assertEqual(report["verdict"], "failed")
+        self.assertEqual(_check_status(report, "budget_ledger"), "failed")
+
+        data = _compatible()
+        data["budget"] = "garbage"
+        report = verify.verify_results(data)
+        self.assertEqual(report["verdict"], "failed")
+        self.assertEqual(_check_status(report, "schema"), "failed")
+
+        data = _compatible()
+        budget = ledger_for(data)
+        budget["forward_work"] = {
+            "schema": "model-protocol-lab.forward-work.v1",
+            "scope": "primary_cpu_backend",
+            "search": {},
+            "held_out": {},
+            "diagnostics": {},
+        }
+        data["budget"] = budget
+        report = verify.verify_results(data)
+        self.assertEqual(report["verdict"], "failed")
+        self.assertEqual(_check_status(report, "budget_ledger"), "failed")
+
+    def test_budget_ledger_stripped_streams_bind_to_summaries(self) -> None:
+        """BH16-16 fallback: with token streams stripped, the
+        ledger binds to the summaries' intrinsic counters --
+        consistent counters pass, forged counters fail, and
+        unusable counters read unavailable (never a silent
+        pass)."""
+        data = _compatible()
+        actual = 0
+        cells = 0
+        for entry in [*data["search"], data["held_out"]]:
+            encoded = retained = 0
+            for obs in entry["observations"]:
+                encoded += len(obs.pop("input_ids"))
+                retained += len(obs.pop("output_ids"))
+                cells += 1
+            entry["summary"]["encoded_input_tokens"] = encoded
+            entry["summary"]["retained_output_tokens"] = retained
+            actual += encoded + retained
+        data["budget"] = {
+            "max_total_tokens": None,
+            "estimated_total_tokens": None,
+            "actual_total_tokens": actual,
+            "cells_planned": cells,
+            "cells_executed": cells,
+            "estimate_includes_held_out": True,
+        }
+        report = verify.verify_results(data)
+        self.assertEqual(_check_status(report, "budget_ledger"), "passed")
+
+        data["search"][0]["summary"]["encoded_input_tokens"] += 1
+        report = verify.verify_results(data)
+        self.assertEqual(_check_status(report, "budget_ledger"), "failed")
+
+        data["search"][0]["summary"]["encoded_input_tokens"] = "many"
+        report = verify.verify_results(data)
+        self.assertEqual(_check_status(report, "budget_ledger"), "unavailable")
 
     def test_duplicate_candidate_names_detected(self) -> None:
         """Test duplicate candidate names detected."""
@@ -480,7 +615,28 @@ class TestCli(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         payload = json.loads(proc.stdout)
         self.assertEqual(payload["verdict"], "ok")
-        self.assertIn("verdict ok", proc.stderr)
+
+    def test_verify_replay_flags_without_determinism_refused(self) -> None:
+        """--device/--max-context without --determinism are
+        refused, never silently ignored (BH16-22); the
+        context cap is range-checked up front."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = self._write(Path(tmp) / "run", _compatible())
+            for extra in (["--device", "cpu"], ["--max-context", "512"]):
+                with self.subTest(extra=extra):
+                    proc = self._run("verify", str(target), *extra)
+                    self.assertEqual(proc.returncode, 1, proc.stderr)
+                    self.assertIn("require --determinism", proc.stderr)
+            proc = self._run(
+                "verify", str(target), "--determinism", "--model", tmp, "--max-context", "0"
+            )
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            self.assertIn("--max-context must be between 1 and 32768", proc.stderr)
+            proc = self._run("verify", str(target))
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("verdict ok", proc.stderr)
 
     def test_verify_accepts_results_json_directly(self) -> None:
         """Test verify accepts results json directly."""
@@ -704,6 +860,7 @@ class TestDefensiveBranches(unittest.TestCase):
         # non-completed verdicts).
         data = _compatible()
         data["held_out"]["summary"]["aggregate_eligible"] = False
+        data["held_out"]["summary"]["rate"] = None
         data["held_out"]["summary"]["status"] = "failed"
         data["decision"] = "failed"
         data["failure_taxonomy"] = {"decision": "failed", "modes": []}
@@ -785,8 +942,8 @@ class TestDefensiveBranches(unittest.TestCase):
             expect_digest=None,
             determinism=False,
             model=None,
-            device="cpu",
-            max_context=2048,
+            device=None,
+            max_context=None,
         )
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):

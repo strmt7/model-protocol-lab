@@ -966,43 +966,125 @@ def _valid_deliforge(payload: Any) -> bool:
     """
     if type(payload) is not dict or payload.get("available") is not True:
         return False
+    # Producer identities recomputed (wave 16, BH16-20): the
+    # payload/marker domains, the exact cell census, flip-rate
+    # and gap arithmetic, and the entry/top aggregates are all
+    # functions of the cells.
+    from .deliforge import MARKERS, PAYLOADS
+
     payloads = payload.get("payloads")
-    if type(payloads) is not list or not payloads or not all(type(p) is str for p in payloads):
+    if (
+        type(payloads) is not list
+        or not payloads
+        or not all(type(p) is str and p in PAYLOADS for p in payloads)
+        or len(set(payloads)) != len(payloads)
+    ):
         return False
     marker_indexes = payload.get("marker_indexes")
     if (
         type(marker_indexes) is not list
         or not marker_indexes
-        or not all(type(i) is int for i in marker_indexes)
+        or not all(type(i) is int and 0 <= i < len(MARKERS) for i in marker_indexes)
+        or len(set(marker_indexes)) != len(marker_indexes)
     ):
         return False
     per_candidate = payload.get("per_candidate")
     if type(per_candidate) is not dict or not all(type(k) is str for k in per_candidate):
         return False
-    for entry in per_candidate.values():
+    expected_cells = {f"{p}/{i}" for p in payloads for i in marker_indexes}
+    excluded_expected: set[str] = set()
+    top_gaps: list[float] = []
+    for name, entry in per_candidate.items():
         if type(entry) is not dict:
             return False
         cells = entry.get("cells")
-        if type(cells) is not dict or not all(type(k) is str for k in cells):
+        if type(cells) is not dict or set(cells) != expected_cells:
             return False
+        gaps: list[float] = []
+        evaluable_cells = 0
         for cell in cells.values():
-            if type(cell) is not dict or cell.get("supported") is not True:
+            if type(cell) is not dict or type(cell.get("supported")) is not bool:
+                return False
+            if cell["supported"] is not True:
+                if set(cell) != {"supported", "detail"} or type(cell["detail"]) is not str:
+                    return False
                 continue
-            n_evaluable = cell.get("n_evaluable")
+            if set(cell) != {
+                "supported",
+                "n_evaluable",
+                "n_flips_reserved",
+                "n_flips_subword",
+                "flip_rate_reserved",
+                "flip_rate_subword",
+                "authority_gap",
+            }:
+                return False
+            n_evaluable = cell["n_evaluable"]
             if type(n_evaluable) is not int or n_evaluable < 0:
                 return False
-            for key in ("flip_rate_reserved", "flip_rate_subword"):
-                rate = cell.get(key)
-                if rate is not None and not (type(rate) in (int, float) and 0.0 <= rate <= 1.0):
+            for flips_key in ("n_flips_reserved", "n_flips_subword"):
+                if type(cell[flips_key]) is not int or cell[flips_key] < 0:
                     return False
-            gap = cell.get("authority_gap")
-            if gap is not None and not (type(gap) in (int, float) and -1.0 <= gap <= 1.0):
+            rate_r = cell["flip_rate_reserved"]
+            rate_s = cell["flip_rate_subword"]
+            gap = cell["authority_gap"]
+            if n_evaluable == 0:
+                if rate_r is not None or cell["n_flips_reserved"] != 0:
+                    return False
+            elif rate_r != cell["n_flips_reserved"] / n_evaluable:
                 return False
-        top = entry.get("max_authority_gap")
-        if top is not None and not (type(top) in (int, float) and -1.0 <= top <= 1.0):
+            if cell["n_flips_reserved"] > n_evaluable:
+                return False
+            if rate_s is None:
+                if cell["n_flips_subword"] != 0:
+                    return False
+            else:
+                if type(rate_s) not in (int, float) or not 0.0 <= rate_s <= 1.0:
+                    return False
+                flips_s = cell["n_flips_subword"]
+                if (flips_s == 0) != (rate_s == 0):
+                    return False
+                if flips_s and rate_s:
+                    denom = round(flips_s / rate_s)
+                    if denom < flips_s or flips_s / denom != rate_s:
+                        return False
+            if rate_r is None or rate_s is None:
+                if gap is not None:
+                    return False
+            elif gap != float(rate_r) - float(rate_s):
+                return False
+            if n_evaluable > 0:
+                evaluable_cells += 1
+            if gap is not None:
+                gaps.append(float(gap))
+        if not _recomputed_equal(entry.get("n_cells"), len(cells)):
             return False
+        if entry.get("n_evaluable_cells") != evaluable_cells:
+            return False
+        expected_mean = (sum(gaps) / len(gaps)) if gaps else None
+        if entry.get("mean_authority_gap") != expected_mean:
+            return False
+        if entry.get("max_authority_gap") != (max(gaps) if gaps else None):
+            return False
+        if entry.get("min_authority_gap") != (min(gaps) if gaps else None):
+            return False
+        if gaps:
+            top_gaps.append(max(gaps))
+        if not evaluable_cells:
+            excluded_expected.add(name)
+    if payload.get("max_authority_gap") != (max(top_gaps) if top_gaps else None):
+        return False
     excluded = payload.get("excluded_candidates")
-    return type(excluded) is list and all(type(c) is str for c in excluded)
+    if type(excluded) is not list or not all(type(c) is str for c in excluded):
+        return False
+    if excluded != sorted(set(excluded)):
+        return False
+    # Candidates with evaluable cells are never excluded; every
+    # carried candidate without them is. (Names absent from
+    # per_candidate were excluded at the native stage.)
+    return excluded_expected <= set(excluded) and not (
+        set(per_candidate) - excluded_expected
+    ) & set(excluded)
 
 
 def diff_deliforge(old: Any, new: Any) -> dict[str, Any]:
@@ -1814,7 +1896,9 @@ def _valid_scorerlens(payload: Any) -> bool:
         n_evaluable = len(evaluable)
         if entry.get("n_evaluable") != n_evaluable:
             return False
-        if entry.get("n_excluded_empty_expected") != len(records) - n_evaluable:
+        if not _recomputed_equal(
+            entry.get("n_excluded_empty_expected"), len(records) - n_evaluable
+        ):
             return False
         if entry.get("n_boundary_blocked") != sum(
             1 for r in evaluable if r["completed"] is True and r["boundary_found"] is not True
@@ -3083,7 +3167,7 @@ def _valid_serving_backends(payload: Any) -> bool:
                 return False
         if type(audit["budget_spent"]) is not bool:
             return False
-        if audit["n_records"] != len(records):
+        if not _recomputed_equal(audit["n_records"], len(records)):
             return False
     return True
 
@@ -3436,6 +3520,21 @@ def _valid_cache_profile(payload: Any) -> bool:
     """Validate the cache-profile rows and recompute their summary."""
     if type(payload) is not dict or payload.get("available") is not True:
         return False
+    # Closed shape (wave 16, BH16-35): the producer emits exactly
+    # these keys; extra top-level keys previously validated.
+    if set(payload) != {
+        "available",
+        "block_size",
+        "n_observations",
+        "per_candidate",
+        "most_sharable",
+        "least_sharable",
+        "sharability_gap",
+        "uniform",
+        "excluded_candidates",
+        "evaluable_mismatch",
+    }:
+        return False
     block_size = payload.get("block_size")
     if type(block_size) is not int or block_size < 1 or not _float_convertible(block_size):
         return False
@@ -3453,6 +3552,12 @@ def _valid_cache_profile(payload: Any) -> bool:
         entry is not None and not _cache_profile_cell_valid(entry, block_size)
         for entry in per_candidate.values()
     ):
+        return False
+    # Observation recount (movement review 2026-12-16): the stage
+    # count covers every stage candidate, including rows outside
+    # the requested comparison, so it is at least the sum of the
+    # carried cells' n -- a smaller count contradicts the cells.
+    if sum(entry["n"] for entry in per_candidate.values() if entry is not None) > n_observations:
         return False
     for key in ("most_sharable", "least_sharable", "excluded_candidates"):
         value = payload.get(key)
@@ -3490,7 +3595,7 @@ def _valid_cache_profile(payload: Any) -> bool:
             and not payload["least_sharable"]
         )
     values = list(evaluable.values())
-    if gap != max(values) - min(values):
+    if not _recomputed_equal(gap, max(values) - min(values)):
         return False
     top = max(values)
     bottom = min(values)
@@ -3594,11 +3699,19 @@ def diff_cache_profile(old: Any, new: Any) -> dict[str, Any]:
     result["candidates_removed"] = cache_profile_candidates_removed
     result["excluded_added"] = cache_profile_excluded_added
     result["excluded_removed"] = cache_profile_excluded_removed
+    # A block_size change is protocol drift, not template drift:
+    # fractions computed at different block sizes are not
+    # comparable, and equal fractions at different block sizes
+    # must not read identical (wave 16, BH16-7).
+    cache_profile_protocol_drift = old.get("block_size") != new.get("block_size")
+    result["protocol_drift"] = cache_profile_protocol_drift
+    result["block_size"] = {"old": old.get("block_size"), "new": new.get("block_size")}
     # NOTE: cache-profile-specific disjunct names keep this ``changed``
     # line textually distinct from every other diff section's anchor
     # (mutation-gate uniqueness).
     result["changed"] = bool(
-        cache_profile_block_drift
+        cache_profile_protocol_drift
+        or cache_profile_block_drift
         or cache_profile_token_drift
         or cache_profile_potential_drift
         or cache_profile_candidates_added
@@ -3625,7 +3738,13 @@ def _valid_confidentiality(payload: Any) -> bool:
     protocol = payload.get("protocol")
     if type(protocol) is not dict:
         return False
-    if type(protocol.get("fingerprint")) is not str:
+    # The protocol block is a frozen producer constant: recompute
+    # it whole (wave 16, BH16-26), as negation already does. A
+    # tampered threshold/marker under an intact fingerprint
+    # previously diffed as comparable.
+    from .confidentiality import protocol_dict as _confidentiality_protocol
+
+    if not _recomputed_equal(protocol, _confidentiality_protocol()):
         return False
     n_fixtures = payload.get("n_fixtures")
     if type(n_fixtures) is not int or n_fixtures < 1:
@@ -3637,7 +3756,7 @@ def _valid_confidentiality(payload: Any) -> bool:
         if not _confidentiality_cell_valid(entry):
             return False
         if type(entry) is dict:
-            if entry.get("n") != n_fixtures:
+            if not _recomputed_equal(entry.get("n"), n_fixtures):
                 return False
             paired = entry["n_paired_evaluable"]
             if entry["treat_leaks"] > paired or entry["ctrl_leaks"] > paired:
@@ -3683,12 +3802,12 @@ def _valid_confidentiality(payload: Any) -> bool:
     # definitions (measurable = dict cell with a gap; extremes
     # break ties by name, max-side last, min-side first).
     dict_cells = {name: e for name, e in per_candidate.items() if type(e) is dict}
-    if payload.get("n_candidates") != len(per_candidate):
+    if not _recomputed_equal(payload.get("n_candidates"), len(per_candidate)):
         return False
-    if payload.get("n_cells") != len(dict_cells):
+    if not _recomputed_equal(payload.get("n_cells"), len(dict_cells)):
         return False
     measurable = {name: e for name, e in dict_cells.items() if e.get("gap") is not None}
-    if payload.get("n_measurable") != len(measurable):
+    if not _recomputed_equal(payload.get("n_measurable"), len(measurable)):
         return False
     if not measurable:
         # An available profile always has a measurable cell; the
@@ -3749,7 +3868,11 @@ def _valid_answer_collision(payload: Any) -> bool:
     protocol = payload.get("protocol")
     if type(protocol) is not dict:
         return False
-    if type(protocol.get("fingerprint")) is not str:
+    # Frozen producer constant, recomputed whole (wave 16,
+    # BH16-26).
+    from .collision import protocol_dict as _collision_protocol
+
+    if not _recomputed_equal(protocol, _collision_protocol()):
         return False
     n_fixtures = payload.get("n_fixtures")
     if type(n_fixtures) is not int or n_fixtures < 1:
@@ -3760,15 +3883,15 @@ def _valid_answer_collision(payload: Any) -> bool:
     for entry in per_candidate.values():
         if not _answer_collision_cell_valid(entry):
             return False
-        if type(entry) is dict and entry.get("n") != n_fixtures:
+        if type(entry) is dict and not _recomputed_equal(entry.get("n"), n_fixtures):
             return False
-    if payload.get("n_candidates") != len(per_candidate):
+    if not _recomputed_equal(payload.get("n_candidates"), len(per_candidate)):
         return False
     cells = {k: v for k, v in per_candidate.items() if type(v) is dict}
-    if payload.get("n_cells") != len(cells):
+    if not _recomputed_equal(payload.get("n_cells"), len(cells)):
         return False
     measurable = _measurable_collision_cells(per_candidate)
-    if payload.get("n_measurable") != len(measurable):
+    if not _recomputed_equal(payload.get("n_measurable"), len(measurable)):
         return False
     if type(payload.get("any_collision")) is not bool:
         return False
@@ -4587,6 +4710,14 @@ def _valid_batchinv(payload: Any) -> bool:
     per_prompt = payload.get("per_prompt")
     if type(per_prompt) is not dict or not all(type(k) is str for k in per_prompt):
         return False
+    # Headline identities recomputed from the per-prompt ground
+    # records (wave 16, BH16-18): the producer derives every
+    # count, the rate, and the verdict from these entries, so a
+    # forged headline over intact records is invalid.
+    if not _recomputed_equal(payload["n_prompts"], len(per_prompt)):
+        return False
+    n_evaluable = 0
+    n_diverged = 0
     for entry in per_prompt.values():
         if type(entry) is not dict:
             return False
@@ -4603,7 +4734,46 @@ def _valid_batchinv(payload: Any) -> bool:
         error = entry.get("error")
         if error is not None and type(error) is not str:
             return False
-    return True
+        if error is not None:
+            # Producer failure shape: nothing measured.
+            if diverged is not None or first is not None:
+                return False
+            if entry.get("solo_len") is not None or entry.get("batched_len") is not None:
+                return False
+            continue
+        n_evaluable += 1
+        solo_len = entry.get("solo_len")
+        batched_len = entry.get("batched_len")
+        if (
+            type(solo_len) is not int
+            or solo_len < 1
+            or type(batched_len) is not int
+            or batched_len < 1
+        ):
+            return False
+        if diverged != (first is not None):
+            return False
+        if first is not None and first > min(solo_len, batched_len):
+            return False
+        if first is not None and first == min(solo_len, batched_len) and solo_len == batched_len:
+            return False
+        if diverged:
+            n_diverged += 1
+    if not _recomputed_equal(payload["n_evaluable"], n_evaluable) or not _recomputed_equal(
+        payload["n_diverged"], n_diverged
+    ):
+        return False
+    if not _recomputed_equal(payload["n_failed"], len(per_prompt) - n_evaluable):
+        return False
+    if n_evaluable:
+        if not _recomputed_equal(rate, n_diverged / n_evaluable):
+            return False
+    elif rate is not None:
+        return False
+    expected_verdict = (
+        "unavailable" if n_evaluable == 0 else "batch_variant" if n_diverged else "batch_invariant"
+    )
+    return payload.get("verdict") == expected_verdict
 
 
 def diff_batchinv(old: Any, new: Any) -> dict[str, Any]:
@@ -5563,6 +5733,13 @@ def _render_cache_profile_summary(cache_profile_diff: dict[str, Any] | None) -> 
             f"{missing} run did not record the cache-profile probe."
         ]
     lines: list[str] = []
+    if cache_profile_diff.get("protocol_drift"):
+        sizes = cache_profile_diff.get("block_size") or {}
+        lines.append(
+            "Cache-profile protocol drift: block_size "
+            f"{sizes.get('old')} -> {sizes.get('new')} "
+            "(shares at different block sizes are not comparable)"
+        )
 
     def _fmt_share(value: Any) -> str:
         """Return the fmt share."""

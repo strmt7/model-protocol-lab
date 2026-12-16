@@ -619,6 +619,35 @@ class VerifyTests(_Fixture):
         sbom.write_text(sbom.read_text(encoding="utf-8") + " ", encoding="utf-8")
         self.assertIn("sbom-digest", self.failed_claims(self.verify()))
 
+    def test_verify_rejects_sbom_path_outside_dist(self) -> None:
+        """The declared SBOM file must be the canonical dist-local name.
+
+        Movement review 2026-12-16: the verifier joined the
+        declared path unchecked, so "../outside.json" attested a
+        file outside dist.
+        """
+        path = self.emit()
+        outside = self.dist.parent / "outside.json"
+        outside.write_text(
+            (self.dist / "sbom.cdx.json").read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["sbom"]["file"] = "../outside.json"
+        data["sbom"]["sha256"] = _sha256(outside)
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertIn("sbom-digest", self.failed_claims(self.verify()))
+
+    def test_verify_rejects_duplicate_artifact_entries(self) -> None:
+        """Duplicate artifact entries are malformed, never last-wins.
+
+        Movement review 2026-12-16.
+        """
+        path = self.emit()
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["artifacts"].append(dict(data["artifacts"][0]))
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertIn("artifacts-present", self.failed_claims(self.verify()))
+
     def test_verify_rejects_member_tamper_with_rewritten_hash(self) -> None:
         """Test verify rejects member tamper with rewritten hash."""
         path = self.emit()

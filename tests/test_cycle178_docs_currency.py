@@ -18,6 +18,7 @@ VALIDATION evidence blocks keep their own era's numbers, per the
 standing snapshot rule).
 """
 
+import json
 import os
 import re
 import subprocess
@@ -328,6 +329,128 @@ class ValidationRuffCountPinTests(unittest.TestCase):
             int(live.group(1)),  # type: ignore[union-attr]
             "VALIDATION's ruff count drifted from the live CI-scope run",
         )
+
+
+class MovementReviewDocsCoherenceTests(unittest.TestCase):
+    """Movement-review + claims-sweep + wave-16 docs repairs
+    stay repaired: the invalid boundary-occurrence derivation,
+    the fabricated single-threaded directive, the ChatSpec
+    misattribution, the eight-components count, the stale
+    12-command census, and the vacuous TinyLlama probe claim
+    cannot return."""
+
+    def _doc(self, rel):
+        return (REPO_ROOT / rel).read_text(encoding="utf-8")
+
+    def test_no_invalid_boundary_occurrence_claims(self):
+        forbidden = (
+            "occurred in 0 of",
+            "occurred in zero outputs",
+            "failing component in every case",
+            "does the token-ID boundary sequence occur",
+            "sequence occurred in zero",
+            "no content-conditional template logic detected",
+            "template probe with no findings",
+            "(8 word-swap pairs, no findings)",
+            "(48 probes)",
+        )
+        for rel in (
+            "docs/REAL_CHECKPOINT_VALIDATION.md",
+            "docs/RESEARCH_LOG.md",
+            "CHANGELOG.md",
+            "docs/RELEASE_NOTES_0.2.0.md",
+            "VALIDATION.md",
+        ):
+            text = self._doc(rel)
+            for phrase in forbidden:
+                self.assertNotIn(phrase, text, f"{phrase!r} returned in {rel}")
+
+    def test_swarm_governance_restored(self):
+        agents = self._doc("AGENTS.md")
+        self.assertIn("## Collaborative swarm (standing owner requirement, 2026-10-19)", agents)
+        self.assertNotIn("Single-threaded development", agents)
+        status = self._doc("docs/STATUS_AND_IMPLEMENTATION_PLAN.md")
+        self.assertIn("collaborative-swarm", status)
+        self.assertNotIn("One worker will continue", status)
+
+    def test_command_census_matches_parser(self):
+        from model_protocol_lab.cli_parser import build_parser
+
+        parser = build_parser()
+        names = set()
+        for action in parser._actions:
+            choices = getattr(action, "choices", None)
+            if isinstance(choices, dict) and choices:
+                names = set(choices)
+        self.assertEqual(len(names), 13, names)
+        stability = self._doc("docs/STABILITY_CONTRACT.md")
+        self.assertIn("13 top-level", stability)
+        self.assertIn("`template`", stability)
+        for name in names:
+            self.assertRegex(stability, rf"`{re.escape(name)}[` ]", name)
+            self.assertRegex(USAGE, rf"`{re.escape(name)}[` ]", name)
+
+    def test_exit_rows_corrected(self):
+        self.assertIn("1 failure; misuse is an argparse error, 2", USAGE)
+        self.assertIn("argument-validation refusal", USAGE)
+        stability = self._doc("docs/STABILITY_CONTRACT.md")
+        self.assertIn("3 probe unavailable", stability)
+        self.assertNotIn("vocabulary is uniform", stability)
+
+    def test_nine_components_named(self):
+        self.assertIn("nine more components", CHANGELOG)
+        self.assertNotIn("eight more components", CHANGELOG)
+        for name in (
+            "nvidia-cublas",
+            "cuda-cupti",
+            "cuda-nvrtc",
+            "cuda-runtime",
+            "cufft",
+            "cufile",
+            "cusolver",
+            "cusparse",
+            "nvtx",
+        ):
+            self.assertIn(name, CHANGELOG)
+
+    def test_chatspec_misattribution_removed(self):
+        research = self._doc("docs/RESEARCH_LOG.md")
+        self.assertNotIn("ChatSpec", research)
+        self.assertIn("| ChatLint |", research)
+
+    def test_evidence_records_committed(self):
+        records = sorted((REPO_ROOT / "docs/evidence/2026-11-05-r2-matrix").glob("*.json"))
+        self.assertEqual(len(records), 7)
+        rcv = self._doc("docs/REAL_CHECKPOINT_VALIDATION.md")
+        self.assertIn("docs/evidence/2026-11-05-r2-matrix/", rcv)
+
+    def test_tinyllama_probe_rebanked_evidence(self):
+        """The restored TinyLlama probe claim must rest on the
+        re-banked record, recomputed here: the cycle-235 record
+        stays described as vacuous, and the clean verdict's
+        numbers must match the committed 2026-12-16 evidence."""
+        rcv = self._doc("docs/REAL_CHECKPOINT_VALIDATION.md")
+        self.assertIn("vacuous evidence", rcv)
+        self.assertIn("clean 8/8", rcv)
+        self.assertIn("(576 probes)", rcv)
+        self.assertIn("docs/evidence/2026-12-16-template-probe/doctor_tinyllama.json", rcv)
+        evidence = REPO_ROOT / "docs/evidence/2026-12-16-template-probe"
+        doctor = json.loads((evidence / "doctor_tinyllama.json").read_text(encoding="utf-8"))
+        probe = doctor["template_probe"]
+        self.assertEqual(probe["status"], "ok")
+        self.assertEqual(probe["renders_used"], 40)
+        self.assertEqual(probe["counts"]["clean"], 8)
+        self.assertEqual(probe["counts"]["render_error"], 0)
+        self.assertEqual(probe["findings"], [])
+        self.assertTrue(all(arm["facts"] == ["unchanged"] for arm in probe["role_arms"]))
+        conformance = json.loads(
+            (evidence / "conformance_tinyllama_chatml.json").read_text(encoding="utf-8")
+        )["template_conformance"]
+        diffs = conformance["diffs"]
+        self.assertEqual(len(diffs), 36)
+        self.assertTrue(all(entry["status"] == "ok" for entry in diffs))
+        validation = self._doc("VALIDATION.md")
+        self.assertIn("clean 8/8 over 40 renders", validation)
 
 
 if __name__ == "__main__":

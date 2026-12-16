@@ -552,7 +552,29 @@ def classify_canonical_form(
         Insufficient population, no observed discordance, balanced or
         asymmetric discordance meeting the floor, or below-threshold
         discordance.
+    The returned label is ``insufficient``, ``discordant_asymmetric``, ``discordant_balanced``,
+    ``no_discordance_observed`` or ``below_threshold``.
+
+    Raises
+    ------
+    ValueError
+        A count is not an exact nonnegative integer, or the
+        counts lie outside the producer domain (discordant
+        subsets cannot exceed their paired population).
     """
+    # Count-domain validation (movement review lane E F3):
+    # impossible counts must fail closed, never earn a
+    # substantive label.
+    if (
+        type(n_paired) is not int
+        or type(nfc_only) is not int
+        or type(nfd_only) is not int
+        or n_paired < 0
+        or nfc_only < 0
+        or nfd_only < 0
+        or nfc_only + nfd_only > n_paired
+    ):
+        raise ValueError("invalid_discordance_counts")
     d = nfc_only + nfd_only
     if n_paired < MIN_PAIRED_EVALUABLE:
         return "insufficient"

@@ -30,9 +30,11 @@ import errno
 import json
 import math
 import os
+import queue
 import sys
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 from typing import Any, Literal, NoReturn, cast
 
@@ -53,6 +55,11 @@ MAX_REQUEST_CHARS = 1024 * 1024  # The sweep repeats the bounded prompt across v
 SWEEP_TIMEOUT_SECONDS = 600.0  # wall-clock budget per probe call; large
 # fixture sets should be split across calls rather than given more time.
 MAX_CONTENT_BYTES = 64 * 1024  # Character cutoff for the text summary.
+MAX_IN_FLIGHT_CALLS = 32  # Dispatched-but-unwritten replies; the read loop
+# applies backpressure past this bound instead of buffering without limit.
+# Replies stay in frame order, so a running probe can still delay later
+# replies up to its sweep budget; cancellation frames are drained while
+# the loop waits for a slot, so cancellation never queues behind the bound.
 
 _sweep_lock = threading.Lock()
 
@@ -1060,11 +1067,119 @@ def serve(argv: list[str] | None = None) -> int:
     input_done = False
     write_error: OSError | None = None
     output_closed = threading.Event()
+    # One slot per dispatched-but-unwritten reply (worker calls and
+    # inline replies alike). The writer releases a slot when it pops
+    # the reply; discard paths release theirs. The read loop waits
+    # for a slot before dispatching, so a client that sends faster
+    # than it reads meets backpressure instead of unbounded buffers.
+    slots = threading.BoundedSemaphore(MAX_IN_FLIGHT_CALLS)
+    # A reader thread owns the blocking stdin read so the main loop
+    # can observe output_closed while stdin is idle: a dead stdout
+    # must end the server even when no further frame arrives.
+    line_queue: queue.Queue[bytes] = queue.Queue(maxsize=64)
+    pending: deque[bytes] = deque()
+
+    def _put_chunk(chunk: bytes) -> bool:
+        """Queue one chunk; False when output closed while waiting."""
+        while True:
+            try:
+                line_queue.put(chunk, timeout=0.1)
+                return True
+            except queue.Full:
+                if output_closed.is_set():
+                    return False
+
+    def read_lines(stream: Any) -> None:
+        """Feed raw stdin chunks to the read loop until EOF or close.
+
+        A real descriptor is read with ``os.read`` and chunked to
+        ``readline(MAX_LINE_CHARS + 1)`` semantics by hand: a daemon
+        thread parked in a buffered ``readline`` holds the
+        BufferedReader lock at interpreter shutdown and aborts the
+        process, while a thread parked in a raw syscall does not.
+        Streams without a descriptor (test doubles) keep the
+        readline loop; they end at EOF.
+        """
+        try:
+            fd = stream.fileno()
+        except (AttributeError, OSError, ValueError):
+            fd = None
+        if type(fd) is not int or fd < 0:
+            while not output_closed.is_set():
+                chunk = stream.readline(MAX_LINE_CHARS + 1)
+                if not _put_chunk(chunk):
+                    return
+                if not chunk:
+                    return
+            return
+        owned = os.dup(fd)
+        try:
+            buffer = b""
+            while not output_closed.is_set():
+                while True:
+                    newline = buffer.find(b"\n", 0, MAX_LINE_CHARS + 1)
+                    if newline != -1:
+                        chunk, buffer = buffer[: newline + 1], buffer[newline + 1 :]
+                    elif len(buffer) > MAX_LINE_CHARS:
+                        chunk, buffer = buffer[: MAX_LINE_CHARS + 1], buffer[MAX_LINE_CHARS + 1 :]
+                    else:
+                        break
+                    if not _put_chunk(chunk):
+                        return
+                data = os.read(owned, 65536)
+                if not data:
+                    if buffer:
+                        _put_chunk(buffer)
+                    _put_chunk(b"")
+                    return
+                buffer += data
+        finally:
+            os.close(owned)
+
+    def _is_cancellation_frame(raw: bytes) -> dict[str, Any] | None:
+        """Parse a raw chunk; return it only for a cancellation frame."""
+        try:
+            request = json.loads(
+                raw.decode("utf-8").strip(),
+                object_pairs_hook=_unique_frame_object,
+                parse_constant=_reject_frame_constant,
+                parse_float=_reject_frame_float,
+            )
+        except (RecursionError, ValueError, UnicodeDecodeError):
+            return None
+        if type(request) is dict and _request_method(request) == "notifications/cancelled":
+            return request
+        return None
+
+    def acquire_slot() -> bool:
+        """Wait for a reply slot, draining cancellations meanwhile.
+
+        Cancellation frames produce no reply and must never queue
+        behind the in-flight bound: while the loop waits for a
+        slot, queued cancellation frames are handled immediately
+        and every other frame keeps its order in ``pending``.
+        """
+        while True:
+            if slots.acquire(timeout=0.05):
+                return True
+            if output_closed.is_set():
+                return False
+            while True:
+                try:
+                    raw = line_queue.get_nowait()
+                except queue.Empty:
+                    break
+                cancellation = _is_cancellation_frame(raw) if raw else None
+                if cancellation is not None:
+                    handle_request(cancellation)
+                else:
+                    pending.append(raw)
 
     def discard_ready() -> None:
         """Retire buffered calls while the caller holds the reply condition."""
         for response in ready.values():
             response.finish()
+            slots.release()
         ready.clear()
 
     def write_replies(fd: int | None) -> None:
@@ -1079,6 +1194,7 @@ def serve(argv: list[str] | None = None) -> int:
                     if output_closed.is_set() or turn not in ready:
                         return
                     reply = ready.pop(turn).finish()
+                    slots.release()
                 turn += 1
                 if reply is not None and not _write_response(reply, fd=fd):
                     return
@@ -1095,6 +1211,7 @@ def serve(argv: list[str] | None = None) -> int:
         with reply_condition:
             if output_closed.is_set():
                 response.finish()
+                slots.release()
                 return False
             ready[seq] = response
             reply_condition.notify()
@@ -1102,6 +1219,8 @@ def serve(argv: list[str] | None = None) -> int:
 
     def reply_inline(response: dict[str, Any]) -> bool:
         nonlocal next_seq
+        if not acquire_slot():
+            return False
         seq = next_seq
         next_seq += 1
         return publish(seq, _PendingReply(response))
@@ -1134,9 +1253,22 @@ def serve(argv: list[str] | None = None) -> int:
         if stdout_fd is not None:
             os.close(stdout_fd)
         raise
+    reader = threading.Thread(target=read_lines, args=(stdin,), daemon=True)
+    reader.start()
+
+    def next_chunk() -> bytes | None:
+        """Return the next raw chunk, or None when output has closed."""
+        while True:
+            if pending:
+                return pending.popleft()
+            try:
+                return line_queue.get(timeout=0.1)
+            except queue.Empty:
+                if output_closed.is_set():
+                    return None
 
     while not output_closed.is_set():
-        raw = stdin.readline(MAX_LINE_CHARS + 1)
+        raw = next_chunk()
         if not raw:
             break
         if len(raw) > MAX_LINE_CHARS:
@@ -1145,7 +1277,7 @@ def serve(argv: list[str] | None = None) -> int:
             # next line instead of the tail being parsed as a frame
             # of its own.
             while raw and not raw.endswith(b"\n"):
-                raw = stdin.readline(MAX_LINE_CHARS + 1)
+                raw = next_chunk() or b""
             if not reply_inline(_parse_error_response()):
                 break
             if not raw:
@@ -1193,7 +1325,11 @@ def serve(argv: list[str] | None = None) -> int:
             and _valid_request_id(request["id"])
         ):
             # The read loop stays available to route cancellation or EOF
-            # while an admitted tool request runs in a worker.
+            # while an admitted tool request runs in a worker. The
+            # in-flight bound applies backpressure here; cancellation
+            # frames are drained while the loop waits for a slot.
+            if not acquire_slot():
+                break
             seq = next_seq
             next_seq += 1
             request_id = request["id"]
@@ -1206,6 +1342,7 @@ def serve(argv: list[str] | None = None) -> int:
             try:
                 worker.start()
             except BaseException:
+                slots.release()
                 event.set()
                 _complete_call(request_id, event)
                 with worker_lock:

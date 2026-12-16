@@ -265,6 +265,17 @@ class RunnerGateTests(unittest.TestCase):
                     self.assertEqual(args[1:3], ["-I", "-c"])
                     self.assertTrue(cwd.parent.samefile(work))
                     stdout = b"model_protocol_lab/__init__.py"
+                elif label == "sdist-only run":
+                    # The runner verifies executed counts from the
+                    # junit record (movement review 2026-12-16).
+                    junit = next(a.split("=", 1)[1] for a in args if a.startswith("--junitxml="))
+                    Path(junit).write_text(
+                        '<testsuites><testsuite tests="2">'
+                        '<testcase classname="tests.test_ok" name="test_ok"/>'
+                        '<testcase classname="tests.test_missing" name="test_missing"/>'
+                        "</testsuite></testsuites>",
+                        encoding="utf-8",
+                    )
                 return subprocess.CompletedProcess(args, 0, stdout, b"")
 
             write_archive({**files, "test_missing.py": "def test_missing(): pass\n"})
@@ -304,6 +315,28 @@ class RunnerGateTests(unittest.TestCase):
                 ),
                 ("select sdist test modules", "invalid input"),
             )
+
+    def test_all_skipped_module_fails_the_run_by_name(self) -> None:
+        """Exit 0 is skip-blind; the junit record must show execution.
+
+        Movement review 2026-12-16: "run: green" appended on any
+        pytest exit 0, and an all-skipped run exits 0. A selected
+        module whose tests all skipped now fails by name.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            junit = Path(tmp) / "junit.xml"
+            junit.write_text(
+                '<testsuites><testsuite tests="2">'
+                '<testcase classname="tests.test_ok" name="test_ok"/>'
+                '<testcase classname="tests.test_guarded" name="test_x">'
+                "<skipped/></testcase>"
+                "</testsuite></testsuites>",
+                encoding="utf-8",
+            )
+            executed, skipped = scope._verify_executed(junit, ["tests/test_ok.py"])
+            self.assertEqual((executed, skipped), (1, 1))
+            with self.assertRaisesRegex(scope.ScopeFailure, "test_guarded"):
+                scope._verify_executed(junit, ["tests/test_ok.py", "tests/test_guarded.py"])
 
     def test_missing_sdist_rejected(self) -> None:
         """Test missing sdist rejected."""

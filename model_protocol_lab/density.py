@@ -53,7 +53,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 from collections import Counter
 from typing import Any
 
@@ -992,12 +991,29 @@ def sign_test_p(n_pos: int, n_neg: int) -> float:
         Twice the symmetric binomial lower-tail probability, capped at
         1.0. With no nonzero units, returns 1.0. The units are cases,
         not the correlated within-case pairs.
+
+    Raises
+    ------
+    ValueError
+        A count is not an exact nonnegative integer.
     """
+    for value in (n_pos, n_neg):
+        if type(value) is not int or value < 0:
+            raise ValueError("sign counts must be nonnegative integers")
     n = n_pos + n_neg
     if n == 0:
         return 1.0
     k = min(n_pos, n_neg)
-    tail: float = sum(math.comb(n, i) for i in range(k + 1)) / (2**n)
+    # Exact integer recurrence: comb(n, i+1) = comb(n, i) *
+    # (n - i) // (i + 1). The total is the identical integer
+    # the comb sum produced, at a fraction of the cost for
+    # large n (lane E F10).
+    term = 1
+    total = 1
+    for i in range(1, k + 1):
+        term = term * (n - i + 1) // i
+        total += term
+    tail: float = total / (1 << n)
     return min(1.0, 2.0 * tail)
 
 

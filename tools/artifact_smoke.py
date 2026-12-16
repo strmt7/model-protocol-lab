@@ -144,9 +144,12 @@ def check_origin(files: dict[str, str], purelib: str) -> None:
     SmokeFailure
         A probed module came from outside the installed package location.
     """
-    pure = Path(purelib)
+    # Resolve before comparing: a lexical "site-packages/../.."
+    # path satisfied the parents test while pointing at the
+    # checkout (movement review 2026-12-16).
+    pure = Path(purelib).resolve()
     for key, file in files.items():
-        resolved = Path(file)
+        resolved = Path(file).resolve()
         if pure not in resolved.parents:
             raise SmokeFailure(
                 f"origin assertion failed: {key} imported from {file}, "
@@ -210,7 +213,14 @@ def wheel_version(wheel: Path) -> str:
                 raise SmokeFailure(
                     f"wheel carries {len(metadata_names)} dist-info METADATA files: {wheel}"
                 )
-            metadata = archive.read(metadata_names[0]).decode("utf-8")
+            # Bounded header read: the Version line lives in the
+            # header block; a whole-member read let a small wheel
+            # force unbounded RSS (movement review 2026-12-16).
+            with archive.open(metadata_names[0]) as member:
+                raw = member.read((1 << 20) + 1)
+            if len(raw) > (1 << 20) and b"\n\n" not in raw:
+                raise SmokeFailure(f"wheel METADATA header exceeds the bounded read: {wheel}")
+            metadata = raw.decode("utf-8")
     except zipfile.BadZipFile as error:
         raise SmokeFailure(f"not a readable wheel (zip) file: {wheel}: {error}") from error
     for line in metadata.splitlines():

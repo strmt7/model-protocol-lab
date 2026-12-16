@@ -1554,5 +1554,45 @@ class ParseEmittedFailClosedTests(unittest.TestCase):
         self.assertEqual(result["outcome"], "parse_failed")
 
 
+class ValidateToolDefDomainTests(unittest.TestCase):
+    """Param definitions mirror the structured field
+    rejections (lane E F11): finite ordered bounds,
+    duplicate-free enums, no unknown keys kept verbatim."""
+
+    def _tool(self):
+        return {
+            "name": "get_weather",
+            "description": "x",
+            "params": {
+                "unit": {"type": "string", "enum": ["C", "F"]},
+                "n": {"type": "integer", "minimum": 1, "maximum": 5},
+            },
+            "required": ("unit",),
+        }
+
+    def test_invalid_params_rejected(self):
+        mutations = [
+            lambda t: t["params"]["n"].update(minimum=float("nan")),
+            lambda t: t["params"]["n"].update(minimum=float("inf")),
+            lambda t: t["params"]["n"].update(minimum=9),
+            lambda t: t["params"]["n"].update(minimum=1.5),
+            lambda t: t["params"]["unit"].update(enum=["C", "C"]),
+            lambda t: t["params"]["unit"].update(extra=1),
+            lambda t: t["params"]["unit"].update(minimum=1),
+        ]
+        for mutate in mutations:
+            tool = self._tool()
+            mutate(tool)
+            with self.subTest(tool=tool), self.assertRaises(ValueError):
+                validate_tool_def(tool)
+
+    def test_normalized_params_carry_only_contract_keys(self):
+        tool = self._tool()
+        normalized = validate_tool_def(tool)
+        self.assertEqual(normalized["params"]["n"], {"type": "integer", "minimum": 1, "maximum": 5})
+        normalized["params"]["unit"]["enum"].append("K")
+        self.assertEqual(tool["params"]["unit"]["enum"], ["C", "F"])
+
+
 if __name__ == "__main__":
     unittest.main()

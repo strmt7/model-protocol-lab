@@ -751,21 +751,20 @@ class CacheProfileReportingTests(unittest.TestCase):
     """Cache profile reporting tests."""
 
     @staticmethod
-    def _result(per_candidate, **overrides):
-        """Result."""
-        payload = {
-            "available": True,
+    def _result(per_candidate, candidates=None):
+        """Producer-built payload (the renderer validates, BH16-31)."""
+        from model_protocol_lab.experiments import cache_profile_profile
+
+        names = candidates or tuple(per_candidate)
+        stage = {
+            "n_observations": sum(
+                entry["n"] for entry in per_candidate.values() if entry is not None
+            ),
             "block_size": 16,
-            "n_observations": 4,
             "per_candidate": per_candidate,
-            "most_sharable": [],
-            "least_sharable": [],
-            "sharability_gap": None,
-            "uniform": None,
-            "excluded_candidates": [],
-            "evaluable_mismatch": False,
         }
-        payload.update(overrides)
+        payload = cache_profile_profile(names, stage)
+        assert payload["available"] is True, payload
         return {"cache_profile": payload}
 
     @staticmethod
@@ -777,11 +776,7 @@ class CacheProfileReportingTests(unittest.TestCase):
         """Test section renders sharability."""
         from model_protocol_lab import reporting
 
-        result = self._result(
-            {"t1": self._cell()},
-            most_sharable=["t1"],
-            sharability_gap=0.25,
-        )
+        result = self._result({"t1": self._cell()})
         html = reporting._cache_profile_section(result)
         self.assertIn('id="cache-profile"', html)
         self.assertIn("25.0%", html)  # achievable block fraction 16/64
@@ -813,7 +808,12 @@ class CacheProfileReportingTests(unittest.TestCase):
         """Test section mismatch warning."""
         from model_protocol_lab import reporting
 
-        result = self._result({"t1": self._cell()}, evaluable_mismatch=True)
+        result = self._result(
+            {
+                "t1": self._cell(),
+                "t2": candidate_cache_profile([[1] * 32, [1] * 32, [2] * 32], block_size=16),
+            }
+        )
         html = reporting._cache_profile_section(result)
         self.assertIn("different numbers of evaluable prompts", html)
 
@@ -875,8 +875,13 @@ def _cp_diff_payload(name="c", achievable_block=0.25, **overrides):
     # counts, so a different achievable-block share is a different
     # COUNT story (a larger prompt set with the same single
     # achievable block), never a bare fraction edit.
-    if achievable_block == 0.0625:
-        total, cacheable, shared, bcb, distinct, ablocks = 256, 128, 64, 8, 7, 1
+    if achievable_block == 0.125:
+        # The same sharing shape over twice the tokens: token
+        # fractions hold, both block fractions halve (achievable
+        # blocks are at least half of block-cacheable blocks --
+        # each distinct shared block prefix is passed by at
+        # least two prompts -- so the block pair moves together).
+        total, cacheable, shared, bcb, distinct, ablocks = 128, 64, 32, 2, 1, 1
     else:
         total, cacheable, shared, bcb, distinct, ablocks = 64, 32, 16, 2, 1, 1
     cell = {
@@ -930,15 +935,18 @@ class CacheProfileDiffTests(unittest.TestCase):
         from model_protocol_lab import diffreports
 
         old = _cp_diff_payload(achievable_block=0.25)
-        new = _cp_diff_payload(achievable_block=0.0625)
+        new = _cp_diff_payload(achievable_block=0.125)
         diff = diffreports.diff_cache_profile(old, new)
         self.assertTrue(diff["changed"])
         self.assertEqual(len(diff["block_drift"]), 1)
         self.assertEqual(diff["block_drift"][0]["candidate"], "c")
         self.assertEqual(diff["block_drift"][0]["old"], 0.25)
-        self.assertEqual(diff["block_drift"][0]["new"], 0.0625)
+        self.assertEqual(diff["block_drift"][0]["new"], 0.125)
         self.assertEqual(diff["token_drift"], [])
-        self.assertEqual(diff["potential_drift"], [])
+        # The potential block share halves with the achievable
+        # share: achievable blocks are at least half of
+        # block-cacheable blocks in any producer story.
+        self.assertEqual(len(diff["potential_drift"]), 1)
 
     def test_token_and_potential_drift_detected(self):
         """Test token and potential drift detected."""
@@ -947,7 +955,8 @@ class CacheProfileDiffTests(unittest.TestCase):
         old = _cp_diff_payload(achievable_block=0.25)
         # Count story for the new side (cycle 177, F6b): total 320,
         # achievable tokens 288 (0.9), cacheable 304 (potential
-        # token 0.95), block-cacheable 18 (potential block 0.9),
+        # token 0.95), four distinct shared block prefixes with
+        # passing counts summing to 9 (potential block 0.45),
         # achievable blocks 5 (achievable block stays 0.25).
         new = _cp_diff_payload(
             achievable_block=0.25,
@@ -956,11 +965,11 @@ class CacheProfileDiffTests(unittest.TestCase):
             cacheable_tokens=304,
             shared_prefixes=16,
             achievable_tokens=288,
-            block_cacheable_blocks=18,
-            distinct_block_prefixes=13,
+            block_cacheable_blocks=9,
+            distinct_block_prefixes=4,
             achievable_blocks=5,
             achievable_token_fraction=0.9,
-            potential_block_fraction=0.9,
+            potential_block_fraction=0.45,
             potential_token_fraction=0.95,
         )
         diff = diffreports.diff_cache_profile(old, new)
@@ -1056,7 +1065,7 @@ class CacheProfileDiffTests(unittest.TestCase):
         from model_protocol_lab import diffreports
 
         old = _cp_diff_payload(achievable_block=0.25)
-        new = _cp_diff_payload(achievable_block=0.0625)
+        new = _cp_diff_payload(achievable_block=0.125)
         diff = diffreports.diff_cache_profile(old, new)
         lines = diffreports._render_cache_profile_summary(diff)
         self.assertTrue(
@@ -1075,7 +1084,7 @@ class CacheProfileDiffTests(unittest.TestCase):
 
         evil = "c\rmalicious"
         old = _cp_diff_payload(name=evil, achievable_block=0.25)
-        new = _cp_diff_payload(name=evil, achievable_block=0.0625)
+        new = _cp_diff_payload(name=evil, achievable_block=0.125)
         diff = diffreports.diff_cache_profile(old, new)
         lines = diffreports._render_cache_profile_summary(diff)
         joined = "\n".join(lines)
@@ -1095,7 +1104,7 @@ class CacheProfileDiffTests(unittest.TestCase):
         }
         new = {
             "decision": "abstain",
-            "cache_profile": _cp_diff_payload(achievable_block=0.0625),
+            "cache_profile": _cp_diff_payload(achievable_block=0.125),
         }
         diff = diffreports.diff_reports(old, new)
         self.assertTrue(diff["summary"]["cache_profile_changed"])

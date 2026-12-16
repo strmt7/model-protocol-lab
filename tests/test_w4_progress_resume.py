@@ -36,6 +36,7 @@ import hashlib
 import importlib.metadata
 import io
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -251,6 +252,37 @@ class JournalTests(unittest.TestCase):
                     path.write_bytes(corrupted)
                     with self.assertRaisesRegex(ValueError, "resume_progress_corrupt"):
                         _load(path, backend)
+
+    def test_oversized_journal_line_is_bounded_and_corrupt(self):
+        """One journal line cannot force an unbounded allocation.
+
+        Movement review 2026-12-16: the streaming reader bounded
+        total memory by line, but a single line was read whole --
+        an 8 MiB one-line journal peaked at 17 MB traced before
+        failing closed. The reader caps each line (the serving
+        sibling caps its whole read); an overlong line is corrupt
+        and the allocation stays near the cap.
+        """
+        import tracemalloc
+
+        backend = ScriptedBackend(EXPECTED, BEHAVIOR)
+        with TemporaryDirectory() as work:
+            path = Path(work) / "progress.jsonl"
+            sink = ProgressSink.create(path, header=_header(backend))
+            sink.close()
+            with path.open("ab") as handle:
+                handle.write(b"x" * (64 * 1024 * 1024) + b"\n")
+            tracemalloc.start()
+            try:
+                with self.assertRaisesRegex(ValueError, "resume_progress_corrupt"):
+                    _load(path, backend)
+                _current, peak = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+            # The 16 MiB line cap bounds the allocation near the
+            # cap (buffered-reader growth included), far below the
+            # 64 MiB line; the unbounded reader peaked above it.
+            self.assertLess(peak, 48 * 1024 * 1024)
 
     def test_denied_empty_journal_cleanup_leaves_a_recoverable_header(self):
         backend = ScriptedBackend(EXPECTED, BEHAVIOR)
@@ -666,6 +698,7 @@ class CliResumeTests(unittest.TestCase):
         """Set up the test fixture."""
         _require_toolkit(cls)
         cls._tmp = tempfile.mkdtemp(prefix="mpl_w4_resume_")
+        cls.addClassCleanup(shutil.rmtree, cls._tmp, True)
         cls.model = _build_checkpoint(Path(cls._tmp) / "model")
         cls.dataset = _write_dataset(Path(cls._tmp) / "data.json")
 
@@ -1143,19 +1176,21 @@ class EvaluatePriorTests(unittest.TestCase):
     def test_evaluate_terminal_prior_short_circuits(self):
         """Test evaluate terminal prior short circuits."""
         backend = ScriptedBackend(EXPECTED, BEHAVIOR)
+        # Producer shape for a pre-generation failure (abort()):
+        # no encoded input, no output, empty answer.
         prior = core.Observation(
             candidate="cand-A",
             fixture="S1",
-            input_ids=(1,),
-            output_ids=(2,),
-            answer=None,
+            input_ids=(),
+            output_ids=(),
+            answer="",
             exact_match=False,
             boundary_found=False,
             boundary_text_match=None,
             raw_reason=None,
             error="generate_failed",
             status="failed",
-            input_text="text",
+            input_text="",
         )
         report = evaluate(
             backend,
@@ -1168,6 +1203,67 @@ class EvaluatePriorTests(unittest.TestCase):
         self.assertEqual(report.status, "failed")
         self.assertEqual(report.observations, (prior,))
         self.assertEqual(backend.generate_calls, 0)
+
+    def test_stale_prior_verdicts_refused_by_recomputation(self):
+        """A prior from a changed configuration cannot supply verdicts.
+
+        Movement review 2026-12-16: reuse bound only candidate
+        and fixture names, so changing the expected answer, the
+        boundary, or the format under the same names reused
+        stale verdicts with zero generations. Priors now rebind
+        by recomputation (render+encode, boundary cut, decoded
+        answer, exact-match) and a stale prior is refused.
+        """
+        from dataclasses import replace
+
+        backend = ScriptedBackend(EXPECTED, BEHAVIOR)
+        fmt = _formats()[0]
+        cases = _split().search
+        genuine = evaluate(backend, fmt, cases, boundary=BOUNDARY, max_new_tokens=MAX_NEW_TOKENS)
+        priors = {obs.fixture: obs for obs in genuine.observations}
+        self.assertEqual(backend.generate_calls, len(cases))
+
+        replay_backend = ScriptedBackend(EXPECTED, BEHAVIOR)
+        replay = evaluate(
+            replay_backend,
+            fmt,
+            cases,
+            boundary=BOUNDARY,
+            max_new_tokens=MAX_NEW_TOKENS,
+            prior_observations=priors,
+        )
+        self.assertEqual(replay.observations, genuine.observations)
+        self.assertEqual(replay_backend.generate_calls, 0)
+
+        changed_expected = tuple(replace(case, expected="different") for case in cases)
+        with self.assertRaises(ValueError):
+            evaluate(
+                ScriptedBackend(EXPECTED, BEHAVIOR),
+                fmt,
+                changed_expected,
+                boundary=BOUNDARY,
+                max_new_tokens=MAX_NEW_TOKENS,
+                prior_observations=priors,
+            )
+        with self.assertRaises(ValueError):
+            evaluate(
+                ScriptedBackend(EXPECTED, BEHAVIOR),
+                fmt,
+                cases,
+                boundary=(BOUNDARY[0] + 1,),
+                max_new_tokens=MAX_NEW_TOKENS,
+                prior_observations=priors,
+            )
+        changed_format = replace(fmt, user_prefix=fmt.user_prefix + "X")
+        with self.assertRaises(ValueError):
+            evaluate(
+                ScriptedBackend(EXPECTED, BEHAVIOR),
+                changed_format,
+                cases,
+                boundary=BOUNDARY,
+                max_new_tokens=MAX_NEW_TOKENS,
+                prior_observations=priors,
+            )
 
 
 class _BadEncodeBackend(ScriptedBackend):

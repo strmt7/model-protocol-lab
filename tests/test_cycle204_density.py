@@ -676,6 +676,42 @@ class TestDiff(unittest.TestCase):
                 case_screened=True
             ),
             "joint_rate": lambda p: p["candidates"]["dn-a"]["joint_k16"].update(rate=0.5),
+            "record_candidate": lambda p: p["candidates"]["dn-a"]["records"][0].update(
+                candidate="dn-b"
+            ),
+            "record_case_index_type": lambda p: p["candidates"]["dn-a"]["records"][0].update(
+                case_index=True
+            ),
+            "record_detail": lambda p: p["candidates"]["dn-a"]["records"][0].update(
+                detail="invented"
+            ),
+            "record_screened_type": lambda p: p["candidates"]["dn-a"]["records"][0].update(
+                case_screened=1
+            ),
+            "record_hash_shape": lambda p: p["candidates"]["dn-a"]["records"][0].update(
+                word_hashes=["not-a-digest"]
+            ),
+            "record_word_count": lambda p: p["candidates"]["dn-a"]["records"][0].update(
+                word_count=999
+            ),
+            "record_list_digest": lambda p: p["candidates"]["dn-a"]["records"][0].update(
+                word_list_digest="0" * 64
+            ),
+            "record_input_tokens_zero": lambda p: p["candidates"]["dn-a"]["records"][0].update(
+                input_tokens=0
+            ),
+            "record_input_tokens_huge": lambda p: p["candidates"]["dn-a"]["records"][0].update(
+                input_tokens=10**30
+            ),
+            "record_answer_digest": lambda p: p["candidates"]["dn-a"]["records"][0].update(
+                answer_digest="sha256:not-hex"
+            ),
+            "entry_status_pending": lambda p: p["candidates"]["dn-a"].update(status="pending"),
+            "entry_unavailable_with_records": lambda p: p["candidates"]["dn-a"].update(
+                status="unavailable"
+            ),
+            "protocol_seed_bool": lambda p: p["protocol"].update(seed=True),
+            "candidates_empty": lambda p: p.update(candidates={}),
         }
         for name, mutate in cases.items():
             with self.subTest(tamper=name):
@@ -791,6 +827,27 @@ class TestReportingAndCli(unittest.TestCase):
         # A stage-construction failure lands in the wrapper's
         # fail-closed fallback instead.
         self.assertEqual(result["density"], {"available": False, "detail": "density_unavailable"})
+
+
+class SignTestDomainTests(unittest.TestCase):
+    """Sign counts are exact nonnegative integers and the
+    exact tail stays computable at large n (lane E F10)."""
+
+    def test_domain_and_large_n(self):
+        with self.assertRaisesRegex(ValueError, "nonnegative integers"):
+            density.sign_test_p(-1, 0)
+        with self.assertRaisesRegex(ValueError, "nonnegative integers"):
+            density.sign_test_p(True, 0)
+        # Independent oracle at moderate n, exact equality.
+        import math as _math
+
+        def oracle(a, b):
+            n = a + b
+            k = min(a, b)
+            return min(1.0, 2.0 * (sum(_math.comb(n, i) for i in range(k + 1)) / (2**n)))
+
+        for a, b in ((400, 390), (1000, 900), (2000, 1900)):
+            self.assertEqual(density.sign_test_p(a, b), oracle(a, b))
 
 
 if __name__ == "__main__":

@@ -531,11 +531,9 @@ def oracle_configuration_digest(
         "search": [fixture_payload(case) for case in split.search],
         "held_out": [fixture_payload(case) for case in split.held_out],
         "boundary_token_ids": list(boundary),
-        "boundary_map": (
-            {name: list(ids) for name, ids in sorted(boundary_map.items())}
-            if boundary_map is not None
-            else None
-        ),
+        "boundary_map": {
+            fmt.name: list((boundary_map or {}).get(fmt.name, boundary)) for fmt in formats
+        },
         "max_new_tokens": max_new_tokens,
         "seed": seed,
         "eos_id": eos_id,

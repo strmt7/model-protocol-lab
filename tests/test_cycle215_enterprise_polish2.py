@@ -79,8 +79,15 @@ class TestZizmorLane(unittest.TestCase):
         self.assertIsInstance(job.get("timeout-minutes"), int)
         triggers = _triggers(self.doc)
         self.assertEqual(triggers["push"]["branches"], ["main"])
-        self.assertEqual(triggers["push"]["paths"], [".github/workflows/**"])
-        self.assertEqual(triggers["pull_request"]["paths"], [".github/workflows/**"])
+        # The fence requires zizmor at every candidate SHA, so
+        # the push trigger is unconditional on main (movement
+        # review Lane D F6): no paths filter may let a
+        # non-workflow push skip the lane.
+        self.assertNotIn("paths", triggers["push"])
+        self.assertEqual(
+            triggers["pull_request"]["paths"],
+            [".github/workflows/**", "tools/requirements/zizmor.txt"],
+        )
 
     def test_pinned_version_and_adjudicated_floor(self):
         # The exact command the lane runs; locally verified to exit 0

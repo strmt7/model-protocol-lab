@@ -237,6 +237,9 @@ def parse_verbalized_confidence(answer: str) -> tuple[str, int | None, str]:
         Classification code, confidence scalar (only for ok), and answer
         span with the compliant final line removed for ok, or the original
         answer for every other classification.
+    Total over all strings: never raises and never encodes
+    the answer (lone surrogates pass through str operations
+    only).
     """
     lines = answer.split("\n")
     if answer.endswith("\n"):

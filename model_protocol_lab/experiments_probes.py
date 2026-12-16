@@ -837,8 +837,15 @@ def structured_stage(
     }
 
 
-def _structured_cell_valid(entry: Any) -> bool:
-    """Structural check for one candidate cell of a structured stage."""
+def _structured_cell_valid(entry: Any, n_fixtures: int | None = None) -> bool:
+    """Structural check for one candidate cell of a structured stage.
+
+    Beyond shape, the producer's count chain is enforced
+    (movement review 2026-12-16): ``adherent == schema_ok <=
+    parse_ok <= n_evaluable <= n`` (and ``n <= n_fixtures`` when
+    the stage count is known), with each rate recomputed from
+    its count over the evaluable denominator.
+    """
     if entry is None:
         return True
     if type(entry) is not dict:
@@ -853,17 +860,31 @@ def _structured_cell_valid(entry: Any) -> bool:
         value = entry.get(key)
         if type(value) is not int or value < 0:
             return False
-    if entry["n_evaluable"] > entry["n"]:
+    if (
+        entry["n_evaluable"] > entry["n"]
+        or entry["parse_ok"] > entry["n_evaluable"]
+        or entry["schema_ok"] > entry["parse_ok"]
+        or entry["adherent"] != entry["schema_ok"]
+        or (n_fixtures is not None and entry["n"] > n_fixtures)
+    ):
         return False
-    for key in ("parse_rate", "schema_rate", "adherent_rate"):
+    evaluable = entry["n_evaluable"]
+    for key, count_key in (
+        ("parse_rate", "parse_ok"),
+        ("schema_rate", "schema_ok"),
+        ("adherent_rate", "adherent"),
+    ):
         rate = entry.get(key)
-        if rate is not None and not (type(rate) in (int, float) and 0.0 <= rate <= 1.0):
+        if evaluable == 0:
+            if rate is not None:
+                return False
+        elif (
+            type(rate) not in (int, float)
+            or not isinstance(rate, (int, float))
+            or rate != entry[count_key] / evaluable
+        ):
             return False
-    if entry["n_evaluable"] != 0:
-        return True
-    return not any(
-        entry.get(key) is not None for key in ("parse_rate", "schema_rate", "adherent_rate")
-    )
+    return True
 
 
 def structured_adherence(
@@ -903,7 +924,7 @@ def structured_adherence(
     if type(per_candidate) is not dict or not all(type(k) is str for k in per_candidate):
         return {"available": False, "detail": "stage_invalid"}
     for entry in per_candidate.values():
-        if not _structured_cell_valid(entry):
+        if not _structured_cell_valid(entry, n_fixtures):
             return {"available": False, "detail": "stage_invalid"}
     evaluable: dict[str, float] = {}
     excluded: list[str] = []

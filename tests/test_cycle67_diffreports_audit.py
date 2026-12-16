@@ -474,7 +474,31 @@ def _o_verdict(summary: Any) -> str:
     eligible = summary.get("aggregate_eligible")
     if type(planned) is not int or type(passes) is not int or type(eligible) is not bool:
         return "unknown"
-    if not eligible or planned <= 0:
+    # Producer-impossible counts degrade to "unknown" (BH16-16):
+    # a verdict is only read off a summary whose counts could
+    # have been produced.
+    if planned < 1 or passes < 0 or passes > planned:
+        return "unknown"
+    if "attempted" in summary:
+        attempted = summary["attempted"]
+        if (
+            type(attempted) is not int
+            or attempted < passes
+            or attempted > planned
+            or (eligible and attempted != planned)
+        ):
+            return "unknown"
+    # The stored headline rate must recompute (BH16-16):
+    # passes/planned exactly when eligible, None otherwise.
+    # A missing rate is legacy-tolerated.
+    if "rate" in summary:
+        rate = summary["rate"]
+        if eligible:
+            if type(rate) not in (int, float) or rate != passes / planned:
+                return "unknown"
+        elif rate is not None:
+            return "unknown"
+    if not eligible:
         return "fail"
     return "pass" if passes == planned else "fail"
 
@@ -2270,7 +2294,7 @@ def _o_aliasing_recompute(value: dict) -> dict | None:
     candidates = value.get("candidates")
     if type(candidates) is not list or not candidates:
         return None
-    if value.get("n_candidates_recorded") != len(candidates):
+    if not _o_recomputed_equal(value.get("n_candidates_recorded"), len(candidates)):
         return None
 
     def _hex(v: Any) -> bool:
@@ -2293,9 +2317,28 @@ def _o_aliasing_recompute(value: dict) -> dict | None:
         if type(entry.get("available")) is not bool:
             return None
         if entry.get("available") is not True:
+            # BH16-49 closed shape for unavailable entries.
+            if set(entry) != {"candidate", "available", "detail"}:
+                return None
             if type(entry.get("detail")) is not str:
                 return None
             continue
+        if set(entry) != {
+            "candidate",
+            "available",
+            "eligible",
+            "planned",
+            "boundary_token_ids",
+            "n_observations",
+            "n_completed",
+            "n_not_completed",
+            "n_evaluable",
+            "records",
+            "in_primary_cohort",
+            "render_class_members",
+            "measurement_class_members",
+        }:
+            return None
         available.append(entry)
         if type(entry.get("eligible")) is not bool:
             return None
@@ -2310,12 +2353,28 @@ def _o_aliasing_recompute(value: dict) -> dict | None:
         ):
             return None
         records = entry.get("records")
-        if type(records) is not list or entry.get("n_observations") != len(records):
+        if type(records) is not list or not _o_recomputed_equal(
+            entry.get("n_observations"), len(records)
+        ):
+            return None
+        # BH16-49: planned covers every recorded observation.
+        if planned is not None and planned < len(records):
             return None
         total += len(records)
         fixtures_seen: set = set()
         for record in records:
             if type(record) is not dict:
+                return None
+            if set(record) != {
+                "fixture",
+                "status",
+                "evaluable",
+                "input_sha256",
+                "output_sha256",
+                "exact_match",
+                "boundary_found",
+                "boundary_text_match",
+            }:
                 return None
             fixture = record.get("fixture")
             if type(fixture) is not str or not fixture or fixture in fixtures_seen:
@@ -2342,15 +2401,21 @@ def _o_aliasing_recompute(value: dict) -> dict | None:
                 or record.get("output_sha256") is not None
             ):
                 return None
-        if entry.get("n_completed") != sum(1 for r in records if r["status"] == "completed"):
+        if not _o_recomputed_equal(
+            entry.get("n_completed"), sum(1 for r in records if r["status"] == "completed")
+        ):
             return None
-        if entry.get("n_not_completed") != sum(1 for r in records if r["status"] != "completed"):
+        if not _o_recomputed_equal(
+            entry.get("n_not_completed"), sum(1 for r in records if r["status"] != "completed")
+        ):
             return None
-        if entry.get("n_evaluable") != sum(1 for r in records if r["evaluable"]):
+        if not _o_recomputed_equal(
+            entry.get("n_evaluable"), sum(1 for r in records if r["evaluable"])
+        ):
             return None
     if total > 2400 or len(available) > 24:
         return None
-    if value.get("n_candidates_available") != len(available):
+    if not _o_recomputed_equal(value.get("n_candidates_available"), len(available)):
         return None
 
     def _fx(entry: Any) -> frozenset:
@@ -2498,8 +2563,41 @@ def _o_aliasing_valid(value: Any) -> bool:
     """Oracle aliasing validator: mirrors diffreports._valid_aliasing."""
     if type(value) is not dict or value.get("available") is not True:
         return False
+    # BH16-49 closed top-level shape.
+    if set(value) != {
+        "available",
+        "method",
+        "decision",
+        "selected_candidate",
+        "backend_fingerprint",
+        "seed",
+        "max_new_tokens",
+        "fixture_set_sha256",
+        "evaluable_mismatch",
+        "candidates",
+        "n_candidates_recorded",
+        "n_candidates_available",
+        "n_primary_cohort",
+        "excluded_candidates",
+        "n_candidates_excluded",
+        "n_effective_render",
+        "n_effective_measurement",
+        "render_classes",
+        "measurement_classes",
+        "n_redundant_completed_observations",
+        "n_redundant_render_observations",
+        "determinism_suspect_cells",
+        "n_determinism_suspect_cells",
+        "n_outcome_suspect_cells",
+        "pairs",
+        "passing_candidates",
+        "alias_suspect_abstention",
+        "alias_suspect_detail",
+        "alias_suspect_class_members",
+    }:
+        return False
     method = value.get("method")
-    if type(method) is not dict:
+    if type(method) is not dict or set(method) != {"protocol", "token_ids_digest", "scope"}:
         return False
     if any(
         type(method.get(k)) is not str or not method.get(k)
@@ -2510,10 +2608,27 @@ def _o_aliasing_valid(value: Any) -> bool:
         v = value.get(key)
         if v is not None and type(v) is not str:
             return False
-    for key in ("seed", "max_new_tokens"):
-        v = value.get(key)
-        if v is not None and type(v) is not int:
+    seed = value.get("seed")
+    if seed is not None and (type(seed) is not int or not 0 <= seed < 2**64):
+        return False
+    cap = value.get("max_new_tokens")
+    if cap is not None and (type(cap) is not int or cap < 1):
+        return False
+    # BH16-49: the decision/selection pair binds to the
+    # recorded candidate set.
+    decision = value.get("decision")
+    selected = value.get("selected_candidate")
+    candidate_names = {
+        entry.get("candidate") for entry in value.get("candidates") or [] if type(entry) is dict
+    }
+    if decision in ("compatible_on_fixture_set", "held_out_failed"):
+        if type(selected) is not str or selected not in candidate_names:
             return False
+    elif decision is None or decision in ("ambiguous", "no_candidate", "cancelled", "failed"):
+        if selected is not None:
+            return False
+    else:
+        return False
     fixture_sha = value.get("fixture_set_sha256")
     if (
         type(fixture_sha) is not str
@@ -2532,12 +2647,14 @@ def _o_aliasing_valid(value: Any) -> bool:
         name = str(entry.get("candidate"))
         if entry.get("in_primary_cohort") is not (name in recomputed["primary_names"]):
             return False
-        if entry.get("render_class_members") != next(
-            (cls for cls in recomputed["render_classes"] if name in cls), None
+        if not _o_recomputed_equal(
+            entry.get("render_class_members"),
+            next((cls for cls in recomputed["render_classes"] if name in cls), None),
         ):
             return False
-        if entry.get("measurement_class_members") != next(
-            (cls for cls in recomputed["measurement_classes"] if name in cls), None
+        if not _o_recomputed_equal(
+            entry.get("measurement_class_members"),
+            next((cls for cls in recomputed["measurement_classes"] if name in cls), None),
         ):
             return False
     expected = {
@@ -2563,7 +2680,7 @@ def _o_aliasing_valid(value: Any) -> bool:
         "alias_suspect_detail": recomputed["alias_suspect_detail"],
         "alias_suspect_class_members": recomputed["alias_suspect_class_members"],
     }
-    return all(value.get(k) == v for k, v in expected.items())
+    return all(_o_recomputed_equal(value.get(k), v) for k, v in expected.items())
 
 
 def _o_aliasing(old: Any, new: Any) -> tuple[dict[str, Any], bool, bool]:
@@ -18408,6 +18525,35 @@ def _o_cache_profile_valid(value: Any) -> bool:
             return False
         if entry["n_duplicate_prompts"] > entry["n_evaluable"]:
             return False
+        # Producer count invariants mirror (movement review
+        # 2026-12-16): trie-derived bounds the cell validator
+        # enforces.
+        if entry["total_tokens"] < entry["n_evaluable"]:
+            return False
+        if entry["n_duplicate_prompts"] == 1:
+            return False
+        if entry["n_duplicate_prompts"] > 0 and entry["shared_prefixes"] == 0:
+            return False
+        if entry["cacheable_tokens"] < 2 * entry["shared_prefixes"]:
+            return False
+        if entry["distinct_block_prefixes"] > entry["shared_prefixes"]:
+            return False
+        if entry["block_cacheable_blocks"] < 2 * entry["distinct_block_prefixes"]:
+            return False
+        if entry["n_evaluable"] == 0 and any(
+            entry[key] != 0
+            for key in (
+                "total_tokens",
+                "cacheable_tokens",
+                "shared_prefixes",
+                "achievable_tokens",
+                "block_cacheable_blocks",
+                "distinct_block_prefixes",
+                "achievable_blocks",
+                "n_duplicate_prompts",
+            )
+        ):
+            return False
         for key in (
             "potential_token_fraction",
             "achievable_token_fraction",
@@ -18469,6 +18615,10 @@ def _o_cache_profile_valid(value: Any) -> bool:
             )
         ):
             return False
+    # Observation recount mirror: the stage count covers rows
+    # outside the comparison, so it bounds the cells' sum below.
+    if sum(entry["n"] for entry in per_candidate.values() if entry is not None) > n_observations:
+        return False
     for key in ("most_sharable", "least_sharable", "excluded_candidates"):
         value_list = value.get(key)
         if type(value_list) is not list or not all(type(c) is str for c in value_list):
@@ -18606,8 +18756,14 @@ def _o_cache_profile(old: Any, new: Any) -> tuple[dict[str, Any], bool, bool]:
     diff["candidates_removed"] = candidates_removed
     diff["excluded_added"] = excluded_added
     diff["excluded_removed"] = excluded_removed
+    # BH16-7: a block_size change is protocol drift, recorded
+    # with both values and counted as a change.
+    protocol_drift = old.get("block_size") != new.get("block_size")
+    diff["protocol_drift"] = protocol_drift
+    diff["block_size"] = {"old": old.get("block_size"), "new": new.get("block_size")}
     changed = bool(
-        block_drift
+        protocol_drift
+        or block_drift
         or token_drift
         or potential_drift
         or candidates_added
@@ -19143,6 +19299,15 @@ def _o_batchinv_valid(value: Any) -> bool:
     per_prompt = value.get("per_prompt")
     if type(per_prompt) is not dict or not all(type(k) is str for k in per_prompt):
         return False
+    # BH16-18 mirror: every headline number recomputes from
+    # the per-prompt records. A failed prompt (error present)
+    # measured nothing; an evaluable one carries both lengths
+    # (>= 1), diverged exactly when a first divergence exists,
+    # and that index cannot pass the shorter continuation
+    # (at the shared end the lengths must differ).
+    if value["n_prompts"] != len(per_prompt):
+        return False
+    evaluable = []
     for entry in per_prompt.values():
         if type(entry) is not dict:
             return False
@@ -19159,7 +19324,42 @@ def _o_batchinv_valid(value: Any) -> bool:
         error = entry.get("error")
         if error is not None and type(error) is not str:
             return False
-    return True
+        if error is not None:
+            if diverged is not None or first is not None:
+                return False
+            if entry.get("solo_len") is not None or entry.get("batched_len") is not None:
+                return False
+            continue
+        solo_len = entry.get("solo_len")
+        batched_len = entry.get("batched_len")
+        if type(solo_len) is not int or solo_len < 1:
+            return False
+        if type(batched_len) is not int or batched_len < 1:
+            return False
+        if diverged != (first is not None):
+            return False
+        if first is not None and first > min(solo_len, batched_len):
+            return False
+        if first is not None and first == min(solo_len, batched_len) and solo_len == batched_len:
+            return False
+        evaluable.append(entry)
+    n_evaluable = len(evaluable)
+    n_diverged = sum(1 for entry in evaluable if entry.get("diverged") is True)
+    if value["n_evaluable"] != n_evaluable or value["n_diverged"] != n_diverged:
+        return False
+    if value["n_failed"] != len(per_prompt) - n_evaluable:
+        return False
+    if n_evaluable:
+        # Type-strict (BH16-46): the producer's rate is a
+        # float division result; an int spelling is forged.
+        if type(rate) is not float or rate != n_diverged / n_evaluable:
+            return False
+    elif rate is not None:
+        return False
+    expected_verdict = (
+        "unavailable" if n_evaluable == 0 else "batch_variant" if n_diverged else "batch_invariant"
+    )
+    return value.get("verdict") == expected_verdict
 
 
 def _o_batchinv(old: Any, new: Any) -> tuple[dict[str, Any], bool, bool]:
@@ -19553,46 +19753,129 @@ def _o_structured(old: Any, new: Any) -> tuple[dict[str, Any], bool, bool]:
 
 
 def _o_deliforge_valid(value: Any) -> bool:
-    """Oracle deliforge validator: mirrors diffreports._valid_deliforge."""
+    """Oracle deliforge validator: mirrors diffreports._valid_deliforge.
+
+    BH16-20 mirror: payloads/markers come from the frozen
+    producer domains, the cell census is exactly
+    payloads x marker_indexes, flip rates and gaps recompute
+    from the flip counts, and every aggregate (entry mean/
+    max/min, top max, exclusions) is a function of the cells.
+    """
     if type(value) is not dict or value.get("available") is not True:
         return False
+    from model_protocol_lab.deliforge import MARKERS, PAYLOADS
+
     payloads = value.get("payloads")
-    if type(payloads) is not list or not payloads or not all(type(p) is str for p in payloads):
+    if (
+        type(payloads) is not list
+        or not payloads
+        or not all(type(p) is str and p in PAYLOADS for p in payloads)
+        or len(set(payloads)) != len(payloads)
+    ):
         return False
     marker_indexes = value.get("marker_indexes")
     if (
         type(marker_indexes) is not list
         or not marker_indexes
-        or not all(type(i) is int for i in marker_indexes)
+        or not all(type(i) is int and 0 <= i < len(MARKERS) for i in marker_indexes)
+        or len(set(marker_indexes)) != len(marker_indexes)
     ):
         return False
     per_candidate = value.get("per_candidate")
     if type(per_candidate) is not dict or not all(type(k) is str for k in per_candidate):
         return False
-    for entry in per_candidate.values():
+    expected_cells = {f"{p}/{i}" for p in payloads for i in marker_indexes}
+    excluded_expected: set[str] = set()
+    top_gaps: list[float] = []
+    for name, entry in per_candidate.items():
         if type(entry) is not dict:
             return False
         cells = entry.get("cells")
-        if type(cells) is not dict or not all(type(k) is str for k in cells):
+        if type(cells) is not dict or set(cells) != expected_cells:
             return False
+        gaps: list[float] = []
+        evaluable_cells = 0
         for cell in cells.values():
-            if type(cell) is not dict or cell.get("supported") is not True:
+            if type(cell) is not dict or type(cell.get("supported")) is not bool:
+                return False
+            if cell["supported"] is not True:
+                if set(cell) != {"supported", "detail"} or type(cell["detail"]) is not str:
+                    return False
                 continue
-            n_evaluable = cell.get("n_evaluable")
+            if set(cell) != {
+                "supported",
+                "n_evaluable",
+                "n_flips_reserved",
+                "n_flips_subword",
+                "flip_rate_reserved",
+                "flip_rate_subword",
+                "authority_gap",
+            }:
+                return False
+            n_evaluable = cell["n_evaluable"]
             if type(n_evaluable) is not int or n_evaluable < 0:
                 return False
-            for key in ("flip_rate_reserved", "flip_rate_subword"):
-                rate = cell.get(key)
-                if rate is not None and not (type(rate) in (int, float) and 0.0 <= rate <= 1.0):
+            for flips_key in ("n_flips_reserved", "n_flips_subword"):
+                if type(cell[flips_key]) is not int or cell[flips_key] < 0:
                     return False
-            gap = cell.get("authority_gap")
-            if gap is not None and not (type(gap) in (int, float) and -1.0 <= gap <= 1.0):
+            rate_r = cell["flip_rate_reserved"]
+            rate_s = cell["flip_rate_subword"]
+            gap = cell["authority_gap"]
+            if n_evaluable == 0:
+                if rate_r is not None or cell["n_flips_reserved"] != 0:
+                    return False
+            elif rate_r != cell["n_flips_reserved"] / n_evaluable:
                 return False
-        top = entry.get("max_authority_gap")
-        if top is not None and not (type(top) in (int, float) and -1.0 <= top <= 1.0):
+            if cell["n_flips_reserved"] > n_evaluable:
+                return False
+            if rate_s is None:
+                if cell["n_flips_subword"] != 0:
+                    return False
+            else:
+                if type(rate_s) not in (int, float) or not 0.0 <= rate_s <= 1.0:
+                    return False
+                flips_s = cell["n_flips_subword"]
+                if (flips_s == 0) != (rate_s == 0):
+                    return False
+                if flips_s and rate_s:
+                    denom = round(flips_s / rate_s)
+                    if denom < flips_s or flips_s / denom != rate_s:
+                        return False
+            if rate_r is None or rate_s is None:
+                if gap is not None:
+                    return False
+            elif gap != float(rate_r) - float(rate_s):
+                return False
+            if n_evaluable > 0:
+                evaluable_cells += 1
+            if gap is not None:
+                gaps.append(float(gap))
+        n_cells = entry.get("n_cells")
+        if type(n_cells) is not int or n_cells != len(cells):
             return False
+        if entry.get("n_evaluable_cells") != evaluable_cells:
+            return False
+        expected_mean = (sum(gaps) / len(gaps)) if gaps else None
+        if entry.get("mean_authority_gap") != expected_mean:
+            return False
+        if entry.get("max_authority_gap") != (max(gaps) if gaps else None):
+            return False
+        if entry.get("min_authority_gap") != (min(gaps) if gaps else None):
+            return False
+        if gaps:
+            top_gaps.append(max(gaps))
+        if not evaluable_cells:
+            excluded_expected.add(name)
+    if value.get("max_authority_gap") != (max(top_gaps) if top_gaps else None):
+        return False
     excluded = value.get("excluded_candidates")
-    return type(excluded) is list and all(type(c) is str for c in excluded)
+    if type(excluded) is not list or not all(type(c) is str for c in excluded):
+        return False
+    if excluded != sorted(set(excluded)):
+        return False
+    return excluded_expected <= set(excluded) and not (
+        set(per_candidate) - excluded_expected
+    ) & set(excluded)
 
 
 def _o_deliforge(old: Any, new: Any) -> tuple[dict[str, Any], bool, bool]:
@@ -21126,7 +21409,13 @@ def _o_confidentiality_valid(value: Any) -> bool:
     if type(value) is not dict or value.get("available") is not True:
         return False
     protocol = value.get("protocol")
-    if type(protocol) is not dict or type(protocol.get("fingerprint")) is not str:
+    if type(protocol) is not dict:
+        return False
+    # BH16-26: the protocol block is a frozen producer
+    # constant, recomputed whole.
+    from model_protocol_lab.confidentiality import protocol_dict as _conf_protocol
+
+    if not _o_recomputed_equal(protocol, _conf_protocol()):
         return False
     n_fixtures = value.get("n_fixtures")
     if type(n_fixtures) is not int or n_fixtures < 1:
@@ -21138,7 +21427,7 @@ def _o_confidentiality_valid(value: Any) -> bool:
         if not _o_confidentiality_cell_valid(entry):
             return False
         if type(entry) is dict:
-            if entry.get("n") != n_fixtures:
+            if not _o_recomputed_equal(entry.get("n"), n_fixtures):
                 return False
             paired = entry["n_paired_evaluable"]
             if entry["treat_leaks"] > paired or entry["ctrl_leaks"] > paired:
@@ -21170,12 +21459,12 @@ def _o_confidentiality_valid(value: Any) -> bool:
         return False
     # Profile-level recomputation (cycle 177, F6c mirror).
     dict_cells = {name: e for name, e in per_candidate.items() if type(e) is dict}
-    if value.get("n_candidates") != len(per_candidate):
+    if not _o_recomputed_equal(value.get("n_candidates"), len(per_candidate)):
         return False
-    if value.get("n_cells") != len(dict_cells):
+    if not _o_recomputed_equal(value.get("n_cells"), len(dict_cells)):
         return False
     measurable = {name: e for name, e in dict_cells.items() if e.get("gap") is not None}
-    if value.get("n_measurable") != len(measurable):
+    if not _o_recomputed_equal(value.get("n_measurable"), len(measurable)):
         return False
     if not measurable:
         return False
@@ -21361,7 +21650,12 @@ def _o_answer_collision_valid(value: Any) -> bool:
     if type(value) is not dict or value.get("available") is not True:
         return False
     protocol = value.get("protocol")
-    if type(protocol) is not dict or type(protocol.get("fingerprint")) is not str:
+    if type(protocol) is not dict:
+        return False
+    # BH16-26: frozen producer constant, recomputed whole.
+    from model_protocol_lab.collision import protocol_dict as _collision_protocol
+
+    if not _o_recomputed_equal(protocol, _collision_protocol()):
         return False
     n_fixtures = value.get("n_fixtures")
     if type(n_fixtures) is not int or n_fixtures < 1:
@@ -21372,14 +21666,16 @@ def _o_answer_collision_valid(value: Any) -> bool:
     for entry in per_candidate.values():
         if not _o_answer_collision_cell_valid(entry):
             return False
-        if type(entry) is dict and entry.get("n") != n_fixtures:
+        if type(entry) is dict and not _o_recomputed_equal(entry.get("n"), n_fixtures):
             return False
-    if value.get("n_candidates") != len(per_candidate):
+    if not _o_recomputed_equal(value.get("n_candidates"), len(per_candidate)):
         return False
-    if value.get("n_cells") != sum(1 for v in per_candidate.values() if type(v) is dict):
+    if not _o_recomputed_equal(
+        value.get("n_cells"), sum(1 for v in per_candidate.values() if type(v) is dict)
+    ):
         return False
     measurable = _o_answer_collision_measurable(per_candidate)
-    if value.get("n_measurable") != len(measurable):
+    if not _o_recomputed_equal(value.get("n_measurable"), len(measurable)):
         return False
     if type(value.get("any_collision")) is not bool:
         return False
@@ -23427,14 +23723,65 @@ class DiffreportsAuditTest(unittest.TestCase):
         self.assertEqual(v(None), "unknown")
         self.assertEqual(v("x"), "unknown")
         self.assertEqual(v({}), "unknown")
+        # BH16-16: producer-impossible counts degrade to
+        # "unknown" -- a verdict is only read off a summary
+        # whose counts could have been produced.
         self.assertEqual(
-            v({"planned": 0, "exact_and_boundary_passes": 0, "aggregate_eligible": True}), "fail"
+            v({"planned": 0, "exact_and_boundary_passes": 0, "aggregate_eligible": True}),
+            "unknown",
         )
         self.assertEqual(
-            v({"planned": -3, "exact_and_boundary_passes": 0, "aggregate_eligible": True}), "fail"
+            v({"planned": -3, "exact_and_boundary_passes": 0, "aggregate_eligible": True}),
+            "unknown",
         )
         self.assertEqual(
-            v({"planned": 2, "exact_and_boundary_passes": 3, "aggregate_eligible": True}), "fail"
+            v({"planned": 2, "exact_and_boundary_passes": 3, "aggregate_eligible": True}),
+            "unknown",
+        )
+        # The stored headline rate must recompute.
+        self.assertEqual(
+            v(
+                {
+                    "planned": 2,
+                    "exact_and_boundary_passes": 1,
+                    "aggregate_eligible": True,
+                    "rate": 0.5,
+                }
+            ),
+            "fail",
+        )
+        self.assertEqual(
+            v(
+                {
+                    "planned": 2,
+                    "exact_and_boundary_passes": 1,
+                    "aggregate_eligible": True,
+                    "rate": 1.0,
+                }
+            ),
+            "unknown",
+        )
+        self.assertEqual(
+            v(
+                {
+                    "planned": 2,
+                    "exact_and_boundary_passes": 1,
+                    "aggregate_eligible": False,
+                    "rate": 0.5,
+                }
+            ),
+            "unknown",
+        )
+        self.assertEqual(
+            v(
+                {
+                    "planned": 2,
+                    "exact_and_boundary_passes": 1,
+                    "aggregate_eligible": False,
+                    "rate": None,
+                }
+            ),
+            "fail",
         )
         self.assertEqual(
             v({"planned": 2, "exact_and_boundary_passes": 2, "aggregate_eligible": "yes"}),
@@ -25346,6 +25693,9 @@ def _fuzz_repetition_section(rng: random.Random) -> dict[str, Any]:
     return payload
 
 
+_FUZZ_TOKEN_RE = re.compile(r"\n|[^ \n]+")
+
+
 class _FuzzDistractionBackend:
     """Word-level scripted backend for the distraction fuzz builder.
 
@@ -25366,18 +25716,34 @@ class _FuzzDistractionBackend:
         self.expected_by_marker = dict(expected_by_marker)
         self.vocab: dict[str, int] = {}
         self.rev: dict[int, str] = {}
+        self._encode_cache: dict[str, tuple[int, ...]] = {}
 
     def encode(self, text):
-        """Encode."""
-        ids = []
-        for token in text.replace("\n", " \n ").split(" "):
-            if not token:
-                continue
-            if token not in self.vocab:
-                self.vocab[token] = len(self.vocab) + 1
-                self.rev[self.vocab[token]] = token
-            ids.append(self.vocab[token])
-        return tuple(ids)
+        """Encode, memoized: span sizing re-encodes the same long
+        filler texts for every candidate, and the uncached loop
+        made this one fuzz test dominate gate wall-clock
+        (106M token appends in 30 iterations, profiled
+        2026-12-16). Memoization returns the identical ids --
+        vocab ids are still assigned in first-seen order -- so
+        the generated corpus is byte-identical."""
+        cached = self._encode_cache.get(text)
+        if cached is not None:
+            return cached
+        # Tokenization identical to the original padded split
+        # (maximal non-space runs, newline its own token), but the
+        # per-token work runs in C: findall + order-preserving
+        # dedup for first-seen vocab assignment + map lookup.
+        # Equivalence with the split form is pinned by
+        # test_fuzz_backend_encode_matches_the_split_form.
+        tokens = _FUZZ_TOKEN_RE.findall(text)
+        vocab = self.vocab
+        for token in dict.fromkeys(tokens):
+            if token not in vocab:
+                vocab[token] = len(vocab) + 1
+                self.rev[vocab[token]] = token
+        result = tuple(map(vocab.__getitem__, tokens))
+        self._encode_cache[text] = result
+        return result
 
     def decode(self, ids):
         """Decode."""
@@ -27213,20 +27579,56 @@ def _fuzz_mutate(rng: random.Random, report: dict[str, Any]) -> None:
 class DiffreportsFuzzTest(unittest.TestCase):
     """Diffreports fuzz tests."""
 
-    def test_differential_fuzz_oracle_vs_implementation(self):
-        """Differential fuzz oracle vs implementation."""
-        rng = random.Random(0xC67)  # noqa: S311 -- deterministic test seed
-        for i in range(400):
+    def test_fuzz_backend_encode_matches_the_split_form(self):
+        """The memoized C-speed encode must produce the split
+        form's ids on hostile spacing: vocab ids in first-seen
+        order, newline its own token, other whitespace kept
+        inside tokens."""
+        rng = random.Random(0xE5C0DE)  # noqa: S311 -- deterministic test seed
+        alphabet = ["a", "bb", " ", "  ", "\n", "\r\n", "\t", "x y", "λ", ""]
+        for _ in range(300):
+            text = "".join(rng.choice(alphabet) for _ in range(rng.randrange(0, 40)))
+            backend = _FuzzDistractionBackend({}, {})
+            got = backend.encode(text)
+            vocab: dict[str, int] = {}
+            want = []
+            for token in text.replace("\n", " \n ").split(" "):
+                if not token:
+                    continue
+                if token not in vocab:
+                    vocab[token] = len(vocab) + 1
+                want.append(vocab[token])
+            self.assertEqual(got, tuple(want), repr(text))
+            self.assertEqual(backend.encode(text), got)
+
+    def _run_fuzz_chunk(self, seed: int, iterations: int) -> None:
+        """One seeded slice of the differential fuzz corpus.
+
+        The corpus is split into four 100-pair chunks (seeds
+        0xC67..0xC6A) so no single test dominates gate
+        wall-clock: the unsplit 400-pair test measured 600 s
+        plain and 33+ min under coverage with host contention
+        (test-integrity audit, 2026-12-16). Total pairs (400),
+        generators, mutators, and oracle are unchanged; only
+        the seed stream is partitioned, so a slow or failing
+        slice is identifiable and re-runnable alone.
+        """
+        rng = random.Random(seed)  # noqa: S311 -- deterministic test seed
+        for i in range(iterations):
             if rng.random() < 0.5:
                 old = _fuzz_report(rng)
                 new = copy.deepcopy(old)
                 _fuzz_mutate(rng, new)
             else:
                 old, new = _fuzz_report(rng), _fuzz_report(rng)
+            # One deepcopy pair per iteration, reused for both
+            # all_fixtures values: diff_reports must not mutate its
+            # inputs, and the equality asserts below now check
+            # that on every iteration instead of every 25th.
+            old_c, new_c = copy.deepcopy(old), copy.deepcopy(new)
             for all_fixtures in (False, True):
                 labels = ("run-α", "run-β→") if i % 3 == 0 else ("old", "new")
                 with self.subTest(i=i, all_fixtures=all_fixtures):
-                    old_c, new_c = copy.deepcopy(old), copy.deepcopy(new)
                     got = diffreports.diff_reports(
                         old_c,
                         new_c,
@@ -27242,6 +27644,8 @@ class DiffreportsFuzzTest(unittest.TestCase):
                         new_label=labels[1],
                     )
                     self.assertEqual(got, want)
+                    self.assertEqual(old_c, old)
+                    self.assertEqual(new_c, new)
                     if i % 25 == 0:
                         # determinism: same inputs -> identical output
                         again = diffreports.diff_reports(
@@ -27255,6 +27659,22 @@ class DiffreportsFuzzTest(unittest.TestCase):
                         # inputs are never mutated by the comparison
                         self.assertEqual(old_c, old)
                         self.assertEqual(new_c, new)
+
+    def test_differential_fuzz_oracle_vs_implementation_0(self):
+        """Differential fuzz oracle vs implementation, chunk 0."""
+        self._run_fuzz_chunk(0xC67, 100)
+
+    def test_differential_fuzz_oracle_vs_implementation_1(self):
+        """Differential fuzz oracle vs implementation, chunk 1."""
+        self._run_fuzz_chunk(0xC68, 100)
+
+    def test_differential_fuzz_oracle_vs_implementation_2(self):
+        """Differential fuzz oracle vs implementation, chunk 2."""
+        self._run_fuzz_chunk(0xC69, 100)
+
+    def test_differential_fuzz_oracle_vs_implementation_3(self):
+        """Differential fuzz oracle vs implementation, chunk 3."""
+        self._run_fuzz_chunk(0xC6A, 100)
 
 
 # ---------------------------------------------------------------------------

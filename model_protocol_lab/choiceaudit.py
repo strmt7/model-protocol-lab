@@ -415,7 +415,23 @@ def rank_verdict(values: Sequence[float]) -> str:
         ``correct`` for a unique maximum at index zero, ``tied`` when that
         score shares the maximum, or ``incorrect`` when another score is
         higher.
+
+    Raises
+    ------
+    ValueError
+        The sequence is empty or a score is not a finite number.
     """
+    if not values:
+        raise ValueError("rank_verdict requires at least one score")
+    for value in values:
+        if type(value) is bool or not isinstance(value, (int, float)):
+            raise ValueError("rank_verdict scores must be finite numbers")
+        try:
+            finite = math.isfinite(value)
+        except OverflowError:
+            finite = False
+        if not finite:
+            raise ValueError("rank_verdict scores must be finite numbers")
     top = max(values)
     if values[0] < top:
         return "incorrect"

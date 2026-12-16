@@ -1324,6 +1324,36 @@ class MirrorHostileLeafTests(ServingBackendsTestBase):
         # The battery is non-vacuous: most leaf corruptions reject.
         self.assertGreater(rejected, checked // 2)
 
+    def test_winner_shape_battery(self) -> None:
+        """Stop-winner shapes: eos/stop_token carry an id,
+        predicted stop_text an index, observed stop_text an
+        index-or-None plus a digest -- never raw stop text."""
+        from model_protocol_lab.diffreports_runlevel import _serving_valid_winner
+
+        cases = [
+            ({"kind": "eos", "id": 2}, True, True),
+            ({"kind": "eos", "id": -1}, True, False),
+            ({"kind": "eos", "id": True}, True, False),
+            ({"kind": "eos"}, True, False),
+            ({"kind": "stop_token", "id": 0}, False, True),
+            ({"kind": "stop_text", "index": 0}, True, True),
+            ({"kind": "stop_text", "index": -1}, True, False),
+            ({"kind": "stop_text", "index": 0, "digest": "a" * 64}, True, False),
+            ({"kind": "stop_text", "index": 0, "digest": "a" * 64}, False, True),
+            ({"kind": "stop_text", "index": None, "digest": "a" * 64}, False, True),
+            ({"kind": "stop_text", "index": 0, "digest": "short"}, False, False),
+            ({"kind": "stop_text", "text": "STOP"}, False, False),
+            ({"kind": "mystery", "id": 1}, True, False),
+            ("eos", True, False),
+            (None, True, False),
+        ]
+        for value, predicted, expected in cases:
+            self.assertEqual(
+                _serving_valid_winner(value, predicted=predicted),
+                expected,
+                msg=repr((value, predicted)),
+            )
+
     def test_diff_serving_backends_drift(self) -> None:
         """Spec: section 7.3 -- identical sections do not change;
         a different stack build is identity drift (not comparable),
@@ -1402,6 +1432,48 @@ class CliHandlerTests(ServingBackendsTestBase):
         ):
             code = servingbackends.run_exec_backends(self._args(None, out2), mock.MagicMock())
         self.assertEqual(code, 1)
+
+    def test_invalid_timeout_rejected_up_front(self) -> None:
+        """Wave 16 BH16-2: inf/nan/negative/huge timeouts exit 2
+        via parser.error before any tokenizer or network work --
+        previously OverflowError escaped as a traceback and
+        nan/negative recorded raw socket text at exit 0."""
+        import argparse
+
+        parser = argparse.ArgumentParser()
+        for bad in (float("inf"), float("nan"), -1.0, 0.0, 1e308, 86401.0):
+            out = Path(self._tmpdir.name) / "timeout.json"
+            with self.assertRaises(SystemExit) as caught:
+                servingbackends.run_exec_backends(self._args(None, out, timeout=bad), parser)
+            self.assertEqual(caught.exception.code, 2, bad)
+            self.assertFalse(out.exists(), bad)
+
+    def test_scalars_validated_without_prompt_ids(self) -> None:
+        """Wave 16 BH16-23/40: eos/min/max_new/seed validate in
+        probe mode too, the seed is u64, and id lists reject
+        Unicode-digit coercion and ids >= 2**31."""
+        import argparse
+
+        out = Path(self._tmpdir.name) / "scalars.json"
+        for overrides in (
+            {"prompt_ids": None, "max_new_tokens": 0},
+            {"prompt_ids": None, "eos_id": -3},
+            {"prompt_ids": None, "min_tokens": -2},
+        ):
+            code = servingbackends.run_exec_backends(
+                self._args(None, out, **overrides), mock.MagicMock()
+            )
+            self.assertEqual(code, 2, overrides)
+        for overrides in ({"prompt_ids": None, "seed": -1}, {"prompt_ids": None, "seed": 2**64}):
+            with self.assertRaises(SystemExit) as caught:
+                servingbackends.run_exec_backends(
+                    self._args(None, out, **overrides), argparse.ArgumentParser()
+                )
+            self.assertEqual(caught.exception.code, 2, overrides)
+        self.assertIsNone(servingbackends._parse_id_list("１,２"))
+        self.assertIsNone(servingbackends._parse_id_list("+5,05"))
+        self.assertIsNone(servingbackends._parse_id_list("2147483648"))
+        self.assertEqual(servingbackends._parse_id_list("1, 2"), (1, 2))
 
     def test_cli_dispatch(self) -> None:
         """Spec: cli ANCHOR pattern -- main() dispatches
@@ -1793,8 +1865,114 @@ class SinkLoaderStageTests(ServingBackendsTestBase):
                 "header": header,
                 "records": [],
                 "missing": [{**cell, "cell_detail": "cell_not_executed"} for cell in plan],
+                "torn_lines": 0,
             },
         )
+
+    def test_loader_drops_a_torn_final_line(self) -> None:
+        """A kill mid-append tears the last line, not the journal.
+
+        Movement review 2026-12-16: the reader raised on a partial
+        final record line and discarded the header and every
+        complete record before it. The sibling progress journal
+        drops exactly this torn tail (a final line without its LF
+        terminator), counts it, and re-executes that cell; the
+        serving reader must do the same while keeping mid-file
+        corruption fatal.
+        """
+        plan = [
+            {"candidate": "t", "fixture": "t1", "cache_position": "standalone"},
+            {"candidate": "t", "fixture": "t2", "cache_position": "standalone"},
+        ]
+        header_line = json.dumps({"header": {"kind": "exec-backends-records", "plan": plan}})
+        record = {"candidate": "t", "fixture": "t1", "cache_position": "standalone"}
+        record_line = json.dumps({"record": record})
+        torn_first = Path(self._tmpdir.name) / "torn-first.jsonl"
+        torn_first.write_text(header_line + "\n" + record_line[:40], encoding="utf-8")
+        loaded = load_records_artifact(torn_first)
+        self.assertEqual(loaded["records"], [])
+        self.assertEqual(loaded["torn_lines"], 1)
+        self.assertEqual(len(loaded["missing"]), 2)
+        torn_second = Path(self._tmpdir.name) / "torn-second.jsonl"
+        torn_second.write_text(
+            header_line + "\n" + record_line + "\n" + record_line[:40], encoding="utf-8"
+        )
+        loaded = load_records_artifact(torn_second)
+        self.assertEqual(loaded["records"], [record])
+        self.assertEqual(loaded["torn_lines"], 1)
+        self.assertEqual([entry["fixture"] for entry in loaded["missing"]], ["t2"])
+        # A complete JSON record without its LF terminator is torn
+        # too: the writer emits line+LF in one synced write, so an
+        # unterminated tail was never acknowledged complete.
+        unterminated = Path(self._tmpdir.name) / "unterminated.jsonl"
+        unterminated.write_text(header_line + "\n" + record_line, encoding="utf-8")
+        loaded = load_records_artifact(unterminated)
+        self.assertEqual(loaded["records"], [])
+        self.assertEqual(loaded["torn_lines"], 1)
+        # Corruption in a terminated mid-file line stays fatal.
+        corrupt = Path(self._tmpdir.name) / "corrupt.jsonl"
+        corrupt.write_text(
+            header_line + "\n" + record_line[:40] + "\n" + record_line + "\n", encoding="utf-8"
+        )
+        with self.assertRaises(ValueError):
+            load_records_artifact(corrupt)
+
+    def test_loader_rejects_structurally_impossible_journals(self) -> None:
+        """The reader's RTI-04 contract is bounded, strict, total.
+
+        Movement review 2026-12-16: structurally impossible
+        journals (unknown envelopes, records after the footer or
+        the budget marker, duplicate records, duplicate JSON keys,
+        a second header, a non-list plan, a record before the
+        header, a complete:false footer, an unplanned record)
+        were silently absorbed into a normal result. Every one
+        is invalid with the fixed code.
+        """
+        plan = [{"candidate": "t", "fixture": "t1", "cache_position": "standalone"}]
+        header = json.dumps({"header": {"kind": "exec-backends-records", "plan": plan}})
+        record = json.dumps(
+            {"record": {"candidate": "t", "fixture": "t1", "cache_position": "standalone"}}
+        )
+        footer = json.dumps({"footer": {"complete": True}})
+        marker = '{"budget_exceeded":true}'
+        cases = {
+            "unknown_envelope": [header, '{"mystery":1}'],
+            "record_after_footer": [header, footer, record],
+            "duplicate_record": [header, record, record],
+            "duplicate_keys": [
+                header,
+                '{"record": {"candidate": "t", "candidate": "ZZZ",'
+                ' "fixture": "t1", "cache_position": "standalone"}}',
+            ],
+            "second_header": [header, header],
+            "non_list_plan": ['{"header": {"plan": {"t": 1}}}'],
+            "missing_plan": ['{"header": {"kind": "exec-backends-records"}}'],
+            "record_before_header": [record, header],
+            "incomplete_footer": [header, '{"footer": {"complete": false}}'],
+            "record_after_marker": [header, marker, record],
+            "second_marker": [header, marker, marker],
+            "second_footer": [header, footer, footer],
+            "unplanned_record": [
+                header,
+                json.dumps(
+                    {
+                        "record": {
+                            "candidate": "t",
+                            "fixture": "nope",
+                            "cache_position": "standalone",
+                        }
+                    }
+                ),
+            ],
+            "multi_key_envelope": [header, '{"record": {}, "footer": {"complete": true}}'],
+            "marker_not_true": [header, '{"budget_exceeded":false}'],
+        }
+        for name, lines in cases.items():
+            with self.subTest(case=name):
+                path = Path(self._tmpdir.name) / f"{name}.jsonl"
+                path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    load_records_artifact(path)
 
     def test_sink_budget_marker_and_loader(self) -> None:
         """Over-budget appends write one marker and return False;
@@ -2349,6 +2527,28 @@ class CoverageBranchTests(ServingBackendsTestBase):
             out = Path(self._tmpdir.name) / "no-dir" / "x.json"
             code = self._run_handler(server, out)
             self.assertEqual(code, 1)
+
+    def test_handler_sink_write_failure_is_a_clean_refusal(self) -> None:
+        """A journal write failure mid-stage exits 1, sink closed.
+
+        Movement review 2026-12-16: an OSError from the record
+        sink during run_stage escaped the handler as a traceback
+        and left the sink unclosed, although every record already
+        appended was fsynced and the journal on disk stays
+        consistent. The handler must close the sink, report the
+        artifact failure, and return 1.
+        """
+        with _FakeServer(self.gguf) as server:
+            out = Path(self._tmpdir.name) / "disk-full.jsonl"
+            with mock.patch.object(
+                servingbackends.RecordSink, "append", side_effect=OSError("disk full")
+            ):
+                code = self._run_handler(server, out)
+            self.assertEqual(code, 1)
+            loaded = load_records_artifact(out)
+            self.assertEqual(loaded["records"], [])
+            self.assertEqual(loaded["torn_lines"], 0)
+            self.assertTrue(loaded["missing"])
 
     def _run_handler(self, server: _FakeServer, out: Path) -> int:
         with mock.patch(
@@ -4337,11 +4537,18 @@ class VllmProbeGateTests(_VllmBackendCase):
             try:
                 self.assertTrue(constructing.wait(timeout=5))
                 second = workers.submit(probe_second)
+                # second_entered proves the second probe started while
+                # construction was still held; whether it then blocked
+                # on the engine lock or constructed concurrently is
+                # decided deterministically after the join below
+                # (factory-once + overlapping unset), never by a
+                # timed negative wait that slow scheduling passes
+                # vacuously.
                 self.assertTrue(second_entered.wait(timeout=5))
-                self.assertFalse(overlapping_constructor.wait(timeout=0.25))
             finally:
                 finish_construction.set()
             self.assertIs(first.result(timeout=5), second.result(timeout=5))
+            self.assertFalse(overlapping_constructor.is_set())
             self.assertIs(backend.identity, first.result(timeout=5))
         factory.assert_called_once()
         self.assertTrue(backend.capabilities.raw_token_ids)

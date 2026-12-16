@@ -50,6 +50,7 @@ WORKFLOW_FIXTURES = {
     ),
     "docs": ("docs.yml", ("build site (mkdocs --strict)",)),
     "scorecard": ("scorecard.yml", ("Scorecard analysis",)),
+    "zizmor": ("zizmor.yml", ("zizmor (workflow security lint)",)),
 }
 
 
@@ -95,6 +96,11 @@ def _bundle(**overrides):
         "runs": runs,
         "ci_jobs": jobs.pop("ci"),
         "workflow_jobs": jobs,
+        "native_runtime": {
+            "status": "excluded",
+            "release": None,
+            "detail": "native_dependency_not_shipped",
+        },
     }
     bundle.update(overrides)
     return bundle
@@ -369,6 +375,41 @@ class CliRecordedEvidenceTests(unittest.TestCase):
             receipt = json.loads(out.getvalue())
             self.assertEqual(receipt["verdict"], "reject")
             self.assertTrue(any(r.startswith("wrong-sha:") for r in receipt["reasons"]))
+
+    def test_cli_refuses_duplicate_bundle_properties(self):
+        """Duplicate JSON properties fail closed, never last-wins.
+
+        Movement review 2026-12-16: a bundle carrying two "sha"
+        properties silently evaluated the second. The loader now
+        refuses ambiguous JSON with exit 2.
+        """
+        text = json.dumps(_bundle())
+        duplicated = text.replace('"sha":', '"sha": "' + OTHER_SHA + '", "sha":', 1)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "evidence.json"
+            path.write_text(duplicated, encoding="utf-8")
+            with redirect_stderr(io.StringIO()):
+                code = main(["--sha", SHA, "--version", "0.2.0", "--evidence-json", str(path)])
+            self.assertEqual(code, 2)
+
+    def test_failed_extra_bound_job_rejects(self):
+        """A failed non-required bound job is evidence, not noise.
+
+        Movement review 2026-12-16: continue-on-error jobs can
+        fail inside a successful run and were ignored. A skipped
+        extra stays admissible (conditional jobs).
+        """
+        bundle = _bundle()
+        bundle["workflow_jobs"]["docs"].append(
+            _job("optional docs probe", 107, conclusion="failure")
+        )
+        reasons = _reasons(bundle)
+        self.assertTrue(any("optional docs probe" in reason for reason in reasons), reasons)
+        bundle = _bundle()
+        bundle["workflow_jobs"]["docs"].append(
+            _job("conditional docs probe", 107, conclusion="skipped")
+        )
+        self.assertEqual(_reasons(bundle), [])
 
     def test_cli_rejects_failed_bundle(self):
         """Purpose: the CLI rejects when recorded evidence failed.
@@ -766,15 +807,26 @@ class NativeDependencyReleaseFenceTests(unittest.TestCase):
         )
 
     def test_historical_evidence_receipt_names_missing_native_scope(self):
-        """Historical workflow evidence does not claim current native scope."""
+        """A bundle without the native scope observation is rejected by name.
+
+        Movement review 2026-12-16: omission previously skipped
+        the native fence and accepted. Historical bundles stay
+        readable, but the current fence rejects them with the
+        missing observation named.
+        """
+        bundle = _bundle()
+        del bundle["native_runtime"]
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "evidence.json"
-            path.write_text(json.dumps(_bundle()), encoding="utf-8")
+            path.write_text(json.dumps(bundle), encoding="utf-8")
             with redirect_stdout(io.StringIO()) as out:
                 status = main(["--sha", SHA, "--version", "0.2.0", "--evidence-json", str(path)])
-            self.assertEqual(status, 0)
-            self.assertEqual(
-                json.loads(out.getvalue())["native_runtime"], {"status": "not_recorded"}
+            self.assertEqual(status, 1)
+            receipt = json.loads(out.getvalue())
+            self.assertEqual(receipt["native_runtime"], {"status": "not_recorded"})
+            self.assertTrue(
+                any("native_runtime" in reason for reason in receipt["reasons"]),
+                receipt["reasons"],
             )
 
 

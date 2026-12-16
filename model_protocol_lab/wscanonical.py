@@ -185,6 +185,19 @@ def compare_id_sequences(base_ids: object, variant_ids: object) -> bool:
     return base_ids == variant_ids
 
 
+def _entry_measured_robust(entry: dict[str, object]) -> bool:
+    """One mutation entry certifies robustness only on measured
+    evidence: evaluable fixtures exist, none diverged, and the
+    entry is not fragile."""
+    n_evaluable = entry["n_evaluable"]
+    return (
+        type(n_evaluable) is int
+        and n_evaluable > 0
+        and entry["n_ids_divergent"] == 0
+        and entry["fragile"] is False
+    )
+
+
 def aggregate_mutation_records(records: list[dict[str, object]]) -> dict[str, object]:
     """Summarize validated whitespace mutation readouts.
 
@@ -267,11 +280,11 @@ def aggregate_mutation_records(records: list[dict[str, object]]) -> dict[str, ob
         "n_fragile_mutations": n_fragile,
         "max_ids_divergence_rate": max_ids_divergence_rate,
         "max_verdict_flip_rate": max_verdict_flip_rate,
+        # Robustness is a certificate over measured evidence: a
+        # mutation with no evaluable verdicts proves nothing, so
+        # vacuous zero-count records are never robust.
         "whitespace_robust": bool(per_mutation)
-        and all(
-            entry["n_ids_divergent"] == 0 and entry["fragile"] is False
-            for entry in per_mutation.values()
-        ),
+        and all(_entry_measured_robust(entry) for entry in per_mutation.values()),
     }
 
 

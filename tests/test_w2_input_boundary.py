@@ -640,15 +640,21 @@ class RecordsArtifactReaderTests(unittest.TestCase):
         self.assertEqual(len(result["records"]), 1)
         self.assertEqual(len(result["missing"]), 1)
 
-    def test_list_candidate_in_plan_is_accounted_not_raised(self) -> None:
-        """A plan descriptor with a non-string candidate can never
-        match a record; it reports missing instead of raising."""
+    def test_list_candidate_in_plan_is_the_fixed_code(self) -> None:
+        """A plan descriptor with a non-string candidate is
+        producer-impossible (the driver keys every planned cell
+        by strings), and the journal's keyed record then belongs
+        to no planned cell: the strict reader refuses with the
+        fixed code instead of absorbing an impossible journal
+        (movement review Lane A F2). Totality is preserved --
+        the fixed ValueError, never a TypeError."""
         import tempfile
 
         with tempfile.TemporaryDirectory() as td:
             path = self._write(Path(td), self._lines(self._record(), (["x"],)))
-            result = servingbackends.load_records_artifact(path)
-        self.assertEqual(len(result["missing"]), 1)
+            with self.assertRaises(ValueError) as caught:
+                servingbackends.load_records_artifact(path)
+        self.assertEqual(str(caught.exception), "serving_backends_artifact_invalid")
 
     def test_finalized_document_form_still_loads(self) -> None:
         """Control: the single-line finalized payload form loads."""

@@ -206,6 +206,23 @@ class ConfigurationDigestTests(unittest.TestCase):
         self.assertNotEqual(base, changed_boundary)
         self.assertNotEqual(base, _native(backend, max_new_tokens=4)["configuration_digest"])
 
+    def test_digest_canonicalizes_boundary_map_spellings(self) -> None:
+        """Semantically identical boundary maps digest alike.
+
+        Movement review 2026-12-16: the digest hashed the raw
+        boundary_map spelling, so a native computed with
+        boundary_map=None was rejected by a sweep called with {}
+        or an explicit per-format default, although resolution
+        treats all three identically.
+        """
+        backend = ScriptedBackend(_script())
+        base = _native(backend)["configuration_digest"]
+        self.assertEqual(base, _native(backend, boundary_map={})["configuration_digest"])
+        explicit = {_FMT_A.name: (_BOUNDARY,), _FMT_B.name: (_BOUNDARY,)}
+        self.assertEqual(base, _native(backend, boundary_map=explicit)["configuration_digest"])
+        different = {_FMT_A.name: (_BOUNDARY + 1,)}
+        self.assertNotEqual(base, _native(backend, boundary_map=different)["configuration_digest"])
+
     def test_handmade_native_rejected_by_both_sweeps(self) -> None:
         """Test handmade native rejected by both sweeps."""
         # Pre-fix shape-only validation accepted this dict.

@@ -124,14 +124,16 @@ def _bounded_ratio(left: str, right: str, deadline: float) -> float | None:
     total = len(left) + len(right)
     if total == 0:
         return 1.0
-    matcher = SequenceMatcher(None, left, right, autojunk=False)
     queue: list[tuple[int, int, int, int]] = [(0, len(left), 0, len(right))]
     matches = 0
     while queue:
         if time.monotonic() > deadline:
             return None
         alo, ahi, blo, bhi = queue.pop()
-        i, j, size = matcher.find_longest_match(alo, ahi, blo, bhi)
+        found = _find_longest_match(left, right, alo, ahi, blo, bhi, deadline)
+        if found is None:
+            return None
+        i, j, size = found
         if size:
             matches += size
             if alo < i and blo < j:
@@ -139,6 +141,49 @@ def _bounded_ratio(left: str, right: str, deadline: float) -> float | None:
             if i + size < ahi and j + size < bhi:
                 queue.append((i + size, ahi, j + size, bhi))
     return 2.0 * matches / total
+
+
+def _find_longest_match(
+    a: str,
+    b: str,
+    alo: int,
+    ahi: int,
+    blo: int,
+    bhi: int,
+    deadline: float,
+) -> tuple[int, int, int] | None:
+    """difflib's longest-match search with the deadline inside the loop.
+
+    A single ``find_longest_match`` call on a repetitive pair is
+    uninterruptible and measured 17-208 s against a 0.5-10 s
+    deadline (wave 16, BH16-17). This is CPython difflib's
+    algorithm (autojunk off, no junk predicate, so the junk
+    extensions do not apply) with a clock check every few
+    thousand inner iterations; a completed search returns
+    exactly what ``matcher.find_longest_match`` returns.
+    """
+    # difflib's b2j with autojunk off is the full char index.
+    b2j: dict[str, list[int]] = {}
+    for j, char in enumerate(b):
+        b2j.setdefault(char, []).append(j)
+    besti, bestj, bestsize = alo, blo, 0
+    j2len: dict[int, int] = {}
+    steps = 0
+    for i in range(alo, ahi):
+        newj2len: dict[int, int] = {}
+        for j in b2j.get(a[i], ()):
+            steps += 1
+            if steps % 8192 == 0 and time.monotonic() > deadline:
+                return None
+            if j < blo:
+                continue
+            if j >= bhi:
+                break
+            k = newj2len[j] = j2len.get(j - 1, 0) + 1
+            if k > bestsize:
+                besti, bestj, bestsize = i - k + 1, j - k + 1, k
+        j2len = newj2len
+    return besti, bestj, bestsize
 
 
 def classify_pair(ratio: float, jaccard: float) -> str:

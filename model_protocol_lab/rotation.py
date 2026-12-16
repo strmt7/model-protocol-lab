@@ -816,7 +816,43 @@ def classify_rotation(
     -------
     str
         The first applicable guarded headline label.
+    The returned label is ``insufficient``, ``control_set_too_small``, ``rotation_sensitive``,
+    ``joint_collapse_dominant``, ``invariant_observed`` or ``within_mirror_control``.
+
+    Raises
+    ------
+    ValueError
+        A count is not an exact nonnegative integer, or the
+        counts lie outside the producer domain (discordant
+        subsets cannot exceed their paired population).
     """
+    # Count-domain validation (movement review lane E F3):
+    # impossible counts must fail closed, never earn a
+    # substantive label.
+    if (
+        type(n_headline) is not int
+        or type(n_flip_any) is not int
+        or type(n_all_pass) is not int
+        or type(n_all_fail) is not int
+        or type(n_mirror_paired) is not int
+        or type(n_flips_paired) is not int
+        or type(n_flips_mirror) is not int
+        or min(
+            n_headline,
+            n_flip_any,
+            n_all_pass,
+            n_all_fail,
+            n_mirror_paired,
+            n_flips_paired,
+            n_flips_mirror,
+        )
+        < 0
+        or n_flip_any + n_all_pass + n_all_fail != n_headline
+        or n_mirror_paired > n_headline
+        or n_flips_paired > n_mirror_paired
+        or n_flips_mirror > n_mirror_paired
+    ):
+        raise ValueError("invalid_discordance_counts")
     if n_headline < MIN_HEADLINE_POPULATION:
         return "insufficient"
     if n_flip_any == 0 and n_all_fail > n_all_pass:

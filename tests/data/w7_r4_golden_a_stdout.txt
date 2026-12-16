@@ -45,12 +45,17 @@
   "cache_profile": {
     "available": "both",
     "block_drift": [],
+    "block_size": {
+      "new": 16,
+      "old": 16
+    },
     "candidates_added": [],
     "candidates_removed": [],
     "changed": false,
     "excluded_added": [],
     "excluded_removed": [],
     "potential_drift": [],
+    "protocol_drift": false,
     "token_drift": []
   },
   "candidate_verdicts": [],

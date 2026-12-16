@@ -1608,5 +1608,12 @@ def generate_cases(seed: int = 0) -> tuple[FuzzCase, ...]:
     tuple[FuzzCase, ...]
         JSON, CSV and filesystem conformance cases in the fixed order, including
         the controls.
+
+    Raises
+    ------
+    ValueError
+        The seed is not an exact integer.
     """
+    if type(seed) is not int:
+        raise ValueError("fixture-fuzz seed must be an int")
     return tuple(_json_cases(seed) + _csv_cases(seed) + _file_cases())

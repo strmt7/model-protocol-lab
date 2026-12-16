@@ -21,7 +21,7 @@ for the manifest reconciliation). Produced by work package W0 of the
 
 | Surface | Identity | Class | Evidence |
 | --- | --- | --- | --- |
-| Console script | `model-protocol-lab` → `model_protocol_lab.cli:main` | stable candidate | `pyproject.toml` `[project.scripts]`; 12 commands (§1.2) |
+| Console script | `model-protocol-lab` → `model_protocol_lab.cli:console_main` | stable candidate | `pyproject.toml` `[project.scripts]`; 13 commands (§1.2; the baseline census was 12 — correction note in §1.2) |
 | Console script | `model-protocol-lab-mcp` → `model_protocol_lab.mcp_server:serve` | experimental | same; MCP server identity below |
 | Python package | `model_protocol_lab` (75 modules + `py.typed`) | mixed — per §2 | package tree at baseline |
 | MCP server | name `mpl-surface-noise-probe`, version `1.0.0`, 4 tools (§1.3) | experimental | `mcp_server.SERVER_INFO`, `mcp_server.TOOLS` |
@@ -31,7 +31,13 @@ for the manifest reconciliation). Produced by work package W0 of the
 baseline and has a written contract in this document. It does **not** mean
 release-ready; the ledger lists the findings that still block that claim.
 
-### 1.2 CLI commands (12 top-level, enumerated from the built parser)
+### 1.2 CLI commands (13 top-level, enumerated from the built parser)
+
+Correction (2026-12-16): the baseline census counted 12 commands and
+omitted `template`, which was added 2026-12-02 (`ce62600d`), after the
+baseline. The table below lists the current 13; the `template` row is
+marked post-baseline. The baseline figures elsewhere in this document
+are unchanged.
 
 | Command | Purpose (one line) | Class |
 | --- | --- | --- |
@@ -43,14 +49,17 @@ release-ready; the ledger lists the findings that still block that claim.
 | `surface-noise probe` / `diff` / `protocol` | Prompt surface-noise stability probe and its file differ | experimental |
 | `verify` | Independently re-derive a recorded decision and diagnostics; `--bundle` re-checks a sealed bundle | stable candidate |
 | `pack` | Seal a report directory into a hash-bound bundle | stable candidate |
+| `template` | Export and verify a lab format as a Transformers chat template (post-baseline, added 2026-12-02) | experimental |
 | `diff-reports` | Compare two experiment result directories or `results.json` files | stable candidate |
 | `diff-backends` | Differential-test emulated backend stop semantics | experimental |
 | `exec-backends` | Run the serving-backend protocol against a real stack (protocol `exec-backends-protocol-1`) | experimental |
 | `debug` | Interactive protocol debugger REPL (offline, tokenizer-only) | experimental |
 
-Exit-code vocabulary is uniform and documented per command in
-`docs/USAGE.md` §6: 0 success or positive verdict; 2 negative verdict or
-usage error; 1 failure before a report could be produced; 130 cancelled.
+Exit-code vocabulary is documented per command in `docs/USAGE.md`
+§6: 0 success or positive verdict; 2 negative verdict or usage error;
+1 failure before a report could be produced; 3 probe unavailable
+(`surface-noise probe`); 130 cancelled. The vocabulary is shared
+across commands, but not every code applies to every command.
 (The audit's R4 adjudication record documents three places where the §6
 table itself is stale relative to code; correcting the table is W2/W7
 documentation work, tracked in the ledger under RR-16.)

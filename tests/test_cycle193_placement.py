@@ -338,6 +338,14 @@ class TestClassify(unittest.TestCase):
         for n_paired in (0, 5, 6, 12, 24):
             for qf_only in range(7):
                 for pf_only in range(7):
+                    if qf_only + pf_only > n_paired:
+                        # Producer-impossible counts: the
+                        # classifier rejects them (Lane E F3);
+                        # the coherence claim is enumerated over
+                        # the admissible domain only.
+                        with self.assertRaises(ValueError):
+                            placement.classify_placement(n_paired, qf_only, pf_only, 0, None, False)
+                        continue
                     for n_neither in (0, 1, 2, 5, 12):
                         joint = placement.both_fail_dominant(qf_only, pf_only, n_neither)
                         for n_control in (0, 5, 6, 24):

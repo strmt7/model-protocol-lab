@@ -674,6 +674,19 @@ class TestAggregation(unittest.TestCase):
         self.assertEqual(discordance_summary(dirty)["falsified"], False)
 
 
+class RankVerdictDomainTests(unittest.TestCase):
+    """Scores are finite numbers (lane E F9): NaN never
+    earns ``correct`` through max semantics."""
+
+    def test_invalid_scores_rejected(self):
+        for bad in ([], [float("nan")], [1.0, float("inf")], ["1.0"], [True], [10**400]):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "rank_verdict"):
+                choiceaudit.rank_verdict(bad)
+        self.assertEqual(choiceaudit.rank_verdict([1.0, 0.5]), "correct")
+        self.assertEqual(choiceaudit.rank_verdict([1.0, 1.0]), "tied")
+        self.assertEqual(choiceaudit.rank_verdict([0.5, 1.0]), "incorrect")
+
+
 if __name__ == "__main__":
     unittest.main()
 

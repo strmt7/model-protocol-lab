@@ -1,0 +1,191 @@
+{
+ "backend_fingerprint": "sha256:0ac30fca97222743e85ac1aaa405d8d18f63051d2c39a69cf7261bae5cea317c",
+ "boundary_audit": {
+  "available": true,
+  "n_observations": 36,
+  "n_problem": 17,
+  "n_unusable": 0,
+  "n_usable": 36,
+  "per_candidate": {
+   "chatml": {
+    "n_observations": 12,
+    "n_problem": 5,
+    "n_usable": 12,
+    "rate": 0.4166666666666667
+   },
+   "chatml/prefix-newline": {
+    "n_observations": 12,
+    "n_problem": 7,
+    "n_usable": 12,
+    "rate": 0.5833333333333334
+   },
+   "chatml/prefix-trim": {
+    "n_observations": 12,
+    "n_problem": 5,
+    "n_usable": 12,
+    "rate": 0.4166666666666667
+   }
+  }
+ },
+ "boundary_token_ids": [
+  529,
+  29989,
+  326,
+  29918,
+  355,
+  29989,
+  29958,
+  13
+ ],
+ "checkpoint_repo": "TinyLlama/TinyLlama-1.1B-Chat-v1.0",
+ "checkpoint_revision": "fe8a4ea1ffedaf415f4da2f062534de366a451e6",
+ "configuration_digest": "sha256:2f72b87e952c2f06b5f9c9fac6014633ced26774224e25ef23f07fecaf655494",
+ "decision": "no_candidate",
+ "eos_token_id": null,
+ "executed_in": "cycle 240 (2026-11-07)",
+ "failure_taxonomy": {
+  "eos_id_considered": false,
+  "held_out": null,
+  "modes": [
+   "no-boundary-in-N",
+   "boundary-text-mismatch",
+   "eos-without-boundary",
+   "held-out-divergence",
+   "backend-error"
+  ],
+  "per_candidate": {
+   "chatml": {
+    "backend-error": 0,
+    "boundary-text-mismatch": 0,
+    "eos-without-boundary": 0,
+    "held-out-divergence": 0,
+    "no-boundary-in-N": 12
+   },
+   "chatml/prefix-newline": {
+    "backend-error": 0,
+    "boundary-text-mismatch": 0,
+    "eos-without-boundary": 0,
+    "held-out-divergence": 0,
+    "no-boundary-in-N": 12
+   },
+   "chatml/prefix-trim": {
+    "backend-error": 0,
+    "boundary-text-mismatch": 0,
+    "eos-without-boundary": 0,
+    "held-out-divergence": 0,
+    "no-boundary-in-N": 12
+   }
+  }
+ },
+ "family": "chatml",
+ "held_out": null,
+ "max_new_tokens": 64,
+ "provenance": "Derived 2026-12-16 from the banked run outputs (results.json default projection and report.html) retained in the cycles work logs; digests below bind this record to those exact bytes. Per-observation records were not retained (raw_evidence_included=false): boundary occurrence counts cannot be re-derived from this record, and no such claim is made from it.",
+ "raw_evidence_included": false,
+ "record_kind": "r2_matrix_row_evidence",
+ "report_html_sha256": "f48a71a22bea1943c206376648bbfeac974409a34e52b6c230278aa0cfac4929",
+ "results_json_sha256": "ebe1649212aee1160502d8ac7d2ea5f43e18adbe5de7743158dc595a90fd7b0c",
+ "row": "tinyllama_chatml",
+ "schema_version": 1,
+ "search": [
+  {
+   "candidate": "chatml",
+   "candidate_fingerprint": "sha256:6cad42602ea840a4c901269e7301aa8243929c2432e46e89628ec3b949effd8d",
+   "summary": {
+    "aggregate_eligible": true,
+    "attempted": 12,
+    "encoded_input_tokens": 461,
+    "exact_and_boundary_passes": 0,
+    "failure_code": null,
+    "planned": 12,
+    "rate": 0.0,
+    "retained_output_tokens": 768,
+    "status": "completed"
+   }
+  },
+  {
+   "candidate": "chatml/prefix-newline",
+   "candidate_fingerprint": "sha256:4702483edbc966c9a8071d53dcde78ebc51b5fc0764ea941062fd49df6137ac0",
+   "summary": {
+    "aggregate_eligible": true,
+    "attempted": 12,
+    "encoded_input_tokens": 473,
+    "exact_and_boundary_passes": 0,
+    "failure_code": null,
+    "planned": 12,
+    "rate": 0.0,
+    "retained_output_tokens": 768,
+    "status": "completed"
+   }
+  },
+  {
+   "candidate": "chatml/prefix-trim",
+   "candidate_fingerprint": "sha256:9ac14d110216618123add8cff424dea5a0f3e97675f7bbf1dd4906cfdcd45f78",
+   "summary": {
+    "aggregate_eligible": true,
+    "attempted": 12,
+    "encoded_input_tokens": 449,
+    "exact_and_boundary_passes": 0,
+    "failure_code": null,
+    "planned": 12,
+    "rate": 0.0,
+    "retained_output_tokens": 768,
+    "status": "completed"
+   }
+  }
+ ],
+ "seed": 0,
+ "selected_candidate": null,
+ "stop_cause_overall": {
+  "cause_counts": {
+   "eos_id": 0,
+   "max_length": 24,
+   "stop_string": 12,
+   "stop_unknown": 0
+  },
+  "cause_rates": {
+   "eos_id": 0.0,
+   "max_length": 0.6666666666666666,
+   "stop_string": 0.3333333333333333,
+   "stop_unknown": 0.0
+  },
+  "max_length_rate": 0.6666666666666666,
+  "n": 36,
+  "over_generation_rate": 0.0,
+  "would_stop_early_rate": 0.3333333333333333
+ },
+ "stop_cause_per_candidate": {
+  "chatml": {
+   "cause_counts": {
+    "eos_id": 0,
+    "max_length": 8,
+    "stop_string": 4,
+    "stop_unknown": 0
+   },
+   "n_observations": 12,
+   "would_stop_early_rate": 0.3333333333333333
+  },
+  "chatml/prefix-newline": {
+   "cause_counts": {
+    "eos_id": 0,
+    "max_length": 8,
+    "stop_string": 4,
+    "stop_unknown": 0
+   },
+   "n_observations": 12,
+   "would_stop_early_rate": 0.3333333333333333
+  },
+  "chatml/prefix-trim": {
+   "cause_counts": {
+    "eos_id": 0,
+    "max_length": 8,
+    "stop_string": 4,
+    "stop_unknown": 0
+   },
+   "n_observations": 12,
+   "would_stop_early_rate": 0.3333333333333333
+  }
+ },
+ "wall_seconds": 8736,
+ "wall_seconds_source": "cycle battery log END line (cycle 240 rows) / cycle 235 work log (gpt2 rows)"
+}

@@ -1133,6 +1133,21 @@ class ValidatorTests(unittest.TestCase):
             """Expected digest."""
             payload["candidates"]["chatml"]["records"][0]["expected_digest"] = "0" * 64
 
+        def headline_text_without_digest(payload):
+            """Headline text present but digest stripped."""
+            cell = payload["candidates"]["chatml"]["records"][0]["cells"]["prose"]
+            cell["answer_digest"] = None
+
+        def headline_digest_without_text(payload):
+            """Digest present but headline text stripped."""
+            cell = payload["candidates"]["chatml"]["records"][0]["cells"]["prose"]
+            cell["answer_text"] = None
+
+        def headline_text_digest_mismatch(payload):
+            """Headline text no longer hashes to its digest."""
+            cell = payload["candidates"]["chatml"]["records"][0]["cells"]["prose"]
+            cell["answer_text"] = "tampered-0001"
+
         for mutate in (
             protocol_fingerprint,
             ground_digest,
@@ -1150,6 +1165,9 @@ class ValidatorTests(unittest.TestCase):
             extra_top_level_key,
             n_cases_tamper,
             expected_digest,
+            headline_text_without_digest,
+            headline_digest_without_text,
+            headline_text_digest_mismatch,
         ):
             payload = self._tampered(mutate)
             self.assertFalse(diffreports._valid_record_notation(payload), mutate.__name__)
@@ -1855,6 +1873,22 @@ class CliE2ETests(unittest.TestCase):
         results = json.loads((output / "results.json").read_text(encoding="utf-8"))
         self.assertTrue(results["record_notation"]["available"])
         self.assertTrue(diffreports._valid_record_notation(results["record_notation"]))
+
+
+class GeneratorDomainTests(unittest.TestCase):
+    """Index domain is exact (lane E F4): a panel-external
+    index fails closed instead of inventing a table shape."""
+
+    def test_index_domain(self):
+        for bad_index in (-1, rn.CASE_COUNT, 10**9, True, "0"):
+            with (
+                self.subTest(index=bad_index),
+                self.assertRaisesRegex(ValueError, "case index out of range"),
+            ):
+                rn.generate_case(0, bad_index)
+        self.assertEqual(
+            rn.generate_case(0, 0)["fixture_id"], rn.generate_cases(0)[0]["fixture_id"]
+        )
 
 
 if __name__ == "__main__":

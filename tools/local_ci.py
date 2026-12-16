@@ -198,6 +198,17 @@ def source_identity(source: Path, sha: str) -> str:
         raise SourceError("checkout HEAD differs from the requested commit")
     if _git(source, "status", "--porcelain=v1", "--untracked-files=normal"):
         raise SourceError("checkout has tracked or untracked changes")
+    # Porcelain status is blind to skip-worktree (S) and
+    # assume-unchanged (lowercase) index bits, which hide local
+    # edits from the cleanliness proof (movement review
+    # 2026-12-16).
+    hidden = [
+        line
+        for line in _git(source, "ls-files", "-v").splitlines()
+        if line[:1] == "S" or (line[:1].islower() and line[:1].isalpha())
+    ]
+    if hidden:
+        raise SourceError("checkout hides changes behind index bits: " + hidden[0][2:])
     return _git(source, "rev-parse", "HEAD^{tree}")
 
 

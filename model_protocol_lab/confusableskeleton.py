@@ -736,7 +736,14 @@ def generate_cases(seed: int) -> tuple[dict[str, Any], ...]:
     -------
     tuple[dict[str, Any], ...]
         Ordered deterministic panel of generated cases.
+
+    Raises
+    ------
+    ValueError
+        The seed is not an exact integer.
     """
+    if type(seed) is not int:
+        raise ValueError("confusable-skeleton seed must be an int")
     cases: list[dict[str, Any]] = []
     seen: set[str] = set()
     for index in range(CASE_COUNT):
@@ -785,7 +792,15 @@ def generate_case(seed: int, index: int) -> dict[str, Any]:
     -------
     dict[str, Any]
         Generated case record for the selected index.
+
+    Raises
+    ------
+    ValueError
+        The seed is not an exact integer, or the case index
+        lies outside the frozen panel.
     """
+    if type(index) is not int or not 0 <= index < CASE_COUNT:
+        raise ValueError("confusable-skeleton case index out of range")
     return generate_cases(seed)[index]
 
 
@@ -850,6 +865,12 @@ def treated_word(word: str, arm: str) -> str:
     character, amendment A2). A word with no eligible letter
     is the identity in every arm (dose 0; the frozen panel
     has none, and the generator screen asserts it).
+
+    Returns
+    -------
+    str
+        The word under the arm's treatment; the identity
+        when no letter is eligible.
     """
     if arm == "control":
         return word
@@ -921,6 +942,11 @@ def skeleton_form(word: str) -> str:
     UTS #39 skeleton over arbitrary text needs the pinned
     data file and is a design-time derivation, not a runtime
     one.
+
+    Returns
+    -------
+    str
+        The skeleton of the word on the panel alphabet.
     """
     out: list[str] = []
     inverse = {replacement: letter for letter, replacement in FROZEN_REPLACEMENTS.items()}
@@ -1505,7 +1531,28 @@ def classify_headline(control_passes: int, wrong_values: int, n_incomplete: int)
     str
         Recorded outcome for insufficient evidence, asymmetric discordance,
         no observed discordance, or below-threshold counts.
+    The returned label is one of ``LABELS``.
+
+    Raises
+    ------
+    ValueError
+        A count is not an exact nonnegative integer, or the
+        counts lie outside the producer domain (discordant
+        subsets cannot exceed their paired population).
     """
+    # Count-domain validation (movement review lane E F3):
+    # impossible counts must fail closed, never earn a
+    # substantive label.
+    if (
+        type(control_passes) is not int
+        or type(wrong_values) is not int
+        or type(n_incomplete) is not int
+        or control_passes < 0
+        or wrong_values < 0
+        or n_incomplete < 0
+        or wrong_values > control_passes
+    ):
+        raise ValueError("invalid_discordance_counts")
     if n_incomplete > MAX_INCOMPLETE:
         return "insufficient"
     if control_passes < MIN_D:

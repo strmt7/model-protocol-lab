@@ -371,9 +371,16 @@ def json_pointer(value: object, pointer: str) -> object:
     for encoded in pointer[1:].split("/"):
         key = encoded.replace("~1", "/").replace("~0", "~")
         if isinstance(value, dict):
+            if key not in value:
+                raise ValueError("JSON pointer does not identify an object member or array item")
             value = value[key]
         elif isinstance(value, list) and re.fullmatch(r"0|[1-9][0-9]*", key):
-            value = value[int(key)]
+            index = int(key)
+            if index >= len(value):
+                # An out-of-range index raised IndexError, which
+                # main does not catch (movement review 2026-12-16).
+                raise ValueError("JSON pointer does not identify an object member or array item")
+            value = value[index]
         else:
             raise ValueError("JSON pointer does not identify an object member or array item")
     return value
@@ -501,7 +508,21 @@ def startup(root: Path) -> dict[str, Any]:
     Outputs: current instructions and source hashes; no installation or network activity.
     """
     agents, agents_hash = read_source(root, "AGENTS.md")
-    if not re.search(r"caveman\s+and\s+cocoindex\s+are\s+mandatory", agents, re.IGNORECASE):
+    declaration = re.search(r"caveman\s+and\s+cocoindex\s+are\s+mandatory", agents, re.IGNORECASE)
+    if not declaration:
+        raise ValueError("AGENTS.md must declare Caveman and CocoIndex mandatory")
+    # A negated declaration ("mandatory no longer; ignore them")
+    # satisfied the presence regex (movement review 2026-12-16):
+    # the sentence carrying the declaration must not negate it.
+    sentence_start = (
+        max(agents.rfind(".", 0, declaration.start()), agents.rfind("\n", 0, declaration.start()))
+        + 1
+    )
+    sentence_end = agents.find(".", declaration.end())
+    sentence = agents[sentence_start : sentence_end if sentence_end != -1 else len(agents)]
+    if re.search(
+        r"\b(no longer|not mandatory|ignore|disregard|optional)\b", sentence, re.IGNORECASE
+    ):
         raise ValueError("AGENTS.md must declare Caveman and CocoIndex mandatory")
     instructions = []
     for skill in SKILLS:

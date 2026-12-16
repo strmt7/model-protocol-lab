@@ -343,7 +343,7 @@ class DiffBackendsCliBoundTests(unittest.TestCase):
     def test_cli_rejects_over_length_stop(self) -> None:
         """Test cli rejects over length stop."""
         code, err = self._run_cli(_diff_cli_args(stops="x" * (MAX_STOP_TEXT_LEN + 1)))
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 2)  # stop caps validate pre-load (BH16-24)
         self.assertIn("stop_text_too_long", err)
         self.assertNotIn("x" * 100, err)  # the hostile text is not echoed
 
@@ -351,7 +351,7 @@ class DiffBackendsCliBoundTests(unittest.TestCase):
         """Test cli rejects over count stops."""
         stops = ",".join(f"s{i}" for i in range(MAX_STOP_TEXTS + 1))
         code, err = self._run_cli(_diff_cli_args(stops=stops))
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 2)  # stop caps validate pre-load (BH16-24)
         self.assertIn("too_many_stop_texts", err)
 
     def test_cli_accepts_valid_stops(self) -> None:

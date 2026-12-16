@@ -11566,16 +11566,22 @@ verified zero.
   own format's boundary) produced `no_candidate` in both
   families: 0 exact-and-boundary passes in 96 generations, the
   failure taxonomy recording `no-boundary-in-N` for every
-  generation — the configured boundary token sequence never
-  occurred — while the stop-cause stage classified 95 of 96
-  generations `stop_string` (the marker's text appears; its
-  tokenization does not match the configured IDs). Held-out
+  generation — a label that covers both a missing boundary
+  sequence and a present boundary with a wrong answer, so
+  it determines no boundary-occurrence count — while the
+  stop-cause stage classified 95 of 96 generations
+  `stop_string` (the marker's text appears). Held-out
   was never read: the selection rule abstained. On
-  TinyLlama-1.1B-Chat, the behavioural template probe rendered
-  its 8 frozen word-swap pairs through the checkpoint's own
-  (Zephyr-style, non-catalog) template and found no
-  content-conditional template logic; a smoke run proved the
-  adapter load-and-generate path at float32 on this host.
+  TinyLlama-1.1B-Chat, the behavioural template probe's
+  cycle-235 run ended in render errors on all 8 frozen
+  word-swap pairs (zero exercised) — a lab defect, root-caused
+  2026-12-16: the render worker never plumbed `eos_token`,
+  which the checkpoint's Zephyr-style template references in
+  every branch. Re-run with the fixed instrument the same
+  day: clean 8/8, 40 renders, no findings on the probe set
+  (evidence in `docs/evidence/2026-12-16-template-probe/`);
+  a smoke run proved the adapter load-and-generate path at
+  float32 on this host.
 - **What did not run, stated plainly:** TinyLlama's battery
   rows were killed three times by host reboots (~25, ~100,
   ~102 minutes in) and are counted as not run, as are the
@@ -12416,7 +12422,7 @@ HTTP 503.
 | DSPy GEPA | GEPA uses training traces and a validation set for reflective prompt optimization and Pareto selection. Its documented metric-call budget and separate final test set are precedents for declaring costs and withholding final evaluation data. [GEPA guide](https://dspy.ai/current/getting-started/gepa-optimization/) · [DSPy 3.5.0](https://github.com/stanfordnlp/dspy/releases/tag/3.5.0) |
 | Promptfoo and OpenAI Evals | Promptfoo runs prompts and providers across test cases with assertions. OpenAI retired its hosted Evals API and dashboard on November 30, 2026 and documents moving those evaluations to Promptfoo. A hosted Evals workflow is now a historical comparator. [Promptfoo configuration](https://www.promptfoo.dev/docs/configuration/guide/) · [Registry version](https://registry.npmjs.org/promptfoo/0.126.0) · [OpenAI migration](https://developers.openai.com/api/docs/guides/evals) |
 | Inspect AI | Evaluation logs include recorded inputs, outputs, scores and run configuration. The documented config export and replay of saved runs overlap with evidence preservation. [Inspect evaluation logs](https://inspect.aisi.org.uk/eval-logs.html) |
-| ChatLint / ChatSpec | Its current README calls the project ChatSpec and documents tokenizer and template checks including exact prefix stability. A rendered-template structure comparison is a legitimate shared workload. [Pinned README](https://github.com/dimondevceo/ChatLint/blob/d1be263a20427ba091bdeade7c0e85db2cb9f234/README.md) |
+| ChatLint | Its current README documents tokenizer and template checks including prefix stability. A rendered-template structure comparison is a legitimate shared workload. [Pinned README](https://github.com/dimondevceo/ChatLint/blob/d1be263a20427ba091bdeade7c0e85db2cb9f234/README.md) |
 | Google DeepMind gBench | The Golden Set pairs four chat-template-sensitive requests with plain-user twins, and checks for forbidden delimiters. Its documentation calls the isolation argument structural and asks for a deliberately corrupted-template control. Both the shared measurement and its uncertainty belong in a comparison. [Pinned Golden Set](https://github.com/google-deepmind/gbench/blob/4f90238c3a44882aba0f192f1a0244bedd99058f/docs/golden-set.md#chat-template-sensitivity-pairs) |
 | llama.cpp | `llama-bench` documents prompt-processing and token-generation benchmarks. Those measurements can ground runtime overhead comparisons with matched lengths and precision. A task-answer comparison needs its own fixtures and score. [Pinned benchmark README](https://github.com/ggml-org/llama.cpp/blob/f39148a953e52d6d14e92b73187e9883544dce49/tools/llama-bench/README.md) |
 | Hugging Face Transformers | The chat-template writer documents `apply_chat_template` and the generation prompt. The cache guide covers reuse of a shared prefilled prefix. Prompt IDs, emitted IDs, and input positions passed through the model have different meanings. [Template writing](https://huggingface.co/docs/transformers/v5.22.1/en/chat_templating_writing) · [Cache guide](https://huggingface.co/docs/transformers/v5.22.1/en/kv_cache) |

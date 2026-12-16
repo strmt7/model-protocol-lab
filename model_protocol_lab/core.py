@@ -984,6 +984,84 @@ _BACKEND_ERROR_CODES = frozenset(
 )
 
 
+def _prior_binds_to_case(
+    prior: Observation,
+    candidate: Format,
+    case: Fixture,
+    backend: Backend,
+    boundary: tuple[int, ...],
+    max_new_tokens: int,
+) -> bool:
+    """Recompute whether a stored observation belongs to this evaluation.
+
+    Movement review 2026-12-16: prior reuse bound only the
+    candidate and fixture names, so a stored observation from a
+    changed fixture, format, boundary, or output cap silently
+    supplied its verdicts to a different evaluation. The stored
+    record is now rebound by recomputation: the rendered prompt
+    and its encoding must reproduce ``input_text``/``input_ids``,
+    the boundary cut, decoded answer, exact-match verdict, and
+    boundary-text diagnostic must reproduce from the stored
+    output under this evaluation's boundary and expected answer,
+    and the stored output must fit this evaluation's cap.
+    Generation-time inputs a stored record cannot recompute
+    (the run seed and EOS id) remain bound by the caller's
+    configuration identity -- the CLI journal path checks the
+    configuration digest before constructing priors.
+    """
+    if not _valid_token_ids(prior.input_ids) or not _valid_token_ids(prior.output_ids):
+        return False
+    if len(prior.output_ids) > max_new_tokens:
+        return False
+    if type(prior.answer) is not str or type(prior.input_text) is not str:
+        return False
+    if type(prior.exact_match) is not bool or type(prior.boundary_found) is not bool:
+        return False
+    if prior.status == "completed":
+        if prior.error is not None:
+            return False
+    elif prior.exact_match:
+        return False
+    if prior.input_ids or prior.input_text:
+        try:
+            prompt = candidate.render(case.messages)
+            encoded = backend.encode(prompt)
+        except Exception:  # noqa: BLE001 -- a prior that cannot rebind is refused
+            return False
+        if (
+            prior.input_text != prompt
+            or not _valid_token_ids(encoded)
+            or encoded != prior.input_ids
+        ):
+            return False
+    elif prior.status == "completed":
+        return False
+    cut = first_boundary(prior.output_ids, boundary)
+    if prior.boundary_found != (cut is not None):
+        return False
+    answer_ids = prior.output_ids if cut is None else prior.output_ids[:cut]
+    if prior.status == "completed":
+        try:
+            decoded = backend.decode(answer_ids)
+        except Exception:  # noqa: BLE001 -- a prior that cannot rebind is refused
+            return False
+        if type(decoded) is not str or decoded != prior.answer:
+            return False
+        if prior.exact_match != (prior.answer == case.expected):
+            return False
+        text_match = _boundary_text_match(backend, prior.output_ids, cut, boundary, cancel=Event())
+        if prior.boundary_text_match != text_match:
+            return False
+    elif prior.answer:
+        try:
+            decoded = backend.decode(answer_ids)
+        except Exception:  # noqa: BLE001 -- a prior that cannot rebind is refused
+            return False
+        if type(decoded) is not str or decoded != prior.answer:
+            return False
+    return True
+
+
 def evaluate(
     backend: Backend,
     candidate: Format,
@@ -1137,6 +1215,9 @@ def evaluate(
                     type(prior) is not Observation
                     or prior.candidate != candidate.name
                     or prior.fixture != case.id
+                    or not _prior_binds_to_case(
+                        prior, candidate, case, backend, boundary, max_new_tokens
+                    )
                 ):
                     raise ValueError("prior observation does not match this evaluation")
                 records.append(prior)

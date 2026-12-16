@@ -914,7 +914,7 @@ CodeQL analysis `2290179186` for the same commit. The original ZIP
 matched GitHub's Actions digest and attempt metadata, and the verifier
 rejected a one-byte alteration. The independent DeepSource leg failed
 under RR-05.
-[Commit](https://github.com/strmt7/model-protocol-lab/commit/97b3c35af67ef565e9f8fa76b9742c3484898f6d) · [CodeQL observation](https://github.com/strmt7/model-protocol-lab/actions/runs/46715552473/artifacts/15524322375)
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/97b3c35af67ef565e9f8fa76b9742c3484898f6d) · [CodeQL observation](https://github.com/strmt7/model-protocol-lab/actions/runs/46715552473) (run 46715552473; artifact expired)
 
 Commit `54f666b` passed 10,639 unittest cases with five skips
 and 66,857 of 70,007 combined coverage points in the pre-push run.
@@ -929,7 +929,7 @@ artifact digest and rejected solely on Findings guard. The guard's
 original CodeQL observation matched its digest and run attempt after
 analysis 2290846467 reported zero open alerts. DeepSource remained
 unavailable under RR-05.
-[Readiness](https://github.com/strmt7/model-protocol-lab/actions/runs/46737128217/artifacts/15537713608) · [CodeQL observation](https://github.com/strmt7/model-protocol-lab/actions/runs/46730141033/artifacts/15532332873)
+[Readiness](https://github.com/strmt7/model-protocol-lab/actions/runs/46737128217) (run 46737128217; artifact expired) · [CodeQL observation](https://github.com/strmt7/model-protocol-lab/actions/runs/46730141033) (run 46730141033; artifact expired)
 
 The exact wheel and sdist rebuilt reproducibly. The extracted sdist
 executed all 206 selected modules. The installed wheel passed smoke
@@ -957,11 +957,11 @@ stdout on Python 3.11, 3.12 and 3.13. Hosted Fuzz completed 20,000
 inputs. The guard archive recorded zero open alerts after CodeQL
 analysis 2292240521 and matched GitHub's original artifact digest.
 DeepSource remained unavailable under RR-05.
-[Commit](https://github.com/strmt7/model-protocol-lab/commit/3c2bf4e6e6339c7ecce0ed4d2f4b1566f3140364) · [Fuzz](https://github.com/strmt7/model-protocol-lab/actions/runs/46761258631) · [CodeQL archive](https://github.com/strmt7/model-protocol-lab/actions/runs/46761142567/artifacts/15546453353)
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/3c2bf4e6e6339c7ecce0ed4d2f4b1566f3140364) · [Fuzz](https://github.com/strmt7/model-protocol-lab/actions/runs/46761258631) · [CodeQL archive](https://github.com/strmt7/model-protocol-lab/actions/runs/46761142567) (run 46761142567; artifact expired)
 
 The exact native Windows run passed its first seven chunks. Chunk
 eight failed one smoke test assertion because Windows resolved its
 temporary short path to the long spelling. The same directory was
 present at the expected path. The follow-up compares resolved parent
 paths and retains both repeated scratch and byte-binding checks.
-[Windows job](https://github.com/strmt7/model-protocol-lab/actions/runs/46761142540/job/143049740718) · [Original diagnostic artifact](https://github.com/strmt7/model-protocol-lab/actions/runs/46761142540/artifacts/15549522263)
+[Windows job](https://github.com/strmt7/model-protocol-lab/actions/runs/46761142540/job/143049740718) · [Original diagnostic artifact](https://github.com/strmt7/model-protocol-lab/actions/runs/46761142540) (run 46761142540; artifact expired)

@@ -57,10 +57,12 @@ combined guard failed.
 [Guard attempt](https://github.com/strmt7/model-protocol-lab/actions/runs/47236350371/attempts/2) ·
 [Stable-release ledger](STABLE_RELEASE_LEDGER.md)
 
-One worker will continue development directly on `main`. The active
-source checkout is the place for tracked edits. Research, source review,
-verification, and commits run in sequence. The hosted matrix supplies
-platform evidence through the existing workflows.
+Development continues on `main` under the collaborative-swarm model
+(AGENTS.md, standing owner requirement 2026-10-19): a single-writer
+coordinator makes tracked edits in the active source checkout, while
+read-only specialists research, review and verify in parallel and the
+coordinator re-verifies their findings before acting. The hosted
+matrix supplies platform evidence through the existing workflows.
 
 The optional native vLLM serving route has a separate dependency
 qualification blocker. The complete 153-version advisory audit of the

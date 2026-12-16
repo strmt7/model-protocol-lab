@@ -367,11 +367,9 @@ def oracle_configuration_digest(
         "search": [fixture_payload(case) for case in split.search],
         "held_out": [fixture_payload(case) for case in split.held_out],
         "boundary_token_ids": list(boundary),
-        "boundary_map": (
-            {name: list(ids) for name, ids in sorted(boundary_map.items())}
-            if boundary_map is not None
-            else None
-        ),
+        "boundary_map": {
+            fmt.name: list((boundary_map or {}).get(fmt.name, boundary)) for fmt in formats
+        },
         "max_new_tokens": max_new_tokens,
         "seed": seed,
         "eos_id": eos_id,
@@ -1340,6 +1338,22 @@ class RunExperimentMutationSensitivity(unittest.TestCase):
             diffs,
             f"expected the tie/ambiguous mismatch, got: {diffs[:5]}",
         )
+
+
+class AnswerDigestTests(unittest.TestCase):
+    """A lone-surrogate answer digests like any other
+    (BH16-28): surrogatepass encoding, never a stage crash."""
+
+    def test_lone_surrogate_answer_digests(self):
+        import hashlib
+
+        from model_protocol_lab.experiments import _answer_digest
+
+        value = "answer\ud800tail"
+        expected = hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest()
+        self.assertEqual(_answer_digest(value), expected)
+        self.assertIsNone(_answer_digest(None))
+        self.assertIsNone(_answer_digest(42))
 
 
 if __name__ == "__main__":

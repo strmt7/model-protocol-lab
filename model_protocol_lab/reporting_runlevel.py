@@ -2943,6 +2943,13 @@ def _cache_profile_section(result: dict[str, Any]) -> str:
     audit: Any = result.get("cache_profile")
     if type(audit) is not dict or not audit.get("available"):
         return ""
+    # Render only payloads the diff validator accepts: shape
+    # alone let forged fractions ("99.0%", "nan%") render as
+    # measurements (wave 16, BH16-31).
+    from .diffreports_runlevel import _valid_cache_profile
+
+    if not _valid_cache_profile(audit):
+        return ""
     per_candidate = audit.get("per_candidate")
     if type(per_candidate) is not dict:
         return ""

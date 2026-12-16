@@ -377,8 +377,14 @@ class FloatConvertibilityEdgeTests(unittest.TestCase):
         """The renderer's safe-rate helper honours the same edges."""
         self.assertEqual(reporting._valid_rate(0), 0.0)
         self.assertEqual(reporting._valid_rate(1), 1.0)
-        self.assertEqual(reporting._valid_rate(FINITE_BIG), float(FINITE_BIG))
-        self.assertEqual(reporting._valid_rate(EDGE_OK), float(EDGE_OK))
+        # A pass rate above 1 is forged, not a rate (BH16-16):
+        # 1e308 must degrade to None, never render as a percent.
+        self.assertIsNone(reporting._valid_rate(FINITE_BIG))
+        self.assertIsNone(reporting._valid_rate(1.5))
+        self.assertIsNone(reporting._valid_rate(-0.25))
+        # EDGE_OK (largest finite float) is float-convertible
+        # but still not a rate: the [0, 1] bound rejects it.
+        self.assertIsNone(reporting._valid_rate(EDGE_OK))
         # Fix cases: each raised OverflowError pre-fix.
         self.assertIsNone(reporting._valid_rate(BIG))
         self.assertIsNone(reporting._valid_rate(EDGE_OVER))

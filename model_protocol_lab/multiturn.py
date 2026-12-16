@@ -109,6 +109,16 @@ ARM_DETAILS: tuple[str, ...] = (
 MIN_PAIRED_EVALUABLE = 6
 MIN_DISCORDANT = 2
 
+#: The frozen classify_candidate outcome vocabulary, in
+#: decision order.
+OUTCOMES: tuple[str, ...] = (
+    "insufficient_evidence",
+    "self_history_drift",
+    "framing_only",
+    "below_threshold",
+    "no_drift",
+)
+
 #: 24 candidates (run_experiment's cap) x 216 generations per
 #: candidate (24 depth-2 fixtures x 4 + 24 depth-3 fixtures
 #: x 5). Generations and records are different quantities in
@@ -567,9 +577,44 @@ def classify_candidate(depths: dict[str, Any]) -> str:
     Returns
     -------
     str
-        Outcome based on paired case counts, self-history effects and
-        delivery or scripted-history differences.
+        One of ``OUTCOMES``: ``insufficient_evidence`` when no
+        depth meets the paired floor; ``self_history_drift``
+        when a self-history discordance clears the floor;
+        ``framing_only`` when only delivery or scripted
+        discordances clear it; ``below_threshold`` when
+        discordances exist under the floor; else ``no_drift``.
+
+    Raises
+    ------
+    ValueError
+        A depth block is malformed or carries counts outside
+        the producer domain (discordant pairs partition a
+        subset of the paired cases).
     """
+    if type(depths) is not dict:
+        raise ValueError("invalid_multiturn_depths")
+    for block in depths.values():
+        if type(block) is not dict:
+            raise ValueError("invalid_multiturn_depths")
+        n_paired = block.get("n_paired")
+        if type(n_paired) is not int or n_paired < 0:
+            raise ValueError("invalid_multiturn_depths")
+        for section, keys in (
+            ("self_history", ("sh_only", "sc_only")),
+            ("delivery", ("drift", "gains")),
+            ("scripted_contrast", ("drift", "gains")),
+        ):
+            counts = block.get(section)
+            if type(counts) is not dict:
+                raise ValueError("invalid_multiturn_depths")
+            pair: list[int] = []
+            for key in keys:
+                value = counts.get(key)
+                if type(value) is not int or value < 0:
+                    raise ValueError("invalid_multiturn_depths")
+                pair.append(value)
+            if sum(pair) > n_paired:
+                raise ValueError("invalid_multiturn_depths")
     evaluable = [block for block in depths.values() if block["n_paired"] >= MIN_PAIRED_EVALUABLE]
     if not evaluable:
         return "insufficient_evidence"

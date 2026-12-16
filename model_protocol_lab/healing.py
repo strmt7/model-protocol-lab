@@ -220,6 +220,9 @@ def heal_prompt_ids(
         healed_token = biased_argmax(trimmed, biases)
     except Exception as exc:  # noqa: BLE001 -- injected callable; fail closed
         raise ValueError("heal_argmax_failed") from exc
-    if type(healed_token) is not int or healed_token < 0:
+    # Membership in the vocabulary, not just non-negativity
+    # (movement review lane E F1): an out-of-vocab argmax id
+    # would silently degrade into a phantom prompt token.
+    if type(healed_token) is not int or healed_token not in set(vocab.values()):
         raise ValueError("heal_argmax_failed")
     return trimmed + (healed_token,)

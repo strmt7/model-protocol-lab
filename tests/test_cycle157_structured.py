@@ -898,14 +898,14 @@ class StructuredAdherenceTests(unittest.TestCase):
     def _stage(rates):
         """Stage."""
         return {
-            "n_fixtures": 9,
+            "n_fixtures": 8,
             "per_candidate": {
                 name: {
-                    "n": 9,
-                    "n_evaluable": 9,
-                    "parse_ok": 9,
-                    "schema_ok": 9,
-                    "adherent": 9,
+                    "n": 8,
+                    "n_evaluable": 8,
+                    "parse_ok": int(rate * 8),
+                    "schema_ok": int(rate * 8),
+                    "adherent": int(rate * 8),
                     "parse_rate": rate,
                     "schema_rate": rate,
                     "adherent_rate": rate,
@@ -941,7 +941,7 @@ class StructuredAdherenceTests(unittest.TestCase):
         """Test zero evaluable excluded."""
         stage = self._stage({"alpha": 1.0})
         stage["per_candidate"]["alpha"] = {
-            "n": 9,
+            "n": 8,
             "n_evaluable": 0,
             "parse_ok": 0,
             "schema_ok": 0,
@@ -1004,6 +1004,33 @@ class StructuredAdherenceTests(unittest.TestCase):
         stage["per_candidate"]["alpha"]["n_evaluable"] = -1
         result = structured_adherence(("alpha",), stage)
         self.assertFalse(result["available"])
+
+    def test_rejects_producer_impossible_cells(self):
+        """Counts and rates must satisfy the producer's chain.
+
+        Movement review 2026-12-16: the cell validator checked
+        only n_evaluable<=n and rate ranges, so parse_ok=99 with
+        adherent=50 over 5 evaluable validated and the analysis
+        trusted the unchecked adherent_rate. The producer chain
+        is adherent == schema_ok <= parse_ok <= n_evaluable <= n
+        <= n_fixtures, with each rate recomputed from its count.
+        """
+        cases = {
+            "parse_ok_beyond_evaluable": {"parse_ok": 99},
+            "adherent_beyond_schema": {"adherent": 8, "schema_ok": 0},
+            "schema_beyond_parse": {"parse_ok": 2, "schema_ok": 8, "adherent": 8},
+            "rate_not_recomputed": {"adherent_rate": 0.25},
+            "parse_rate_not_recomputed": {"parse_rate": 0.5},
+            "n_beyond_fixtures": {"n": 99},
+            "missing_rate_with_evaluable": {"adherent_rate": None},
+        }
+        for name, overrides in cases.items():
+            with self.subTest(case=name):
+                stage = self._stage({"alpha": 1.0})
+                stage["per_candidate"]["alpha"].update(overrides)
+                result = structured_adherence(("alpha",), stage)
+                self.assertFalse(result["available"], name)
+                self.assertEqual(result["detail"], "stage_invalid")
 
     def test_tied_weakest_all_listed(self):
         """Test tied weakest all listed."""

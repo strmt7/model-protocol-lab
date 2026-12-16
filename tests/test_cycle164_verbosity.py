@@ -1287,5 +1287,21 @@ class VerbosityCoverageGapTests(unittest.TestCase):
         self.assertIn('id="verbosity"', html)
 
 
+class OversizedCountTests(unittest.TestCase):
+    """Counts beyond float range are malformed (lane E F5):
+    excluded from candidate aggregates, rejected by the
+    distribution, never an OverflowError."""
+
+    def test_oversized_triple_excluded(self):
+        result = candidate_verbosity([(10**400, 1, False), (10, 4, True)])
+        self.assertEqual(result["n"], 2)
+        self.assertEqual(result["n_evaluable"], 1)
+        self.assertEqual(result["max_excess"], 6)
+
+    def test_oversized_excess_rejected(self):
+        with self.assertRaisesRegex(ValueError, "nonnegative ints"):
+            length_distribution([10**400])
+
+
 if __name__ == "__main__":
     unittest.main()

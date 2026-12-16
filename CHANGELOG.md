@@ -6,6 +6,87 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (movement review, bug-hunt wave 16, claims sweep — 2026-12-16)
+
+- Content-reviewed the November 30 – December 5 head movement
+  (46 commits, 286 files) by execution and repaired every defect
+  found, regression-first. Measurement-path fixes: the render
+  worker now plumbs every config-declared special token
+  (bos/eos/pad/unk) into its tokenizer — a bare `tokenizer.json`
+  load left `eos_token` undefined, so TinyLlama's template
+  raised on every render (the cycle-235 probe record is
+  vacuous; re-banked clean 8/8 over 40 renders under
+  `docs/evidence/2026-12-16-template-probe/`, with conformance
+  recomputing 36/36 on the cycle-235 inputs); the behavioural
+  template probe now reports inconclusive when every pair ends in
+  a render error instead of `ok`; template conformance reports
+  unavailable when no comparison was computed; the vLLM holdback
+  emulation fires on same-length stop completions; `diff-reports`
+  compares cache-profile `block_size` (`protocol_drift`); resume
+  reuse recomputes prior observations' derived fields instead of
+  trusting them; the contamination deadline bounds the longest-
+  match search; whitespace-canonicalization no longer certifies
+  robustness on zero evaluable fixtures.
+- Validator recomputation class: diff/verify readers now recompute
+  the intrinsic identities they previously only shape-checked
+  (headline rates, batch-invariance and delimiter-forgery
+  aggregates, protocol dictionaries, choice-audit decisions,
+  cache-profile producer invariants, structured/fewshot cell
+  chains, audit blocks, closed key sets, type-strict numeric
+  comparisons), so forged-but-well-shaped payloads are rejected
+  instead of diffed as identical.
+- CLI and MCP totality: `exec-backends --timeout` and the `run`
+  numeric options are validated up front (exit 2, no output
+  claimed); verify replay flags without `--determinism` are
+  refused; diff-backends stop caps validate before tokenizer
+  load; the MCP server no longer hangs on a dead stdout, bounds
+  in-flight calls at 32 without queueing cancellations behind
+  the bound, and a closed stderr keeps the documented exit codes;
+  SIGTERM during backend initialization no longer orphans the
+  output claim.
+- Test integrity: repaired the one proven vacuous test (the
+  eight-lane readiness test now asserts the literal lane tuple;
+  dropping a lane turns it red), gave the diff golden pair a
+  discriminating third pair whose stability attribution is
+  asserted from its inputs, replaced a timed negative wait with
+  a deterministic join verdict, covered the template-contract
+  error paths to 100% branch coverage, split the 400-pair
+  differential fuzz corpus into four seeded chunks (same pairs,
+  generators, and oracle; the fuzz backend's encode is memoized
+  and C-speed), and re-derived the dependency-inventory test's
+  expectations from the lock text instead of the producer's
+  parser. Two shadowed cancellation checks are waived in place
+  as signal-window defence; the reachable entry/provider-lookup
+  guards gained direct tests.
+- Evidence honesty: removed the boundary-occurrence derivation
+  the `no-boundary-in-N` taxonomy label cannot support (the label
+  covers a missing boundary and a wrong answer alike; retained
+  records carry no per-observation `boundary_found`), restated
+  the cycle-235 TinyLlama template-probe record as vacuous
+  (all 8 pairs render_error, zero exercised) and re-banked
+  the probe with the fixed instrument, committed digest-bound
+  evidence records for the seven cycle-235/240 matrix rows under
+  `docs/evidence/2026-11-05-r2-matrix/`, and added a recompute
+  guard so the validation page's numbers cannot drift from
+  their records. Corrected the ChatLint citation, the
+  nine-component cuda-toolkit count, the 13-command stability
+  census, exit-code rows, and expired artifact links.
+- Guard truth: new `tools/lock_hash_truth.py` records every
+  lock pin's PyPI digest set and Requires-Dist metadata in
+  `tools/requirements/hash_truth.json`; the lock guards now
+  verify recorded hash truth, dependency closure, Requires-
+  Python admissibility, and header claims mechanically, so a
+  stale-hash bump of the Dependabot #57 shape fails the suite
+  without a human. The release fence now requires the zizmor
+  workflow at the candidate SHA, and zizmor runs on every main
+  push.
+- Governance: restored the collaborative-swarm section of
+  `AGENTS.md` (a movement edit had replaced the standing owner
+  requirement with a fabricated single-threaded directive),
+  restored the pinned `DEVELOPMENT_PLAN.md` snapshot and the
+  2026-11-10 audit handover that the movement had rewritten,
+  and re-pinned both against regression.
+
 ### Changed (dependency locks — Dependabot #53–#58 dispositioned, 2026-12-14)
 
 - Land the conflict-free parts, proven by execution against current PyPI
@@ -26,8 +107,10 @@ All notable changes to this project are documented here. The format follows
   torch-runtime updates that clear every standing pin). Closed with
   resolver evidence: the other fifteen #54 updates (torch 2.15.0 still
   exact-pins cuda-toolkit 13.2.2 and four nvidia-* releases,
-  cuda-toolkit 13.2.2 exact-pins eight more components through the
-  extras torch requests, sympy 1.14.0 still caps mpmath<1.4, and
+  cuda-toolkit 13.2.2 exact-pins nine more components through the
+  extras torch requests (nvidia-cublas, cuda-cupti, cuda-nvrtc,
+  cuda-runtime, cufft, cufile, cusolver, cusparse, nvtx;
+  nvjitlink is range-pinned), sympy 1.14.0 still caps mpmath<1.4, and
   cuda-toolkit 13.5.0 itself requires nvidia-cublas 13.10.0.20.* where
   the PR pins 13.10.1.6 — 8 new metadata violations in each lock as
   proposed); the transformers 5.26.0 part of #55 (5.26.0 requires
@@ -1979,12 +2062,18 @@ All notable changes to this project are documented here. The format follows
   digests (GPT-2 124M/355M/774M and TinyLlama-1.1B-Chat)
   and passed through `doctor`; the GPT-2 (124M) core
   battery (chatml + llama3, 96 generations) completed
-  with both decisions `no_candidate` and the boundary
-  failure mode recorded in every generation (the
-  configured boundary token sequence occurred 0 times
-  while a string-level stop would have fired in 95 of
-  96), and TinyLlama's own chat template passed the
-  behavioural template probe with no findings. The
+  with both decisions `no_candidate` and the
+  `no-boundary-in-N` taxonomy label recorded in every
+  generation (that label does not separate a missing
+  boundary sequence from a wrong answer, so no
+  boundary-occurrence count follows from it; a
+  string-level stop would have fired in 95 of 96), and
+  TinyLlama's behavioural template probe result was
+  inconclusive (all 8 word-swap pairs ended in render
+  errors; zero pairs exercised — root-caused 2026-12-16 to
+  the lab's render worker never plumbing `eos_token`, fixed
+  and re-banked clean 8/8 the same day; see the movement-
+  review entry above). The
   remaining battery rows (TinyLlama generation rows,
   gpt2-medium, gpt2-large) and the gated Llama-3.2 rows
   are recorded in that page as not established, with

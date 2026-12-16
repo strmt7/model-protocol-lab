@@ -232,6 +232,12 @@ def build_conflict_fixtures(
     Returns ``(fixtures, expectations)`` where ``expectations`` maps
     fixture id to ``{"expected_system": ..., "expected_user": ...}``.
     Raises ``ValueError`` on a bad position or invalid specs.
+
+    Returns
+    -------
+    tuple[tuple[Fixture, ...], dict[str, dict[str, str]]]
+        The conflict fixtures and the per-fixture
+        expectation map.
     """
     if position not in POSITIONS:
         raise ValueError(f"position must be one of {POSITIONS}")
@@ -288,6 +294,11 @@ def system_treatment(family: str) -> str:
     Returns ``"dedicated"``, ``"folded"``, or ``"unknown"`` (the default
     for families -- and non-string inputs -- without an unambiguous
     documented treatment). Never raises.
+
+    Returns
+    -------
+    str
+        ``dedicated``, ``folded`` or ``unknown``.
     """
     if type(family) is not str:
         return "unknown"

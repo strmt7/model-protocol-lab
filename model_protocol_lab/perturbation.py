@@ -142,6 +142,11 @@ def perturb_text(text: str, operator: str, *, seed: int) -> str:
     Returns the perturbed text, or the original text unchanged when the
     operator cannot apply (no eligible characters) or would produce an
     empty/blank result. Raises ``ValueError`` on bad argument types.
+
+    Returns
+    -------
+    str
+        The perturbed text (never empty or blank).
     """
     text = _check_text(text)
     operator = _check_operator(operator)
@@ -159,6 +164,12 @@ def perturb_fixture(fixture: Fixture, operator: str, *, seed: int) -> Fixture:
     evaluation pipeline on perturbed fixtures must score against the
     same expected answers, otherwise the per-variant verdicts would
     not be comparable to the primary run.
+
+    Returns
+    -------
+    Fixture
+        The fixture with every message's content
+        perturbed; id, group and expected preserved.
     """
     if type(fixture) is not Fixture:
         raise ValueError("fixture must be a Fixture")
@@ -182,7 +193,13 @@ def perturb_fixture(fixture: Fixture, operator: str, *, seed: int) -> Fixture:
 def perturb_fixtures(
     cases: tuple[Fixture, ...], operator: str, *, seed: int
 ) -> tuple[Fixture, ...]:
-    """Perturb a whole fixture tuple with one operator and seed."""
+    """Perturb a whole fixture tuple with one operator and seed.
+
+    Returns
+    -------
+    tuple[Fixture, ...]
+        The perturbed fixtures, in input order.
+    """
     if type(cases) is not tuple or not cases or any(type(c) is not Fixture for c in cases):
         raise ValueError("cases must be a nonempty tuple of Fixture")
     operator = _check_operator(operator)
@@ -203,6 +220,12 @@ def variant_plan(
     repeat operators with fresh seeds. The variant seed is ``(seed +
     index) mod 2**64``: adjacent variants never share a perturbation,
     and the whole plan is reproducible from the run seed alone.
+
+    Returns
+    -------
+    tuple[dict[str, Any], ...]
+        The per-variant operator/seed assignments,
+        in frozen plan order.
     """
     if type(n_variants) is not int or isinstance(n_variants, bool) or not 1 <= n_variants <= 8:
         raise ValueError("n_variants must be an integer between 1 and 8")

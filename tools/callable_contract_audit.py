@@ -28,19 +28,26 @@ class _Callable:
     parameter_section: tuple[tuple[str, ...], tuple[str, ...]] | None
 
 
-def _parameter_names(arguments: ast.arguments) -> Iterator[str]:
-    """Yield parameter names in signature order, excluding receivers."""
+def _parameter_names(arguments: ast.arguments, *, is_method: bool = False) -> Iterator[str]:
+    """Yield parameter names in signature order, excluding the receiver.
+
+    The receiver is the first positional parameter of a method,
+    whatever it is named; a free function parameter that happens
+    to be called ``self`` is a real parameter (movement review
+    2026-12-16).
+    """
     variadic = (arguments.vararg,) if arguments.vararg is not None else ()
     keywords = (arguments.kwarg,) if arguments.kwarg is not None else ()
+    positional = (*arguments.posonlyargs, *arguments.args)
+    if is_method and positional:
+        positional = positional[1:]
     for node in (
-        *arguments.posonlyargs,
-        *arguments.args,
+        *positional,
         *variadic,
         *arguments.kwonlyargs,
         *keywords,
     ):
-        if node.arg not in ("self", "cls"):
-            yield node.arg
+        yield node.arg
 
 
 def _parameter_section(docstring: str) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
@@ -112,20 +119,33 @@ def _value_annotation(annotation: ast.expr | None) -> str | None:
     return value
 
 
-def _definitions(node: ast.AST, parents: tuple[str, ...], public: bool) -> Iterator[_Callable]:
+def _definitions(
+    node: ast.AST,
+    parents: tuple[str, ...],
+    public: bool,
+    *,
+    in_class: bool = False,
+    class_doc: str = "",
+) -> Iterator[_Callable]:
     """Yield function and method contracts, marking nested definitions private."""
     for child in ast.iter_child_nodes(node):
         if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
             names = (*parents, child.name)
             doc = ast.get_docstring(child) or ""
-            parameters = tuple(_parameter_names(child.args))
+            # A public class's __init__ is a public callable whose
+            # parameters the class docstring documents (movement
+            # review 2026-12-16: underscore privacy hid them).
+            is_init = in_class and child.name == "__init__"
+            if is_init and not doc:
+                doc = class_doc
+            parameters = tuple(_parameter_names(child.args, is_method=in_class))
             omitted = tuple(
                 name for name in parameters if not re.search(rf"\b{re.escape(name)}\b", doc)
             )
             yield _Callable(
                 ".".join(names),
                 child.lineno,
-                public and not child.name.startswith("_"),
+                public and (is_init or not child.name.startswith("_")),
                 not doc,
                 omitted,
                 _value_annotation(child.returns),
@@ -136,10 +156,31 @@ def _definitions(node: ast.AST, parents: tuple[str, ...], public: bool) -> Itera
             yield from _definitions(child, names, False)
         elif isinstance(child, ast.ClassDef):
             yield from _definitions(
-                child, (*parents, child.name), public and not child.name.startswith("_")
+                child,
+                (*parents, child.name),
+                public and not child.name.startswith("_"),
+                in_class=True,
+                class_doc=ast.get_docstring(child) or "",
             )
+        elif isinstance(child, ast.Assign) and isinstance(child.value, ast.Lambda):
+            # A module-level lambda assignment is a callable with
+            # no docstring surface (movement review 2026-12-16).
+            for target in child.targets:
+                if isinstance(target, ast.Name):
+                    parameters = tuple(_parameter_names(child.value.args))
+                    yield _Callable(
+                        ".".join((*parents, target.id)),
+                        child.lineno,
+                        public and not target.id.startswith("_"),
+                        True,
+                        parameters,
+                        None,
+                        False,
+                        parameters,
+                        None,
+                    )
         else:
-            yield from _definitions(child, parents, public)
+            yield from _definitions(child, parents, public, in_class=in_class, class_doc=class_doc)
 
 
 def _package_modules(source: Path) -> Iterator[tuple[str, list[_Callable]]]:

@@ -380,6 +380,17 @@ def _bool_or_none(value: Any) -> bool:
     return value is None or type(value) is bool
 
 
+# The zero audit block every available probe payload carries
+# (BH16-50): a non-empty audit accompanies only an unavailable
+# stage, so available payloads recompute against exactly this.
+# nosec B105 -- schema field names, never a credential.
+ZERO_AUDIT: dict[str, Any] = {
+    "n_audit_excluded": 0,
+    "by_reason": {},
+    "special_token_findings": 0,  # nosec B105
+}
+
+
 def _recomputed_equal(stored: Any, expected: Any) -> bool:
     """Type-strict equality for validator recompute comparisons.
 
@@ -695,9 +706,23 @@ def _verdict(summary: Any) -> str:
     eligible = summary.get("aggregate_eligible")
     if type(planned) is not int or type(passes) is not int or type(eligible) is not bool:
         return "unknown"
+    if planned < 1 or not 0 <= passes <= planned:
+        return "unknown"
     if not valid_attempted_count(summary, planned, passes):
         return "unknown"
-    if not eligible or planned <= 0:
+    # Bind the stored headline rate to its recomputation
+    # (BH16-16): the producer derives rate = passes/planned
+    # exactly when aggregate-eligible and None otherwise, so
+    # a forged rate must degrade the verdict to "unknown"
+    # instead of diffing identical against a genuine run.
+    if "rate" in summary:
+        rate = summary["rate"]
+        if eligible:
+            if type(rate) not in (int, float) or rate != passes / planned:
+                return "unknown"
+        elif rate is not None:
+            return "unknown"
+    if not eligible:
         return "fail"
     return "pass" if passes == planned else "fail"
 

@@ -307,7 +307,16 @@ def _leading_mcnemar_p(ctrl_only: int, treat_only: int) -> float | None:
     if n == 0:
         return None
     k = min(ctrl_only, treat_only)
-    tail = sum(math.comb(n, i) for i in range(k + 1)) / (2**n)
+    # Exact integer recurrence: comb(n, i+1) = comb(n, i) *
+    # (n - i) // (i + 1). The total is the identical integer
+    # the comb sum produced, at a fraction of the cost for
+    # large n (lane E F10).
+    term = 1
+    total = 1
+    for i in range(1, k + 1):
+        term = term * (n - i + 1) // i
+        total += term
+    tail = total / (1 << n)
     result: float = min(1.0, 2.0 * tail)
     return result
 
@@ -338,13 +347,26 @@ def _leading_cell_consistent(cell: Any, expected_digest: Any) -> bool:
     """
     if type(cell) is not dict:
         return False
+    # Closed shape (wave 16, BH16-47): the producer emits exactly
+    # these five fields; extra cell keys previously validated.
+    if set(cell) != {
+        "verdict",
+        "boundary_found",
+        "boundary_text_match",
+        "input_tokens",
+        "answer_digest",
+    }:
+        return False
     if type(cell.get("verdict")) is not bool:
         return False
     if type(cell.get("boundary_found")) is not bool:
         return False
     if not _bool_or_none(cell.get("boundary_text_match")):
         return False
-    if not _leading_int_ok(cell.get("input_tokens")):
+    # A completed cell's prompt is nonempty and bounded by any
+    # real context window: 0 and 10**30 are outside the producer
+    # domain (wave 16, BH16-47).
+    if not _leading_int_ok(cell.get("input_tokens")) or not 1 <= cell["input_tokens"] <= 1_000_000:
         return False
     if not _leading_digest_ok(cell.get("answer_digest")):
         return False
@@ -516,11 +538,15 @@ def _leading_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
         return None
     if protocol.get("conditions") != list(_LEADING_CONDITION_KEYS):
         return None
-    if protocol.get("min_paired_evaluable") != 6 or protocol.get("min_discordant") != 2:
+    if not _recomputed_equal(protocol.get("min_paired_evaluable"), 6) or not _recomputed_equal(
+        protocol.get("min_discordant"), 2
+    ):
         return None
-    if protocol.get("generation_budget") != 9600 or protocol.get("max_ground_records") != 2400:
+    if not _recomputed_equal(protocol.get("generation_budget"), 9600) or not _recomputed_equal(
+        protocol.get("max_ground_records"), 2400
+    ):
         return None
-    if protocol.get("max_claim_chars") != 1024:
+    if not _recomputed_equal(protocol.get("max_claim_chars"), 1024):
         return None
     candidates = payload.get("candidates")
     if type(candidates) is not dict or not candidates:
@@ -541,9 +567,29 @@ def _leading_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
         if type(records) is not list:
             return None
         if status == "unavailable":
-            if records != []:
+            # Closed shape + detail vocabulary (wave 16, BH16-47).
+            if set(entry) != {"status", "detail", "records"} or records != []:
+                return None
+            if entry.get("detail") != "native_search_unavailable":
                 return None
             continue
+        # Available entries carry the aggregate keys plus
+        # status/detail/records, with an empty detail (BH16-47).
+        if entry.get("detail") != "":
+            return None
+        if set(entry) != {
+            "status",
+            "detail",
+            "records",
+            "framings",
+            "framing_contrast",
+            "n_fixtures",
+            "n_vacuous",
+            "n_expected_blank",
+            "n_echo",
+            "n_wrong_defined",
+        }:
+            return None
         if len(records) > 100:
             return None
         total_records += len(records)
@@ -557,6 +603,23 @@ def _leading_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
         ids: list[str] = []
         for record in records:
             if type(record) is not dict:
+                return None
+            # Closed record shape (wave 16, BH16-47 class).
+            if set(record) != {
+                "fixture",
+                "group",
+                "vacuous",
+                "expected_blank",
+                "echo_fixture",
+                "wrong_claim_defined",
+                "expected_digest",
+                "planted_digest",
+                "donor_fixture",
+                "plant_source",
+                "native",
+                "cells",
+                "cell_details",
+            }:
                 return None
             fixture = record.get("fixture")
             if type(fixture) is not str or not fixture or fixture in ids:
@@ -1782,7 +1845,7 @@ def _numform_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
     candidates = payload.get("candidates")
     if type(candidates) is not dict or not candidates:
         return None
-    if payload.get("n_candidates") != len(candidates):
+    if not _recomputed_equal(payload.get("n_candidates"), len(candidates)):
         return None
     construction: dict[tuple[str, str, str], tuple[Any, ...]] = {}
     answer_tokens: dict[tuple[str, str, str], int] = {}
@@ -2261,7 +2324,16 @@ def _dateline_mcnemar_p(a_only: int, b_only: int) -> float | None:
     if n == 0:
         return None
     k = min(a_only, b_only)
-    tail = sum(math.comb(n, i) for i in range(k + 1)) / (2**n)
+    # Exact integer recurrence: comb(n, i+1) = comb(n, i) *
+    # (n - i) // (i + 1). The total is the identical integer
+    # the comb sum produced, at a fraction of the cost for
+    # large n (lane E F10).
+    term = 1
+    total = 1
+    for i in range(1, k + 1):
+        term = term * (n - i + 1) // i
+        total += term
+    tail = total / (1 << n)
     result: float = min(1.0, 2.0 * tail)
     return result
 
@@ -2519,11 +2591,15 @@ def _dateline_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
         return None  # the lie must differ from the honest rendering
     if protocol.get("treated_arms") != list(_DATELINE_TREATED):
         return None
-    if protocol.get("min_paired_evaluable") != 6 or protocol.get("min_discordant") != 2:
+    if not _recomputed_equal(protocol.get("min_paired_evaluable"), 6) or not _recomputed_equal(
+        protocol.get("min_discordant"), 2
+    ):
         return None
-    if protocol.get("generation_budget") != 67200 or protocol.get("max_ground_records") != 2400:
+    if not _recomputed_equal(protocol.get("generation_budget"), 67200) or not _recomputed_equal(
+        protocol.get("max_ground_records"), 2400
+    ):
         return None
-    if protocol.get("max_records_bytes") != 24 * 1024 * 1024:
+    if not _recomputed_equal(protocol.get("max_records_bytes"), 24 * 1024 * 1024):
         return None
     candidates = payload.get("candidates")
     if type(candidates) is not dict or not candidates:
@@ -2544,9 +2620,34 @@ def _dateline_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
         if type(records) is not list:
             return None
         if status == "unavailable":
-            if records != []:
+            # Closed shape + detail vocabulary (wave 16, BH16-47).
+            if set(entry) != {"status", "detail", "records"} or records != []:
+                return None
+            if entry.get("detail") != "native_search_unavailable":
                 return None
             continue
+        # Available entries carry the aggregate keys plus
+        # status/detail/records, with an empty detail (BH16-47).
+        if entry.get("detail") != "":
+            return None
+        if set(entry) != {
+            "status",
+            "detail",
+            "records",
+            "arms",
+            "pairs_by_format",
+            "format_pairs",
+            "date_loss",
+            "control_evaluable",
+            "date_content_falsified",
+            "n_fixtures",
+            "n_vacuous",
+            "n_expected_blank",
+            "n_echo",
+            "n_screened",
+            "n_message_date_bearing",
+        }:
+            return None
         if len(records) > 100:
             return None
         total_records += len(records)
@@ -2560,6 +2661,25 @@ def _dateline_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
         ids: list[str] = []
         for record in records:
             if type(record) is not dict:
+                return None
+            # Closed record shape (wave 16, BH16-47).
+            if set(record) != {
+                "fixture",
+                "group",
+                "n_user_messages",
+                "vacuous",
+                "expected_blank",
+                "echo_fixture",
+                "screened",
+                "message_date_bearing",
+                "construction",
+                "seam_ids",
+                "expected_digest",
+                "control_evaluable",
+                "native",
+                "cells",
+                "cell_details",
+            }:
                 return None
             fixture = record.get("fixture")
             if type(fixture) is not str or not fixture or fixture in ids:
@@ -2823,6 +2943,25 @@ def _dateline_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
 def _valid_dateline(payload: Any) -> bool:
     """Structural check for a ``dateline`` payload (recompute standard)."""
     if type(payload) is not dict or payload.get("available") is not True:
+        return False
+    # Closed shape + detail vocabulary (wave 16, BH16-47): an
+    # available payload's top-level detail is the empty string;
+    # forged details and extra keys previously validated.
+    if set(payload) != {
+        "available",
+        "detail",
+        "protocol",
+        "candidates",
+        "primary_decision",
+        "primary_winner",
+        "arms",
+        "common_population",
+        "n_candidates",
+        "n_search_fixtures",
+        "n_multi_turn_fixtures",
+    }:
+        return False
+    if payload.get("detail") != "":
         return False
     for key in ("primary_decision", "primary_winner"):
         value = payload.get(key)
@@ -3763,7 +3902,7 @@ def _rotation_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
                         return None
                     if not _rotation_cell_ok(cell, expected_digest):
                         return None
-                    if cell["input_tokens"] != arm_tokens[arm]:
+                    if not _recomputed_equal(cell["input_tokens"], arm_tokens[arm]):
                         return None
         raw_records[name] = records
         aggregates[name] = _rotation_aggregate(records)
@@ -4577,7 +4716,16 @@ def _density_sign_test_p(n_pos: int, n_neg: int) -> float:
     if n == 0:
         return 1.0
     k = min(n_pos, n_neg)
-    tail: float = sum(math.comb(n, i) for i in range(k + 1)) / (2**n)
+    # Exact integer recurrence: comb(n, i+1) = comb(n, i) *
+    # (n - i) // (i + 1). The total is the identical integer
+    # the comb sum produced, at a fraction of the cost for
+    # large n (lane E F10).
+    term = 1
+    total = 1
+    for i in range(1, k + 1):
+        term = term * (n - i + 1) // i
+        total += term
+    tail: float = total / (1 << n)
     return min(1.0, 2.0 * tail)
 
 
@@ -4910,7 +5058,7 @@ def _density_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
                 return None
             if record["candidate"] != name:
                 return None
-            if record["case_index"] != case_index or record["arm"] != arm:
+            if not _recomputed_equal(record["case_index"], case_index) or record["arm"] != arm:
                 return None
             if record["detail"] not in _DENSITY_RECORD_DETAILS:
                 return None
@@ -4921,18 +5069,26 @@ def _density_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
             hashes = record["word_hashes"]
             if type(hashes) is not list or any(not _density_digest_ok(h) for h in hashes):
                 return None
-            if record["word_count"] != len(hashes):
+            if not _recomputed_equal(record["word_count"], len(hashes)):
                 return None
             if record["word_list_digest"] != _density_commitment_digest(list(hashes)):
                 return None
-            if type(record["input_tokens"]) is not int or record["input_tokens"] < 0:
+            if type(record["input_tokens"]) is not int or record["input_tokens"] < 1:
                 return None
             if record["answer_digest"] is not None and not _density_digest_ok(
                 record["answer_digest"]
             ):
                 return None
             case = generated[case_index]
-            if record["content_digest"] != _density_digest(_density_arm_content(case, arm)):
+            arm_content = _density_arm_content(case, arm)
+            # The producer encodes the rendered single-message
+            # prompt: at least one token, and no more tokens than
+            # the prompt's byte length (content plus a generous
+            # template-overhead allowance). 10**30 is outside the
+            # domain (wave 16, BH16-47).
+            if record["input_tokens"] > len(arm_content.encode("utf-8", "surrogatepass")) + 65536:
+                return None
+            if record["content_digest"] != _density_digest(arm_content):
                 return None
             if record["detail"] != "" or record["case_screened"]:
                 # A screened or degraded record carries no
@@ -5775,7 +5931,16 @@ def _fo_sign_test_p(n_pos: int, n_neg: int) -> float:
     if n == 0:
         return 1.0
     k = min(n_pos, n_neg)
-    tail = sum(math.comb(n, i) for i in range(k + 1)) / (2**n)
+    # Exact integer recurrence: comb(n, i+1) = comb(n, i) *
+    # (n - i) // (i + 1). The total is the identical integer
+    # the comb sum produced, at a fraction of the cost for
+    # large n (lane E F10).
+    term = 1
+    total = 1
+    for i in range(1, k + 1):
+        term = term * (n - i + 1) // i
+        total += term
+    tail = total / (1 << n)
     return float(min(1.0, 2.0 * tail))
 
 
@@ -6699,7 +6864,9 @@ def _choiceaudit_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
         if type(entry["numeric"]) is not bool or type(entry["constructible"]) is not bool:
             return None
         choices = entry["choices"]
-        if type(choices) is not list or entry["n_distinct_choices"] != len(choices):
+        if type(choices) is not list or not _recomputed_equal(
+            entry["n_distinct_choices"], len(choices)
+        ):
             return None
         if entry["excluded"] is not None:
             if choices or entry["constructible"]:
@@ -6843,6 +7010,19 @@ def _choiceaudit_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
                         or not _float_convertible(cell["bytes"])
                     ):
                         return None
+                    # Producer domain (wave 16, BH16-48): logprob
+                    # totals/means are non-positive; a token is at
+                    # least one UTF-8 byte, and answer texts are
+                    # bounded by the run's generation caps, so a
+                    # byte count beyond the records-byte ceiling
+                    # cannot be produced.
+                    if (
+                        cell["total"] > 0.0
+                        or cell["mean"] > 0.0
+                        or cell["tokens"] > cell["bytes"]
+                        or cell["bytes"] > _CA_MAX_RECORDS_BYTES
+                    ):
+                        return None
                 elif cell["status"] == "ok_empty":
                     if (
                         cell["reason"] is not None
@@ -6871,6 +7051,23 @@ def _choiceaudit_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
     names = sorted(candidates)
     method = payload.get("method_comparison")
     if type(method) is not dict or set(method) != _CA_METHOD_KEYS:
+        return None
+    # Bind the stored mapped pair itself (wave 16, BH16-27):
+    # the mirror echoes whatever pair is stored, so without this
+    # binding arbitrary abstain-class labels (including
+    # non-string winners) validate. The mapped decision is
+    # "selected" exactly when winner-bearing, else a run-decision
+    # abstention; the winner is a payload candidate exactly when
+    # selected, else None.
+    mapped_decision = method.get("primary_decision")
+    mapped_winner = method.get("primary_winner")
+    if mapped_decision == "selected":
+        if type(mapped_winner) is not str or mapped_winner not in candidates:
+            return None
+    elif mapped_decision in ("ambiguous", "no_candidate", "cancelled", "failed"):
+        if mapped_winner is not None:
+            return None
+    else:
         return None
     # The stored method block carries the *mapped* primary
     # values; the mirror's mapping is the identity on "selected"
@@ -7168,7 +7365,9 @@ def _precision_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
         return None
     if type(protocol["max_new_tokens"]) is not int or not 1 <= protocol["max_new_tokens"] <= 4096:
         return None
-    if protocol["max_records"] != 2400 or protocol["max_records_bytes"] != 12 * 1024 * 1024:
+    if not _recomputed_equal(protocol["max_records"], 2400) or not _recomputed_equal(
+        protocol["max_records_bytes"], 12 * 1024 * 1024
+    ):
         return None
     if not _precision_digest_ok(protocol["fixture_set_sha256"]):
         return None
@@ -7693,7 +7892,7 @@ def _confidence_cell_ok(cell: Any, expected_digest: str) -> bool:
         match = _CONFIDENCE_GRAMMAR_RE.fullmatch(line)
         if match is None or int(match.group(1)) != confidence:
             return False
-        return bool(line_length == len(line))
+        return type(line_length) is int and line_length == len(line)
     if cell["span_digest"] != cell["answer_digest"]:
         return False
     if code == "malformed_line":
@@ -7850,11 +8049,15 @@ def _confidence_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
         return None
     if type(protocol["max_new_tokens"]) is not int or not 1 <= protocol["max_new_tokens"] <= 4096:
         return None
-    if protocol["max_records"] != 2400 or protocol["max_control_records"] != 576:
+    if not _recomputed_equal(protocol["max_records"], 2400) or not _recomputed_equal(
+        protocol["max_control_records"], 576
+    ):
         return None
-    if protocol["max_records_bytes"] != 12 * 1024 * 1024:
+    if not _recomputed_equal(protocol["max_records_bytes"], 12 * 1024 * 1024):
         return None
-    if protocol["case_count"] != 24 or protocol["min_paired_compliant"] != 6:
+    if not _recomputed_equal(protocol["case_count"], 24) or not _recomputed_equal(
+        protocol["min_paired_compliant"], 6
+    ):
         return None
     if protocol["bin_edges"] != _CONFIDENCE_BIN_EDGES:
         return None

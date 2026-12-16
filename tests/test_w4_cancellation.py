@@ -16,6 +16,7 @@ acceptance text, never from the pre-fix behaviour.
 import io
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -251,6 +252,79 @@ class BatchStageCancelTests(unittest.TestCase):
         self.assertEqual((backend.solo_calls, backend.batch_calls), (1, 1))
 
 
+class ConsoleWrapperTests(unittest.TestCase):
+    """Lane C F3 unit contract: the console wrappers swallow a
+    closed-pipe error (discarding the descriptor) and keep the
+    command's status, while any other OSError still raises."""
+
+    def _dead_stream(self, error):
+        class Dead:
+            def write(self, text):
+                raise error
+
+            def flush(self):
+                raise error
+
+            def fileno(self):
+                raise OSError("no fd")
+
+        return Dead()
+
+    def test_stderr_closed_pipe_is_swallowed_and_discarded(self):
+        import errno
+        from unittest import mock
+
+        from model_protocol_lab import cli
+
+        wrapper = cli._ConsoleStderr(self._dead_stream(OSError(errno.EPIPE, "gone")))
+        with mock.patch.object(cli.platform_caps, "discard_closed_output") as discard:
+            self.assertEqual(wrapper.write("diagnostic"), len("diagnostic"))
+            discard.assert_called_once()
+            # Dead from here on: writes and flushes are no-ops.
+            self.assertEqual(wrapper.write("more"), 4)
+            wrapper.writelines(["a", "b"])
+            wrapper.flush()
+
+    def test_stderr_other_oserror_raises(self):
+        import errno
+
+        from model_protocol_lab import cli
+
+        wrapper = cli._ConsoleStderr(self._dead_stream(OSError(errno.ENOSPC, "full")))
+        with self.assertRaises(OSError):
+            wrapper.write("diagnostic")
+        with self.assertRaises(OSError):
+            wrapper.flush()
+
+    def test_stdout_closed_pipe_raises_stdout_closed(self):
+        import errno
+
+        from model_protocol_lab import cli
+
+        wrapper = cli._ConsoleStdout(self._dead_stream(OSError(errno.EPIPE, "gone")))
+        with self.assertRaises(cli._StdoutClosed):
+            wrapper.write("payload")
+        with self.assertRaises(cli._StdoutClosed):
+            wrapper.flush()
+
+    def test_console_main_flushes_stderr_on_system_exit(self):
+        """argparse exits through SystemExit: console_main still
+        flushes the stderr wrapper before re-raising."""
+        import io
+        from unittest import mock
+
+        from model_protocol_lab import cli
+
+        err = io.StringIO()
+        with (
+            mock.patch.object(cli.sys, "stdout", io.StringIO()),
+            mock.patch.object(cli.sys, "stderr", err),
+            mock.patch.object(cli, "main", side_effect=SystemExit(2)),
+            self.assertRaises(SystemExit),
+        ):
+            cli.console_main()
+
+
 class DoctorCancelTests(unittest.TestCase):
     """Test doctor cancel."""
 
@@ -296,6 +370,35 @@ class DoctorCancelTests(unittest.TestCase):
             result = doctor.marker_isolation("/checkpoint", _formats(), _cases(), cancel=cancel)
         self.assertEqual(result, {"status": "unavailable", "detail": "cancelled", "probes": []})
         tokenizer.encode.assert_called_once()
+
+    def test_marker_isolation_case_boundary_check_stops_before_next_case(self):
+        """Cancel landing exactly at a case boundary stops
+        before the next case's baseline encode (lane F F4):
+        the per-case check is the only guard in that window --
+        without it the next case spends a baseline encode
+        before the per-marker check fires. The encode count
+        is the discriminating assertion."""
+        from model_protocol_lab.control_tokens import HOSTILE_MARKER_STRINGS
+
+        cancel = Event()
+        tokenizer = mock.Mock(all_special_ids=(29,), added_tokens_decoder={})
+        calls = {"n": 0}
+        case_one_encodes = 1 + len(HOSTILE_MARKER_STRINGS)
+
+        def encode(_text, **_options):
+            calls["n"] += 1
+            if calls["n"] == case_one_encodes:
+                cancel.set()
+            return [29]
+
+        tokenizer.encode.side_effect = encode
+        with (
+            mock.patch.object(doctor, "_directory", return_value=Path("/checkpoint")),
+            mock.patch.object(doctor, "_build_primary_tokenizer", return_value=tokenizer),
+        ):
+            result = doctor.marker_isolation("/checkpoint", _formats()[:1], _cases(), cancel=cancel)
+        self.assertEqual(result, {"status": "unavailable", "detail": "cancelled", "probes": []})
+        self.assertEqual(calls["n"], case_one_encodes)
 
     def test_conformance_cancelled_mid_sweep_discards_partial(self):
         """Test conformance cancelled mid sweep discards partial."""
@@ -1099,6 +1202,7 @@ class RealSignalCliTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         """Set up the test fixture."""
         cls._tmp = tempfile.mkdtemp(prefix="mpl_w4_cancel_")
+        cls.addClassCleanup(shutil.rmtree, cls._tmp, True)
         cls.model = _build_checkpoint(Path(cls._tmp) / "model")
         cls.dataset = _write_dataset(Path(cls._tmp) / "data.json")
 
@@ -1205,6 +1309,86 @@ class RealSignalCliTests(unittest.TestCase):
                 if obs["status"] == "completed"
             )
             self.assertEqual(completed, 0)
+
+    def test_sigterm_during_backend_init_does_not_orphan_the_claim(self):
+        """SIGTERM in the claim+init window drains, never orphans.
+
+        Movement review 2026-12-16: the handlers installed only
+        after backend construction, so SIGTERM during the load
+        killed the process by default disposition and left the
+        claimed output directory behind, refusing every retry.
+        The handlers' own contract covers the WHOLE command
+        (cli.py ORCH-02 comment), claim and init included.
+        """
+        with TemporaryDirectory() as tmp:
+            output = Path(tmp) / "init"
+            init_marker = Path(tmp) / "init.started"
+            wrapper = Path(tmp) / "slow_init.py"
+            wrapper.write_text(
+                "import sys, time\n"
+                "from pathlib import Path\n"
+                "from model_protocol_lab import backends\n"
+                "\n"
+                "MARKER = Path(sys.argv[1])\n"
+                "\n"
+                "class SlowBackend:\n"
+                "    fingerprint = 'slow-init'\n"
+                "    eos_token_id = None\n"
+                "    def __init__(self, *args, **kwargs):\n"
+                "        MARKER.write_text('started')\n"
+                "        time.sleep(5)\n"
+                "    def encode(self, text):\n"
+                "        return tuple(map(ord, text))\n"
+                "    @staticmethod\n"
+                "    def decode(token_ids):\n"
+                "        return ''.join(map(chr, token_ids))\n"
+                "    def generate(self, *args, **kwargs):\n"
+                "        raise AssertionError('cancelled run must not generate')\n"
+                "\n"
+                "backends.LocalHFBackend = SlowBackend\n"
+                "from model_protocol_lab.cli import console_main\n"
+                "sys.argv = ['model-protocol-lab'] + sys.argv[2:]\n"
+                "raise SystemExit(console_main())\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(wrapper),
+                    str(init_marker),
+                    "run",
+                    "--model",
+                    str(self.model),
+                    "--dataset",
+                    str(self.dataset),
+                    "--family",
+                    "chatml",
+                    "--boundary-ids",
+                    "266",
+                    "--max-new-tokens",
+                    "48",
+                    "--max-context",
+                    "1024",
+                    "--output",
+                    str(output),
+                ],
+                cwd=REPO_ROOT,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            deadline = time.monotonic() + 60
+            while not init_marker.exists():
+                if proc.poll() is not None:
+                    self.fail(f"wrapper exited {proc.returncode} before backend init")
+                if time.monotonic() > deadline:
+                    proc.kill()
+                    self.fail("backend init never started")
+                time.sleep(0.02)
+            proc.send_signal(signal.SIGTERM)
+            returncode = proc.wait(timeout=60)
+            self.assertEqual(returncode, 130)
+            result = json.loads((output / "results.json").read_text(encoding="utf-8"))
+            self.assertEqual(result["decision"], "cancelled")
 
     def test_second_sigterm_is_a_hard_exit(self):
         """Test second sigterm is a hard exit."""

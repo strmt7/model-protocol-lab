@@ -403,22 +403,35 @@ def collect_pack_files(
     """
     from .diffreports import parse_results_bytes
 
+    if type(report_pair_only) is not bool:
+        raise ValueError("pack_report_pair_only_invalid")
+    if type(includes) is not list or not all(isinstance(item, Path) for item in includes):
+        raise ValueError("pack_includes_invalid")
+    if not isinstance(report_dir, Path):
+        raise ValueError("pack_report_dir_invalid")
     if not report_dir.is_dir():
         raise ValueError("pack_report_dir_missing")
     if report_pair_only:
         if includes:
             raise ValueError("pack_report_pair_only_with_include")
-        pair = [
-            (
-                name,
-                _read_regular_file(
+        pair: list[tuple[str, bytes]] = []
+        for name in sorted((RESULTS_NAME, "report.html")):
+            try:
+                data = _read_regular_file(
                     report_dir / name,
                     too_large_code="pack_entry_too_large",
                     cap=MAX_BUNDLE_FILE_BYTES,
-                ),
-            )
-            for name in sorted((RESULTS_NAME, "report.html"))
-        ]
+                )
+            except ValueError as exc:
+                if str(exc) == "pack_entry_unreadable" and not os.path.lexists(report_dir / name):
+                    missing = (
+                        "pack_results_missing"
+                        if name == RESULTS_NAME
+                        else "pack_report_html_missing"
+                    )
+                    raise ValueError(missing) from None
+                raise
+            pair.append((name, data))
         return pair, parse_results_bytes(dict(pair)[RESULTS_NAME])
     entries: list[tuple[str, bytes]] = []
     seen: set[str] = set()
@@ -1028,8 +1041,15 @@ def build_pack_parser(sub: Any) -> None:
 
 
 def _default_output(report_dir: Path) -> Path:
-    """Return the default output."""
-    return report_dir.with_name(report_dir.name + ".bundle.zip")
+    """Return the default output.
+
+    A nameless report path (``.``, ``""``, a filesystem root)
+    has no stem to suffix: resolve first so the bundle lands
+    beside the directory under its real name instead of
+    leaking a pathlib repr (wave 16, BH16-41).
+    """
+    resolved = report_dir.resolve()
+    return resolved.with_name(resolved.name + ".bundle.zip")
 
 
 def run_pack(args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
@@ -1051,8 +1071,12 @@ def run_pack(args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
     """
     report_dir = Path(args.report_dir)
     includes = [Path(p) for p in (args.include or [])]
-    output = Path(args.output) if args.output is not None else _default_output(report_dir)
     try:
+        # The default output resolves the report dir too
+        # (BH16-41), so it belongs inside the same fixed-code
+        # guard: an unresolvable path is path_unresolvable,
+        # never a bare OSError escaping to the CLI catch-all.
+        output = Path(args.output) if args.output is not None else _default_output(report_dir)
         report_resolved = report_dir.resolve()
         output_resolved = output.resolve()
     except OSError:

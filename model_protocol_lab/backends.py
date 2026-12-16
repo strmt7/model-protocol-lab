@@ -9,7 +9,6 @@ import math
 import os
 import re
 import stat
-from bisect import bisect_left
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from hashlib import sha256
@@ -553,6 +552,17 @@ def _hf_byte_token_mapper(tokenizer: Any) -> Callable[[int], bytes | None] | Non
     return _map
 
 
+def _emulation_ids(value: Any) -> tuple[int, ...]:
+    """Ids safe to carry in an unavailable outcome (wave 16, BH16-45).
+
+    The invalid-input branches used to build ``tuple(output_ids)``
+    themselves, so a non-iterable raised TypeError inside the
+    branch meant to absorb it. Only a valid token-id tuple is
+    carried; anything else degrades to the empty tuple.
+    """
+    return value if _valid_token_ids(value) else ()
+
+
 def emulate_hf_stop_string(
     backend: Backend,
     prompt_ids: tuple[int, ...],
@@ -598,9 +608,9 @@ def emulate_hf_stop_string(
         or type(stop_text) is not str
         or not stop_text
     ):
-        return StopOutcome(False, False, tuple(output_ids), "invalid_emulation_input")
+        return StopOutcome(False, False, _emulation_ids(output_ids), "invalid_emulation_input")
     if token_bytes is not None and not callable(token_bytes):
-        return StopOutcome(False, False, tuple(output_ids), "invalid_emulation_input")
+        return StopOutcome(False, False, _emulation_ids(output_ids), "invalid_emulation_input")
     base = len(prompt_ids)
     try:
         if token_bytes is None:
@@ -668,26 +678,34 @@ def emulate_vllm_holdback(
     prefix is validated before publishing the outcome.
     """
     if not _valid_token_ids(output_ids) or type(stop_text) is not str or not stop_text:
-        return StopOutcome(False, False, tuple(output_ids), "invalid_emulation_input")
+        return StopOutcome(False, False, _emulation_ids(output_ids), "invalid_emulation_input")
     if type(include_stop_str_in_output) is not bool or not (
         type(min_tokens) is int and min_tokens >= 0
     ):
-        return StopOutcome(False, False, tuple(output_ids), "invalid_emulation_input")
+        return StopOutcome(False, False, _emulation_ids(output_ids), "invalid_emulation_input")
     stop_len = len(stop_text)
-    offsets = [0]
+    texts: list[str] = [""]
     match: tuple[int, int, str] | None = None
     try:
         for step in range(1, len(output_ids) + 1):
             text = backend.decode(tuple(output_ids[:step]))
             if type(text) is not str:
                 return StopOutcome(False, False, tuple(output_ids), "decode_unavailable")
-            length = len(text)
-            new_char_count = length - offsets[-1]
-            offsets.append(length)
-            # Only newly appended text can complete a stop after the gate.
-            if match is not None or step <= min_tokens or not new_char_count:
+            previous = texts[-1]
+            texts.append(text)
+            # A stop can complete through a same-length text
+            # change (byte-fragment UTF-8 completion replaces the
+            # replacement char), so search whenever the prefix
+            # text changes, anchored at the first differing index
+            # (wave 16, BH16-5) -- not only when it grows.
+            if match is not None or step <= min_tokens or text == previous:
                 continue
-            index = text.find(stop_text, 1 - new_char_count - stop_len)
+            first_diff = 0
+            for left, right in zip(previous, text, strict=False):
+                if left != right:
+                    break
+                first_diff += 1
+            index = text.find(stop_text, max(0, first_diff - stop_len + 1))
             if index >= 0:
                 stop_end = index + stop_len
                 returned = text[:stop_end] if include_stop_str_in_output else text[:index]
@@ -696,7 +714,16 @@ def emulate_vllm_holdback(
         return StopOutcome(False, False, tuple(output_ids), "decode_unavailable")
     if match is not None:
         step, stop_end, returned = match
-        kept = bisect_left(offsets, stop_end, lo=1)
+        # Retained IDs run through the completing token: walk
+        # back over steps that left the stop region unchanged
+        # (offsets alone cannot express same-length completion).
+        kept = step
+        while (
+            kept > 1
+            and texts[kept - 1][:stop_end] == texts[step][:stop_end]
+            and stop_text in texts[kept - 1][:stop_end]
+        ):
+            kept -= 1
         return StopOutcome(True, True, tuple(output_ids[:kept]), f"fired_at_step_{step}", returned)
     if min_tokens >= len(output_ids) and min_tokens > 0:
         return StopOutcome(True, False, tuple(output_ids), "gated_by_min_tokens")
@@ -737,9 +764,9 @@ def emulate_sglang_stop(
     the pinned upstream source and the scope of EOS comparisons.
     """
     if not _valid_token_ids(output_ids) or type(stop_text) is not str or not stop_text:
-        return StopOutcome(False, False, tuple(output_ids), "invalid_emulation_input")
+        return StopOutcome(False, False, _emulation_ids(output_ids), "invalid_emulation_input")
     if type(no_stop_trim) is not bool:
-        return StopOutcome(False, False, tuple(output_ids), "invalid_emulation_input")
+        return StopOutcome(False, False, _emulation_ids(output_ids), "invalid_emulation_input")
     stop_len = len(stop_text)
     try:
         for step in range(1, len(output_ids) + 1):
@@ -777,7 +804,12 @@ def emulate_eos_stop(output_ids: tuple[int, ...], eos_id: int | None) -> StopOut
         Availability, fired status and retained IDs before the first EOS. All
         IDs are retained when an available replay reaches the cap.
     """
-    ids = tuple(output_ids)
+    # Validate the ids themselves (wave 16, BH16-45): a string
+    # "12" used to iterate as ('1', '2') and a bool token fired
+    # as EOS 1; a non-iterable raised TypeError.
+    if not _valid_token_ids(output_ids):
+        return StopOutcome(False, False, (), "invalid_emulation_input")
+    ids = output_ids
     if eos_id is None:
         return StopOutcome(False, False, ids, "eos_id_unavailable")
     if type(eos_id) is not int or eos_id < 0:
@@ -1635,9 +1667,13 @@ class LocalHFBackend:
             The mapping is invalid, the backend uses another device, or caps
             are already installed.
         """
-        if not caps or any(
-            phase not in FORWARD_PHASES or type(limit) is not int or limit < 0
-            for phase, limit in caps.items()
+        if (
+            not isinstance(caps, Mapping)
+            or not caps
+            or any(
+                phase not in FORWARD_PHASES or type(limit) is not int or limit < 0
+                for phase, limit in caps.items()
+            )
         ):
             raise ValueError("invalid_forward_position_caps")
         self.enable_forward_work()
@@ -1663,7 +1699,10 @@ class LocalHFBackend:
         ValueError
             ``phase`` is unknown.
         """
-        if phase not in FORWARD_PHASES:
+        # Type-gate before membership (wave 16, BH16-44): an
+        # unhashable phase raised TypeError outside the fixed
+        # vocabulary.
+        if type(phase) is not str or phase not in FORWARD_PHASES:
             raise ValueError("invalid_forward_phase")
         with self._lock:
             self._active_forward_budget = self._forward_budgets.get(phase)
@@ -1775,8 +1814,22 @@ class LocalHFBackend:
         return result
 
     def _cache_from_output(self, result: Any) -> Any:
-        """Read the output cache field corresponding to the admitted forward spelling."""
-        return getattr(result, getattr(self, "_forward_cache_keyword", "past_key_values"), None)
+        """Read the output cache field corresponding to the admitted forward spelling.
+
+        The input keyword and the output field are separate
+        spellings: a model may accept the renamed ``cache=``
+        input while its output object still exposes the
+        historical ``past_key_values`` field. When the selected
+        spelling is absent from the output, fall back to the
+        historical field; a present-but-None selected field
+        still means the model returned no cache.
+        """
+        keyword = getattr(self, "_forward_cache_keyword", "past_key_values")
+        missing = object()
+        value = getattr(result, keyword, missing)
+        if value is missing:
+            return getattr(result, "past_key_values", None)
+        return value
 
     def encode(self, text: str) -> tuple[int, ...]:
         """Encode text using the checkpoint's tokenizer.

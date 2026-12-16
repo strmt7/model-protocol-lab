@@ -596,7 +596,34 @@ def classify_placement(
         Recorded label for insufficient evidence, joint failure, no
         discordance, a comparison within the control level or a placement
         effect beyond the control.
+    The returned label is ``insufficient``, ``control_unavailable``, ``control_set_too_small``,
+    ``discordant_asymmetric``, ``discordant_balanced``, ``no_discordance_observed``,
+    ``below_threshold`` or ``within_sandwich_control``.
+
+    Raises
+    ------
+    ValueError
+        A count is not an exact nonnegative integer, or the
+        counts lie outside the producer domain (discordant
+        subsets cannot exceed their paired population).
     """
+    # Count-domain validation (movement review lane E F3):
+    # impossible counts must fail closed, never earn a
+    # substantive label.
+    if (
+        type(n_paired) is not int
+        or type(qf_only) is not int
+        or type(pf_only) is not int
+        or type(n_control) is not int
+        or n_paired < 0
+        or qf_only < 0
+        or pf_only < 0
+        or n_control < 0
+        or qf_only + pf_only > n_paired
+        or (control_level is not None and (type(control_level) is not int or control_level < 0))
+        or type(joint_collapse) is not bool
+    ):
+        raise ValueError("invalid_discordance_counts")
     d = qf_only + pf_only
     if n_paired < MIN_PAIRED_EVALUABLE:
         return "insufficient"

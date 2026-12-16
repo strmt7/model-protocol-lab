@@ -723,6 +723,49 @@ class TestStage(unittest.TestCase):
         self.assertEqual(entry["decision"]["verdict"], "insufficient")
         self.assertTrue(_valid_field_order(payload))
 
+    def test_record_forgeries_rejected(self):
+        """The validator recomputes from ground records: a
+        forged candidate binding, arm order, detail vocabulary,
+        bool typing, token count, digest, or document kind
+        invalidates the payload (BH16-46/47 class)."""
+        import copy
+
+        payload = _payload()
+        name = next(iter(payload["candidates"]))
+        record = payload["candidates"][name]["records"][0]
+
+        def forged(**record_overrides):
+            mutant = copy.deepcopy(payload)
+            mutant["candidates"][name]["records"][0].update(record_overrides)
+            return mutant
+
+        for overrides in (
+            {"candidate": "someone-else"},
+            {"spec_id": "no-such-spec"},
+            {"arm": "no-such-arm"},
+            {"detail": "invented_detail"},
+            {"case_screened": 1},
+            {"boundary_found": "yes"},
+            {"duplicate_keys": 0},
+            {"input_tokens": -1},
+            {"input_tokens": True},
+            {"answer_digest": "sha256:not-hex"},
+            {"content_digest": "0" * 64},
+            {"document_kind": "spreadsheet"},
+        ):
+            self.assertFalse(_valid_field_order(forged(**overrides)), msg=repr(overrides))
+        self.assertEqual(record["candidate"], name)
+
+        mutant = copy.deepcopy(payload)
+        mutant["protocol"]["seed"] = True
+        self.assertFalse(_valid_field_order(mutant))
+        mutant = copy.deepcopy(payload)
+        mutant["candidates"][name] = {"status": "unavailable", "detail": "x", "records": [{}]}
+        self.assertFalse(_valid_field_order(mutant))
+        mutant = copy.deepcopy(payload)
+        mutant["candidates"][name]["status"] = "pending"
+        self.assertFalse(_valid_field_order(mutant))
+
     def test_last_wrong_backend_is_falsified(self):
         """Test last wrong backend is falsified."""
         payload = _payload(_FieldOrderBackend("last_wrong"))
@@ -1166,6 +1209,27 @@ class TestReportingAndCli(unittest.TestCase):
             experiments.fieldorder_stage = original
         self.assertFalse(result["field_order"]["available"])
         self.assertEqual(result["field_order"]["detail"], "field_order_unavailable")
+
+
+class SignTestDomainTests(unittest.TestCase):
+    """Sign counts are exact nonnegative integers and the
+    exact tail stays computable at large n (lane E F10)."""
+
+    def test_domain_and_large_n(self):
+        with self.assertRaisesRegex(ValueError, "nonnegative integers"):
+            fieldorder.sign_test_p(-1, 0)
+        with self.assertRaisesRegex(ValueError, "nonnegative integers"):
+            fieldorder.sign_test_p(True, 0)
+        # Independent oracle at moderate n, exact equality.
+        import math as _math
+
+        def oracle(a, b):
+            n = a + b
+            k = min(a, b)
+            return min(1.0, 2.0 * (sum(_math.comb(n, i) for i in range(k + 1)) / (2**n)))
+
+        for a, b in ((400, 390), (1000, 900), (2000, 1900)):
+            self.assertEqual(fieldorder.sign_test_p(a, b), oracle(a, b))
 
 
 if __name__ == "__main__":

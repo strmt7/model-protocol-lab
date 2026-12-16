@@ -756,8 +756,11 @@ def _verify_args(**overrides) -> argparse.Namespace:
         "expect_digest": None,
         "determinism": False,
         "model": None,
-        "device": "cpu",
-        "max_context": 2048,
+        # BH16-22: replay flags default to None and are refused
+        # without --determinism; the resolved cpu/2048 defaults
+        # apply only at the replay site.
+        "device": None,
+        "max_context": None,
     }
     values.update(overrides)
     return argparse.Namespace(**values)

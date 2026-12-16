@@ -189,6 +189,12 @@ def _check_schema(data: Any, checks: list[dict[str, str]]) -> dict[str, Any] | N
         problems.append("boundary_token_ids is not a nonempty ID list")
     if type(data.get("failure_taxonomy")) is not dict:
         problems.append("failure_taxonomy missing")
+    if "budget" in data and type(data["budget"]) is not dict:
+        # A non-object budget previously passed schema silently
+        # (invalid_forward_budget_field returns None off-shape);
+        # the producer always writes an object (movement review
+        # 2026-12-16).
+        problems.append("budget is not an object")
     invalid_field = invalid_forward_budget_field(data.get("budget"))
     if invalid_field is not None:
         problems.append(f"invalid {invalid_field}")
@@ -260,6 +266,22 @@ def _summary_inconsistency(entry: Any) -> str | None:
         return "summary passes not in 0..planned"
     if "aggregate_eligible" in summary and type(summary["aggregate_eligible"]) is not bool:
         return "summary.aggregate_eligible is not a boolean"
+    # Intrinsic identities the producer derives (wave 16,
+    # BH16-16): rate is passes/planned exactly when the summary
+    # is aggregate-eligible and None otherwise; token counters
+    # are nonnegative exact ints. These recompute with the
+    # observations stripped, so a forged headline rate or a
+    # negative token count cannot verify.
+    if "rate" in summary:
+        rate = summary["rate"]
+        if summary.get("aggregate_eligible") is True:
+            if type(rate) not in (int, float) or rate != passes / planned:
+                return "summary.rate does not equal passes/planned"
+        elif rate is not None:
+            return "summary.rate must be null when not aggregate-eligible"
+    for counter in ("encoded_input_tokens", "retained_output_tokens"):
+        if counter in summary and (type(summary[counter]) is not int or summary[counter] < 0):
+            return f"summary.{counter} is not a nonnegative integer"
     observations = entry.get("observations")
     if type(observations) is list:
         if any(type(observation) is not dict for observation in observations):
@@ -274,6 +296,19 @@ def _summary_inconsistency(entry: Any) -> str | None:
         )
         if passes != counted:
             return "summary passes do not match the observations"
+        for counter, field in (
+            ("encoded_input_tokens", "input_ids"),
+            ("retained_output_tokens", "output_ids"),
+        ):
+            if (
+                counter in summary
+                and all(
+                    isinstance(observation.get(field), (list, tuple))
+                    for observation in observations
+                )
+                and summary[counter] != sum(len(observation[field]) for observation in observations)
+            ):
+                return f"summary.{counter} does not match the observations"
     if not valid_attempted_count(summary, planned, passes):
         return "summary.attempted is inconsistent with planned, pass or completion counts"
     return None
@@ -428,6 +463,165 @@ def _observations_present(entry: Any) -> bool:
     """Return the observations present."""
     observations = entry.get("observations") if type(entry) is dict else None
     return type(observations) is list and bool(observations)
+
+
+def _check_budget_ledger(data: dict[str, Any], checks: list[dict[str, str]]) -> None:
+    """Bind the recorded token-budget ledger to the stored observations.
+
+    The producer derives ``actual_total_tokens`` and
+    ``cells_executed`` by summing the stored observations on
+    every return path, records an estimate exactly when a cap
+    was set, and never lets actual spend exceed the preflight
+    estimate. A ledger contradicting its own observations is
+    internally inconsistent (movement review 2026-12-16: verify
+    previously checked only the optional CPU receipts' internal
+    consistency, so a tampered ledger verified ok). The CPU
+    forward-work receipt, when present, must likewise account
+    for the phases that stored observations.
+    """
+    budget = data.get("budget")
+    if budget is None:
+        _record(
+            checks,
+            "budget_ledger",
+            _UNAVAILABLE,
+            "artifact predates the token-budget ledger",
+        )
+        return
+    if type(budget) is not dict:  # schema already failed; defensive
+        _record(checks, "budget_ledger", _FAILED, "budget is not an object")
+        return
+    cap = budget.get("max_total_tokens")
+    estimate = budget.get("estimated_total_tokens")
+    actual = budget.get("actual_total_tokens")
+    planned = budget.get("cells_planned")
+    executed = budget.get("cells_executed")
+    if (
+        (cap is not None and (type(cap) is not int or cap < 1))
+        or (estimate is not None and (type(estimate) is not int or estimate < 0))
+        or (cap is None) != (estimate is None)
+        or (cap is not None and estimate is not None and estimate > cap)
+        or type(actual) is not int
+        or actual < 0
+        or type(planned) is not int
+        or planned < 0
+        or type(executed) is not int
+        or executed < 0
+        or executed > planned
+        or budget.get("estimate_includes_held_out") is not True
+        or (estimate is not None and actual > estimate)
+    ):
+        _record(checks, "budget_ledger", _FAILED, "budget ledger fields are inconsistent")
+        return
+    search_lists: list[Any] = []
+    for entry in data["search"]:
+        observations = entry.get("observations") if type(entry) is dict else None
+        if type(observations) is not list:
+            _record(
+                checks,
+                "budget_ledger",
+                _UNAVAILABLE,
+                "observations stripped; ledger cannot be recomputed",
+            )
+            return
+        search_lists.append(observations)
+    held = data.get("held_out")
+    held_observations: list[Any] = []
+    if type(held) is dict:
+        if type(held.get("observations")) is not list:
+            _record(
+                checks,
+                "budget_ledger",
+                _UNAVAILABLE,
+                "observations stripped; ledger cannot be recomputed",
+            )
+            return
+        held_observations = held["observations"]
+    recomputed_actual = 0
+    recomputed_cells = 0
+    for observations in [*search_lists, held_observations]:
+        for obs in observations:
+            if type(obs) is not dict:
+                _record(checks, "budget_ledger", _FAILED, "an observation is not a dict")
+                return
+            input_ids = obs.get("input_ids")
+            output_ids = obs.get("output_ids")
+            if not isinstance(input_ids, (list, tuple)) or not isinstance(
+                output_ids, (list, tuple)
+            ):
+                # Token streams stripped: the ledger still binds
+                # to the summaries' intrinsic counters (wave 16,
+                # BH16-16) -- actual spend is the sum of encoded
+                # plus retained tokens, executed cells the sum
+                # of attempted counts.
+                summaries = [
+                    entry.get("summary") for entry in data["search"] if type(entry) is dict
+                ]
+                if type(held) is dict:
+                    summaries.append(held.get("summary"))
+                dict_summaries = [s for s in summaries if type(s) is dict]
+                if len(dict_summaries) == len(summaries) and all(
+                    type(summary.get("encoded_input_tokens")) is int
+                    and type(summary.get("retained_output_tokens")) is int
+                    and type(summary.get("attempted")) is int
+                    for summary in dict_summaries
+                ):
+                    bound_actual = sum(
+                        summary["encoded_input_tokens"] + summary["retained_output_tokens"]
+                        for summary in dict_summaries
+                    )
+                    bound_cells = sum(summary["attempted"] for summary in dict_summaries)
+                    if bound_actual != actual or bound_cells != executed:
+                        _record(
+                            checks,
+                            "budget_ledger",
+                            _FAILED,
+                            "ledger actuals disagree with the summary token counters",
+                        )
+                        return
+                    _record(
+                        checks,
+                        "budget_ledger",
+                        _PASSED,
+                        "ledger bound to the summary token counters",
+                    )
+                    return
+                _record(
+                    checks,
+                    "budget_ledger",
+                    _UNAVAILABLE,
+                    "token streams stripped; ledger cannot be recomputed",
+                )
+                return
+            recomputed_actual += len(input_ids) + len(output_ids)
+            recomputed_cells += 1
+    if recomputed_actual != actual or recomputed_cells != executed:
+        _record(
+            checks,
+            "budget_ledger",
+            _FAILED,
+            "ledger actuals disagree with the stored observations",
+        )
+        return
+    work = budget.get("forward_work")
+    if type(work) is dict:
+        search_cells = sum(len(observations) for observations in search_lists)
+        for phase, cells in (("search", search_cells), ("held_out", len(held_observations))):
+            section = work.get(phase)
+            submitted = (
+                sum(row.get("submitted_calls", 0) for row in section.values())
+                if type(section) is dict
+                else 0
+            )
+            if cells > 0 and submitted == 0:
+                _record(
+                    checks,
+                    "budget_ledger",
+                    _FAILED,
+                    f"forward_work records no {phase} work for stored observations",
+                )
+                return
+    _record(checks, "budget_ledger", _PASSED, "ledger recomputed from the stored observations")
 
 
 def _check_budget_frontier_replay(data: dict[str, Any], checks: list[dict[str, str]]) -> None:
@@ -616,6 +810,7 @@ def verify_results(data: Any) -> dict[str, Any]:
             "summaries_consistent",
             "selection_decision",
             "selected_boundary",
+            "budget_ledger",
             "budget_frontier_replay",
             "held_out_floor_replay",
             "split_separation",
@@ -626,6 +821,7 @@ def verify_results(data: Any) -> dict[str, Any]:
     _check_summaries_consistent(shaped, checks)
     _check_selection_decision(shaped, checks)
     _check_selected_boundary(shaped, checks)
+    _check_budget_ledger(shaped, checks)
     _check_budget_frontier_replay(shaped, checks)
     _check_held_out_floor_replay(shaped, checks)
     _check_split_separation(shaped, checks)
@@ -740,6 +936,15 @@ def run_verify(args: argparse.Namespace, _parser: argparse.ArgumentParser) -> in
     if args.model is not None and not args.determinism:
         print("verify: --model requires --determinism", file=sys.stderr)
         return 1
+    # Replay parameters without --determinism must never be
+    # silently ignored (wave 16, BH16-22), and the context cap
+    # is range-checked before any backend construction.
+    if not args.determinism and (args.device is not None or args.max_context is not None):
+        print("verify: --device and --max-context require --determinism", file=sys.stderr)
+        return 1
+    if args.max_context is not None and not 1 <= args.max_context <= 32768:
+        print("verify: --max-context must be between 1 and 32768", file=sys.stderr)
+        return 1
     if args.bundle is not None:
         from .pack import run_verify_bundle
 
@@ -776,13 +981,15 @@ def run_verify(args: argparse.Namespace, _parser: argparse.ArgumentParser) -> in
             from .backends import LocalHFBackend
 
             request_cache = uses_request_cache(data.get("budget"))
-            if request_cache and args.device != "cpu":
+            device = args.device if args.device is not None else "cpu"
+            max_context = args.max_context if args.max_context is not None else 2048
+            if request_cache and device != "cpu":
                 print("verify: a request-cache replay requires --device cpu", file=sys.stderr)
                 return 1
             cache_options: dict[str, Any] = {"request_cache": True} if request_cache else {}
             try:
                 backend = LocalHFBackend(
-                    args.model, device=args.device, max_context=args.max_context, **cache_options
+                    args.model, device=device, max_context=max_context, **cache_options
                 )
             except Exception:  # noqa: BLE001 -- fixed message, never a traceback
                 print(
@@ -793,7 +1000,7 @@ def run_verify(args: argparse.Namespace, _parser: argparse.ArgumentParser) -> in
             audit = audit_determinism(
                 data,
                 backend,
-                replay={"device": args.device, "max_context": args.max_context},
+                replay={"device": device, "max_context": max_context},
             )
         _append_determinism_check(report, audit)
     junit_path = getattr(args, "junit", None)
@@ -886,13 +1093,16 @@ def build_verify_parser(sub: Any) -> None:
     verify_cmd.add_argument(
         "--device",
         choices=("cpu", "cuda"),
-        default="cpu",
+        # None default so an explicit value without
+        # --determinism is an error, never silently ignored
+        # (wave 16, BH16-22); resolved at the replay site.
+        default=None,
         help="Replay device for --determinism (default cpu)",
     )
     verify_cmd.add_argument(
         "--max-context",
         type=int,
-        default=2048,
+        default=None,
         help="Replay context limit for --determinism (default 2048)",
     )
     verify_cmd.add_argument(

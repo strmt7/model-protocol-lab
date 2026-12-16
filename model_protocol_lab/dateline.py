@@ -772,7 +772,29 @@ def classify_pair(n_paired: int, a_only: int, b_only: int) -> str:
     str
         A frozen label for insufficient data, no discordance, balanced or
         asymmetric discordance, or counts below the classification threshold.
+    The returned label is ``insufficient``, ``discordant_asymmetric``, ``discordant_balanced``,
+    ``no_discordance_observed`` or ``below_threshold``.
+
+    Raises
+    ------
+    ValueError
+        A count is not an exact nonnegative integer, or the
+        counts lie outside the producer domain (discordant
+        subsets cannot exceed their paired population).
     """
+    # Count-domain validation (movement review lane E F3):
+    # impossible counts must fail closed, never earn a
+    # substantive label.
+    if (
+        type(n_paired) is not int
+        or type(a_only) is not int
+        or type(b_only) is not int
+        or n_paired < 0
+        or a_only < 0
+        or b_only < 0
+        or a_only + b_only > n_paired
+    ):
+        raise ValueError("invalid_discordance_counts")
     if n_paired < MIN_PAIRED_EVALUABLE:
         return "insufficient"
     if a_only == 0 and b_only == 0:

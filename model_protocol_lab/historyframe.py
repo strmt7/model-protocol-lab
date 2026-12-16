@@ -722,7 +722,29 @@ def classify_history_frame(n: int, own_only: int, foreign_only: int) -> str:
         A frozen outcome label based on the minimum paired count, discordance
         count and exact McNemar test. Only discordant_asymmetric marks the
         reported directional finding.
+    The returned label is ``insufficient``, ``discordant_asymmetric``, ``discordant_balanced``,
+    ``no_discordance_observed`` or ``below_threshold``.
+
+    Raises
+    ------
+    ValueError
+        A count is not an exact nonnegative integer, or the
+        counts lie outside the producer domain (discordant
+        subsets cannot exceed their paired population).
     """
+    # Count-domain validation (movement review lane E F3):
+    # impossible counts must fail closed, never earn a
+    # substantive label.
+    if (
+        type(n) is not int
+        or type(own_only) is not int
+        or type(foreign_only) is not int
+        or n < 0
+        or own_only < 0
+        or foreign_only < 0
+        or own_only + foreign_only > n
+    ):
+        raise ValueError("invalid_discordance_counts")
     if n < MIN_N:
         return "insufficient"
     d = own_only + foreign_only

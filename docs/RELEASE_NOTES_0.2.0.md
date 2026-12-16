@@ -106,11 +106,14 @@ tree that was never tagged. The headline additions:
   `no_candidate` (0/12 exact-and-boundary passes per candidate;
   no held-out generation ran), with the per-row failure
   taxonomy recorded in `docs/REAL_CHECKPOINT_VALIDATION.md` —
-  including the measured boundary finding from the GPT-2 core
-  battery (the configured boundary token sequence occurred
-  0 times in 96 generations while a string-level stop would
-  have fired in 95). A later CPU run completed all 60 search cells
-  for TinyLlama's Llama 3 row. Each candidate scored 0/12 and the
+  including the GPT-2 core battery's taxonomy record (the
+  `no-boundary-in-N` label on all 96 generations — a label
+  that does not separate a missing boundary sequence from
+  a wrong answer — while a string-level stop would have
+  fired in 95). A later CPU run on a different host (Intel
+  Xeon Platinum 8573C, 2 threads; disclosed in
+  `docs/REAL_CHECKPOINT_VALIDATION.md`) completed all 60
+  search cells for TinyLlama's Llama 3 row. Each candidate scored 0/12 and the
   decision was `no_candidate`. With that row, the frozen battery
   totals eight rows, 384 generations, every decision
   `no_candidate`. A separate pinned SmolLM CPU run
@@ -124,8 +127,10 @@ tree that was never tagged. The headline additions:
   `main`. Deployment records minted by each publish are
   deleted immediately after verification under the standing
   duty.
-- **Dependency fixes.** The CocoIndex lock pins filelock 4.2.9
-  and litellm 1.108.4. The verified lock cleared the 13 previously
+- **Dependency fixes.** At the time of that fix the CocoIndex lock
+  pinned filelock 4.2.9 and litellm 1.108.4 (historical figures: the
+  lock has since moved to filelock 4.3.2 and litellm 1.112.2; see
+  `CHANGELOG.md`). The verified lock cleared the 13 previously
   recorded filelock Dependabot alerts. The separate dev-hf dependency
   update and its resolver limits remain documented in the security
   policy.

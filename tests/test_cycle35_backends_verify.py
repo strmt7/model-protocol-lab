@@ -1772,7 +1772,11 @@ class TestEmulateHfStopString(unittest.TestCase):
                 (False, False, "invalid_emulation_input"),
                 msg=repr((prompt_ids, output_ids, stop_text)),
             )
-            self.assertEqual(outcome.truncated_ids, tuple(output_ids))
+            # BH16-45: the invalid branch carries the ids only
+            # when they are a valid id tuple; a string "ab" is
+            # not carried as ('a', 'b').
+            expected_ids = output_ids if type(output_ids) is tuple else ()
+            self.assertEqual(outcome.truncated_ids, expected_ids)
 
     def test_no_fire(self):
         """Test no fire."""
@@ -2222,20 +2226,21 @@ class TestRedTeam(unittest.TestCase):
         # bypassed and the cwd is accepted as a model directory.
         self.assertEqual(_directory(Path("")), Path.cwd().resolve())
 
-    def test_emulations_noniterable_ids_raise_typeerror(self):
-        """Test emulations noniterable ids raise typeerror."""
-        # D2: the invalid-input funnel calls tuple(output_ids) before
-        # returning invalid_emulation_input.
-        with self.assertRaises(TypeError):
-            emulate_eos_stop(5, None)
-        with self.assertRaises(TypeError):
-            emulate_eos_stop(None, 1)
-        with self.assertRaises(TypeError):
-            emulate_hf_stop_string(self.backend, (), 5, "x")
-        with self.assertRaises(TypeError):
-            emulate_vllm_holdback(self.backend, 5, "x")
-        with self.assertRaises(TypeError):
-            emulate_sglang_stop(self.backend, None, "x")
+    def test_emulations_noniterable_ids_are_invalid_input(self):
+        """Non-iterable ids are invalid emulation input, never a
+        TypeError (BH16-45): every emulator validates the id
+        tuple before touching it."""
+        for outcome in (
+            emulate_eos_stop(5, None),
+            emulate_eos_stop(None, 1),
+            emulate_hf_stop_string(self.backend, (), 5, "x"),
+            emulate_vllm_holdback(self.backend, 5, "x"),
+            emulate_sglang_stop(self.backend, None, "x"),
+        ):
+            self.assertEqual(
+                (outcome.available, outcome.fired, outcome.truncated_ids, outcome.detail),
+                (False, False, (), "invalid_emulation_input"),
+            )
 
     def test_emulation_ids_not_vocab_bounded(self):
         """Test emulation ids not vocab bounded."""
@@ -2252,8 +2257,10 @@ class TestRedTeam(unittest.TestCase):
         outcome = emulate_hf_stop_string(self.backend, (True,), (1,), "x")
         self.assertEqual(outcome.detail, "invalid_emulation_input")
         outcome = emulate_eos_stop((True, 1), 1)
-        # emulate_eos_stop does not validate ids at all: True == 1 fires.
-        self.assertTrue(outcome.fired)
+        # BH16-45: emulate_eos_stop validates ids too -- a bool
+        # token no longer fires as EOS 1.
+        self.assertFalse(outcome.fired)
+        self.assertEqual(outcome.detail, "invalid_emulation_input")
         self.assertEqual(outcome.truncated_ids, ())
 
     def test_all_oov_byte_path_never_fires(self):

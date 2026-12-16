@@ -886,6 +886,33 @@ class DiffValidatorTests(unittest.TestCase):
             bad["per_prompt"] = {"p1": bad_entry}
             self.assertFalse(diffreports._valid_batchinv(bad), msg=f"{bad_entry!r}")
 
+    def test_census_forgeries_rejected(self):
+        """BH16-18: the census is recomputed from per_prompt --
+        diverged exactly when a first divergence exists, the
+        divergence index bounded by both lengths (equal to the
+        shorter length only when lengths differ), failed entries
+        carrying the failed shape, and the rate type-strict."""
+        good = _good_batchinv_payload()
+        entry = dict(good["per_prompt"]["p2"])
+        for bad_entry in (
+            {**entry, "first_divergence": None},
+            {**entry, "first_divergence": 9},
+            {**entry, "first_divergence": 8},
+            {**entry, "solo_len": 0},
+            {**entry, "error": "boom", "diverged": True, "first_divergence": 1},
+            {**entry, "error": "boom", "solo_len": 3},
+        ):
+            bad = dict(good)
+            bad["per_prompt"] = {"p1": good["per_prompt"]["p1"], "p2": bad_entry}
+            self.assertFalse(diffreports._valid_batchinv(bad), msg=repr(bad_entry))
+        for mutant in (
+            {**good, "n_prompts": 3},
+            {**good, "divergence_rate": 1},
+            {**good, "verdict": "batch_invariant"},
+            {**good, "n_failed": 1},
+        ):
+            self.assertFalse(diffreports._valid_batchinv(mutant), msg=repr(mutant))
+
     def test_asymmetric_on_malformed_side(self):
         """Test asymmetric on malformed side."""
         good = _good_batchinv_payload()
@@ -905,16 +932,22 @@ class DiffChangedPinTests(unittest.TestCase):
         """Test verdict only."""
         old = _good_batchinv_payload()
         new = _good_batchinv_payload()
-        # Only the verdict string differs (the validator checks types,
-        # not cross-field consistency -- the disjunct under test is the
-        # verdict comparison itself).
+        # The verdict flips because the divergence disappears:
+        # p2 becomes identical, counts/rate follow (the validator
+        # recomputes the headline from the records, wave 16).
+        new["per_prompt"]["p2"] = {
+            **old["per_prompt"]["p2"],
+            "diverged": False,
+            "first_divergence": None,
+        }
+        new["n_diverged"] = 0
+        new["divergence_rate"] = 0.0
         new["verdict"] = "batch_invariant"
         diff = diffreports.diff_batchinv(old, new)
         self.assertTrue(diff["changed"])
         self.assertTrue(diff["verdict_changed"])
-        self.assertFalse(diff["divergence_rate_changed"])
         self.assertEqual(diff["diverged_added"], [])
-        self.assertEqual(diff["diverged_removed"], [])
+        self.assertEqual(diff["diverged_removed"], ["p2"])
         self.assertEqual(diff["prompts_added"], [])
         self.assertEqual(diff["prompts_removed"], [])
 
@@ -922,15 +955,37 @@ class DiffChangedPinTests(unittest.TestCase):
         """Test rate only."""
         old = _good_batchinv_payload()
         new = _good_batchinv_payload()
-        new["divergence_rate"] = 0.5001
+        # A third prompt diverges: rate moves 0.5 -> 2/3 while the
+        # verdict stays batch_variant (consistent headline).
+        new["n_prompts"] = 3
+        new["n_evaluable"] = 3
+        new["n_diverged"] = 2
+        new["divergence_rate"] = 2 / 3
+        new["per_prompt"]["p3"] = {
+            "diverged": True,
+            "first_divergence": 1,
+            "solo_len": 8,
+            "batched_len": 8,
+            "error": None,
+        }
         diff = diffreports.diff_batchinv(old, new)
         self.assertTrue(diff["changed"])
         self.assertTrue(diff["divergence_rate_changed"])
         self.assertFalse(diff["verdict_changed"])
-        self.assertEqual(diff["diverged_added"], [])
+        self.assertEqual(diff["diverged_added"], ["p3"])
         self.assertEqual(diff["diverged_removed"], [])
-        self.assertEqual(diff["prompts_added"], [])
-        self.assertEqual(diff["prompts_removed"], [])
+
+    def test_forged_headline_rejected(self):
+        """A headline contradicting the per-prompt records is invalid.
+
+        Wave 16 BH16-18: verdict/rate/counts forged over intact
+        records previously verified and diffed as genuine drift.
+        """
+        forged = _good_batchinv_payload()
+        forged["verdict"] = "batch_invariant"
+        forged["divergence_rate"] = 0.0
+        forged["n_diverged"] = 0
+        self.assertFalse(diffreports._valid_batchinv(forged))
 
     def test_diverged_added_only(self):
         """Test diverged added only."""

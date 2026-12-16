@@ -146,11 +146,23 @@ class TestF32Saturation(unittest.TestCase):
         result = _f32(6.8e38)
         self.assertTrue(math.isinf(result) and result > 0)
 
-    def test_just_above_flt_max_saturates(self) -> None:
-        """Test just above flt max saturates."""
+    def test_just_above_flt_max_rounds_to_flt_max(self) -> None:
+        """Magnitudes below the overflow midpoint round to FLT_MAX.
+
+        Movement review 2026-12-16: round-to-nearest-even
+        saturates only at the midpoint between FLT_MAX and
+        2**128; the band (FLT_MAX, midpoint) rounds to FLT_MAX,
+        as struct and torch conversions do. The previous
+        threshold saturated the whole band to inf.
+        """
         above = math.nextafter(_FLT_MAX, math.inf)
-        self.assertEqual(_f32(above), math.inf)
-        self.assertEqual(_f32(-above), -math.inf)
+        self.assertEqual(_f32(above), _FLT_MAX)
+        self.assertEqual(_f32(-above), -_FLT_MAX)
+        self.assertEqual(_f32(3.4028235e38), _FLT_MAX)
+        midpoint = _FLT_MAX + 2.0**103
+        self.assertEqual(_f32(math.nextafter(midpoint, 0.0)), _FLT_MAX)
+        self.assertEqual(_f32(midpoint), math.inf)
+        self.assertEqual(_f32(-midpoint), -math.inf)
 
     def test_flt_max_itself_stays_finite(self) -> None:
         """Test flt max itself stays finite."""
@@ -425,6 +437,31 @@ class TestFailClosedPipeline(unittest.TestCase):
         self.assertEqual(score.status, STATUS_UNAVAILABLE)
         self.assertEqual(score.reason, "forward_failed")
 
+    def test_cancel_during_span_math_records_cancelled(self) -> None:
+        """A cancel landing in the span math outranks its rejection.
+
+        Movement review 2026-12-16: the provider path mapped a
+        set cancel event to ``cancelled``, but the span-math
+        rejection path reported the math code (e.g.
+        ``non_finite_logits``) even when the interruption landed
+        during the math, contradicting the docstring contract.
+        """
+        from unittest import mock
+
+        from model_protocol_lab import scoring
+
+        cancel = Event()
+        backend = CharBackend(torch.zeros(3, 4))
+
+        def cancelling_span(*_args, **_kwargs):
+            cancel.set()
+            raise ValueError("non_finite_logits")
+
+        with mock.patch.object(scoring, "score_span_from_logits", cancelling_span):
+            score = score_target_logprobs(backend, (0, 1), (1,), cancel=cancel)
+        self.assertEqual(score.status, STATUS_UNAVAILABLE)
+        self.assertEqual(score.reason, "cancelled")
+
     def test_empty_target_scores_ok_empty(self) -> None:
         """Test empty target scores ok empty."""
         backend = CharBackend(torch.zeros(2, 4))
@@ -432,6 +469,50 @@ class TestFailClosedPipeline(unittest.TestCase):
         self.assertEqual(score.status, "ok_empty")
         self.assertEqual(score.total_logprob, 0.0)
         self.assertIsNone(score.mean_logprob)
+
+    def test_alignment_entry_cancel_returns_before_any_tokenizer_call(self) -> None:
+        """check_alignment's entry check is reachable directly: a preset
+        cancel returns cancelled without touching the backend (the
+        scoring.py entry guard the movement coverage audit found
+        unexercised; spec: docstring "checked at each tokenizer
+        boundary", entry included)."""
+        from unittest import mock
+
+        backend = CharBackend(torch.zeros(3, 4))
+        cancel = Event()
+        cancel.set()
+        with mock.patch.object(backend, "decode", side_effect=AssertionError("called")):
+            check = check_alignment(backend, (0, 1), (2,), cancel=cancel)
+        self.assertFalse(check.ok)
+        self.assertEqual(check.reason, "cancelled")
+        self.assertEqual((check.prompt_text, check.target_text), ("", ""))
+
+    def test_cancel_during_provider_lookup_stops_before_forward_call(self) -> None:
+        """The pre-provider cancel check is reachable through the
+        ``forward_logits`` attribute lookup itself: a backend whose
+        property sets the event during ``getattr`` must score
+        cancelled and the provider must never be invoked (the
+        movement coverage audit's shadowed-guard line; spec:
+        docstring "an interruption records cancelled")."""
+        cancel = Event()
+        calls: list[tuple[int, ...]] = []
+
+        class LookupCancellingBackend(CharBackend):
+            @property
+            def forward_logits(self):  # type: ignore[override]
+                cancel.set()
+
+                def provider(ids):
+                    calls.append(ids)
+                    return torch.zeros(3, 4)
+
+                return provider
+
+        backend = LookupCancellingBackend(torch.zeros(3, 4))
+        score = score_target_logprobs(backend, (0, 1), (1,), cancel=cancel)
+        self.assertEqual(score.status, STATUS_UNAVAILABLE)
+        self.assertEqual(score.reason, "cancelled")
+        self.assertEqual(calls, [])
 
     def test_alignment_ok_for_conforming_backend(self) -> None:
         """Test alignment ok for conforming backend."""

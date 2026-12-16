@@ -10,6 +10,7 @@ import re
 from typing import Any
 
 from .diffreports_core import (
+    ZERO_AUDIT,
     _bool_or_none,
     _display_id,
     _float_convertible,
@@ -679,7 +680,7 @@ def _aliasing_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
     candidates = payload.get("candidates")
     if type(candidates) is not list or not candidates:
         return None
-    if payload.get("n_candidates_recorded") != len(candidates):
+    if not _recomputed_equal(payload.get("n_candidates_recorded"), len(candidates)):
         return None
     available: list[dict[str, Any]] = []
     total_cells = 0
@@ -697,9 +698,28 @@ def _aliasing_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
         if type(entry.get("available")) is not bool:
             return None
         if entry.get("available") is not True:
+            # Closed shape (wave 16, BH16-49).
+            if set(entry) != {"candidate", "available", "detail"}:
+                return None
             if type(entry.get("detail")) is not str:
                 return None
             continue
+        if set(entry) != {
+            "candidate",
+            "available",
+            "eligible",
+            "planned",
+            "boundary_token_ids",
+            "n_observations",
+            "n_completed",
+            "n_not_completed",
+            "n_evaluable",
+            "records",
+            "in_primary_cohort",
+            "render_class_members",
+            "measurement_class_members",
+        }:
+            return None
         available.append(entry)
         if type(entry.get("eligible")) is not bool:
             return None
@@ -714,7 +734,13 @@ def _aliasing_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
         ):
             return None
         records = entry.get("records")
-        if type(records) is not list or entry.get("n_observations") != len(records):
+        if type(records) is not list or not _recomputed_equal(
+            entry.get("n_observations"), len(records)
+        ):
+            return None
+        # The planned count covers every recorded observation
+        # (wave 16, BH16-49).
+        if planned is not None and planned < len(records):
             return None
         total_cells += len(records)
         fixtures_seen: set[str] = set()
@@ -722,6 +748,17 @@ def _aliasing_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
         n_evaluable = 0
         for record in records:
             if type(record) is not dict:
+                return None
+            if set(record) != {
+                "fixture",
+                "status",
+                "evaluable",
+                "input_sha256",
+                "output_sha256",
+                "exact_match",
+                "boundary_found",
+                "boundary_text_match",
+            }:
                 return None
             fixture = record.get("fixture")
             if type(fixture) is not str or not fixture or fixture in fixtures_seen:
@@ -753,15 +790,15 @@ def _aliasing_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
                     or record.get("output_sha256") is not None
                 ):
                     return None
-        if entry.get("n_completed") != n_completed:
+        if not _recomputed_equal(entry.get("n_completed"), n_completed):
             return None
-        if entry.get("n_not_completed") != len(records) - n_completed:
+        if not _recomputed_equal(entry.get("n_not_completed"), len(records) - n_completed):
             return None
-        if entry.get("n_evaluable") != n_evaluable:
+        if not _recomputed_equal(entry.get("n_evaluable"), n_evaluable):
             return None
     if total_cells > 2400 or len(available) > 24:
         return None
-    if payload.get("n_candidates_available") != len(available):
+    if not _recomputed_equal(payload.get("n_candidates_available"), len(available)):
         return None
 
     def _fixtures(entry: dict[str, Any]) -> frozenset[str]:
@@ -951,8 +988,42 @@ def _valid_aliasing(payload: Any) -> bool:
     """
     if type(payload) is not dict or payload.get("available") is not True:
         return False
+    # Closed shape (wave 16, BH16-49): extra top-level keys
+    # previously validated.
+    if set(payload) != {
+        "available",
+        "method",
+        "decision",
+        "selected_candidate",
+        "backend_fingerprint",
+        "seed",
+        "max_new_tokens",
+        "fixture_set_sha256",
+        "evaluable_mismatch",
+        "candidates",
+        "n_candidates_recorded",
+        "n_candidates_available",
+        "n_primary_cohort",
+        "excluded_candidates",
+        "n_candidates_excluded",
+        "n_effective_render",
+        "n_effective_measurement",
+        "render_classes",
+        "measurement_classes",
+        "n_redundant_completed_observations",
+        "n_redundant_render_observations",
+        "determinism_suspect_cells",
+        "n_determinism_suspect_cells",
+        "n_outcome_suspect_cells",
+        "pairs",
+        "passing_candidates",
+        "alias_suspect_abstention",
+        "alias_suspect_detail",
+        "alias_suspect_class_members",
+    }:
+        return False
     method = payload.get("method")
-    if type(method) is not dict:
+    if type(method) is not dict or set(method) != {"protocol", "token_ids_digest", "scope"}:
         return False
     for key in ("protocol", "token_ids_digest", "scope"):
         if type(method.get(key)) is not str or not method.get(key):
@@ -961,10 +1032,30 @@ def _valid_aliasing(payload: Any) -> bool:
         value = payload.get(key)
         if value is not None and type(value) is not str:
             return False
-    for key in ("seed", "max_new_tokens"):
-        value = payload.get(key)
-        if value is not None and type(value) is not int:
+    # Run scalars bound to the producer domain (BH16-49): seed
+    # is a u64, the generation cap at least one token.
+    seed = payload.get("seed")
+    if seed is not None and (type(seed) is not int or not 0 <= seed < 2**64):
+        return False
+    cap = payload.get("max_new_tokens")
+    if cap is not None and (type(cap) is not int or cap < 1):
+        return False
+    # The decision/selection pair binds to the candidate set
+    # (BH16-49): a winner-bearing decision selects a recorded
+    # candidate; every other decision selects nobody.
+    decision = payload.get("decision")
+    selected = payload.get("selected_candidate")
+    candidate_names = {
+        entry.get("candidate") for entry in payload.get("candidates") or [] if type(entry) is dict
+    }
+    if decision in ("compatible_on_fixture_set", "held_out_failed"):
+        if type(selected) is not str or selected not in candidate_names:
             return False
+    elif decision is None or decision in ("ambiguous", "no_candidate", "cancelled", "failed"):
+        if selected is not None:
+            return False
+    else:
+        return False
     if not _is_hex_digest(payload.get("fixture_set_sha256")):
         return False
     if type(payload.get("evaluable_mismatch")) is not bool:
@@ -983,9 +1074,9 @@ def _valid_aliasing(payload: Any) -> bool:
         expected_measurement = next(
             (cls for cls in recomputed["measurement_classes"] if name in cls), None
         )
-        if entry.get("render_class_members") != expected_render:
+        if not _recomputed_equal(entry.get("render_class_members"), expected_render):
             return False
-        if entry.get("measurement_class_members") != expected_measurement:
+        if not _recomputed_equal(entry.get("measurement_class_members"), expected_measurement):
             return False
     checks = (
         ("evaluable_mismatch", recomputed["evaluable_mismatch"]),
@@ -1018,7 +1109,7 @@ def _valid_aliasing(payload: Any) -> bool:
         ("alias_suspect_detail", recomputed["alias_suspect_detail"]),
         ("alias_suspect_class_members", recomputed["alias_suspect_class_members"]),
     )
-    return all(payload.get(key) == expected for key, expected in checks)
+    return all(_recomputed_equal(payload.get(key), expected) for key, expected in checks)
 
 
 def diff_aliasing(old: Any, new: Any) -> dict[str, Any]:
@@ -2379,7 +2470,16 @@ def _multiturn_mcnemar_p(a_only: int, b_only: int) -> float | None:
     if n == 0:
         return None
     k = min(a_only, b_only)
-    tail = sum(math.comb(n, i) for i in range(k + 1)) / (2**n)
+    # Exact integer recurrence: comb(n, i+1) = comb(n, i) *
+    # (n - i) // (i + 1). The total is the identical integer
+    # the comb sum produced, at a fraction of the cost for
+    # large n (lane E F10).
+    term = 1
+    total = 1
+    for i in range(1, k + 1):
+        term = term * (n - i + 1) // i
+        total += term
+    tail = total / (1 << n)
     result: float = min(1.0, 2.0 * tail)
     return result
 
@@ -4157,7 +4257,16 @@ def _placement_mcnemar_p(a_only: int, b_only: int) -> float | None:
     if n == 0:
         return None
     k = min(a_only, b_only)
-    tail = sum(math.comb(n, i) for i in range(k + 1)) / (2**n)
+    # Exact integer recurrence: comb(n, i+1) = comb(n, i) *
+    # (n - i) // (i + 1). The total is the identical integer
+    # the comb sum produced, at a fraction of the cost for
+    # large n (lane E F10).
+    term = 1
+    total = 1
+    for i in range(1, k + 1):
+        term = term * (n - i + 1) // i
+        total += term
+    tail = total / (1 << n)
     result: float = min(1.0, 2.0 * tail)
     return result
 
@@ -5462,6 +5571,12 @@ def _valid_instruction_distance(payload: Any) -> bool:
     for key, count in by_reason.items():
         if type(key) is not str or type(count) is not int or count < 0:
             return False
+    # Producer identity (wave 16, BH16-50): every non-empty
+    # audit accompanies an unavailable stage (screen failure);
+    # an available payload's audit is exactly the zero block.
+    # Forged counts previously validated and drift-compared.
+    if not _recomputed_equal(audit, ZERO_AUDIT):
+        return False
     recomputed = _instructiondistance_recompute(payload)
     if recomputed is None:
         return False
@@ -5732,7 +5847,16 @@ def _historyframe_mcnemar_p(a: int, b: int) -> float | None:
     if n == 0:
         return None
     k = min(a, b)
-    tail: float = sum(math.comb(n, i) for i in range(k + 1)) / (2**n)
+    # Exact integer recurrence: comb(n, i+1) = comb(n, i) *
+    # (n - i) // (i + 1). The total is the identical integer
+    # the comb sum produced, at a fraction of the cost for
+    # large n (lane E F10).
+    term = 1
+    total = 1
+    for i in range(1, k + 1):
+        term = term * (n - i + 1) // i
+        total += term
+    tail: float = total / (1 << n)
     result: float = min(1.0, 2.0 * tail)
     return result
 
@@ -6418,6 +6542,12 @@ def _valid_history_frame(payload: Any) -> bool:
     for key, count in by_reason.items():
         if type(key) is not str or type(count) is not int or count < 0:
             return False
+    # Producer identity (wave 16, BH16-50): every non-empty
+    # audit accompanies an unavailable stage (screen failure);
+    # an available payload's audit is exactly the zero block.
+    # Forged counts previously validated and drift-compared.
+    if not _recomputed_equal(audit, ZERO_AUDIT):
+        return False
     if not _historyframe_stratum_ok(payload.get("stratum")):
         return False
     primary = payload.get("primary")
@@ -7039,7 +7169,16 @@ def _prunesweep_mcnemar_p(a: int, b: int) -> float | None:
     if n == 0:
         return None
     k = min(a, b)
-    tail = sum(math.comb(n, i) for i in range(k + 1)) / (2**n)
+    # Exact integer recurrence: comb(n, i+1) = comb(n, i) *
+    # (n - i) // (i + 1). The total is the identical integer
+    # the comb sum produced, at a fraction of the cost for
+    # large n (lane E F10).
+    term = 1
+    total = 1
+    for i in range(1, k + 1):
+        term = term * (n - i + 1) // i
+        total += term
+    tail = total / (1 << n)
     result: float = min(1.0, 2.0 * tail)
     return result
 
@@ -7502,6 +7641,12 @@ def _valid_prune_sweep(payload: Any) -> bool:
     for key, count in by_reason.items():
         if type(key) is not str or type(count) is not int or count < 0:
             return False
+    # Producer identity (wave 16, BH16-50): every non-empty
+    # audit accompanies an unavailable stage (screen failure);
+    # an available payload's audit is exactly the zero block.
+    # Forged counts previously validated and drift-compared.
+    if not _recomputed_equal(audit, ZERO_AUDIT):
+        return False
     recomputed = _prunesweep_recompute(payload)
     if recomputed is None:
         return False

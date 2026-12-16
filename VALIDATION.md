@@ -175,7 +175,9 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**10,790 tests** with the hashed `dev-hf` lock.
+**10,927 tests** with the hashed `dev-hf` lock (re-measured
+2026-12-16 after the movement-review, wave-16, and test-integrity
+repairs added 137 test methods).
 
 A controlled December 3 probe reproduced false search flips when only the
 primary run's held-out label changed, including all three option-position
@@ -344,7 +346,11 @@ parent enforces on every platform).
   `no_candidate` with the boundary failure mode recorded in
   every generation), and TinyLlama-1.1B-Chat passed the
   doctor suite including the behavioural template probe on
-  its own template (8 word-swap pairs, no findings) plus a
+  its own template (8 word-swap pairs; the cycle-235 run was
+  vacuous — a lab render-worker defect left `eos_token`
+  unplumbed — and the 2026-12-16 re-run with the fixed
+  instrument is clean 8/8 over 40 renders, evidence in
+  `docs/evidence/2026-12-16-template-probe/`) plus a
   load-and-generate smoke run. The remaining battery rows
   (TinyLlama generation rows, gpt2-medium, gpt2-large) were
   blocked by three host reboots that killed the long CPU
@@ -813,7 +819,7 @@ parent enforces on every platform).
   (394 files in that CI scope; the repo-root scope counts more.
   A pin test in `tests/test_cycle178_docs_currency.py` compares
   this count against a live CI-scope run).
-- `mypy model_protocol_lab` — clean (78 source files).
+- `mypy model_protocol_lab` — clean (97 source files, measured 2026-12-16).
 - `bandit -r model_protocol_lab` — **no issues identified** at any
   severity/confidence (the targeted `# nosec B105` suppressions on
   report-schema fields carry justifications).
@@ -1181,7 +1187,7 @@ The archive-scope test now compares directories by filesystem identity.
 On Windows, the prior assertion saw a short temporary path and the
 same directory's expanded path as different strings. A local alias
 reproduced the failing assertion and passed with the corrected check.
-[Windows failure receipt](https://github.com/strmt7/model-protocol-lab/actions/runs/47243486369/artifacts/15798935056)
+[Windows failure receipt](https://github.com/strmt7/model-protocol-lab/actions/runs/47243486369) (run 47243486369; the original artifact link has expired)
 
 ## Matrix accounting reconciliation (2026-12-12)
 

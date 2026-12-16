@@ -2,8 +2,13 @@
 
 The contract is the R4 adjudication (``docs`` research lane, R4):
 ``--gate`` is opt-in; without it the diff-reports output is
-byte-identical to the pre-gate contract (pinned here against goldens
-recorded from the unmodified code). Gate mode adds a ``gate`` object
+byte-identical to the pre-gate contract (pinned here against goldens;
+pairs A/B were refreshed on 2026-12-04 in the same commit as the
+sample input, so they pin current default-mode bytes rather than a
+pre-gate recording -- pair C, added 2026-12-16, carries unequal
+old/new stability retention so the golden itself discriminates
+old/new attribution, which pairs A/B cannot: both of their sides
+record decision_retained 2). Gate mode adds a ``gate`` object
 to the same JSON and makes the exit code the branch signal: 0 for
 ``no_change``/``improvement``/``change``, 2 for
 ``regression``/``unavailable``, 1 for operational failure. The
@@ -54,7 +59,14 @@ def _sample() -> dict:
 
 
 def _perturbed() -> dict:
-    """The golden pair-B input: winner flips and one verdict degrades."""
+    """The golden pair-B input: winner flips and one verdict degrades.
+
+    The degraded summary stays producer-consistent: the stored rate
+    is recomputed from the new pass count, because the diff verdict
+    binds the headline rate to passes/planned (BH16-16) -- an
+    unrecomputed rate would read "unknown" (inconsistent headline),
+    not the intended "fail".
+    """
     payload = _sample()
     payload["selected_candidate"] = "chatml"
     for entry in payload["search"]:
@@ -63,6 +75,7 @@ def _perturbed() -> dict:
             "exact_and_boundary_passes"
         ):
             summary["exact_and_boundary_passes"] = summary["planned"] - 1
+            summary["rate"] = summary["exact_and_boundary_passes"] / summary["planned"]
             break
     return payload
 
@@ -245,6 +258,38 @@ class GoldenIdentityTests(_PairDir):
         self.assertEqual(
             err,
             (GOLDEN_DIR / "w7_r4_golden_a_stderr.txt").read_text(encoding="utf-8"),
+        )
+
+    def test_pair_c_stability_attribution_is_discriminated(self):
+        """Pair C: the new side retains the decision in 3 of 4
+        variants and the winner in 1 (input values below), so the
+        diff's stability block must attribute 2/2 to old and 1/3
+        to new. Swapping old/new attribution -- invisible to pairs
+        A/B, whose sides agree -- fails here by the input-derived
+        assertions before the golden bytes are even compared."""
+        new_payload = _sample()
+        new_payload["perturbation"]["stability"]["decision_retained"] = 3
+        new_payload["perturbation"]["stability"]["winner_retained"] = 1
+        (self.dir / "new_c.json").write_text(json.dumps(new_payload), encoding="utf-8")
+        code, out, err = _run_diff(["old.json", "new_c.json"], self.dir)
+        self.assertEqual(code, 0)
+        stability = json.loads(out)["perturbation"]["stability"]
+        self.assertEqual(
+            stability["old"],
+            {"winner_retained": 2, "decision_retained": 2, "n_evaluable": 4},
+        )
+        self.assertEqual(
+            stability["new"],
+            {"winner_retained": 1, "decision_retained": 3, "n_evaluable": 4},
+        )
+        self.assertTrue(stability["changed"])
+        self.assertEqual(
+            out,
+            (GOLDEN_DIR / "w7_r4_golden_c_stdout.txt").read_text(encoding="utf-8"),
+        )
+        self.assertEqual(
+            err,
+            (GOLDEN_DIR / "w7_r4_golden_c_stderr.txt").read_text(encoding="utf-8"),
         )
 
     def test_pair_b_default_matches_golden(self):

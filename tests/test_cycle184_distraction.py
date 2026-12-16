@@ -1452,6 +1452,27 @@ class TestMutationGates(unittest.TestCase):
         )
 
 
+class SpanCandidatesDomainTests(unittest.TestCase):
+    """Target and ratio domains are exact (lane E F7):
+    non-finite or non-numeric inputs fail closed instead of
+    silently ordering by generation order."""
+
+    def test_invalid_target_and_ratio_rejected(self):
+        sentences = ["Alpha beta gamma. ", "Delta epsilon zeta. "]
+        for kwargs in (
+            {"target": float("nan"), "chars_per_token": 4.0},
+            {"target": 10**400, "chars_per_token": 4.0},
+            {"target": -1, "chars_per_token": 4.0},
+            {"target": 3, "chars_per_token": "x"},
+            {"target": 3, "chars_per_token": float("inf")},
+            {"target": 3, "chars_per_token": 10**400},
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                distraction.span_candidates(sentences, **kwargs)
+        # The documented nonpositive-ratio fallback still works.
+        self.assertTrue(distraction.span_candidates(sentences, target=3, chars_per_token=0))
+
+
 if __name__ == "__main__":
     unittest.main()
 

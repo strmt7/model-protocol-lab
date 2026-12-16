@@ -605,6 +605,8 @@ def check_schema(document: object, schema: object) -> str:
     str
         ``schema_ok`` for a match, ``schema_failed`` for a mismatch, or
         ``schema_invalid`` for an invalid definition.
+    Total: never raises; an invalid definition returns
+    ``schema_invalid``.
     """
     try:
         normalized = validate_schema_def(schema)

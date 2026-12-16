@@ -161,9 +161,15 @@ def _f32(value: float) -> float:
     scoring pipeline would then mislabel as ``forward_failed`` even though
     the score is computable.) NaN and the infinities pass through unchanged.
     """
-    if math.isfinite(value) and abs(value) > _FLT_MAX:
+    # Round-to-nearest-even saturates only at the midpoint
+    # between FLT_MAX and 2**128 (movement review 2026-12-16):
+    # magnitudes in (FLT_MAX, midpoint) round to FLT_MAX, as
+    # struct and torch conversions do. Let the C conversion
+    # decide, mapping its overflow signal to the saturation.
+    try:
+        rounded: float = struct.unpack("<f", struct.pack("<f", value))[0]
+    except OverflowError:
         return math.copysign(math.inf, value)
-    rounded: float = struct.unpack("<f", struct.pack("<f", value))[0]
     return rounded
 
 
@@ -456,7 +462,11 @@ def score_target_logprobs(
             logits, prompt_len=len(prompt_ids), target_ids=target_ids
         )
     except Exception as exc:  # noqa: BLE001 -- math rejections become fixed codes
-        return _unavailable(_provider_code(exc), target_byte_length, len(prompt_ids))
+        # An interruption records cancelled (docstring contract):
+        # a cancel landing during the span math outranks the
+        # math rejection, exactly as on the provider path above.
+        reason = "cancelled" if cancel is not None and cancel.is_set() else _provider_code(exc)
+        return _unavailable(reason, target_byte_length, len(prompt_ids))
     if cancel is not None and cancel.is_set():
         return _unavailable("cancelled", target_byte_length, len(prompt_ids))
     return TargetScore(

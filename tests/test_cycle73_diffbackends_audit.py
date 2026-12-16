@@ -1642,14 +1642,17 @@ class RunDiffBackendsTests(unittest.TestCase):
         self.assertIn("diff-backends: oversized_tokenizer_file", err)
 
     def test_diff_backends_value_error_is_fixed_code(self) -> None:
-        """Test diff backends value error is fixed code."""
-        # A 2000-char stop passes CLI splitting but fails diff_backends
-        # validation -> exit 1 with the fixed vocabulary, no traceback.
-        tokenizer = _FakeTokenizer({"ab": (1,)}, {1: "a"})
-        with self._patch_tokenizer(tokenizer):
-            code, _, err = self._run_cli(self._args(stops="x" * 2000))
-        self.assertEqual(code, 1)
-        self.assertIn("diff-backends: invalid input: stop_text_too_long", err)
+        """Stop caps are input validation (BH16-24): exit 2
+        before any tokenizer load, with the fixed vocabulary
+        and no traceback. The unpatched fake model would exit
+        1 at load, so exit 2 proves the ordering."""
+        code, _, err = self._run_cli(self._args(stops="x" * 2000))
+        self.assertEqual(code, 2)
+        self.assertIn("diff-backends: stop_text_too_long", err)
+        many = ",".join(f"s{i}" for i in range(17))
+        code, _, err = self._run_cli(self._args(stops=many))
+        self.assertEqual(code, 2)
+        self.assertIn("diff-backends: too_many_stop_texts", err)
 
 
 # ---------------------------------------------------------------------------

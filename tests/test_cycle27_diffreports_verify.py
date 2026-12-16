@@ -74,7 +74,31 @@ def _or_verdict(summary: Any) -> str:
     eligible = summary.get("aggregate_eligible")
     if type(planned) is not int or type(passes) is not int or type(eligible) is not bool:
         return "unknown"
-    if not eligible or planned <= 0:
+    # Producer-impossible counts degrade to "unknown" (BH16-16):
+    # a verdict is only read off a summary whose counts could
+    # have been produced.
+    if planned < 1 or passes < 0 or passes > planned:
+        return "unknown"
+    if "attempted" in summary:
+        attempted = summary["attempted"]
+        if (
+            type(attempted) is not int
+            or attempted < passes
+            or attempted > planned
+            or (eligible and attempted != planned)
+        ):
+            return "unknown"
+    # The stored headline rate must recompute (BH16-16):
+    # passes/planned exactly when eligible, None otherwise.
+    # A missing rate is legacy-tolerated.
+    if "rate" in summary:
+        rate = summary["rate"]
+        if eligible:
+            if type(rate) not in (int, float) or rate != passes / planned:
+                return "unknown"
+        elif rate is not None:
+            return "unknown"
+    if not eligible:
         return "fail"
     return "pass" if passes == planned else "fail"
 

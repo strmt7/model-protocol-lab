@@ -82,6 +82,22 @@ def _tokenizer_file(root: Path) -> Path:
     return path
 
 
+def _declared_special(config_doc: dict[str, Any], name: str) -> str | None:
+    """One special token declared in tokenizer_config.json, or None.
+
+    Accepts the plain-string form and the ``{"content": ...}`` mapping
+    form. The render worker loads a bare tokenizer.json, which carries
+    no special-token roles, so every special a chat template may
+    reference (bos/eos/pad/unk) must be plumbed from this document --
+    an unplumbed eos_token leaves the Jinja variable undefined and
+    every render raises (TinyLlama, BH16-1).
+    """
+    value = config_doc.get(name)
+    if type(value) is dict:
+        value = value.get("content")
+    return value if type(value) is str and value else None
+
+
 #: Fixed-vocabulary codes ``_build_primary_tokenizer`` may raise as
 #: ValueError with a message that is safe to show. Anything else a loader
 #: raises -- notably ``PreTrainedTokenizerFast`` parse failures, which echo
@@ -930,18 +946,18 @@ def template_conformance(
                 "findings": [{"rule": f.rule, "detail": f.detail} for f in firewall_findings],
                 "diffs": [],
             }
-        # The template may reference bos_token; take it from the same config
-        # document when it is a plain string (or a {"content": ...} mapping).
-        bos_token = config_doc.get("bos_token")
-        if type(bos_token) is dict:
-            bos_token = bos_token.get("content")
+        # The template may reference any declared special token; take
+        # them from the same config document (see _declared_special).
         # Rendering happens in the owned worker (RR-10): the tokenizer is
         # constructed there, never here, and the session's init handshake
         # reports the same fixed details this block used to produce.
         session = RenderSession(
             str(_tokenizer_file(root)),
             template,
-            bos_token if type(bos_token) is str and bos_token else None,
+            _declared_special(config_doc, "bos_token"),
+            eos_token=_declared_special(config_doc, "eos_token"),
+            pad_token=_declared_special(config_doc, "pad_token"),
+            unk_token=_declared_special(config_doc, "unk_token"),
             budget_s=_RENDER_CPU_BUDGET_S,
         )
         try:
@@ -994,6 +1010,10 @@ def template_conformance(
         # The circuit breaker tripped: the section fails closed rather
         # than reporting a partial sweep as if it were complete.
         return {"status": "unavailable", "detail": exc.code, "diffs": []}
+    if not any(entry["status"] == "ok" for entry in diffs):
+        # Zero token comparisons were performed; an unconditional
+        # ok read as conformance measured (wave 16, BH16-11).
+        return {"status": "unavailable", "detail": "no_comparisons_computed", "diffs": diffs}
     return {"status": "ok", "diffs": diffs}
 
 
@@ -1081,17 +1101,18 @@ def template_probe_section(
         section["sentinel_in_template_source"] = any(
             sentinel in template for sentinel in tp.all_sentinels()
         )
-        bos_token = config_doc.get("bos_token")
-        if type(bos_token) is dict:
-            bos_token = bos_token.get("content")
         # Rendering happens in the owned worker (RR-10), as in
         # template_conformance: the session's init handshake reports the
-        # same fixed details the in-process load used to produce.
+        # same fixed details the in-process load used to produce. All
+        # config-declared specials are plumbed (see _declared_special).
         try:
             session = RenderSession(
                 str(_tokenizer_file(root)),
                 template,
-                bos_token if type(bos_token) is str and bos_token else None,
+                _declared_special(config_doc, "bos_token"),
+                eos_token=_declared_special(config_doc, "eos_token"),
+                pad_token=_declared_special(config_doc, "pad_token"),
+                unk_token=_declared_special(config_doc, "unk_token"),
                 budget_s=_RENDER_CPU_BUDGET_S,
             )
             session.start()
@@ -1375,6 +1396,22 @@ def _build_primary_tokenizer(root: Path) -> Any:
         tokenizer_file=str(_tokenizer_file(root)),
         clean_up_tokenization_spaces=False,
     )
+    # Serving-stack parity for the special-token roles (BH16-1):
+    # the bare tokenizer.json load leaves them unset, so any
+    # template rendered through this tokenizer that references
+    # eos_token/pad_token/unk_token would raise where a normal
+    # load renders. Measurement encodes use
+    # add_special_tokens=False and are unaffected by the roles.
+    try:
+        config_doc = _read_json(_member(root, "tokenizer_config.json"))
+    except Exception:  # noqa: BLE001 -- a missing config keeps today's load
+        config_doc = {}
+    if type(config_doc) is dict:
+        for name in ("bos_token", "eos_token", "pad_token", "unk_token"):
+            value = _declared_special(config_doc, name)
+            if value is not None:
+                with contextlib.suppress(Exception):
+                    setattr(result, name, value)
     return result
 
 

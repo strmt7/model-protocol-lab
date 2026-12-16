@@ -516,7 +516,17 @@ def generate_case(seed: int, index: int) -> dict[str, Any]:
     dict[str, Any]
         Fixture ID, topic, expected value, 16 distinct generated context
         sentences, and the fact sentence carrying the selected topic and value.
+
+    Raises
+    ------
+    ValueError
+        The seed is not an exact integer, or the case index
+        lies outside the frozen panel.
     """
+    if type(seed) is not int:
+        raise ValueError("prunesweep seed must be an int")
+    if type(index) is not int or not 0 <= index < CASE_COUNT:
+        raise ValueError("prunesweep case index out of range")
     case_id = f"prune-{index:02d}"
     topic = TOPICS[index % len(TOPICS)]
     value = VALUES[index]
@@ -548,6 +558,11 @@ def generate_cases(seed: int) -> tuple[dict[str, Any], ...]:
     -------
     tuple[dict[str, Any], ...]
         CASE_COUNT cases in ascending index order.
+
+    Raises
+    ------
+    ValueError
+        The seed is not an exact integer.
     """
     return tuple(generate_case(seed, index) for index in range(CASE_COUNT))
 
@@ -976,7 +991,31 @@ def classify_decision(direct_passes: int, drop_cases: int, reverse: int) -> str:
     -------
     str
         The guarded decision from the paired counts and population floor.
+    The returned label is one of ``DECISIONS``.
+
+    Raises
+    ------
+    ValueError
+        A count is not an exact nonnegative integer, or the
+        counts lie outside the producer domain (discordant
+        subsets cannot exceed their paired population).
     """
+    # Count-domain validation (movement review lane E F3):
+    # impossible counts must fail closed, never earn a
+    # substantive label. Drop cases are a subset of the
+    # direct passes; reverse discordants count direct
+    # failures, so they are bounded only by the population
+    # this classifier does not receive.
+    if (
+        type(direct_passes) is not int
+        or type(drop_cases) is not int
+        or type(reverse) is not int
+        or direct_passes < 0
+        or drop_cases < 0
+        or reverse < 0
+        or drop_cases > direct_passes
+    ):
+        raise ValueError("invalid_discordance_counts")
     if direct_passes < MIN_C:
         return "insufficient"
     p = mcnemar_exact_p(drop_cases, reverse)

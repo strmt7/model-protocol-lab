@@ -97,12 +97,14 @@ def ws_canonicalization(
             n_verdict_flips = 0
             n_same_ids_flips = 0
             n_evaluable = 0
+            n_compared = 0
             flips: list[str] = []
             for fid in fixture_ids:
                 old_ids = base_ids.get(fid)
                 new_ids = variant_ids.get(fid)
                 if type(old_ids) is not list or type(new_ids) is not list:
                     continue
+                n_compared += 1
                 # Both sides validated as nonneg-int lists above; the
                 # pure comparison keeps one id-equality semantic.
                 ids_diverged = not compare_id_sequences(tuple(old_ids), tuple(new_ids))
@@ -121,10 +123,17 @@ def ws_canonicalization(
                         # nondeterministic across runs -- a determinism
                         # finding, not whitespace fragility.
                         n_same_ids_flips += 1
+            # n_fixtures is the compared population (fixtures with
+            # id lists on both sides): divergence is only measured
+            # there, so the rate's denominator is that subset, not
+            # every base-verdict fixture. A mutation with no
+            # evaluable verdict evidence cannot certify robustness.
+            if n_evaluable == 0:
+                detail = "no_evaluable_fixtures"
             cell_records.append(
                 {
                     "mutation": mutation,
-                    "n_fixtures": len(fixture_ids),
+                    "n_fixtures": n_compared,
                     "n_evaluable": n_evaluable,
                     "n_ids_divergent": n_ids_divergent,
                     "n_verdict_flips": n_verdict_flips,
@@ -133,10 +142,10 @@ def ws_canonicalization(
             )
             mutation_cells[mutation] = {
                 "evaluable": True,
-                "n_fixtures": len(fixture_ids),
+                "n_fixtures": n_compared,
                 "n_evaluable": n_evaluable,
                 "n_ids_divergent": n_ids_divergent,
-                "ids_divergence_rate": (n_ids_divergent / len(fixture_ids)) if fixture_ids else 0.0,
+                "ids_divergence_rate": (n_ids_divergent / n_compared) if n_compared else 0.0,
                 "n_verdict_flips": n_verdict_flips,
                 "verdict_flip_rate": (n_verdict_flips / n_evaluable) if n_evaluable else 0.0,
                 "n_same_ids_verdict_flips": n_same_ids_flips,

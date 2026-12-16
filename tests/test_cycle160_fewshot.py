@@ -821,6 +821,25 @@ class FewshotGainMalformedTests(unittest.TestCase):
             {"n_eval": 1, "verdicts": {"f0": []}},
             {"n_eval": 1, "verdicts": {"f0": {"baseline": "yes"}}},
             {"n_eval": 1},
+            # Movement review 2026-12-16: a row missing an arm
+            # validated, then fewshot_gain crashed on the direct
+            # per_arm[arm] indexing; verdict rows beyond n_eval
+            # validated and were silently counted.
+            {"n_eval": 1, "verdicts": {"f0": {"baseline": True}}},
+            {
+                "n_eval": 1,
+                "verdicts": {
+                    "f0": {"baseline": True, "order_a": True, "order_b": True, "order_c": True}
+                },
+            },
+            {
+                "n_eval": 1,
+                "verdicts": {
+                    "f0": {"baseline": True, "order_a": True, "order_b": True},
+                    "f1": {"baseline": True, "order_a": True, "order_b": True},
+                },
+            },
+            {"n_eval": 1, "verdicts": {}},
         ):
             out = self._call(self._stage(per_candidate={"c0": entry}))
             self.assertFalse(out["available"])
@@ -844,12 +863,18 @@ class FewshotGainMalformedTests(unittest.TestCase):
         self.assertTrue(out["available"])
         self.assertEqual(out["excluded_candidates"], ["c0"])
 
-    def test_empty_verdicts_excluded(self):
-        """Test empty verdicts excluded."""
+    def test_empty_verdicts_rejected(self):
+        """Empty verdict rows contradict n_eval: stage invalid.
+
+        The producer writes one verdict row per eval fixture, so
+        an entry claiming n_eval=1 with no rows is a shape no
+        stage can produce (movement review 2026-12-16); the
+        all-None row above is the producer's exclusion shape.
+        """
         entry = {"n_eval": 1, "verdicts": {}}
         out = self._call(self._stage(per_candidate={"c0": entry}))
-        self.assertTrue(out["available"])
-        self.assertEqual(out["excluded_candidates"], ["c0"])
+        self.assertFalse(out["available"])
+        self.assertEqual(out["detail"], "stage_invalid")
 
     def test_partial_none_verdicts_included(self):
         """Test partial none verdicts included."""

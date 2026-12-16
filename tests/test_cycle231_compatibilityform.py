@@ -968,13 +968,23 @@ class TestClassifyGuard(unittest.TestCase):
     def test_classify_matches_oracle_on_grid(self):
         """Classify matches oracle on grid."""
         for d in range(0, 16):
-            for j in range(0, 9):
+            for j in range(0, min(9, d + 1)):
                 for k in range(0, 9):
                     self.assertEqual(
                         cf.classify_headline(d, j, k),
                         _oracle_label(d, j, k),
                         (d, j, k),
                     )
+
+    def test_impossible_counts_rejected(self):
+        """Wrong values are a subset of control passes: counts
+        outside the producer domain fail closed (lane E F3)."""
+        with self.assertRaisesRegex(ValueError, "invalid_discordance_counts"):
+            cf.classify_headline(0, 1, 0)
+        with self.assertRaisesRegex(ValueError, "invalid_discordance_counts"):
+            cf.classify_headline(5, 6, 0)
+        with self.assertRaisesRegex(ValueError, "invalid_discordance_counts"):
+            cf.classify_headline(-1, 0, 0)
 
     def test_named_rows(self):
         """Named rows."""
@@ -2313,3 +2323,28 @@ class TestGapReporting(unittest.TestCase):
         payload, _, _ = _payload(fold=True)
         section = reporting._compatibility_form_section({"compatibility_form": payload})
         self.assertIn("n/a", section)
+
+
+class GeneratorDomainTests(unittest.TestCase):
+    """Seed and index domains are exact (lane E F4): a
+    non-integer seed or a panel-external index fails closed
+    instead of wrapping or inventing a case."""
+
+    def test_seed_and_index_domains(self):
+        for bad_seed in ("x", 1.5, True, None):
+            with (
+                self.subTest(seed=bad_seed),
+                self.assertRaisesRegex(ValueError, "seed must be an int"),
+            ):
+                cf.generate_case(bad_seed, 0)
+        for bad_index in (-1, cf.CASE_COUNT, 10**9, True, "0"):
+            with (
+                self.subTest(index=bad_index),
+                self.assertRaisesRegex(ValueError, "case index out of range"),
+            ):
+                cf.generate_case(0, bad_index)
+        with self.assertRaisesRegex(ValueError, "seed must be an int"):
+            cf.generate_cases("x")
+        self.assertEqual(
+            cf.generate_case(0, 0)["fixture_id"], cf.generate_cases(0)[0]["fixture_id"]
+        )

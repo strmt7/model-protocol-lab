@@ -413,6 +413,28 @@ class PackPairTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "report_pair_incomplete"):
                 pack.pack_bundle(results.parent, [], report_pair_only=True)
 
+    def test_pair_mode_argument_domains_and_missing_members(self):
+        """Pair-mode arguments are exact (lane E F8): a
+        truthy non-bool flag or a non-list include set fails
+        closed, and a missing pair member earns its own code
+        instead of the generic unreadable code."""
+        with TemporaryDirectory() as tmp:
+            results, html = _save(tmp)
+            with self.assertRaisesRegex(ValueError, "pack_report_pair_only_invalid"):
+                pack.pack_bundle(results.parent, [], report_pair_only="yes")
+            with self.assertRaisesRegex(ValueError, "pack_includes_invalid"):
+                pack.pack_bundle(results.parent, None, report_pair_only=True)
+            with self.assertRaisesRegex(ValueError, "pack_includes_invalid"):
+                pack.pack_bundle(results.parent, ["x"])
+            html_bytes = html.read_bytes()
+            html.unlink()
+            with self.assertRaisesRegex(ValueError, "pack_report_html_missing"):
+                pack.pack_bundle(results.parent, [], report_pair_only=True)
+            html.write_bytes(html_bytes)
+            results.unlink()
+            with self.assertRaisesRegex(ValueError, "pack_results_missing"):
+                pack.pack_bundle(results.parent, [], report_pair_only=True)
+
     def test_pack_refuses_mismatched_pair(self):
         """Test pack refuses mismatched pair."""
         with TemporaryDirectory() as tmp:

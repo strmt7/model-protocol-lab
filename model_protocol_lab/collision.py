@@ -289,6 +289,8 @@ def reserved_emission(
         Nonempty nonnegative integer token IDs whose decode exactly equals the
         expected text. Encoding/decoding exceptions, invalid IDs or any round-
         trip mismatch yield None, withholding detector evidence.
+    Never raises: returns None (fail-closed) on any
+    encode/decode failure.
     """
     try:
         ids = tuple(int(i) for i in encode(expected))

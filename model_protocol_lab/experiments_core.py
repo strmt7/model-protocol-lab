@@ -1382,17 +1382,19 @@ def _configuration_digest(
             "group": case.group,
         }
 
+    # Canonicalize the boundary map through resolution (movement
+    # review 2026-12-16): None, {}, and an explicit per-format
+    # default are the same configuration and must digest alike;
+    # hashing the raw spelling falsely rejected sweep baselines
+    # computed under a semantically identical map.
+    resolved = _resolve_boundaries(formats, boundary, boundary_map)
     payload = {
         "backend_fingerprint": _backend_fingerprint(backend),
         "candidate_fingerprints": [candidate_fingerprint(fmt) for fmt in formats],
         "search": [fixture_digest(case) for case in split.search],
         "held_out": [fixture_digest(case) for case in split.held_out],
         "boundary_token_ids": list(boundary),
-        "boundary_map": (
-            {name: list(ids) for name, ids in sorted(boundary_map.items())}
-            if boundary_map is not None
-            else None
-        ),
+        "boundary_map": {name: list(ids) for name, ids in sorted(resolved.items())},
         "max_new_tokens": max_new_tokens,
         "seed": seed,
         "eos_id": eos_id,
@@ -1940,6 +1942,11 @@ def batch_stage(
     evaluable = {pid: solo[pid] for pid in ordered_ids if pid in solo}
     n_diverged = 0
     if evaluable:
+        # Signal-window defence: only pure dict work separates this
+        # check from the loop's post-generate check, so no callback
+        # can set the event between them deterministically; an
+        # asynchronous SIGINT handler still can. Kept deliberately;
+        # coverage counts the return unexecuted (waived, 2026-12-16).
         if event.is_set():
             return cancelled
         try:
@@ -1972,6 +1979,11 @@ def batch_stage(
         for pid, entry in per_prompt_cmp.items():
             per_prompt[pid] = {**entry, "error": None}
         n_diverged = cast(int, comparison["n_diverged"])
+    # Signal-window defence, as at the pre-batch check above: the
+    # comparison between the post-batch check and this one is pure,
+    # so only an asynchronous signal can land here. Kept
+    # deliberately; coverage counts the return unexecuted
+    # (waived, 2026-12-16).
     if event.is_set():
         return cancelled
     n_evaluable = len(evaluable)
@@ -2194,6 +2206,9 @@ def native_search_input_ids(
     result: dict[str, dict[str, list[int]] | None] = {}
     for cand in candidates:
         cand_entry = by_name.get(cand)
+        if cand_entry is None or _search_entry_ineligible(cand_entry):
+            result[cand] = None
+            continue
         observations = cand_entry.get("observations") if type(cand_entry) is dict else None
         if type(observations) is not list or not observations:
             result[cand] = None
@@ -2457,7 +2472,10 @@ def _answer_digest(value: Any) -> str | None:
     """SHA-256 of an answer string; None when there is no answer."""
     if type(value) is not str:
         return None
-    return sha256(value.encode("utf-8")).hexdigest()
+    # surrogatepass (wave 16, BH16-28): a lone-surrogate answer
+    # must digest like any other, not crash the stage; the
+    # confidence/dateline digests already encode this way.
+    return sha256(value.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def _condition_all_pass(records: list[dict[str, Any]], key: str) -> bool | None:

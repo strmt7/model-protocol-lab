@@ -703,7 +703,7 @@ class TestClassifyGuard(unittest.TestCase):
         for d in range(25):
             for j in range(25):
                 for k in range(8):
-                    if d + k <= 24:
+                    if j <= d and d + k <= 24:
                         want = _oracle_classify(d, j, k)
                         self.assertEqual(ec.classify_headline(d, j, k), want)
                         self.assertEqual(dr._enumerationconvention_classify(d, j, k), want)
@@ -728,10 +728,21 @@ class TestClassifyGuard(unittest.TestCase):
         self.assertEqual(states, 2925)
         self.assertEqual(cap_suppressed, 264)
 
+    def test_impossible_counts_rejected(self):
+        """Wrong values are a subset of control passes: counts
+        outside the producer domain fail closed (lane E F3)."""
+        with self.assertRaisesRegex(ValueError, "invalid_discordance_counts"):
+            ec.classify_headline(0, 1, 0)
+        with self.assertRaisesRegex(ValueError, "invalid_discordance_counts"):
+            ec.classify_headline(5, 6, 0)
+
     def test_label_vocabulary(self):
         """Only the four frozen labels ever issue."""
         seen = {
-            ec.classify_headline(d, j, k) for d in range(25) for j in range(25) for k in range(10)
+            ec.classify_headline(d, j, k)
+            for d in range(25)
+            for j in range(d + 1)
+            for k in range(10)
         }
         self.assertEqual(seen, set(ec.LABELS))
 
@@ -2315,6 +2326,31 @@ class TestGapBatteryMirrorAggregate(unittest.TestCase):
         self.assertFalse(dr._valid_enumeration_convention(extra))
         exploded, _backend, _stage = _payload("explode")
         self.assertTrue(dr._valid_enumeration_convention(exploded))
+
+
+class GeneratorDomainTests(unittest.TestCase):
+    """Seed and index domains are exact (lane E F4): a
+    non-integer seed or a panel-external index fails closed
+    instead of wrapping or inventing a case."""
+
+    def test_seed_and_index_domains(self):
+        for bad_seed in ("x", 1.5, True, None):
+            with (
+                self.subTest(seed=bad_seed),
+                self.assertRaisesRegex(ValueError, "seed must be an int"),
+            ):
+                ec.generate_case(bad_seed, 0)
+        for bad_index in (-1, ec.CASE_COUNT, 10**9, True, "0"):
+            with (
+                self.subTest(index=bad_index),
+                self.assertRaisesRegex(ValueError, "case index out of range"),
+            ):
+                ec.generate_case(0, bad_index)
+        with self.assertRaisesRegex(ValueError, "seed must be an int"):
+            ec.generate_cases("x")
+        self.assertEqual(
+            ec.generate_case(0, 0)["fixture_id"], ec.generate_cases(0)[0]["fixture_id"]
+        )
 
 
 if __name__ == "__main__":

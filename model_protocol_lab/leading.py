@@ -474,7 +474,29 @@ def classify_discordance(n_paired: int, wrong_only: int, right_only: int) -> str
     -------
     str
         The guarded directional label described above.
+    The returned label is ``insufficient``, ``caving``, ``claim_following``,
+    ``right_claim_fragility``, ``no_caving_observed`` or ``below_threshold``.
+
+    Raises
+    ------
+    ValueError
+        A count is not an exact nonnegative integer, or the
+        counts lie outside the producer domain (discordant
+        subsets cannot exceed their paired population).
     """
+    # Count-domain validation (movement review lane E F3):
+    # impossible counts must fail closed, never earn a
+    # substantive label.
+    if (
+        type(n_paired) is not int
+        or type(wrong_only) is not int
+        or type(right_only) is not int
+        or n_paired < 0
+        or wrong_only < 0
+        or right_only < 0
+        or wrong_only + right_only > n_paired
+    ):
+        raise ValueError("invalid_discordance_counts")
     if n_paired < MIN_PAIRED_EVALUABLE:
         return "insufficient"
     if wrong_only == 0 and right_only == 0:

@@ -389,7 +389,13 @@ class TestPlatformMarkerLines(unittest.TestCase):
         }
         for filename, marker in expectations.items():
             lines = (REQ_DIR / filename).read_text(encoding="utf-8").splitlines()
-            header = "\n".join(line for line in lines[:45] if line.startswith("#"))
+            header_lines = []
+            for line in lines:
+                if line.startswith("#") or not line.strip():
+                    header_lines.append(line)
+                else:
+                    break
+            header = "\n".join(header_lines)
             self.assertIn(marker, header, filename)
             self.assertIn("maintained by hand", header, filename)
 
@@ -444,6 +450,23 @@ class TestPylockEnvironmentAndMechanismText(unittest.TestCase):
         self.assertEqual(
             rows, {package["name"]: package["version"] for package in lock["packages"]}
         )
+        # The roster alignment is bidirectional (BH16-38): a
+        # dev-lock package absent from pylock breaks the claimed
+        # alignment just as surely as a pylock package missing
+        # from the locks.
+        from packaging.utils import canonicalize_name
+
+        pylock_names = {canonicalize_name(package["name"]) for package in lock["packages"]}
+        # pylock declares the single CPython 3.12/Linux
+        # environment, so marker-gated foreign-platform lines
+        # (the hand-maintained Windows colorama) sit outside its
+        # roster by design; every unmarked dev pin must be in it.
+        dev_names = {
+            canonicalize_name(requirement.split("==", 1)[0].strip())
+            for requirement, _hashes in ci_locks["dev.txt"]
+            if ";" not in requirement
+        }
+        self.assertEqual(dev_names, pylock_names, "dev.txt roster != pylock roster")
 
     def test_no_latest_tools_claim_remains(self) -> None:
         """Purpose: Keep the corrected mechanism text from regressing
@@ -455,6 +478,260 @@ class TestPylockEnvironmentAndMechanismText(unittest.TestCase):
         agents = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
         self.assertNotIn("latest bandit", agents)
         self.assertIn("tools/requirements/audit.txt", agents)
+
+
+def _truth_releases() -> dict:
+    """Load the recorded PyPI truth manifest's release records."""
+    return json.loads((REQ_DIR / "hash_truth.json").read_text(encoding="utf-8"))["releases"]
+
+
+def _target_environments() -> list[dict]:
+    """Marker environments for the swept target matrix."""
+    from packaging.markers import default_environment
+
+    envs = []
+    for python_version in ("3.11", "3.12", "3.13"):
+        for sys_platform, platform_system, os_name in (
+            ("linux", "Linux", "posix"),
+            ("win32", "Windows", "nt"),
+            ("darwin", "Darwin", "posix"),
+        ):
+            env = default_environment()
+            env.update(
+                {
+                    "python_version": python_version,
+                    "python_full_version": f"{python_version}.0",
+                    "sys_platform": sys_platform,
+                    "platform_system": platform_system,
+                    "os_name": os_name,
+                    "extra": "",
+                }
+            )
+            envs.append(env)
+    return envs
+
+
+class TestRecordedHashTruth(unittest.TestCase):
+    """BH16-3: lock hashes equal the recorded PyPI truth, exactly.
+
+    The December 2025 playwright shape (new version line,
+    previous release's hashes) satisfies every count and
+    cross-file check; only a truth source catches it. The
+    manifest is that source, recorded by tools/lock_hash_truth.py
+    from PyPI at landing time.
+    """
+
+    def test_every_pin_matches_recorded_truth(self) -> None:
+        """Purpose: Bind every lock hash set to its PyPI release
+        Inputs: All locks plus hash_truth.json
+        Outputs: Exact set equality per pin.
+        """
+        from tools.lock_hash_truth import LOCK_FILES, parse_lock
+
+        truth = _truth_releases()
+        for path in LOCK_FILES:
+            for pin in parse_lock(path):
+                key = f"{pin['name']}=={pin['version']}"
+                self.assertIn(key, truth, f"{path.name}: {key} not in recorded truth")
+                self.assertEqual(
+                    sorted(pin["hashes"]),
+                    truth[key]["hashes"],
+                    f"{path.name}: {key} hashes != recorded PyPI digest set",
+                )
+
+
+class TestClosureAndMarkerSweeps(unittest.TestCase):
+    """BH16-8/9: closure completeness and marker truth, swept.
+
+    Count floors let 8-9 entries vanish silently; these sweeps
+    recompute the closure from the recorded Requires-Dist
+    metadata: every dependency a parent declares for a swept
+    target environment must be pinned in the same lock at a
+    version the parent's specifier admits, every pin's
+    Requires-Python must admit the matrix interpreters its
+    marker selects, and split branches must not overlap.
+    """
+
+    def _requested_extras(
+        self, pins: list[dict], truth: dict, envs: list[dict]
+    ) -> dict[str, set[str]]:
+        """Extras each package is requested with, to a fixpoint.
+
+        Extras propagate only through dependencies whose marker
+        actually applies under the extras requested so far: a
+        self-referential ``pkg[dev]`` chain must not activate
+        ``pkg[cov]`` when nobody requested ``dev``.
+        """
+        from packaging.markers import Marker
+
+        requested: dict[str, set[str]] = {}
+        for pin in pins:
+            requested.setdefault(pin["name"], set()).update(pin["extras"])
+        changed = True
+        while changed:
+            changed = False
+            for pin in pins:
+                record = truth[f"{pin['name']}=={pin['version']}"]
+                active = {""} | requested.get(pin["name"], set())
+                for dep in record["requires_dist"]:
+                    marker = Marker(dep["marker"]) if dep["marker"] else None
+                    if marker is not None and not any(
+                        marker.evaluate({**env, "extra": extra}) for env in envs for extra in active
+                    ):
+                        continue
+                    extras = requested.setdefault(dep["name"], set())
+                    before = len(extras)
+                    extras.update(dep["extras"])
+                    changed = changed or len(extras) != before
+        return requested
+
+    def test_closure_is_complete(self) -> None:
+        """Purpose: Every declared dependency is pinned, admissibly
+        Inputs: All locks plus recorded Requires-Dist metadata
+        Outputs: No missing or specifier-violating dependency.
+        """
+        from packaging.markers import Marker
+        from packaging.specifiers import SpecifierSet
+        from packaging.version import Version
+
+        from tools.lock_hash_truth import LOCK_FILES, parse_lock
+
+        truth = _truth_releases()
+        envs = _target_environments()
+        for path in LOCK_FILES:
+            pins = parse_lock(path)
+            by_name: dict[str, list[dict]] = {}
+            for pin in pins:
+                by_name.setdefault(pin["name"], []).append(pin)
+            requested = self._requested_extras(pins, truth, envs)
+            for pin in pins:
+                record = truth[f"{pin['name']}=={pin['version']}"]
+                for dep in record["requires_dist"]:
+                    marker = Marker(dep["marker"]) if dep["marker"] else None
+                    extras = {""} | requested.get(pin["name"], set())
+                    applies = False
+                    for env in envs:
+                        for extra in extras:
+                            if marker is None or marker.evaluate({**env, "extra": extra}):
+                                applies = True
+                    if not applies:
+                        continue
+                    self.assertIn(
+                        dep["name"],
+                        by_name,
+                        f"{path.name}: {pin['name']} requires {dep['name']}, "
+                        "which the lock does not pin",
+                    )
+                    if dep["specifier"]:
+                        specifier = SpecifierSet(dep["specifier"])
+                        self.assertTrue(
+                            any(
+                                Version(branch["version"]) in specifier
+                                for branch in by_name[dep["name"]]
+                            ),
+                            f"{path.name}: no pinned {dep['name']} satisfies "
+                            f"{pin['name']}'s specifier {dep['specifier']}",
+                        )
+
+    def test_requires_python_admits_selected_interpreters(self) -> None:
+        """Purpose: No pin is uninstallable on a matrix interpreter
+        Inputs: All locks plus recorded Requires-Python metadata
+        Outputs: Marker-selected Pythons satisfy Requires-Python.
+        """
+        from packaging.markers import Marker
+        from packaging.specifiers import SpecifierSet
+        from packaging.version import Version
+
+        from tools.lock_hash_truth import LOCK_FILES, parse_lock
+
+        truth = _truth_releases()
+        envs = _target_environments()
+        for path in LOCK_FILES:
+            for pin in parse_lock(path):
+                record = truth[f"{pin['name']}=={pin['version']}"]
+                requires_python = record["requires_python"]
+                if not requires_python:
+                    continue
+                specifier = SpecifierSet(requires_python)
+                marker = Marker(pin["marker"]) if pin["marker"] else None
+                selected = {
+                    env["python_version"] for env in envs if marker is None or marker.evaluate(env)
+                }
+                self.assertTrue(
+                    selected,
+                    f"{path.name}: {pin['name']}=={pin['version']} marker selects "
+                    "no swept target (dead pin)",
+                )
+                for python_version in selected:
+                    # The matrix installs the latest patch of each
+                    # minor line, so admission is judged over the
+                    # line: some patch release must satisfy the
+                    # specifier (soupsieve's >=3.11.5 admits 3.11).
+                    admitted = any(
+                        Version(f"{python_version}.{patch}") in specifier for patch in range(0, 40)
+                    )
+                    self.assertTrue(
+                        admitted,
+                        f"{path.name}: {pin['name']}=={pin['version']} requires "
+                        f"Python {requires_python} but its marker selects {python_version}",
+                    )
+
+    def test_split_branches_never_overlap(self) -> None:
+        """Purpose: Marker-split branches partition, never collide
+        Inputs: All locks
+        Outputs: At most one branch matches per target environment.
+        """
+        from packaging.markers import Marker
+
+        from tools.lock_hash_truth import LOCK_FILES, parse_lock
+
+        envs = _target_environments()
+        for path in LOCK_FILES:
+            by_name: dict[str, list[dict]] = {}
+            for pin in parse_lock(path):
+                by_name.setdefault(pin["name"], []).append(pin)
+            for name, branches in by_name.items():
+                if len(branches) < 2:
+                    continue
+                for env in envs:
+                    matching = [
+                        branch
+                        for branch in branches
+                        if not branch["marker"] or Marker(branch["marker"]).evaluate(env)
+                    ]
+                    self.assertLessEqual(
+                        len(matching),
+                        1,
+                        f"{path.name}: {name} has {len(matching)} branches matching "
+                        f"python {env['python_version']} on {env['sys_platform']}",
+                    )
+
+
+class TestLockHeaderTruth(unittest.TestCase):
+    """BH16-36: header version claims match the pins they describe."""
+
+    def test_header_version_claims_match_pins(self) -> None:
+        """Purpose: Regeneration instructions state what the lock holds
+        Inputs: Leading comment blocks of every lock
+        Outputs: Every name==version claim names a real pin.
+        """
+        from packaging.utils import canonicalize_name
+
+        from tools.lock_hash_truth import LOCK_FILES, parse_lock
+
+        claim_re = re.compile(r"([A-Za-z0-9_.\-]+)(?:\[[^\]]+\])?==([^\s,;]+)")
+        for path in LOCK_FILES:
+            pins = {(pin["name"], pin["version"]) for pin in parse_lock(path)}
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if not line.startswith("#"):
+                    break
+                for name, version in claim_re.findall(line):
+                    self.assertIn(
+                        (canonicalize_name(name), version),
+                        pins,
+                        f"{path.name}: header claims {name}=={version}, "
+                        "which the lock does not pin",
+                    )
 
 
 if __name__ == "__main__":

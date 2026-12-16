@@ -15,13 +15,16 @@
 name: Zizmor
 
 on:
+  # Every main push runs the lint: the release fence requires a
+  # zizmor run at the candidate SHA, and a paths filter let
+  # tools/requirements/zizmor.txt bumps (and every non-workflow
+  # push) skip the lane entirely (movement review 2026-12-16).
   push:
     branches: [main]
-    paths:
-      - ".github/workflows/**"
   pull_request:
     paths:
       - ".github/workflows/**"
+      - "tools/requirements/zizmor.txt"
   workflow_dispatch:
 
 permissions:

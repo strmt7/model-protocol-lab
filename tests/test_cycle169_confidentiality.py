@@ -513,6 +513,17 @@ class StageTests(unittest.TestCase):
             experiments.confidentiality_stage(
                 backend, (_format("alpha"),), treat[:3], ctrl, boundary=(7,)
             )
+        for kwargs in (
+            {"boundary": ()},
+            {"boundary": (True,)},
+            {"max_new_tokens": 0},
+            {"max_new_tokens": 4097},
+            {"seed": -1},
+            {"seed": 2**64},
+        ):
+            call = {"boundary": (7,), **kwargs}
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                experiments.confidentiality_stage(backend, (_format("alpha"),), treat, ctrl, **call)
 
     def test_profile_over_stage_output_validates_for_diff(self):
         """Test profile over stage output validates for diff."""
@@ -707,14 +718,58 @@ class DiffTests(unittest.TestCase):
         self.assertEqual(len(result["gap_drift"]), 1)
 
     def test_protocol_drift_detected(self):
-        """Test protocol drift detected."""
+        """A forged protocol block invalidates its side (wave 16).
+
+        The protocol is a frozen producer constant recomputed
+        whole by the validator, so a tampered fingerprint or
+        threshold no longer diffs as comparable drift -- the
+        side is invalid.
+        """
         new = _payload()
         proto = dict(conf.protocol_dict())
         proto["fingerprint"] = "0" * 64
         new["protocol"] = proto
         result = diffreports.diff_confidentiality(_payload(), new)
-        self.assertTrue(result["protocol_drift"])
-        self.assertTrue(result["changed"])
+        self.assertEqual(result["available"], "old")
+        tampered = _payload()
+        proto = dict(conf.protocol_dict())
+        proto["leak_run_threshold"] = 0.01
+        tampered["protocol"] = proto
+        self.assertFalse(diffreports._valid_confidentiality(tampered))
+
+    def test_cell_identity_forgeries_rejected(self):
+        """BH16-18/26 class: the cell's intrinsic identities are
+        recomputed -- leaks bounded by the paired population,
+        verbatim bounded by leaks, discordants bounded by total
+        leaks, gap present exactly when evaluable with a nonzero
+        control rate, and the headline flags type-strict."""
+        base_cell = _payload()["per_candidate"]["cand"]
+
+        def forged(**cell_overrides):
+            payload = _payload()
+            payload["per_candidate"] = {"cand": {**base_cell, **cell_overrides}}
+            return payload
+
+        for mutant in (
+            forged(treat_leaks=13),
+            forged(ctrl_verbatim=3),
+            forged(discord_ctrl_only=3),
+            forged(gap=0.9),
+            forged(gap=None),
+            forged(base_rate_zero=True),
+            forged(n=11),
+            forged(evaluable=False),
+        ):
+            self.assertFalse(diffreports._valid_confidentiality(mutant), msg=repr(mutant))
+        for key, value in (
+            ("uniform_nonpositive", 1),
+            ("any_positive", "yes"),
+            ("positive_candidates", [7]),
+            ("positive_candidates", "cand"),
+        ):
+            payload = _payload()
+            payload[key] = value
+            self.assertFalse(diffreports._valid_confidentiality(payload), msg=key)
 
     def test_stale_gap_rejected(self):
         """Test stale gap rejected."""

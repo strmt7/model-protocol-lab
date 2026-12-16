@@ -2888,6 +2888,25 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--max-drop-bytes must be between 1 and 8")
         if not 1 <= args.max_drop_tokens <= 8:
             parser.error("--max-drop-tokens must be between 1 and 8")
+        # Up-front validation for the stage scalars (wave 16,
+        # BH16-13/21): these previously reached their stages
+        # only after the full primary run, where a blanket
+        # except degraded an operator typo into an
+        # indistinguishable *_unavailable section.
+        if args.max_total_tokens is not None and args.max_total_tokens < 1:
+            parser.error("--max-total-tokens must be a positive integer")
+        if not 0 <= args.perturb <= 8:
+            parser.error("--perturb must be between 1 and 8 (0 disables the stage)")
+        if args.cache_profile_block_size is not None and args.cache_profile_block_size < 1:
+            parser.error("--cache-profile-block-size must be a positive integer")
+        if args.cache_profile_block_size is not None and not args.cache_profile:
+            parser.error("--cache-profile-block-size requires --cache-profile")
+        if args.transfer_model:
+            _transfer_names = [p.name for p in args.transfer_model]
+            if len(_transfer_names) > 4:
+                parser.error("at most 4 --transfer-model checkpoints")
+            if len(set(_transfer_names)) != len(_transfer_names):
+                parser.error("transfer checkpoint names must be unique")
         if args.measure_forward_work and args.device != "cpu":
             parser.error("--measure-forward-work requires --device cpu")
         if args.request_cache and args.device != "cpu":
@@ -2922,37 +2941,74 @@ def main(argv: list[str] | None = None) -> int:
         boundary_map = _resolve_boundary_map(
             args.boundary_map, {fmt.name for fmt in formats}, parser
         )
-        # Claim the output directory BEFORE the expensive backend init and
-        # experiment run: an unwritable parent or a path through a regular
-        # file fails here, cheaply, instead of discarding hours of compute
-        # after the run completes. On failure before the report is saved the
-        # directory is removed again so a retry still sees a fresh path —
-        # unless the run got far enough to journal completed cells, in
-        # which case the directory (and its progress.jsonl) stays for
-        # --resume. A resumed run claims that journal before loading a model.
-        from .reporting import prepare_report_dir
-
-        _created_chain = []
-        if not args.resume:
-            # Remember which parents did not exist before the claim, so cleanup
-            # can remove the whole created chain (not just the leaf).
-            _pre_existing = set()
-            _probe = Path(args.output)
-            while not _probe.exists():
-                _probe = _probe.parent
-            _pre_existing.add(_probe)
-            output_dir = prepare_report_dir(args.output)
-            _probe = output_dir
-            while _probe not in _pre_existing:
-                _created_chain.append(_probe)
-                _probe = _probe.parent
-        else:
-            output_dir = Path(args.output)
+        # Install the cooperative-cancellation handlers BEFORE claiming
+        # the output directory or loading the backend: the handlers'
+        # contract covers the WHOLE command (ORCH-02), and a SIGTERM
+        # landing in the claim+init window must drain to a cancelled
+        # report instead of killing the process by default disposition
+        # and orphaning the claimed directory (movement review
+        # 2026-12-16). Both SIGINT (Ctrl-C) and SIGTERM (orchestrated
+        # shutdown) drive the same cancellation; the handlers are
+        # restored in the finally that follows save_report, and a
+        # second signal is the operator's hard exit (see
+        # _make_cancel_handler).
+        cancel = Event()
+        previous_int = signal.getsignal(signal.SIGINT)
+        previous_term = signal.getsignal(signal.SIGTERM)
+        _cancel_handler = _make_cancel_handler(cancel)
+        signal.signal(signal.SIGINT, _cancel_handler)
+        signal.signal(signal.SIGTERM, _cancel_handler)
+        # Test-only readiness hook (no effect unless the env var is set):
+        # an orchestrating integration test cannot otherwise observe when
+        # the signal handlers are installed, forcing racy timing guesses.
+        # Writing the marker file makes the "handlers installed" moment
+        # observable deterministically. The name deliberately avoids the
+        # three-letter MPL prefix: the package contract (pinned by
+        # test_package_reads_no_mpl_env_vars) forbids such env vars.
+        _ready_marker = os.environ.get("MODEL_PROTOCOL_LAB_TEST_SIGNAL_READY_FILE")
+        if _ready_marker:
+            try:
+                # O_EXCL (cycle 228, audit finding C-05): the marker
+                # must never truncate a pre-existing file -- the path
+                # comes from the environment, so a plain "w" open
+                # would let this test hook destroy arbitrary file
+                # content. FileExistsError is an OSError and is
+                # swallowed below, so an existing file simply means
+                # no marker is written.
+                _rfd = os.open(_ready_marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+                with os.fdopen(_rfd, "w", encoding="utf-8") as _rf:
+                    _rf.write("ready")
+            except OSError:
+                pass
         report_saved = False
         _sink = None
-        previous_int = None
-        previous_term = None
+        _created_chain = []
         try:
+            # Claim the output directory BEFORE the expensive backend init and
+            # experiment run: an unwritable parent or a path through a regular
+            # file fails here, cheaply, instead of discarding hours of compute
+            # after the run completes. On failure before the report is saved the
+            # directory is removed again so a retry still sees a fresh path —
+            # unless the run got far enough to journal completed cells, in
+            # which case the directory (and its progress.jsonl) stays for
+            # --resume. A resumed run claims that journal before loading a model.
+            from .reporting import prepare_report_dir
+
+            if not args.resume:
+                # Remember which parents did not exist before the claim, so cleanup
+                # can remove the whole created chain (not just the leaf).
+                _pre_existing = set()
+                _probe = Path(args.output)
+                while not _probe.exists():
+                    _probe = _probe.parent
+                _pre_existing.add(_probe)
+                output_dir = prepare_report_dir(args.output)
+                _probe = output_dir
+                while _probe not in _pre_existing:
+                    _created_chain.append(_probe)
+                    _probe = _probe.parent
+            else:
+                output_dir = Path(args.output)
             _progress_path = output_dir / PROGRESS_FILENAME
             if args.resume:
                 _sink = ProgressSink.claim_resume(_progress_path)
@@ -3033,43 +3089,6 @@ def main(argv: list[str] | None = None) -> int:
                         "max_total_tokens": args.max_total_tokens,
                     },
                 )
-            cancel = Event()
-            previous_int = signal.getsignal(signal.SIGINT)
-            previous_term = signal.getsignal(signal.SIGTERM)
-            # Both SIGINT (Ctrl-C) and SIGTERM (orchestrated shutdown) drive
-            # the same cooperative cancellation: the experiment drains to a
-            # "cancelled" verdict and a valid report instead of dying
-            # mid-write and leaving a claimed output directory behind.
-            # The handlers stay installed for the WHOLE command -- every
-            # optional stage and the report save included (ORCH-02) --
-            # and are restored in the finally that follows save_report;
-            # a second signal is the operator's hard exit (see
-            # _make_cancel_handler).
-            _cancel_handler = _make_cancel_handler(cancel)
-            signal.signal(signal.SIGINT, _cancel_handler)
-            signal.signal(signal.SIGTERM, _cancel_handler)
-            # Test-only readiness hook (no effect unless the env var is set):
-            # an orchestrating integration test cannot otherwise observe when
-            # the signal handlers are installed, forcing racy timing guesses.
-            # Writing the marker file makes the "handlers installed" moment
-            # observable deterministically. The name deliberately avoids the
-            # three-letter MPL prefix: the package contract (pinned by
-            # test_package_reads_no_mpl_env_vars) forbids such env vars.
-            _ready_marker = os.environ.get("MODEL_PROTOCOL_LAB_TEST_SIGNAL_READY_FILE")
-            if _ready_marker:
-                try:
-                    # O_EXCL (cycle 228, audit finding C-05): the marker
-                    # must never truncate a pre-existing file -- the path
-                    # comes from the environment, so a plain "w" open
-                    # would let this test hook destroy arbitrary file
-                    # content. FileExistsError is an OSError and is
-                    # swallowed below, so an existing file simply means
-                    # no marker is written.
-                    _rfd = os.open(_ready_marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-                    with os.fdopen(_rfd, "w", encoding="utf-8") as _rf:
-                        _rf.write("ready")
-                except OSError:
-                    pass
             search_work: dict[str, dict[str, int]] | None = None
             if forward_caps:
                 backend.configure_forward_position_caps(forward_caps)
@@ -4266,7 +4285,11 @@ def main(argv: list[str] | None = None) -> int:
                     _run_cache_profile_probe(
                         result,
                         formats,
-                        block_size=args.cache_profile_block_size,
+                        block_size=(
+                            args.cache_profile_block_size
+                            if args.cache_profile_block_size is not None
+                            else DEFAULT_BLOCK_SIZE
+                        ),
                     )
                 # Labeled-block confidentiality (cycle 169, research
                 # wave-6 idea 3): verbatim exposure of a fixed nonce in a
@@ -4522,6 +4545,56 @@ class _ConsoleStdout:
             raise
 
 
+class _ConsoleStderr:
+    """Stderr twin of _ConsoleStdout for a dead diagnostics pipe.
+
+    A closed stderr must not rewrite the command's exit status:
+    without this wrapper the buffered diagnostics fail CPython's
+    shutdown flush and the process exits 120, outside the
+    documented vocabulary. On a closed-pipe error the descriptor
+    is redirected to the null device (so the shutdown flush is
+    quiet) and later diagnostics are swallowed; the command's own
+    status stands.
+    """
+
+    def __init__(self, stream: TextIO) -> None:
+        self._stream = stream
+        self._dead = False
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
+    def _discard(self) -> None:
+        self._dead = True
+        platform_caps.discard_closed_output(self._stream)
+
+    def write(self, text: str) -> int:
+        if self._dead:
+            return len(text)
+        try:
+            return self._stream.write(text)
+        except OSError as error:
+            if platform_caps.is_closed_output_pipe(error):
+                self._discard()
+                return len(text)
+            raise
+
+    def writelines(self, lines: Any) -> None:
+        for line in lines:
+            self.write(line)
+
+    def flush(self) -> None:
+        if self._dead:
+            return
+        try:
+            self._stream.flush()
+        except OSError as error:
+            if platform_caps.is_closed_output_pipe(error):
+                self._discard()
+                return
+            raise
+
+
 def console_main() -> int:
     """Run the process entry point and handle a closed output consumer.
 
@@ -4537,8 +4610,15 @@ def console_main() -> int:
     if stream is None:
         return main()
     output = _ConsoleStdout(stream)
+    err_stream = sys.stderr
+    err_output = _ConsoleStderr(err_stream) if err_stream is not None else None
+    err_context = (
+        contextlib.redirect_stderr(err_output)
+        if err_output is not None
+        else contextlib.nullcontext()
+    )
     try:
-        with contextlib.redirect_stdout(output):
+        with contextlib.redirect_stdout(output), err_context:
             try:
                 status = main()
             except _StdoutClosed:
@@ -4547,6 +4627,14 @@ def console_main() -> int:
                 # argparse can exit after writing a small buffered message.
                 output.flush()
                 raise
+            finally:
+                if err_output is not None:
+                    # Flush diagnostics on every exit path: a closed
+                    # stderr pipe is discarded here, before the
+                    # interpreter's shutdown flush could rewrite the
+                    # exit status to 120.
+                    with contextlib.suppress(OSError):
+                        err_output.flush()
             output.flush()
             return status
     except _StdoutClosed:

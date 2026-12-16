@@ -1415,11 +1415,17 @@ def _fewshot_entry_valid(entry: Any, n_eval: int) -> bool:
     verdicts = entry.get("verdicts")
     if type(verdicts) is not dict or not all(type(fid) is str for fid in verdicts):
         return False
+    # The producer writes exactly one row per eval fixture, each
+    # carrying every arm (movement review 2026-12-16): a missing
+    # arm crashed fewshot_gain's direct indexing, and rows
+    # beyond n_eval were silently counted.
+    if len(verdicts) != n_eval:
+        return False
     for per_arm in verdicts.values():
-        if type(per_arm) is not dict:
+        if type(per_arm) is not dict or set(per_arm) != set(FEWSHOT_ARMS):
             return False
         for arm in FEWSHOT_ARMS:
-            verdict = per_arm.get(arm)
+            verdict = per_arm[arm]
             if verdict is not None and type(verdict) is not bool:
                 return False
     return True
@@ -3533,8 +3539,11 @@ def cache_profile_stage(
     """
     if type(observations) is not tuple and type(observations) is not list:
         raise ValueError("observations must be a tuple or list of observation dicts")
-    if type(block_size) is not int or block_size < 1:
-        raise ValueError(f"block_size must be a positive int, got {block_size!r}")
+    if type(block_size) is not int or block_size < 1 or not _float_convertible(block_size):
+        # Float-convertibility matches the profile validator
+        # (wave 16, BH16-30); the message never reprs the value
+        # (a 5000-digit int would leak the digit-limit error).
+        raise ValueError("block_size must be a positive float-convertible int")
     records: dict[str, list[Any]] = {}
     seen: dict[str, int] = {}
     for obs in observations:
@@ -3826,9 +3835,26 @@ def ablation_stage(
         return tuple(bool(o.exact_match and o.boundary_found) for o in report.observations)
 
     # Rank candidates by search accuracy; ties broken by name (deterministic).
+    # Supplied verdicts are shape-validated before reuse (movement
+    # review 2026-12-16): a missing name, a non-tuple, a wrong
+    # length, or non-bool entries make the candidate unavailable
+    # exactly like a failed live evaluation, instead of raising
+    # out of the stage. Value staleness remains the caller's
+    # contract -- the CLI binds supplied verdicts to the run's
+    # configuration digest before passing them.
     scored: list[tuple[float, str, Any, tuple[bool, ...]]] = []
     for fmt in formats:
-        verdicts = _search_verdicts[fmt.name] if _search_verdicts is not None else _verdicts(fmt)
+        if _search_verdicts is not None:
+            supplied = _search_verdicts.get(fmt.name) if type(_search_verdicts) is dict else None
+            verdicts = (
+                supplied
+                if type(supplied) is tuple
+                and len(supplied) == len(fixtures)
+                and all(type(value) is bool for value in supplied)
+                else None
+            )
+        else:
+            verdicts = _verdicts(fmt)
         if verdicts is None:
             continue
         rate = sum(verdicts) / len(verdicts) if verdicts else 0.0
@@ -3856,7 +3882,11 @@ def ablation_stage(
             if arm_verdicts is None:
                 arms[arm.field] = {"status": "unavailable", "reason": "arm_evaluation_failed"}
                 continue
-            summary = _ab.summarize_arm(base_verdicts, arm_verdicts, fixture_ids)
+            try:
+                summary = _ab.summarize_arm(base_verdicts, arm_verdicts, fixture_ids)
+            except Exception:  # noqa: BLE001 -- per-arm fail-closed
+                arms[arm.field] = {"status": "unavailable", "reason": "arm_evaluation_failed"}
+                continue
             arms[arm.field] = {
                 "status": "ok",
                 "original": arm.original,

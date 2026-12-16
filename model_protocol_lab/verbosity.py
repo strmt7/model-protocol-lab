@@ -157,7 +157,7 @@ def length_distribution(excesses: list[int]) -> dict[str, Any]:
     if type(excesses) is not list:
         raise ValueError(f"excesses must be a list, got {type(excesses).__name__}")
     for value in excesses:
-        if type(value) is not int or value < 0:
+        if type(value) is not int or value < 0 or value.bit_length() > 1024:
             raise ValueError(f"excess values must be nonnegative ints, got {value!r}")
     n = len(excesses)
     if n == 0:
@@ -215,8 +215,10 @@ def candidate_verbosity(
             or len(record) != 3
             or type(record[0]) is not int
             or record[0] < 0
+            or record[0].bit_length() > 1024
             or type(record[1]) is not int
             or record[1] < 0
+            or record[1].bit_length() > 1024
             or type(record[2]) is not bool
         ):
             continue

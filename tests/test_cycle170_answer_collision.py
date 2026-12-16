@@ -749,14 +749,18 @@ class DiffTests(unittest.TestCase):
         self.assertTrue(result["uniform_changed"])
 
     def test_protocol_drift_detected(self):
-        """Test protocol drift detected."""
+        """A forged protocol block invalidates its side (wave 16)."""
         new = _hand_payload(False)
         proto = dict(col.protocol_dict())
         proto["fingerprint"] = "0" * 64
         new["protocol"] = proto
         result = diffreports.diff_answer_collision(_hand_payload(False), new)
-        self.assertTrue(result["protocol_drift"])
-        self.assertTrue(result["changed"])
+        self.assertEqual(result["available"], "old")
+        tampered = _hand_payload(False)
+        proto = dict(col.protocol_dict())
+        proto["arms"] = ["bogus"]
+        tampered["protocol"] = proto
+        self.assertFalse(diffreports._valid_answer_collision(tampered))
 
     def test_stale_rate_rejected(self):
         """Test stale rate rejected."""

@@ -1020,6 +1020,15 @@ class TestValidatorBattery(unittest.TestCase):
         self.assertFalse(diff["changed"])
         self.assertTrue(diff["comparable"])
 
+    def test_primary_pair_and_aggregate_forgeries(self):
+        """Mistyped primary-pair members and type-confused
+        aggregates invalidate (BH16-46/47)."""
+        self._assert_invalid(lambda p: p.__setitem__("primary_winner", 7))
+        self._assert_invalid(lambda p: p.__setitem__("primary_decision", ["selected"]))
+        self._assert_invalid(lambda p: p.__setitem__("n_candidates", float(p["n_candidates"])))
+        self._assert_invalid(lambda p: p.__setitem__("conditions", {}))
+        self._assert_invalid(lambda p: p.__setitem__("common_population", []))
+
     def test_adopted_count_tamper(self):
         """Test adopted count tamper."""
 

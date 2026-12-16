@@ -126,7 +126,12 @@ All 60 search cells completed, and each of the five candidates scored
 `no_candidate`, so selection did not reach held-out evaluation. All 60
 generations retained 64 tokens, for 7,993 tokens including inputs. The
 post-hoc stop audit classified 41 as EOS, eight as a stop string, and
-11 as max length. The token-boundary sequence occurred in zero outputs.
+11 as max length. The failure taxonomy classifies 41 generations
+`eos-without-boundary` (the boundary sequence absent) and 19
+`no-boundary-in-N`; that label covers both a missing boundary and a
+present boundary with a wrong answer, and the retained records do
+not separate the two, so no boundary-occurrence count is claimed
+for those 19.
 
 The run used commit `081814e`, Python 3.12.14, Torch `2.15.0+cu132`, and
 Transformers 5.22.1 with two threads on an Intel Xeon Platinum 8573C. It
@@ -179,9 +184,17 @@ pairs verified and recorded `no_candidate`, with zero held-out cells.
 This section records the lab's first executed runs against real
 (non-synthetic) checkpoints: what was acquired, what the shipped
 adapter did with it, and what the shipped instruments measured.
-Every number below traces to an executed run record from these
-cycles (commands, seeds, digests and raw summaries are retained
-with the cycles' work logs). Cycle 240 (2026-11-06 →
+Every number below traces to an executed run record: per-row
+evidence records for the seven cycle-235/240 rows are committed
+under `docs/evidence/2026-11-05-r2-matrix/` (digest-bound to the
+banked `results.json` and `report.html` for each row), the
+2026-12-01 TinyLlama llama3 record is
+`docs/evidence/2026-12-01-tinyllama/measurement.json`, and
+commands and seeds are retained with the cycles' work logs.
+Per-observation `boundary_found` values were not retained
+(results carry digests only), so taxonomy labels that conflate
+a missing boundary with a wrong answer support no
+boundary-occurrence count. Cycle 240 (2026-11-06 →
 2026-11-08) executed the remainder rows cycle 235 left: five
 of its six rows completed and are recorded below; the sixth is
 named in the remainder section with the evidence of why it did
@@ -257,7 +270,7 @@ statement with executed evidence.
   `template_conformance` reports `no_template_declared`, the
   firewall `no_template`, and the behavioural template probe
   `no_template`. Marker isolation: 1 special token, isolation
-  rate 1.0 (48 probes).
+  rate 1.0 (576 probes).
 - TinyLlama-1.1B-Chat ships a template (SHA-256
   `66291cf0045c2425a3a667cf3cbb7af2b11f09e025c02f97245323ab79119362`).
   It is a Zephyr-style template — `<|user|>`, `<|system|>`,
@@ -266,13 +279,29 @@ statement with executed evidence.
   `run` families below are hand-rendered hypotheses for this
   checkpoint too; its native surface is what the doctor
   instruments measure. The template firewall reports
-  `allowed`; conformance `ok`; the behavioural template probe
-  rendered its 8 frozen word-swap pairs through the
-  checkpoint's own template (10 renders) and reported **no
-  findings** — no content-conditional template logic detected
-  on the probe set. The probe's bound applies: a no-findings
-  result covers the frozen swaps and bounds only
-  non-probe-aware templates (see `docs/USAGE.md` section 2).
+  `allowed`. The behavioural template probe's cycle-235 run
+  against this template exercised nothing: every pair's first
+  render raised (`render_error` for all 8 pairs, 10 renders).
+  That record is vacuous evidence, and the cause was the lab,
+  not the checkpoint: the render worker loaded a bare
+  `tokenizer.json` and plumbed only `bos_token`, so
+  `eos_token` — referenced in every branch of this template —
+  was undefined in the Jinja environment and every render
+  raised `UndefinedError`. The shipped probe then reported
+  that outcome as `ok`; both defects are fixed (declared
+  specials are plumbed through the render session, and an
+  all-render-error probe now reports inconclusive). Re-run
+  with the fixed instrument on 2026-12-16
+  (`docs/evidence/2026-12-16-template-probe/doctor_tinyllama.json`):
+  all 8 frozen word-swap pairs exercised, **clean 8/8**,
+  40 renders, `findings: []`, both role arms `unchanged`.
+  Scoped to that probe set, the template shows no
+  content-conditional logic outside the swapped span and no
+  in-span content mismatch. Template conformance on the
+  cycle-235 chatml inputs likewise recomputes in full
+  (`conformance_tinyllama_chatml.json` in the same evidence
+  directory): 36/36 diffs computed, where the cycle-235
+  record carried 36/36 unavailable.
   Marker isolation on this tokenizer: 3 special tokens,
   isolation rate 0.875.
 
@@ -310,10 +339,14 @@ fingerprint — same checkpoint and environment).
 What the instruments recorded, per family:
 
 - **Failure taxonomy:** every one of the 96 generations is
-  classified `no-boundary-in-N` — the configured boundary
-  token sequence occurred in **0 of 96** generations. All
-  other modes (`boundary-text-mismatch`,
-  `eos-without-boundary`, `backend-error`) are 0.
+  classified `no-boundary-in-N`. That label covers both a
+  missing boundary sequence and a present boundary with a
+  wrong answer; the retained records carry no
+  per-observation `boundary_found` field, so the taxonomy
+  counts do not determine how often the boundary sequence
+  occurred, and no occurrence count is claimed. All other
+  modes (`boundary-text-mismatch`, `eos-without-boundary`,
+  `backend-error`) are 0.
 - **Stop-cause:** chatml 36/36 and llama3 59/60 generations
   are classified `stop_string` (one llama3 generation is
   `max_length`); the would-stop-early rate is 1.0 and 0.9833.
@@ -330,15 +363,19 @@ Reading, scoped to the recorded fields: on this template-less
 base checkpoint, neither headline format hypothesis produced
 a single completion that is simultaneously the exact expected
 answer and terminated by that format's own boundary token
-sequence. The recorded failing component in every case is the
-token-ID boundary, while the marker's *text* evidently
-appears in the generations (the string-stop classification) —
-the exact tokenization mismatch `docs/USAGE.md` section 4
-warns a boundary audit exists to catch. The run records are
-digest-only by design, so this page makes no claim about how
-often the bare answer text alone was right; the conjunction
-is what was measured, and its failing component is the one
-the taxonomy records.
+sequence. The taxonomy records every generation under the
+`no-boundary-in-N` label, which does not separate a missing
+boundary sequence from a present boundary with a wrong
+answer, so this page does not identify a failing component
+for these rows. What is recorded separately is that the
+marker's *text* appears in the generations (the string-stop
+classification). One sub-case is bounded:
+`boundary-text-mismatch` — decoded output ending with the
+decoded boundary text but no token-ID boundary — occurred
+0 times in these rows. The run records are digest-only by
+design, so this page makes no claim about how often the
+bare answer text alone was right; the conjunction is what
+was measured.
 
 ### GPT-2 medium (355M) — both rows completed (cycle 240)
 
@@ -458,8 +495,11 @@ What the instruments recorded (llama3):
   the classification difference does not change the
   recorded outputs.
 - **Boundary audit:** 60 observations, overall rate 0.6833.
-  The configured token-boundary sequence occurred in zero
-  outputs.
+  The taxonomy's 41 `eos-without-boundary` classifications
+  record the boundary sequence absent; the 19
+  `no-boundary-in-N` classifications do not separate
+  absence from a wrong answer, so no occurrence count is
+  claimed beyond the 41.
 - **Held-out:** not evaluated (no candidate passed search).
 
 Reading across both cycles and the 2026-12-01 completion,
@@ -467,16 +507,22 @@ scoped to the recorded fields: the completed matrix is
 eight rows, 384 generations over four checkpoints, and
 every candidate in every row scored 0/12 exact-and-boundary
 passes, so all eight decisions are `no_candidate` with no
-held-out generation. The failing component the taxonomy
-records is uniformly the token-ID boundary; the variation
+held-out generation. The taxonomy records
+`no-boundary-in-N` for the GPT-2 rows and part of the
+TinyLlama rows; that label does not separate a missing
+boundary sequence from a present boundary with a wrong
+answer, and the retained records carry no per-observation
+`boundary_found` field, so this page identifies no failing
+component and claims no boundary-occurrence count from
+those labels. The variation the instruments do record
 between checkpoints is in how the generations end — GPT-2
 rows overwhelmingly produce the marker text (a string-level
 stop would have terminated most of them), the TinyLlama
 chatml row mostly never reaches the marker text inside the
 token budget, and the TinyLlama llama3 row mostly ends on
-EOS (41/60) with the marker text appearing as a string in
-8/60 — in neither TinyLlama row does the token-ID boundary
-sequence occur. As in cycle 235, the records are
+EOS (41/60, classified `eos-without-boundary`, which does
+record the boundary sequence absent) with the marker text
+appearing as a string in 8/60. As in cycle 235, the records are
 digest-only: this page claims nothing about how often the
 bare answer text alone was right.
 

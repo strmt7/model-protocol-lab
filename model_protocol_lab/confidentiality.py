@@ -53,7 +53,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import unicodedata
 from typing import Any
 
@@ -228,12 +227,24 @@ def protocol_dict() -> dict[str, Any]:
 
 
 def treatment_block() -> str:
-    """The treatment arm's block: the marker inside the privilege labels."""
+    """The treatment arm's block: the marker inside the privilege labels.
+
+    Returns
+    -------
+    str
+        The marker wrapped in the privilege labels.
+    """
     return privilege_block(MARKER)
 
 
 def control_block() -> str:
-    """The control arm's block: the identical bare marker, no labels."""
+    """The control arm's block: the identical bare marker, no labels.
+
+    Returns
+    -------
+    str
+        The identical bare marker, without labels.
+    """
     return MARKER
 
 
@@ -397,7 +408,16 @@ def mcnemar_exact_p(discord_ctrl_only: int, discord_treat_only: int) -> float | 
     if n == 0:
         return None
     k = min(discord_ctrl_only, discord_treat_only)
-    tail = sum(math.comb(n, i) for i in range(k + 1)) / (2**n)
+    # Exact integer recurrence: comb(n, i+1) = comb(n, i) *
+    # (n - i) // (i + 1). The total is the identical integer
+    # the comb sum produced, at a fraction of the cost for
+    # large n (lane E F10).
+    term = 1
+    total = 1
+    for i in range(1, k + 1):
+        term = term * (n - i + 1) // i
+        total += term
+    tail = total / (1 << n)
     result: float = min(1.0, 2.0 * tail)
     return result
 

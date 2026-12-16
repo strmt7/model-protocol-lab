@@ -520,19 +520,157 @@ class ReportingGapTests(unittest.TestCase):
         self.assertIn("Null result", section)
 
 
+class RunlevelSectionRobustnessTests(unittest.TestCase):
+    """Section renderers degrade malformed-but-available payload
+    members to n/a rows, never crashes (reporting totality)."""
+
+    def test_perturbation_section_malformed_members(self):
+        payload = {
+            "perturbation": {
+                "available": True,
+                "primary_winner": "cand",
+                "primary_decision": "selected",
+                "stability": {"n_evaluable": 0, "winner_retained": "x"},
+                "per_operator": {
+                    "op-a": "not-a-dict",
+                    "op-b": {"winner_retained": 1, "evaluable": 2, "mean_changed_rate": 0.5},
+                    "op-c": {"evaluable": 3},
+                    "op-d": {},
+                },
+                "per_variant": {
+                    "v1": "not-a-dict",
+                    "v2": {"decision": "unavailable", "winner": None, "operator": "op-b"},
+                    "v3": {"decision": "selected", "winner": "cand", "operator": "op-b"},
+                    "v4": {"decision": "no_candidate", "winner": None, "operator": "op-c"},
+                },
+                "flips": ["v4"],
+            }
+        }
+        html = reporting._perturbation_section(payload)
+        self.assertIn("no variant was evaluable", html)
+        self.assertIn("1/2", html)
+        self.assertIn("3 evaluable", html)
+        self.assertIn("n/a", html)
+        self.assertIn("matches", html)
+        self.assertIn("differs", html)
+
+    def test_stopcause_section_malformed_members(self):
+        payload = {
+            "stop_cause": {
+                "available": True,
+                "per_candidate": {
+                    "cand-a": "not-a-dict",
+                    "cand-b": {
+                        "cause_rates": {"eos": 0.5},
+                        "would_stop_early_rate": None,
+                        "over_generation_rate": 0.25,
+                        "n_evaluable": 4,
+                    },
+                    "cand-c": {"cause_rates": "nope", "n_evaluable": "x"},
+                },
+                "overall": {"cause_rates": {"eos": 1.0}},
+            }
+        }
+        html = reporting._stopcause_section(payload)
+        self.assertIn("cand-b", html)
+        self.assertIn("cand-c", html)
+        self.assertIn("Overall termination-cause distribution", html)
+
+    def test_ablation_section_unavailable_arms(self):
+        payload = {
+            "ablation": {
+                "available": True,
+                "candidates": {
+                    "cand-a": "not-a-dict",
+                    "cand-b": {"status": "unavailable", "reason": "no_backend"},
+                    "cand-c": {
+                        "status": "ok",
+                        "load_bearing_fields": ["system"],
+                        "arms": {
+                            "system": {"status": "unavailable"},
+                            "user": {
+                                "status": "ok",
+                                "n_evaluable": 4,
+                                "n_passed": 3,
+                                "rate": 0.75,
+                                "verdict": "degraded",
+                            },
+                        },
+                    },
+                },
+            }
+        }
+        html = reporting._ablation_section(payload)
+        self.assertIn("unavailable: no_backend", html)
+        self.assertIn("cand-c", html)
+
+
+class ProbeSectionOverflowTests(unittest.TestCase):
+    """Rate formatting degrades overflow magnitudes to n/a
+    (a several-hundred-digit JSON integer must not crash the
+    report through float conversion)."""
+
+    def test_structured_section_overflow_rates(self):
+        payload = {
+            "structured": {
+                "available": True,
+                "per_candidate": {
+                    "cand-a": "not-a-dict",
+                    "cand-b": {
+                        "parse_rate": 10**400,
+                        "schema_rate": 0.5,
+                        "adherent_rate": None,
+                        "n_evaluable": 4,
+                    },
+                },
+            }
+        }
+        html = reporting._structured_section(payload)
+        self.assertIn("cand-b", html)
+        self.assertIn("n/a", html)
+        self.assertIn("50%", html)
+
+    def test_toolcall_section_overflow_and_excluded(self):
+        payload = {
+            "toolcall": {
+                "available": True,
+                "per_candidate": {
+                    "cand-a": "not-a-dict",
+                    "cand-b": {
+                        "n_evaluable": 4,
+                        "n": 4,
+                        "selection_rate": 10**400,
+                        "args_rate": 0.5,
+                        "relevance_rate": None,
+                        "adherent_rate": 0.25,
+                    },
+                },
+                "excluded_candidates": ["cand-a", 7],
+            }
+        }
+        html = reporting._toolcall_section(payload)
+        self.assertIn("cand-b", html)
+        self.assertIn("n/a", html)
+        self.assertIn("Candidates with no evaluable tool-call response", html)
+
+
 class RendererGapTests(unittest.TestCase):
     """Renderer gap tests."""
 
     def test_protocol_drift_line(self):
-        """Test protocol drift line."""
+        """A forged protocol fingerprint invalidates its side
+        (BH16-26: the stored protocol must recompute exactly);
+        the summary reports the unavailable side instead of a
+        drift comparison between a genuine and a forged
+        protocol."""
         new = _hand_payload(False)
         proto = dict(col.protocol_dict())
         proto["fingerprint"] = "0" * 64
         new["protocol"] = proto
-        lines = diffreports._render_answer_collision_summary(
-            diffreports.diff_answer_collision(_hand_payload(False), new)
-        )
-        self.assertTrue(any("protocol drift" in line for line in lines))
+        diff = diffreports.diff_answer_collision(_hand_payload(False), new)
+        self.assertEqual(diff["available"], "old")
+        lines = diffreports._render_answer_collision_summary(diff)
+        self.assertTrue(any("unavailable" in line for line in lines))
 
     def test_many_drifts_truncated(self):
         """Test many drifts truncated."""

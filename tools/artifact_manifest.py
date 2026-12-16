@@ -260,15 +260,34 @@ def _metadata_fields(text: str) -> dict[str, str]:
     return fields
 
 
+_METADATA_HEADER_LIMIT = 1 << 20
+
+
+def _metadata_header_text(raw: bytes, label: str) -> str:
+    """Decode a metadata header from a bounded member prefix.
+
+    The identity fields live in the header block, which ends at
+    the first blank line; materialising a whole member let a
+    small wheel force hundreds of megabytes of RSS (movement
+    review 2026-12-16). A header that does not terminate
+    within the bound is refused, never read unbounded.
+    """
+    if len(raw) > _METADATA_HEADER_LIMIT and b"\n\n" not in raw[: _METADATA_HEADER_LIMIT + 1]:
+        raise ManifestFailure(f"{label} header exceeds the bounded read")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ManifestFailure(f"{label} is not valid UTF-8") from error
+
+
 def _wheel_identity(wheel: Path) -> tuple[str, str]:
     """(name, version) from the wheel's own METADATA."""
     with zipfile.ZipFile(wheel) as archive:
         for name in archive.namelist():
             if name.endswith(".dist-info/METADATA"):
-                try:
-                    text = archive.read(name).decode("utf-8")
-                except UnicodeDecodeError as error:
-                    raise ManifestFailure(f"wheel METADATA is not valid UTF-8: {name}") from error
+                with archive.open(name) as member:
+                    raw = member.read(_METADATA_HEADER_LIMIT + 1)
+                text = _metadata_header_text(raw, f"wheel METADATA: {name}")
                 fields = _metadata_fields(text)
                 return fields.get("Name", ""), fields.get("Version", "")
     raise ManifestFailure(f"wheel carries no dist-info METADATA: {wheel.name}")
@@ -285,12 +304,8 @@ def _sdist_identity(sdist: Path) -> tuple[str, str]:
             ):
                 extracted = archive.extractfile(member)
                 if extracted is not None:
-                    try:
-                        text = extracted.read().decode("utf-8")
-                    except UnicodeDecodeError as error:
-                        raise ManifestFailure(
-                            f"sdist PKG-INFO is not valid UTF-8: {member.name}"
-                        ) from error
+                    raw = extracted.read(_METADATA_HEADER_LIMIT + 1)
+                    text = _metadata_header_text(raw, f"sdist PKG-INFO: {member.name}")
                     fields = _metadata_fields(text)
                     return fields.get("Name", ""), fields.get("Version", "")
     raise ManifestFailure(f"sdist carries no top-level PKG-INFO: {sdist.name}")
@@ -579,11 +594,15 @@ def build_sbom(
 
 
 def _scope_tests_executed(result: dict) -> bool:
-    if "phase" in result:
-        return result["phase"] == "run"
-    # Older result files recorded execution only in the report text.
+    # A phase marker alone does not prove the suite ran green:
+    # require the report's own "run: green" line in both shapes
+    # (movement review 2026-12-16; local_ci already did).
     report = result.get("report")
-    return isinstance(report, list) and "run: green" in report
+    green = isinstance(report, list) and "run: green" in report
+    if "phase" in result:
+        return result["phase"] == "run" and green
+    # Older result files recorded execution only in the report text.
+    return green
 
 
 def _read_result(path: Path, tool: str, artifact: Path) -> dict:
@@ -915,6 +934,12 @@ def verify_manifest(
             if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
                 entries_malformed = True
                 continue
+            if entry["name"] in artifacts:
+                # A duplicate entry silently overwrote the first
+                # (movement review 2026-12-16); duplicates are
+                # malformed, never last-wins.
+                entries_malformed = True
+                continue
             artifacts[entry["name"]] = entry
     wheels = sorted(dist.glob("*.whl"))
     sdists = sorted(dist.glob("*.tar.gz"))
@@ -1015,8 +1040,15 @@ def verify_manifest(
             and reproducibility.get("sdist_sha256") == artifacts[sdist.name].get("sha256"),
         )
     sbom_block = _as_object(data.get("sbom"))
-    sbom_path = dist / str(sbom_block.get("file", _SBOM_NAME))
-    if sbom_path.is_file():
+    # The declared SBOM file must be the canonical dist-local
+    # name: joining an unchecked path let "../outside.json" or
+    # an absolute path attest a file outside dist (movement
+    # review 2026-12-16).
+    sbom_declared = sbom_block.get("file", _SBOM_NAME)
+    sbom_path = dist / _SBOM_NAME
+    if sbom_declared != _SBOM_NAME:
+        claim("sbom-digest", False, "sbom file is not the canonical dist-local name")
+    elif sbom_path.is_file():
         claim("sbom-digest", _sha256_file(sbom_path) == sbom_block.get("sha256"))
         try:
             sbom = json.loads(sbom_path.read_text(encoding="utf-8"))

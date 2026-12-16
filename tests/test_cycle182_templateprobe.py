@@ -563,6 +563,21 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(section["status"], "unavailable")
         self.assertEqual(section["detail"], "template_probe_inconclusive")
 
+    def test_all_render_error_template_is_inconclusive_never_ok(self):
+        """Every pair render-erroring must not read as a quiet pass.
+
+        Wave 16 BH16-6: render_error was missing from the
+        inconclusive classes, so an always-raising template
+        reported status ok with zero pairs exercised -- the
+        exact shape of the TinyLlama doctor record.
+        """
+        template = "{{ raise_exception('always') }}"
+        section = self._section(template)
+        self.assertEqual(section["counts"]["render_error"], len(tp.PAIRS))
+        self.assertEqual(section["counts"]["clean"], 0)
+        self.assertEqual(section["status"], "unavailable")
+        self.assertEqual(section["detail"], "template_probe_inconclusive")
+
     def test_uppercase_template_transform_unverifiable_not_flagged(self):
         """Test uppercase template transform unverifiable not flagged."""
         template = "{% for m in messages %}[{{ m.role }}] {{ m.content|upper }}{% endfor %}GEN:"

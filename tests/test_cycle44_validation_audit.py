@@ -577,5 +577,89 @@ class ValidationHonestyTests(unittest.TestCase):
         self.assertGreaterEqual(int(match.group(1)), 1001)
 
 
+class RealCheckpointRecomputeTests(unittest.TestCase):
+    """BH16-12: the validation page's real-checkpoint numbers
+    recompute from the committed evidence records, so a doc
+    figure cannot drift from its record unnoticed. The seven
+    cycle-235/240 records under docs/evidence/2026-11-05-r2-matrix/
+    plus the 2026-12-01 measurement are the ground truth; the
+    page must carry exactly the numbers they imply."""
+
+    def _records(self):
+        base = REPO_ROOT / "docs/evidence/2026-11-05-r2-matrix"
+        return {
+            path.stem: json.loads(path.read_text(encoding="utf-8"))
+            for path in sorted(base.glob("*.json"))
+        }
+
+    def _rcv(self):
+        text = (REPO_ROOT / "docs/REAL_CHECKPOINT_VALIDATION.md").read_text(encoding="utf-8")
+        return re.sub(r"\s+", " ", text)
+
+    def test_matrix_sums_recompute(self):
+        records = self._records()
+        self.assertEqual(len(records), 7)
+        total = 0
+        rcv = self._rcv()
+        for name, record in records.items():
+            self.assertEqual(record["decision"], "no_candidate", name)
+            generations = 0
+            for entry in record["search"]:
+                summary = entry["summary"]
+                self.assertEqual(summary["exact_and_boundary_passes"], 0, name)
+                self.assertEqual(summary["planned"], 12, name)
+                generations += summary["planned"]
+                taxonomy = record["failure_taxonomy"]["per_candidate"][entry["candidate"]]
+                self.assertEqual(sum(taxonomy.values()), 12, name)
+            total += generations
+            self.assertIn(f"{record['wall_seconds']:,}", rcv, name)
+        measurement = json.loads(
+            (REPO_ROOT / "docs/evidence/2026-12-01-tinyllama/measurement.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        total += measurement["search_cells"]
+        self.assertEqual(total, 384)
+        self.assertIn("eight rows, 384 generations", rcv)
+
+    def test_tinyllama_figures_recompute(self):
+        measurement = json.loads(
+            (REPO_ROOT / "docs/evidence/2026-12-01-tinyllama/measurement.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(measurement["decision"], "no_candidate")
+        self.assertEqual(measurement["search_cells"], 60)
+        self.assertTrue(all(v == 0 for v in measurement["search_passes"].values()))
+        modes = {}
+        for per_candidate in measurement["failure_modes"].values():
+            for mode, count in per_candidate.items():
+                modes[mode] = modes.get(mode, 0) + count
+        self.assertEqual(modes["eos-without-boundary"], 41)
+        self.assertEqual(modes["no-boundary-in-N"], 19)
+        self.assertEqual(modes["boundary-text-mismatch"], 0)
+        self.assertEqual(
+            measurement["stop_causes"],
+            {"eos_id": 41, "stop_string": 8, "max_length": 11, "stop_unknown": 0},
+        )
+        rcv = self._rcv()
+        self.assertIn(measurement["fixture_sha256"], rcv)
+        self.assertIn("41 `eos-without-boundary`", rcv)
+        self.assertIn("19 `no-boundary-in-N`", rcv)
+
+    def test_gpt2_core_figures_recompute(self):
+        records = self._records()
+        no_boundary = 0
+        stop_string = 0
+        for name in ("gpt2_chatml", "gpt2_llama3"):
+            record = records[name]
+            for per_candidate in record["failure_taxonomy"]["per_candidate"].values():
+                no_boundary += per_candidate["no-boundary-in-N"]
+            stop_string += record["stop_cause_overall"]["cause_counts"]["stop_string"]
+        self.assertEqual(no_boundary, 96)
+        self.assertEqual(stop_string, 95)
+        self.assertIn("95 of the 96", self._rcv())
+
+
 if __name__ == "__main__":
     unittest.main()

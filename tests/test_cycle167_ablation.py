@@ -296,6 +296,46 @@ class AblationStageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             experiments.ablation_stage((_fmt(),), (), PrefixBackend(), boundary=(7,))
 
+    def test_malformed_supplied_verdicts_degrade_per_candidate(self):
+        """Supplied search verdicts are shape-validated, never trusted raw.
+
+        Movement review 2026-12-16: _search_verdicts was indexed
+        and consumed unguarded -- a missing candidate name raised
+        KeyError out of the stage, and short/list/int verdict
+        vectors raised ValueError from summarize_arm after arm
+        generations were spent. Malformed supplied verdicts now
+        make the candidate unavailable, like a failed live
+        evaluation; a well-formed tuple still reuses.
+        """
+        from model_protocol_lab import experiments
+
+        backend = PrefixBackend()
+        for supplied in (
+            {},
+            {"prefixed": (True,)},
+            {"prefixed": [True, True]},
+            {"prefixed": (1, 1)},
+            {"prefixed": ()},
+        ):
+            with self.subTest(supplied=supplied):
+                stage = experiments.ablation_stage(
+                    (_fmt("prefixed"),),
+                    _fixtures(),
+                    backend,
+                    boundary=(7,),
+                    _search_verdicts=supplied,
+                )
+                self.assertEqual(stage["candidates"], {})
+                self.assertEqual(stage["n_focus"], 0)
+        stage = experiments.ablation_stage(
+            (_fmt("prefixed"),),
+            _fixtures(),
+            backend,
+            boundary=(7,),
+            _search_verdicts={"prefixed": (True, True)},
+        )
+        self.assertEqual(stage["candidates"]["prefixed"]["status"], "ok")
+
     def test_failed_candidate_degrades(self):
         """Test failed candidate degrades."""
         from model_protocol_lab import experiments

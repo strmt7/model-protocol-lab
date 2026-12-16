@@ -684,7 +684,15 @@ class VerifySummaryBindingTests(unittest.TestCase):
         data["held_out"]["summary"]["exact_and_boundary_passes"] = data["held_out"]["summary"][
             "planned"
         ]
-        self.assertIn("do not match the observations", _summaries_detail(data))
+        # The forge now trips the rate binding first (BH16-16:
+        # passes were raised without recomputing the stored
+        # rate); either named inconsistency fails the summary.
+        detail = _summaries_detail(data)
+        self.assertTrue(
+            "do not match the observations" in detail
+            or "rate does not equal passes/planned" in detail,
+            detail,
+        )
         self.assertNotEqual(verify.verify_results(data)["verdict"], "ok")
 
     def test_observation_flip_fails(self):

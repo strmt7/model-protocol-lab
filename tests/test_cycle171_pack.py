@@ -787,3 +787,22 @@ class PackMutationGateTests(unittest.TestCase):
             "    seal_failed = False  # MUTANT: replay runs on failed seals",
             scenario,
         )
+
+
+class DefaultOutputTests(unittest.TestCase):
+    """A nameless report path resolves before naming the
+    bundle (BH16-41): no pathlib repr leaks into the name."""
+
+    def test_nameless_paths_use_the_resolved_name(self):
+        import tempfile
+
+        from model_protocol_lab.pack import _default_output
+
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "myreport"
+            report.mkdir()
+            self.assertEqual(_default_output(report).name, "myreport.bundle.zip")
+            dot = _default_output(Path("."))
+            self.assertTrue(dot.name.endswith(".bundle.zip"))
+            self.assertNotIn("PosixPath", dot.name)
+            self.assertEqual(dot.name, Path.cwd().name + ".bundle.zip")

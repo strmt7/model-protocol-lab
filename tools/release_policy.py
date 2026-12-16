@@ -29,8 +29,10 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING or __package__:
     from tools.github_http import OPENER
+    from tools.json_input import decode_json
 else:
     from github_http import OPENER
+    from json_input import decode_json
 
 API_ROOT = "https://api.github.com"
 DEFAULT_REPO = "strmt7/model-protocol-lab"
@@ -46,6 +48,10 @@ REQUIRED_WORKFLOWS: dict[str, str] = {
     "smoke": "smoke.yml",
     "docs": "docs.yml",
     "scorecard": "scorecard.yml",
+    # The workflow-security lint is inside the release fence
+    # (movement review 2026-12-16): its workflow now runs on
+    # every main push, so a candidate SHA always carries a run.
+    "zizmor": "zizmor.yml",
 }
 REQUIRED_CI_JOB = "dependency and static security audit"
 FINDINGS_GUARD_JOB = "findings guard (CodeQL + DeepSource thresholds)"
@@ -66,6 +72,7 @@ REQUIRED_JOBS = {
     "smoke": ("smoke (ubuntu-latest)", "smoke (macos-latest)", "smoke (windows-latest)"),
     "docs": ("build site (mkdocs --strict)",),
     "scorecard": ("Scorecard analysis",),
+    "zizmor": ("zizmor (workflow security lint)",),
 }
 _MAIN_EVENTS = frozenset({"push", "schedule", "workflow_dispatch"})
 
@@ -98,6 +105,21 @@ def _job_rejections(
         for job in jobs
         if not job_matches_run(job, run, sha)
     ]
+    # A bound job outside the required set that failed (or never
+    # completed) is evidence against the candidate, not noise
+    # (movement review 2026-12-16): continue-on-error jobs can
+    # fail inside a successful run. Skipped/neutral extras stay
+    # admissible -- conditional jobs legitimately skip.
+    reasons.extend(
+        f"job-not-success: {key} job {job.get('name')!r} concluded {job.get('conclusion')}"
+        for job in jobs
+        if job.get("name") not in REQUIRED_JOBS[key]
+        and job_matches_run(job, run, sha)
+        and (
+            job.get("status") != "completed"
+            or job.get("conclusion") not in ("success", "skipped", "neutral")
+        )
+    )
     for name in REQUIRED_JOBS[key]:
         matches = [job for job in jobs if job.get("name") == name]
         if len(matches) != 1:
@@ -333,9 +355,14 @@ def evaluate_evidence(bundle: dict[str, Any]) -> list[str]:
             reasons.append(
                 f"wrong-version: {file} has {version}, expected {bundle['expected_version']}"
             )
-    # Historical evidence-file rehearsals predate this observation.
-    # Current API-mode bundles always bind it to exact candidate metadata.
-    if "native_runtime" in bundle:
+    # The native scope observation is required evidence: a
+    # bundle that omits it is rejected with a named reason
+    # instead of skipping the fence (movement review
+    # 2026-12-16). Historical bundles stay readable; they just
+    # cannot satisfy the current fence.
+    if "native_runtime" not in bundle:
+        reasons.append("absent: native_runtime scope observation is missing")
+    else:
         rejection = _native_scope_rejection(bundle["native_runtime"])
         if rejection is not None:
             reasons.append(rejection)
@@ -740,7 +767,10 @@ def _load_evidence_bundle(path: Path) -> dict[str, Any]:
     except (OSError, UnicodeDecodeError) as exc:
         raise PolicyError(f"evidence bundle could not be read: {path}: {exc}") from exc
     try:
-        bundle: dict[str, Any] = json.loads(text)
+        # Duplicate properties are refused, never last-wins
+        # (movement review 2026-12-16): a bundle carrying two
+        # "sha" values must not silently evaluate the second.
+        bundle = decode_json(text)
     except (ValueError, RecursionError) as exc:
         raise PolicyError(f"evidence bundle is not valid JSON: {path}: {exc}") from exc
     _validate_bundle_shape(bundle)

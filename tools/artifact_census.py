@@ -116,7 +116,8 @@ def _package_version(source: Path) -> str:
     """Return the source tree's package version."""
     with (source / "pyproject.toml").open("rb") as handle:
         data = tomllib.load(handle)
-    version = data["project"]["version"]
+    project = data.get("project")
+    version = project.get("version") if isinstance(project, dict) else None
     if type(version) is not str or not version:
         raise SystemExit("artifact census failed: pyproject.toml has no project.version")
     return version

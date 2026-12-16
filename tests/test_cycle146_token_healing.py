@@ -19,6 +19,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from threading import Event
+from unittest import mock
 
 from model_protocol_lab import backends, core, experiments
 from model_protocol_lab.core import Fixture, Format, Message
@@ -651,6 +652,36 @@ class HealingStageTests(unittest.TestCase):
                 cases,
                 boundary=(),
             )
+        backend = ScriptedHealBackend({"alpha": "pass"})
+        for kwargs in (
+            {"cases": ()},
+            {"boundary": (True,)},
+            {"boundary": (-1,)},
+            {"max_new_tokens": 0},
+            {"max_new_tokens": 4097},
+            {"max_new_tokens": True},
+            {"seed": -1},
+            {"seed": 2**64},
+        ):
+            call = {"boundary": (7,), **kwargs}
+            call_cases = call.pop("cases", cases)
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                healing_stage(backend, formats, call_cases, **call)
+
+    def test_candidate_evaluation_failure_degrades(self):
+        """One candidate's evaluation raising degrades that
+        candidate to a None verdict; the stage still returns."""
+        cases = (_fixture("S1", "Say BLUE please"),)
+        formats = (_format("alpha"),)
+        backend = ScriptedHealBackend({"alpha": "pass"})
+
+        def explode(*args, **kwargs):
+            raise RuntimeError("evaluate boom")
+
+        with mock.patch("model_protocol_lab.experiments_runlevel.evaluate", side_effect=explode):
+            out = healing_stage(backend, formats, cases, boundary=(7,))
+        self.assertIsNone(out["outcomes"]["alpha"]["passed"])
+        self.assertEqual(out["outcomes"]["alpha"]["per_fixture"], {})
 
         # A backend that cannot heal fails the stage loudly (the CLI
         # converts this into the unavailable marker, never a crash).

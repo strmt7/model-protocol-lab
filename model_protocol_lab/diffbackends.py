@@ -1139,6 +1139,14 @@ def run_diff_backends(args: argparse.Namespace, parser: argparse.ArgumentParser)
     stops = args.stops.split(",")
     if any(not stop for stop in stops):
         parser.error("--stops must be comma-separated non-empty stop texts")
+    # Stop caps are input validation (exit 2), like exec-backends
+    # (wave 16, BH16-24): validate before tokenizer load instead
+    # of surfacing diff_backends' ValueError as exit 1.
+    try:
+        stops = list(_checked_stop_texts(tuple(stops)))
+    except ValueError as exc:
+        print(f"diff-backends: {exc}", file=sys.stderr)
+        return 2
     # Bound the texts before encoding: the emulations do per-step decodes,
     # so unbounded input would be an unadvertised DoS surface.
     for label, text in (("--prompt-text", args.prompt_text), ("--output-text", args.output_text)):

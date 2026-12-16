@@ -1162,18 +1162,19 @@ class DiffBackendsValidationTests(unittest.TestCase):
         self.assertIn(payload["verdict"], ("agree", "diverge"))
         self.assertEqual(payload["stop_texts"], ["STOP"])
 
-    def test_stop_text_too_long_exit_1_fixed_code(self):
-        """Test stop text too long exit 1 fixed code."""
+    def test_stop_text_too_long_exit_2_fixed_code(self):
+        """Stop caps validate before tokenizer load (BH16-24):
+        misuse exits 2 with the fixed code."""
         proc = run_cli(*self._base("--stops", "s" * 1025))
-        self.assertEqual(proc.returncode, 1)
-        self.assertIn("diff-backends: invalid input: stop_text_too_long", proc.stderr)
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("diff-backends: stop_text_too_long", proc.stderr)
 
-    def test_too_many_stop_texts_exit_1_fixed_code(self):
-        """Test too many stop texts exit 1 fixed code."""
+    def test_too_many_stop_texts_exit_2_fixed_code(self):
+        """Test too many stop texts exit 2 fixed code."""
         stops = ",".join(f"stop{i}" for i in range(17))
         proc = run_cli(*self._base("--stops", stops))
-        self.assertEqual(proc.returncode, 1)
-        self.assertIn("diff-backends: invalid input: too_many_stop_texts", proc.stderr)
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("diff-backends: too_many_stop_texts", proc.stderr)
 
     def test_output_ids_too_long_exit_1_fixed_code(self):
         """Test output ids too long exit 1 fixed code."""
@@ -1680,8 +1681,9 @@ class RedTeamTests(unittest.TestCase):
         """Test extremely long single stop rejected."""
         # Unit-level: a 200_000-char argv string exceeds MAX_ARG_STRLEN, so
         # this goes through main() directly. The CLI --stops check only
-        # rejects empties; the length bound fires inside diff_backends as
-        # the fixed code stop_text_too_long (exit 1).
+        # rejects empties; the length bound fires before tokenizer
+        # load as the fixed code stop_text_too_long (exit 2,
+        # BH16-24).
         with TemporaryDirectory() as tmp:
             checkpoint = make_tiny_checkpoint(Path(tmp))
             buffer = io.StringIO()
@@ -1699,7 +1701,7 @@ class RedTeamTests(unittest.TestCase):
                         "s" * 200_000,
                     ]
                 )
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 2)
         self.assertIn("stop_text_too_long", buffer.getvalue())
 
     def test_many_duplicate_stops_deduplicated_not_rejected(self):

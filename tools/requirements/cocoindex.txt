@@ -1,5 +1,5 @@
 # Fully hash-pinned CocoIndex Code lock: the complete dependency
-# closure of cocoindex-code[full]==0.2.42, installed by
+# closure of cocoindex-code[full]==0.2.44, installed by
 # tools/cocoindex_agent_search.py with --require-hashes (both the
 # uv and the pip install paths), so any drift between this file
 # and the index fails the install.

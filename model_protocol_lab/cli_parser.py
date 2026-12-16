@@ -94,7 +94,10 @@ def build_parser() -> argparse.ArgumentParser:
         "catalog",
         help="List bounded text-only protocol hypotheses",
         allow_abbrev=False,
-        epilog="Exit codes: 0 on success; 1 on failure. Output: the catalog as JSON on stdout.",
+        epilog=(
+            "Exit codes: 0 on success; misuse is an argparse error (2). "
+            "Output: the catalog as JSON on stdout."
+        ),
     )
     inspect = sub.add_parser(
         "inspect",
@@ -1370,7 +1373,7 @@ def build_parser() -> argparse.ArgumentParser:
         "that exact-prefix KV-cache reuse (vLLM automatic prefix caching) "
         "could skip -- computed offline from the run's recorded input_ids, "
         "zero extra model calls, with block quantization into blocks of "
-        "--cache-profile-block-size tokens (16 by default). Headline: "
+        f"--cache-profile-block-size tokens ({DEFAULT_BLOCK_SIZE} by default). Headline: "
         "exact achievable block fraction (cost "
         "input, not a cost verdict). Informational only -- never changes "
         "selection. The stage never fails the run.",
@@ -1378,9 +1381,12 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--cache-profile-block-size",
         type=int,
-        default=DEFAULT_BLOCK_SIZE,
+        # None default so an explicit value without
+        # --cache-profile is a usage error, never silently
+        # ignored (wave 16, BH16-13); resolved at the use site.
+        default=None,
         help="Block size in tokens for --cache-profile block quantization "
-        "(default 16, the lab's modeling default; set it to match the "
+        f"(default {DEFAULT_BLOCK_SIZE}, the lab's modeling default; set it to match the "
         "deployment being modeled). Recorded in the output.",
     )
     run.add_argument(
@@ -1494,7 +1500,7 @@ def build_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
         epilog=(
             "Exit codes: 0 on success; 1 on failure. Output: the fixture "
-            "JSON written to --output; a summary on stderr."
+            "JSON written to --output; a JSON summary on stdout."
         ),
     )
     fixtures_build.add_argument("source", type=Path, help="Authoring CSV file")
@@ -1512,8 +1518,8 @@ def build_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
         epilog=(
             "Exit codes: 0 when every generated case conforms; 1 when a "
-            "finding is reported or the run fails. Output: a one-line "
-            "summary on stderr."
+            "finding is reported or the run fails. Output: the JSON "
+            "report on stdout; a one-line summary on stderr."
         ),
     )
     fixtures_fuzz.add_argument(

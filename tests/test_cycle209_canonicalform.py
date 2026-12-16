@@ -476,7 +476,11 @@ class ClassificationTests(unittest.TestCase):
 
     def test_total_function_branches(self):
         """Test total function branches."""
-        self.assertEqual(cf.classify_canonical_form(5, 3, 3), "insufficient")
+        self.assertEqual(cf.classify_canonical_form(5, 2, 2), "insufficient")
+        # Impossible counts (discordant cells beyond the paired
+        # population) are rejected, never classified (Lane E F3).
+        with self.assertRaises(ValueError):
+            cf.classify_canonical_form(5, 3, 3)
         self.assertEqual(cf.classify_canonical_form(6, 0, 0), "no_discordance_observed")
         self.assertEqual(cf.classify_canonical_form(6, 1, 0), "below_threshold")
         self.assertEqual(cf.classify_canonical_form(6, 0, 1), "below_threshold")

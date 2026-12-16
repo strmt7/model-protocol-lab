@@ -200,23 +200,53 @@ def validate_tool_def(tool: object) -> dict[str, Any]:
     params = tool.get("params")
     if type(params) is not dict or not params:
         raise ValueError(f"tool {name!r} needs a nonempty params dict")
+    normalized_params: dict[str, dict[str, Any]] = {}
     for param_name, param in params.items():
         if type(param_name) is not str or not param_name:
             raise ValueError(f"tool {name!r} has a non-string param name")
         if type(param) is not dict:
             raise ValueError(f"tool {name!r} param {param_name!r} must be a dict")
+        for key in param:
+            if key not in ("type", "enum", "minimum", "maximum"):
+                raise ValueError(f"tool {name!r} param {param_name!r} has unknown key {key!r}")
         ptype = param.get("type")
         if ptype not in _PARAM_TYPES:
             raise ValueError(f"tool {name!r} param {param_name!r} has unknown type {ptype!r}")
+        normalized: dict[str, Any] = {"type": ptype}
         enum = param.get("enum")
-        if enum is not None and (
-            type(enum) is not list or not enum or not all(type(v) is str for v in enum)
-        ):
-            raise ValueError(f"tool {name!r} param {param_name!r} has a bad enum")
+        if enum is not None:
+            if type(enum) is not list or not enum or not all(type(v) is str for v in enum):
+                raise ValueError(f"tool {name!r} param {param_name!r} has a bad enum")
+            if len(set(enum)) != len(enum):
+                raise ValueError(f"tool {name!r} param {param_name!r} has a duplicate enum")
+            normalized["enum"] = list(enum)
         for bound in ("minimum", "maximum"):
             value = param.get(bound)
-            if value is not None and (type(value) is bool or not isinstance(value, (int, float))):
-                raise ValueError(f"tool {name!r} param {param_name!r} has a non-numeric {bound}")
+            if value is not None:
+                if ptype not in ("integer", "number"):
+                    raise ValueError(
+                        f"tool {name!r} param {param_name!r} has a {bound} on a non-numeric type"
+                    )
+                if type(value) is bool or not isinstance(value, (int, float)):
+                    raise ValueError(
+                        f"tool {name!r} param {param_name!r} has a non-numeric {bound}"
+                    )
+                try:
+                    finite = math.isfinite(value)
+                except OverflowError:
+                    finite = False
+                if not finite:
+                    raise ValueError(f"tool {name!r} param {param_name!r} has a non-finite {bound}")
+                if ptype == "integer" and int(value) != value:
+                    raise ValueError(
+                        f"tool {name!r} param {param_name!r} has a non-integral {bound}"
+                    )
+                normalized[bound] = value
+        minimum = normalized.get("minimum")
+        maximum = normalized.get("maximum")
+        if minimum is not None and maximum is not None and minimum > maximum:
+            raise ValueError(f"tool {name!r} param {param_name!r} has minimum above maximum")
+        normalized_params[param_name] = normalized
     required = tool.get("required")
     if (
         type(required) is not tuple
@@ -229,7 +259,7 @@ def validate_tool_def(tool: object) -> dict[str, Any]:
     return {
         "name": name,
         "description": tool["description"],
-        "params": dict(params),
+        "params": normalized_params,
         "required": tuple(required),
     }
 
@@ -601,9 +631,33 @@ def candidate_adherence(classifications: list[dict[str, Any]]) -> dict[str, Any]
         Total, evaluable, and per-outcome counts plus selection, argument,
         relevance, and adherence rates. ``not_text`` contributes only to
         counts. Rates are ``None`` when the evaluable count is zero.
+
+    Raises
+    ------
+    ValueError
+        A classification is malformed: not a dict, missing a
+        required key, an outcome outside :data:`OUTCOMES`, a
+        non-boolean flag, or a ``not_text`` outcome/flag
+        mismatch (movement review lane E F2 -- unknown outcomes
+        previously vanished from every count while inflating
+        the evaluable denominator).
     """
+    for c in classifications:
+        if type(c) is not dict:
+            raise ValueError("classification must be a dict")
+        for key in ("outcome", "selection_ok", "args_ok", "relevance_ok"):
+            if key not in c:
+                raise ValueError(f"classification missing {key!r}")
+        if c["outcome"] not in OUTCOMES:
+            raise ValueError(f"unknown outcome {c['outcome']!r}")
+        for key in ("selection_ok", "args_ok", "relevance_ok"):
+            if type(c[key]) is not bool:
+                raise ValueError(f"classification flag {key!r} must be a bool")
+        flag = c.get("not_text", False)
+        if type(flag) is not bool or flag != (c["outcome"] == "not_text"):
+            raise ValueError("not_text flag disagrees with outcome")
     n = len(classifications)
-    evaluable = [c for c in classifications if not c.get("not_text")]
+    evaluable = [c for c in classifications if c["outcome"] != "not_text"]
     n_evaluable = len(evaluable)
     counts = dict.fromkeys(OUTCOMES, 0)
     for outcome in OUTCOMES:

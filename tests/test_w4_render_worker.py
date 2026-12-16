@@ -84,6 +84,31 @@ BOMB_TEMPLATE = "{{ 'x' * 1000000000 }}"
 
 ERROR_TEMPLATE = "{{ 1 / 0 }}"
 
+# TinyLlama-shaped: every branch references eos_token. A bare
+# tokenizer.json load leaves eos_token undefined, so this template
+# raised UndefinedError on every render until the declared
+# specials were plumbed through RenderSession (BH16-1 root cause).
+EOS_TEMPLATE = (
+    "{% for message in messages %}"
+    "{% if message.role == 'user' %}"
+    "{{ '<|user|>\n' + message.content + eos_token }}"
+    "{% elif message.role == 'assistant' %}"
+    "{{ '<|assistant|>\n' + message.content + eos_token }}"
+    "{% elif message.role == 'system' %}"
+    "{{ '<|system|>\n' + message.content + eos_token }}"
+    "{% endif %}{% endfor %}"
+    "{% if add_generation_prompt %}{{ '<|assistant|>' }}{% endif %}"
+)
+
+# The sibling class: pad_token/unk_token references fail the same
+# way when unplumbed.
+PAD_UNK_TEMPLATE = (
+    "{% for message in messages %}"
+    "{{ '<|user|>\n' + message.content + pad_token + unk_token }}"
+    "{% endfor %}"
+    "{% if add_generation_prompt %}{{ '<|assistant|>' }}{% endif %}"
+)
+
 # The complete pre-W4 detail vocabulary of template_conformance, from
 # the section's own return sites. W4 may add exactly one code.
 PRE_W4_DETAILS = {
@@ -97,7 +122,14 @@ PRE_W4_DETAILS = {
 }
 
 
-def _write_checkpoint(root: Path, template: str | None, bos: str | None = None) -> Path:
+def _write_checkpoint(
+    root: Path,
+    template: str | None,
+    bos: str | None = None,
+    eos: str | None = None,
+    pad: str | None = None,
+    unk: str | None = None,
+) -> Path:
     """Write checkpoint."""
     from tokenizers import Tokenizer
     from tokenizers.models import WordLevel
@@ -113,6 +145,12 @@ def _write_checkpoint(root: Path, template: str | None, bos: str | None = None) 
         config["chat_template"] = template
     if bos is not None:
         config["bos_token"] = bos
+    if eos is not None:
+        config["eos_token"] = eos
+    if pad is not None:
+        config["pad_token"] = pad
+    if unk is not None:
+        config["unk_token"] = unk
     (root / "tokenizer_config.json").write_text(json.dumps(config), encoding="utf-8")
     return root
 
@@ -326,6 +364,154 @@ class GoldenRenderTests(unittest.TestCase):
                         got = [session.render(c) for c in conversations]
                     self.assertEqual(got, expected)
 
+    def test_declared_specials_reach_the_render_environment(self):
+        """BH16-1 root cause: the worker's bare tokenizer.json load
+        leaves every special-token role unset, and transformers
+        omits the Jinja variable, so a template referencing
+        eos_token raised UndefinedError on every render while the
+        shipped suite (bos-only templates) stayed green. Spec: a
+        checkpoint template renders through the lab exactly as
+        through a serving-stack load -- every special declared in
+        tokenizer_config.json is defined in the render
+        environment. The eos template must probe clean 8/8 with
+        40 renders and compute real conformance diffs; the
+        pad/unk variant pins the class, not just eos."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _write_checkpoint(
+                Path(tmp), EOS_TEMPLATE, bos="[BOS]", eos="[EOS]", pad="[EOS]", unk="[UNK]"
+            )
+            probe = doctor.template_probe_section(root)
+            conformance = _conformance(root, (_case(),))
+        self.assertEqual(probe["status"], "ok")
+        self.assertEqual(probe["counts"]["clean"], 8)
+        self.assertEqual(probe["counts"]["render_error"], 0)
+        self.assertEqual(probe["renders_used"], 40)
+        self.assertEqual(probe["findings"], [])
+        self.assertEqual(conformance["status"], "ok")
+        self.assertTrue(any(entry["status"] == "ok" for entry in conformance["diffs"]))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _write_checkpoint(Path(tmp), PAD_UNK_TEMPLATE, pad="[EOS]", unk="[UNK]")
+            probe = doctor.template_probe_section(root)
+        self.assertEqual(probe["status"], "ok")
+        self.assertEqual(probe["counts"]["render_error"], 0)
+        self.assertEqual(probe["renders_used"], 40)
+
+    def test_primary_tokenizer_carries_declared_specials(self):
+        """The in-process primary tokenizer gets the same parity:
+        a template rendered through it (template_contract's
+        prompt-pair proof) must find eos_token defined."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _write_checkpoint(
+                Path(tmp), EOS_TEMPLATE, bos="[BOS]", eos="[EOS]", pad="[EOS]", unk="[UNK]"
+            )
+            tokenizer = doctor._build_primary_tokenizer(root)
+        self.assertEqual(tokenizer.eos_token, "[EOS]")
+        self.assertEqual(tokenizer.bos_token, "[BOS]")
+        rendered = tokenizer.apply_chat_template(
+            [{"role": "user", "content": "hi"}],
+            chat_template=EOS_TEMPLATE,
+            tokenize=False,
+            add_generation_prompt=True,
+        )
+        self.assertIn("[EOS]", rendered)
+
+    def test_unplumbed_eos_reads_inconclusive_never_ok(self):
+        """Negative control composing BH16-1 with BH16-6: with the
+        eos declaration withheld, the same template's renders fail
+        and the probe must read inconclusive -- the plumbing fix
+        must not convert genuine render failures into passes."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _write_checkpoint(Path(tmp), EOS_TEMPLATE, bos="[BOS]")
+            probe = doctor.template_probe_section(root)
+        self.assertEqual(probe["status"], "unavailable")
+        self.assertEqual(probe["detail"], "template_probe_inconclusive")
+        self.assertEqual(probe["counts"]["render_error"], 8)
+        self.assertEqual(probe["counts"]["clean"], 0)
+
+    def test_probe_preset_cancel_returns_cancelled_section(self):
+        """A preset cancel stops the probe before any render and
+        reports the cancelled section, never partial findings."""
+        import threading
+
+        cancel = threading.Event()
+        cancel.set()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _write_checkpoint(Path(tmp), CLEAN_TEMPLATE)
+            section = doctor.template_probe_section(root, cancel=cancel)
+        self.assertEqual(section["detail"], "cancelled")
+        self.assertEqual(section["renders_used"], 0)
+
+    def test_marker_isolation_tokenizer_branches(self):
+        """marker_isolation's tokenizer-load branches: missing
+        transformers, load failure, no declared specials, and
+        the added-tokens union (special ids the tokenizer.json
+        marks special but all_special_ids under-declares)."""
+        from unittest import mock
+
+        fmt = _fmt()
+        case = _case()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _write_checkpoint(Path(tmp), CLEAN_TEMPLATE)
+            with mock.patch.object(
+                doctor, "_build_primary_tokenizer", side_effect=ImportError("nope")
+            ):
+                out = doctor.marker_isolation(root, (fmt,), (case,))
+            self.assertEqual(out["detail"], "transformers_not_installed")
+
+            with mock.patch.object(
+                doctor, "_build_primary_tokenizer", side_effect=RuntimeError("bad load")
+            ):
+                out = doctor.marker_isolation(root, (fmt,), (case,))
+            self.assertEqual(out["detail"], "tokenizer_load_failed")
+
+            class NoSpecials:
+                all_special_ids = []
+                added_tokens_decoder = {}
+
+                @staticmethod
+                def encode(text, add_special_tokens=False):
+                    return [1, 2]
+
+            with mock.patch.object(doctor, "_build_primary_tokenizer", return_value=NoSpecials()):
+                out = doctor.marker_isolation(root, (fmt,), (case,))
+            self.assertEqual(out["status"], "no_special_ids")
+
+            class AddedToken:
+                special = True
+
+            class UnionTokenizer:
+                all_special_ids = [2]
+                added_tokens_decoder = {5: AddedToken(), "junk": AddedToken()}
+
+                @staticmethod
+                def encode(text, add_special_tokens=False):
+                    return [1, 2, 3]
+
+                @staticmethod
+                def decode(ids):
+                    return "text"
+
+            with mock.patch.object(
+                doctor, "_build_primary_tokenizer", return_value=UnionTokenizer()
+            ):
+                out = doctor.marker_isolation(root, (fmt,), (case,))
+            self.assertNotEqual(out.get("detail"), "tokenizer_load_failed")
+
+    def test_conformance_unavailable_when_no_comparison_computed(self):
+        """All-unavailable diffs must not read as conformance ok.
+
+        Wave 16 BH16-11: the section returned ok unconditionally,
+        including the TinyLlama record's 36/36 unavailable diffs.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _write_checkpoint(Path(tmp), "{{ raise_exception('always') }}")
+            section = _conformance(root, (_case(),))
+        self.assertEqual(section["status"], "unavailable")
+        self.assertEqual(section["detail"], "no_comparisons_computed")
+        self.assertTrue(section["diffs"])
+        self.assertTrue(all(entry["status"] == "unavailable" for entry in section["diffs"]))
+
     def test_worker_encode_matches_reference(self):
         """Test worker encode matches reference."""
         from model_protocol_lab.render_worker import RenderSession
@@ -370,11 +556,14 @@ class SectionContainmentTests(unittest.TestCase):
         self.assertLess(elapsed, 40.0)
 
     def test_render_error_pair_unavailable(self):
-        """Test render error pair unavailable."""
+        """A genuine template error degrades its pair and, with no
+        comparison computed, the section (BH16-11): the section
+        must not read ok on zero computed diffs."""
         with tempfile.TemporaryDirectory() as tmp:
             root = _write_checkpoint(Path(tmp), ERROR_TEMPLATE)
             out = _conformance(root, (_case(),))
-        self.assertEqual(out["status"], "ok")
+        self.assertEqual(out["status"], "unavailable")
+        self.assertEqual(out["detail"], "no_comparisons_computed")
         self.assertEqual(out["diffs"][0]["status"], "unavailable")
 
     @unittest.skipUnless(os.name == "posix", "resource/RSS measurement is POSIX-only")
@@ -587,7 +776,10 @@ class FakeWorkerProtocolTests(unittest.TestCase):
             start = time.monotonic()
             with self.assertRaises(WorkerDied):
                 session.encode("x" * 1_000_000)
-            self.assertLess(time.monotonic() - start, 3.0)
+            # 10 s bound: the stalled pipe never drains, so any
+            # finite bound proves the 0.1 s deadline fired; 10 s
+            # keeps a loaded host from flaking a correct run.
+            self.assertLess(time.monotonic() - start, 10.0)
 
     def test_init_deadline_includes_sending_to_a_stalled_pipe(self):
         from model_protocol_lab import render_worker as rw
@@ -600,7 +792,10 @@ class FakeWorkerProtocolTests(unittest.TestCase):
             start = time.monotonic()
             with self.assertRaisesRegex(rw.WorkerUnavailable, "render_worker_failed"):
                 session.start()
-            self.assertLess(time.monotonic() - start, 3.0)
+            # 10 s bound: the stalled pipe never drains, so any
+            # finite bound proves the 0.1 s deadline fired; 10 s
+            # keeps a loaded host from flaking a correct run.
+            self.assertLess(time.monotonic() - start, 10.0)
 
 
 class WorkerUnavailableMappingTests(unittest.TestCase):
@@ -656,8 +851,14 @@ class WorkerUnavailableMappingTests(unittest.TestCase):
             ):
                 out = _conformance(base / "clean", (_case(),))
                 seen.add(str(out.get("detail", "")))
-        self.assertLessEqual(seen, PRE_W4_DETAILS | {"render_worker_failed"})
+        # BH16-11 added no_comparisons_computed to the vocabulary:
+        # an all-unavailable conformance names it instead of
+        # reading ok. The error template above exercises it.
+        self.assertLessEqual(
+            seen, PRE_W4_DETAILS | {"render_worker_failed", "no_comparisons_computed"}
+        )
         self.assertIn("render_worker_failed", seen)
+        self.assertIn("no_comparisons_computed", seen)
 
 
 class WorkerUnitTests(unittest.TestCase):

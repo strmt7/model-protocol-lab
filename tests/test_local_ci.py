@@ -1,4 +1,16 @@
-"""Rehearsal controls for source binding, executed gates, and partial evidence."""
+"""Rehearsal controls for source binding, executed gates, and partial evidence.
+
+Spec sources (test-integrity audit, 2026-12-16): the eight-lane
+readiness contract and fail-closed evidence rules live in
+``tools/local_ci.py``'s module docstring and ``Lane.receipt``;
+the release fence they feed is ``tools/release_policy.py``
+(required workflows/jobs, native-dependency scope); analyzer
+evidence rules (quota skip is never zero findings) come from
+``docs/SECURITY.md`` "DeepSource analysis". Methods below cite
+the specific contract they pin; expected values are literals
+or independently derived, never producer output re-read
+through the producer (M22/M24 class).
+"""
 
 import contextlib
 import hashlib
@@ -79,7 +91,24 @@ class SourceAndVerdictTests(unittest.TestCase):
         for lane in lanes.values():
             lane.add("executed", "pass")
         self.assertEqual(receipt()["overall"], "ready")
-        self.assertEqual([row["id"] for row in receipt()["lanes"]], list(local_ci.LANES))
+        # The eight lane identities are the contract (module docstring:
+        # eight evidence lanes); assert the literal tuple, never the
+        # producer's own LANES constant on both sides (M22: dropping
+        # a lane must turn this red).
+        self.assertEqual(
+            [row["id"] for row in receipt()["lanes"]],
+            [
+                "static",
+                "suite",
+                "docs",
+                "security",
+                "analyzers",
+                "artifacts",
+                "platforms",
+                "ci-readback",
+            ],
+        )
+        self.assertEqual(len(receipt()["lanes"]), 8)
         lanes["suite"].sha = OTHER
         self.assertEqual(receipt()["overall"], "not-ready")
         lanes["suite"].sha = SHA
@@ -396,16 +425,19 @@ class LocalExecutionTests(unittest.TestCase):
 
 class DependencyEvidenceTests(unittest.TestCase):
     def test_inventory_includes_alternative_platform_versions(self):
+        """Spec (dependency_inventory docstring): the inventory
+        projects ALL declared pins, including pins for other
+        platforms/Python lines. The expected numpy versions are
+        read here from the lock's raw text with a literal
+        pattern -- never via the producer's own lock parser, so
+        a parser mutant dropping a platform-split pin drops it
+        from the inventory alone and this test goes red."""
+        import re
+
         _inputs, pairs = local_ci_checks.dependency_inventory(ROOT)
-        numpy = {
-            spec.version
-            for requirement in local_ci_checks.requirements_lock(
-                ROOT / "tools/requirements/dev-hf.txt"
-            )
-            if requirement.name == "numpy"
-            for spec in requirement.specifier
-        }
-        self.assertGreater(len(numpy), 1)
+        lock_text = (ROOT / "tools/requirements/dev-hf.txt").read_text(encoding="utf-8")
+        numpy = set(re.findall(r"^numpy==([0-9][^;\s\\]*)", lock_text, flags=re.MULTILINE))
+        self.assertEqual(numpy, {"2.5.5", "2.4.6"})
         self.assertTrue(all(("numpy", version) in pairs for version in numpy))
 
     def test_skipped_or_incomplete_audit_is_missing(self):
@@ -699,9 +731,23 @@ class RemoteEvidenceTests(unittest.TestCase):
         self.assertEqual(lane.evidence[0]["open_alerts"], 0)
 
     def test_analyzer_pause_is_explicit(self):
+        """Spec: with no analyzer evidence at all, the lane is
+        blocked and each check names why -- DeepSource blocked
+        on the missing exact-commit inventory (RR-05), CodeQL
+        missing its workflow run. A bare "blocked" would also
+        pass if the reasons were swapped or dropped."""
         lane = local_ci.Lane("analyzers", SHA)
         local_ci._analyzers(None, lane, None, None)
-        self.assertEqual(lane.receipt()["status"], "blocked")
+        receipt = lane.receipt()
+        self.assertEqual(receipt["status"], "blocked")
+        by_check = {row["check"]: row for row in receipt["evidence"]}
+        self.assertEqual(by_check["DeepSource"]["status"], "blocked")
+        self.assertIn("exact-commit inventory is required", by_check["DeepSource"]["reason"])
+        self.assertIsNone(by_check["DeepSource"]["github"])
+        self.assertEqual(by_check["CodeQL (Python)"]["status"], "missing")
+        self.assertIn(
+            "no completed exact-commit workflow run", by_check["CodeQL (Python)"]["reason"]
+        )
 
     def test_analyzer_quota_reports_provider_skip_without_inventory_read(self):
         lane = local_ci.Lane("analyzers", SHA)

@@ -145,13 +145,26 @@ def _valid_ids(ids: Any) -> bool:
 
 
 def surfacenoise_code_hash() -> str:
-    """sha256 of surfacenoise.py (the scorer: flip predicate, stability formula)."""
+    """sha256 of surfacenoise.py (the scorer: flip predicate, stability formula).
+
+    Returns
+    -------
+    str
+        The SHA-256 hex digest of this module's source.
+    """
     path = Path(__file__).with_name("surfacenoise.py")
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def perturbation_code_hash() -> str:
-    """sha256 of the frozen operator source: the protocol's code pin."""
+    """sha256 of the frozen operator source: the protocol's code pin.
+
+    Returns
+    -------
+    str
+        The SHA-256 hex digest of the frozen operator
+        source.
+    """
     path = Path(__file__).with_name("perturbation.py")
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -173,7 +186,13 @@ def _fixture_hash(fixtures: tuple[Fixture, ...]) -> str:
 
 
 def frozen_search_plan() -> dict[str, dict[str, Any]]:
-    """The frozen per-operator search plan (single source of truth)."""
+    """The frozen per-operator search plan (single source of truth).
+
+    Returns
+    -------
+    dict[str, dict[str, Any]]
+        The frozen per-operator search plan.
+    """
     return {
         "typo": {"seeds": list(SEARCH_PLAN_SEEDS), "exact": False},
         "case_flip": {"seeds": list(SEARCH_PLAN_SEEDS), "exact": False},
@@ -193,6 +212,11 @@ def freeze_surface_noise_protocol(
     flip predicate, denominator definition, backend fingerprint, and
     fixture hashes. The probe refuses to run against a tampered or
     mismatched protocol.
+
+    Returns
+    -------
+    dict[str, Any]
+        The frozen measurement protocol record.
     """
     if type(backend_fingerprint) is not str or not backend_fingerprint:
         raise ValueError("backend_fingerprint must be a nonempty string")
@@ -247,6 +271,11 @@ def verify_protocol(
     When ``fixtures`` is provided, their hash must match the protocol's
     ``fixture_sha256`` — the probe refuses to score a fixture set different
     from the one the protocol was frozen for (cross-run comparability binding).
+
+    Returns
+    -------
+    dict[str, Any]
+        The protocol, on success (fail-closed).
     """
     if type(protocol) is not dict:
         raise ValueError("protocol must be the dict from freeze_surface_noise_protocol")
@@ -272,7 +301,14 @@ def verify_protocol(
 
 
 def render_probe_input(prompt_text: str, fixture: Fixture) -> str:
-    """Frozen rendering: instruction span, then fixture messages verbatim."""
+    """Frozen rendering: instruction span, then fixture messages verbatim.
+
+    Returns
+    -------
+    str
+        The frozen rendering: instruction span, then
+        fixture messages verbatim.
+    """
     lines = [f"{RENDER_PREFIX}{prompt_text}", ""]
     for message in fixture.messages:
         lines.append(f"{message.role}: {message.content}")
@@ -310,6 +346,12 @@ def whitespace_modes(text: str) -> tuple[str, ...]:
     Mirrors perturbation.py's ``_perturb_whitespace`` modes (collapse /
     double / newline-split); returns ``()`` for text without whitespace.
     No-op filtering is the probe's job (token-level), not this function's.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The three documented whitespace modes,
+        deduplicated and order-stable.
     """
     return tuple(mode_text for _, mode_text in _whitespace_mode_pairs(text))
 
@@ -321,6 +363,11 @@ def token_edit_distance(a: tuple[int, ...], b: tuple[int, ...]) -> int:
     Exact and deterministic. Common prefix/suffix trimming keeps the
     quadratic core small for near-identical sequences (which perturbed
     prompts are). Raises ValueError on non-tuple input.
+
+    Returns
+    -------
+    int
+        The indel edit distance between the sequences.
     """
     if type(a) is not tuple or type(b) is not tuple:
         raise ValueError("token sequences must be tuples")
@@ -361,7 +408,13 @@ def token_edit_distance(a: tuple[int, ...], b: tuple[int, ...]) -> int:
 
 
 def token_edit_rate(a: tuple[int, ...], b: tuple[int, ...]) -> float:
-    """Normalized distance in [0, 1]: indel distance over combined length."""
+    """Normalized distance in [0, 1]: indel distance over combined length.
+
+    Returns
+    -------
+    float
+        The normalized distance in [0, 1].
+    """
     distance = token_edit_distance(a, b)
     denom = len(a) + len(b)
     return 0.0 if denom == 0 else distance / denom
@@ -435,6 +488,11 @@ def evaluate_prompt(
     Pure with respect to (prompt, fixtures, backend, boundary, seed):
     identical inputs always produce identical vectors (greedy backend
     assumed, as the Backend contract requires).
+
+    Returns
+    -------
+    tuple[Verdict, ...]
+        The pass/fail/abstain verdict per fixture.
     """
     prompt_text = _check_prompt(prompt_text)
     fixtures = _check_fixtures(fixtures)
@@ -535,6 +593,11 @@ def probe_surface_noise(
     ``status: "cancelled"`` (fail-closed, no score) when the cancel event
     fires mid-sweep, or ``status: "unavailable"`` when the baseline cannot
     be evaluated. The protocol is verified before any scoring.
+
+    Returns
+    -------
+    dict[str, Any]
+        The probe report record.
     """
     prompt_text = _check_prompt(prompt_text)
     fixtures = _check_fixtures(fixtures)
@@ -740,6 +803,11 @@ def static_lint(prompt_text: str) -> dict[str, Any]:
 
     Five fully-specified checks. Advisory: never gates the sweep, never
     blended into a scalar. Each check documents its exact predicate.
+
+    Returns
+    -------
+    dict[str, Any]
+        The advisory pre-sweep sanity panel record.
     """
     if type(prompt_text) is not str:
         raise ValueError("prompt_text must be a string")
@@ -806,6 +874,11 @@ def hardening_notes(probe_result: dict[str, Any]) -> dict[str, Any]:
     *information*, not an optimization loop: see the design doc's
     improvement-loop gating (R14) before building any
     generate->score->generate loop on top of it.
+
+    Returns
+    -------
+    dict[str, Any]
+        The informational hardening-notes record.
     """
     if type(probe_result) is not dict:
         raise ValueError("probe_result must be a probe result dict")
@@ -1006,14 +1079,26 @@ class SelfTestBackend:
 
     @staticmethod
     def encode(text: str) -> tuple[int, ...]:
-        """Encode the complete rendered prompt into raw token IDs."""
+        """Encode the complete rendered prompt into raw token IDs.
+
+        Returns
+        -------
+        tuple[int, ...]
+            The raw token IDs of the rendered prompt.
+        """
         if type(text) is not str:
             raise ValueError("text must be a string")
         return tuple(map(ord, text))
 
     @staticmethod
     def decode(ids: tuple[int, ...]) -> str:
-        """Decode token IDs without dropping special tokens."""
+        """Decode token IDs without dropping special tokens.
+
+        Returns
+        -------
+        str
+            The decoded text, special tokens kept.
+        """
         return "".join(map(chr, ids))
 
     def generate(
@@ -1024,7 +1109,14 @@ class SelfTestBackend:
         seed: int,
         cancel: threading.Event | None,
     ) -> Generation:
-        """Generate exactly the cap unless cancelled or failed."""
+        """Generate exactly the cap unless cancelled or failed.
+
+        Returns
+        -------
+        Generation
+            The generation, exactly at the cap unless
+            cancelled or failed.
+        """
         if cancel is not None and cancel.is_set():
             return Generation((), "cancelled")
         prompt = self.decode(input_ids)
@@ -1064,6 +1156,11 @@ def run_surface_noise_controls(
     stabilities and the discrimination verdict. Controls validate
     discrimination *within the operator set's theory of fragility* (see
     ADAPTER_RULE), not against real-world prompt failure.
+
+    Returns
+    -------
+    dict[str, Any]
+        The controls report record.
     """
     boundary = _check_boundary(boundary)
     max_new_tokens = _check_max_new_tokens(max_new_tokens)
@@ -1175,6 +1272,11 @@ def render_surface_noise_dashboard(report: dict[str, Any], prompt_text: str | No
     The prompt text itself is never rendered raw -- only its sha256;
     minimal-flip counterfactual excerpts are shown only when
     ``prompt_text`` is supplied *and* its sha256 matches the report.
+
+    Returns
+    -------
+    str
+        The self-contained HTML dashboard.
     """
     if type(report) is not dict:
         raise ValueError("report must be a probe result dict")
@@ -1412,7 +1514,13 @@ def _parse_boundary_arg(value: str) -> tuple[int, ...]:
 
 
 def describe_instrument() -> dict[str, Any]:
-    """Frozen instrument descriptor (no fixtures, no backend, no scoring)."""
+    """Frozen instrument descriptor (no fixtures, no backend, no scoring).
+
+    Returns
+    -------
+    dict[str, Any]
+        The frozen instrument descriptor.
+    """
     return {
         "instrument": PROBE_NAME,
         "protocol_version": PROBE_VERSION,
@@ -1529,6 +1637,11 @@ def build_surface_noise_parser(sub: Any) -> None:
 def _build_cli_backend(args: Any) -> Any:
     """Build cli backend."""
     if args.backend == "selftest":
+        # An inert --model must never be silently ignored
+        # (wave 16, BH16-42): the operator would believe the
+        # named checkpoint was measured.
+        if args.model is not None:
+            raise ValueError("--model is rejected with --backend selftest")
         return SelfTestBackend()
     if args.model is None:
         raise ValueError("--model is required for --backend local-hf")
@@ -1663,6 +1776,11 @@ def run_surface_noise(args: Any, _parser: Any) -> int:
     unavailable (no score produced), 1 for invalid input.
     diff: JSON to stdout, summary to stderr, exit 0/1.
     protocol: descriptor JSON to stdout, exit 0.
+
+    Returns
+    -------
+    int
+        The process exit code.
     """
     command = args.surface_noise_command
     if command == "protocol":
@@ -1803,7 +1921,13 @@ _TEMPLATE_VERDICT = str  # "pass" | "fail" | "abstain"
 
 
 def frozen_template_search_plan() -> dict[str, Any]:
-    """The frozen variant plan for template robustness (v2: F9d)."""
+    """The frozen variant plan for template robustness (v2: F9d).
+
+    Returns
+    -------
+    dict[str, Any]
+        The frozen template-robustness variant plan.
+    """
     return {
         "case_flip": {"seeds": list(SEARCH_PLAN_SEEDS), "exact": False},
         "whitespace": {"modes": list(WHITESPACE_MODES), "exact": True},
@@ -1822,6 +1946,12 @@ def template_renderer_hash(fmt: Any) -> str:
     Per-candidate context recorded in the report: if the template's
     fields change, the hash changes and cross-run comparisons are
     invalidated.
+
+    Returns
+    -------
+    str
+        The SHA-256 hex digest of the format's
+        defining fields.
     """
     material = json.dumps(
         {
@@ -1852,6 +1982,11 @@ def freeze_template_robustness_protocol(
     search plan verbatim, flip predicate, denominator definitions, backend
     fingerprint, and fixture hashes. The probe refuses to run against a
     tampered or mismatched protocol.
+
+    Returns
+    -------
+    dict[str, Any]
+        The frozen measurement protocol record.
     """
     if type(backend_fingerprint) is not str or not backend_fingerprint:
         raise ValueError("backend_fingerprint must be a nonempty string")
@@ -1921,6 +2056,11 @@ def verify_template_robustness_protocol(
     When ``fixtures`` is provided, their hash must match the protocol's
     ``fixture_sha256`` — the probe refuses to score a fixture set different
     from the one the protocol was frozen for.
+
+    Returns
+    -------
+    dict[str, Any]
+        The protocol, on success (fail-closed).
     """
     if type(protocol) is not dict:
         raise ValueError("protocol must be the dict from freeze_template_robustness_protocol")
@@ -2136,6 +2276,11 @@ def probe_template_robustness(
 
     ``render``: callable ``(tuple[Message, ...]) -> str`` (the candidate's
     ``Format.render``). ``template_name``: recorded in the report.
+
+    Returns
+    -------
+    dict[str, Any]
+        The template-robustness probe report record.
     """
     if not callable(render):
         raise ValueError("render must be callable")

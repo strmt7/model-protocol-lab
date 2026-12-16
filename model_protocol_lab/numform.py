@@ -1058,7 +1058,29 @@ def classify_contrast(n_paired: int, n_a_only: int, n_b_only: int) -> str:
         Insufficient below the paired floor. Once it is met, the rules
         distinguish no observed change, advantage, mixed discordance above
         the discordance floor, and below-threshold counts.
+    The returned label is ``insufficient``, ``no_difference_observed``, ``a_advantage``,
+    ``b_advantage``, ``mixed_discordance`` or ``below_threshold``.
+
+    Raises
+    ------
+    ValueError
+        A count is not an exact nonnegative integer, or the
+        counts lie outside the producer domain (discordant
+        subsets cannot exceed their paired population).
     """
+    # Count-domain validation (movement review lane E F3):
+    # impossible counts must fail closed, never earn a
+    # substantive label.
+    if (
+        type(n_paired) is not int
+        or type(n_a_only) is not int
+        or type(n_b_only) is not int
+        or n_paired < 0
+        or n_a_only < 0
+        or n_b_only < 0
+        or n_a_only + n_b_only > n_paired
+    ):
+        raise ValueError("invalid_discordance_counts")
     if n_paired < MIN_PAIRED_EVALUABLE:
         return "insufficient"
     if n_a_only == 0 and n_b_only == 0:

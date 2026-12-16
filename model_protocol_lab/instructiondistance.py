@@ -934,7 +934,29 @@ def classify_instruction_distance(direct_passes: int, separated: int, displaced:
         ``instruction_distance_drop_observed`` when separated losses meet
         the declared count and excess thresholds, or ``below_threshold``
         otherwise.
+    The returned label is one of ``DECISIONS``.
+
+    Raises
+    ------
+    ValueError
+        A count is not an exact nonnegative integer, or the
+        counts lie outside the producer domain (discordant
+        subsets cannot exceed their paired population).
     """
+    # Count-domain validation (movement review lane E F3):
+    # impossible counts must fail closed, never earn a
+    # substantive label.
+    if (
+        type(direct_passes) is not int
+        or type(separated) is not int
+        or type(displaced) is not int
+        or direct_passes < 0
+        or separated < 0
+        or displaced < 0
+        or separated > direct_passes
+        or displaced > direct_passes
+    ):
+        raise ValueError("invalid_discordance_counts")
     if direct_passes < MIN_D:
         return "insufficient"
     if separated >= MIN_S and separated - displaced >= MIN_MARGIN:

@@ -353,10 +353,10 @@ returns 2 before the command produces a report.
 
 | Subcommand | 0 | Non-zero |
 | --- | --- | --- |
-| `catalog` | listed the catalog | — (no failure code; misuse is an argparse error, 2) |
+| `catalog` | listed the catalog | 1 failure; misuse is an argparse error, 2 |
 | `inspect` | fixture file valid | 1 invalid fixture file |
 | `doctor` | verdict `ok` | 2 any other verdict; 1 when no report could be produced |
-| `run` | decision `compatible_on_fixture_set` | 2 saved `failed`, negative, or ambiguous decision; 130 cancellation; 1 rejected input or an initialization, loading, or filesystem error |
+| `run` | decision `compatible_on_fixture_set` | 2 saved `failed`, negative, or ambiguous decision, or an argument-validation refusal (existing output path, invalid option values or combinations) before any output is claimed; 130 cancellation; 1 rejected input or an initialization, loading, or filesystem error after parsing |
 | `fixtures build` | fixture file written | 1 invalid authoring source or output collision |
 | `fixtures fuzz` | report `ok` | 1 otherwise |
 | `diff-reports` | comparison written, even when it finds differences | 1 input load failure; with `--gate`: 2 when the gate verdict is `regression` or `unavailable` |
@@ -371,6 +371,8 @@ returns 2 before the command produces a report.
 
 For `run`, code 2 with a JSON summary identifies a saved experiment result.
 Inspect its `decision`, including `failed` for a recorded evaluator failure.
+Code 2 without a summary is an argument-validation refusal: no output
+directory was claimed and no report was produced.
 A forward-position refusal in search is one such saved result. A retained-token
 preflight refusal returns 1 without a report.
 
@@ -1278,7 +1280,9 @@ fails the run.
 `model-protocol-lab run --cache-profile` estimates which candidate's
 recorded prompts could reuse more prefill work through exact-prefix
 caching. It uses recorded `input_ids` and needs zero extra model calls.
-The lab defaults to 16 tokens per cache block. Set
+The lab's modeling default is `cacheprofile.DEFAULT_BLOCK_SIZE`
+tokens per cache block (16 at the time of writing; each result
+records the `block_size` actually used). Set
 `--cache-profile-block-size` to match the deployment being modeled.
 vLLM caches full blocks and can incorporate adapter IDs and cache salts
 into their identities. [vLLM prefix caching](https://docs.vllm.ai/en/latest/design/prefix_caching/)
@@ -1293,10 +1297,13 @@ also depends on batching, eviction, and the serving workload.
 `results.json` records per-candidate block and token fractions, their
 extremes and gap, and `evaluable_mismatch` for unequal prompt counts.
 `n_observations` covers the full input stage even if a Python caller
-requests a subset of candidates. A total that disagrees with the stage
-rows yields `stage_invalid`. `diff-reports` compares sharing fractions,
-candidate sets, and exclusions. Candidate selection uses its own
-evaluation criteria.
+requests a subset of candidates. A total below the carried stage
+rows' cell census yields `stage_invalid`. `diff-reports` compares
+sharing fractions, candidate sets, exclusions, and block size: a
+differing `block_size` is reported as `protocol_drift`, never as a
+sharing change, because fractions computed at different block sizes
+are not comparable. Candidate selection uses its own evaluation
+criteria.
 
 The stage and `diff-reports` both recompute candidate fractions from
 their stored counts. Counts must fit the floating-point range used for
@@ -4411,8 +4418,13 @@ deadline on Windows and POSIX. The adapter checks cancellation between
 backend operations. Loading or an in-flight operation can finish before
 the sweep reacts. Each sweep retires its timer on exit.
 
-A separate writer sends replies in request order. An unread stdout pipe
-can delay those replies while stdin continues to accept cancellation.
+A separate writer sends replies in request order. Replies are
+strictly in request order, so a slow call delays later replies; the
+head-of-line bound is the admitted sweep's 600-second cooperative
+deadline. At most 32 calls are in flight at once; further requests
+wait for a slot, but `notifications/cancelled` frames are never
+queued behind that bound. An unread stdout pipe can delay those
+replies while stdin continues to accept cancellation.
 Closing stdin gives in-flight calls one shared two-second grace period.
 The server then sets the remaining events and gives workers and output
 one shared ten-second drain before it exits.

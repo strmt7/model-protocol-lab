@@ -568,6 +568,20 @@ class TestValidatorBattery(unittest.TestCase):
         mutate(payload)
         self.assertFalse(_valid_dateline(payload))
 
+    def test_closed_shape_forgeries(self):
+        """BH16-47: the available payload's shape is closed --
+        extra keys, a forged detail, mistyped primary pair
+        members, and type-confused aggregates (int where the
+        recompute expects the exact type) all invalidate."""
+        self._break(lambda p: p.__setitem__("surprise", True))
+        self._break(lambda p: p.__setitem__("detail", "forged"))
+        self._break(lambda p: p.__setitem__("primary_winner", 7))
+        self._break(lambda p: p.__setitem__("primary_decision", ["selected"]))
+        self._break(lambda p: p.__setitem__("n_candidates", float(p["n_candidates"])))
+        self._break(lambda p: p.__setitem__("n_search_fixtures", True))
+        self._break(lambda p: p.__setitem__("arms", {}))
+        self._break(lambda p: p.__setitem__("common_population", []))
+
     def test_fingerprint_zeroed(self):
         """Test fingerprint zeroed."""
         self._break(lambda p: p["protocol"].__setitem__("fingerprint", "0" * 64))

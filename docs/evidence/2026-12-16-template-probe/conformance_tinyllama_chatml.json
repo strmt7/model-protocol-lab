@@ -1,0 +1,3703 @@
+{
+  "checkpoint": "tinyllama-1.1b-chat-v1.0",
+  "family": "chatml",
+  "inputs": {
+    "fixtures": [
+      "search-capital-france",
+      "search-capital-japan",
+      "search-copy-blue",
+      "search-copy-falcon",
+      "search-copy-green",
+      "search-copy-maple",
+      "search-copy-otter",
+      "search-number-42",
+      "search-product-12",
+      "search-sum-9",
+      "search-weekday-friday",
+      "search-yes"
+    ],
+    "formats": [
+      "chatml",
+      "chatml/prefix-newline",
+      "chatml/prefix-trim"
+    ],
+    "source": "cycle-235 tinyllama_chatml run inputs, re-executed 2026-12-16 with fixed render worker"
+  },
+  "template_conformance": {
+    "diffs": [
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              19,
+              20
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              16,
+              21
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              21,
+              24
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              22,
+              24
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137,
+              13
+            ],
+            "hand_span": [
+              27,
+              37
+            ],
+            "template_ids": [],
+            "template_span": [
+              27,
+              27
+            ]
+          }
+        ],
+        "fixture": "search-copy-blue",
+        "format": "chatml",
+        "hand_tokens": 37,
+        "status": "ok",
+        "template_tokens": 27
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [],
+            "hand_span": [
+              18,
+              18
+            ],
+            "template_ids": [
+              2,
+              29871,
+              13
+            ],
+            "template_span": [
+              15,
+              18
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              20,
+              23
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              20,
+              22
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137,
+              13
+            ],
+            "hand_span": [
+              26,
+              36
+            ],
+            "template_ids": [],
+            "template_span": [
+              25,
+              25
+            ]
+          }
+        ],
+        "fixture": "search-copy-maple",
+        "format": "chatml",
+        "hand_tokens": 36,
+        "status": "ok",
+        "template_tokens": 25
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              17,
+              18
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              14,
+              19
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              19,
+              22
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              20,
+              22
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137,
+              13
+            ],
+            "hand_span": [
+              25,
+              35
+            ],
+            "template_ids": [],
+            "template_span": [
+              25,
+              25
+            ]
+          }
+        ],
+        "fixture": "search-number-42",
+        "format": "chatml",
+        "hand_tokens": 35,
+        "status": "ok",
+        "template_tokens": 25
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              22,
+              23
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              19,
+              24
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              24,
+              27
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              25,
+              27
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137,
+              13
+            ],
+            "hand_span": [
+              30,
+              40
+            ],
+            "template_ids": [],
+            "template_span": [
+              30,
+              30
+            ]
+          }
+        ],
+        "fixture": "search-capital-france",
+        "format": "chatml",
+        "hand_tokens": 40,
+        "status": "ok",
+        "template_tokens": 30
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              22,
+              23
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              19,
+              24
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              24,
+              27
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              25,
+              27
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137,
+              13
+            ],
+            "hand_span": [
+              30,
+              40
+            ],
+            "template_ids": [],
+            "template_span": [
+              30,
+              30
+            ]
+          }
+        ],
+        "fixture": "search-sum-9",
+        "format": "chatml",
+        "hand_tokens": 40,
+        "status": "ok",
+        "template_tokens": 30
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [],
+            "hand_span": [
+              18,
+              18
+            ],
+            "template_ids": [
+              2,
+              29871,
+              13
+            ],
+            "template_span": [
+              15,
+              18
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              20,
+              23
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              20,
+              22
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137,
+              13
+            ],
+            "hand_span": [
+              26,
+              36
+            ],
+            "template_ids": [],
+            "template_span": [
+              25,
+              25
+            ]
+          }
+        ],
+        "fixture": "search-copy-otter",
+        "format": "chatml",
+        "hand_tokens": 36,
+        "status": "ok",
+        "template_tokens": 25
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              24,
+              25
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              21,
+              26
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              26,
+              29
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              27,
+              29
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137,
+              13
+            ],
+            "hand_span": [
+              32,
+              42
+            ],
+            "template_ids": [],
+            "template_span": [
+              32,
+              32
+            ]
+          }
+        ],
+        "fixture": "search-weekday-friday",
+        "format": "chatml",
+        "hand_tokens": 42,
+        "status": "ok",
+        "template_tokens": 32
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              19,
+              20
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              16,
+              21
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              21,
+              24
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              22,
+              24
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137,
+              13
+            ],
+            "hand_span": [
+              27,
+              37
+            ],
+            "template_ids": [],
+            "template_span": [
+              27,
+              27
+            ]
+          }
+        ],
+        "fixture": "search-copy-green",
+        "format": "chatml",
+        "hand_tokens": 37,
+        "status": "ok",
+        "template_tokens": 27
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              24,
+              25
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              21,
+              26
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              26,
+              29
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              27,
+              29
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137,
+              13
+            ],
+            "hand_span": [
+              32,
+              42
+            ],
+            "template_ids": [],
+            "template_span": [
+              32,
+              32
+            ]
+          }
+        ],
+        "fixture": "search-yes",
+        "format": "chatml",
+        "hand_tokens": 42,
+        "status": "ok",
+        "template_tokens": 32
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              22,
+              23
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              19,
+              24
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              24,
+              27
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              25,
+              27
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137,
+              13
+            ],
+            "hand_span": [
+              30,
+              40
+            ],
+            "template_ids": [],
+            "template_span": [
+              30,
+              30
+            ]
+          }
+        ],
+        "fixture": "search-capital-japan",
+        "format": "chatml",
+        "hand_tokens": 40,
+        "status": "ok",
+        "template_tokens": 30
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              22,
+              23
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              19,
+              24
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              24,
+              27
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              25,
+              27
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137,
+              13
+            ],
+            "hand_span": [
+              30,
+              40
+            ],
+            "template_ids": [],
+            "template_span": [
+              30,
+              30
+            ]
+          }
+        ],
+        "fixture": "search-product-12",
+        "format": "chatml",
+        "hand_tokens": 40,
+        "status": "ok",
+        "template_tokens": 30
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [],
+            "hand_span": [
+              18,
+              18
+            ],
+            "template_ids": [
+              2,
+              29871,
+              13
+            ],
+            "template_span": [
+              15,
+              18
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              20,
+              23
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              20,
+              22
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137,
+              13
+            ],
+            "hand_span": [
+              26,
+              36
+            ],
+            "template_ids": [],
+            "template_span": [
+              25,
+              25
+            ]
+          }
+        ],
+        "fixture": "search-copy-falcon",
+        "format": "chatml",
+        "hand_tokens": 36,
+        "status": "ok",
+        "template_tokens": 25
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              19,
+              20
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              16,
+              21
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              21,
+              24
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              22,
+              24
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137,
+              13,
+              13
+            ],
+            "hand_span": [
+              27,
+              38
+            ],
+            "template_ids": [],
+            "template_span": [
+              27,
+              27
+            ]
+          }
+        ],
+        "fixture": "search-copy-blue",
+        "format": "chatml/prefix-newline",
+        "hand_tokens": 38,
+        "status": "ok",
+        "template_tokens": 27
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [],
+            "hand_span": [
+              18,
+              18
+            ],
+            "template_ids": [
+              2,
+              29871,
+              13
+            ],
+            "template_span": [
+              15,
+              18
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              20,
+              23
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              20,
+              22
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137,
+              13,
+              13
+            ],
+            "hand_span": [
+              26,
+              37
+            ],
+            "template_ids": [],
+            "template_span": [
+              25,
+              25
+            ]
+          }
+        ],
+        "fixture": "search-copy-maple",
+        "format": "chatml/prefix-newline",
+        "hand_tokens": 37,
+        "status": "ok",
+        "template_tokens": 25
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              17,
+              18
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              14,
+              19
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              19,
+              22
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              20,
+              22
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137,
+              13,
+              13
+            ],
+            "hand_span": [
+              25,
+              36
+            ],
+            "template_ids": [],
+            "template_span": [
+              25,
+              25
+            ]
+          }
+        ],
+        "fixture": "search-number-42",
+        "format": "chatml/prefix-newline",
+        "hand_tokens": 36,
+        "status": "ok",
+        "template_tokens": 25
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              22,
+              23
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              19,
+              24
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              24,
+              27
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              25,
+              27
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137,
+              13,
+              13
+            ],
+            "hand_span": [
+              30,
+              41
+            ],
+            "template_ids": [],
+            "template_span": [
+              30,
+              30
+            ]
+          }
+        ],
+        "fixture": "search-capital-france",
+        "format": "chatml/prefix-newline",
+        "hand_tokens": 41,
+        "status": "ok",
+        "template_tokens": 30
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              22,
+              23
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              19,
+              24
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              24,
+              27
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              25,
+              27
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137,
+              13,
+              13
+            ],
+            "hand_span": [
+              30,
+              41
+            ],
+            "template_ids": [],
+            "template_span": [
+              30,
+              30
+            ]
+          }
+        ],
+        "fixture": "search-sum-9",
+        "format": "chatml/prefix-newline",
+        "hand_tokens": 41,
+        "status": "ok",
+        "template_tokens": 30
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [],
+            "hand_span": [
+              18,
+              18
+            ],
+            "template_ids": [
+              2,
+              29871,
+              13
+            ],
+            "template_span": [
+              15,
+              18
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              20,
+              23
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              20,
+              22
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137,
+              13,
+              13
+            ],
+            "hand_span": [
+              26,
+              37
+            ],
+            "template_ids": [],
+            "template_span": [
+              25,
+              25
+            ]
+          }
+        ],
+        "fixture": "search-copy-otter",
+        "format": "chatml/prefix-newline",
+        "hand_tokens": 37,
+        "status": "ok",
+        "template_tokens": 25
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              24,
+              25
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              21,
+              26
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              26,
+              29
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              27,
+              29
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137,
+              13,
+              13
+            ],
+            "hand_span": [
+              32,
+              43
+            ],
+            "template_ids": [],
+            "template_span": [
+              32,
+              32
+            ]
+          }
+        ],
+        "fixture": "search-weekday-friday",
+        "format": "chatml/prefix-newline",
+        "hand_tokens": 43,
+        "status": "ok",
+        "template_tokens": 32
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              19,
+              20
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              16,
+              21
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              21,
+              24
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              22,
+              24
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137,
+              13,
+              13
+            ],
+            "hand_span": [
+              27,
+              38
+            ],
+            "template_ids": [],
+            "template_span": [
+              27,
+              27
+            ]
+          }
+        ],
+        "fixture": "search-copy-green",
+        "format": "chatml/prefix-newline",
+        "hand_tokens": 38,
+        "status": "ok",
+        "template_tokens": 27
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              24,
+              25
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              21,
+              26
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              26,
+              29
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              27,
+              29
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137,
+              13,
+              13
+            ],
+            "hand_span": [
+              32,
+              43
+            ],
+            "template_ids": [],
+            "template_span": [
+              32,
+              32
+            ]
+          }
+        ],
+        "fixture": "search-yes",
+        "format": "chatml/prefix-newline",
+        "hand_tokens": 43,
+        "status": "ok",
+        "template_tokens": 32
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              22,
+              23
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              19,
+              24
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              24,
+              27
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              25,
+              27
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137,
+              13,
+              13
+            ],
+            "hand_span": [
+              30,
+              41
+            ],
+            "template_ids": [],
+            "template_span": [
+              30,
+              30
+            ]
+          }
+        ],
+        "fixture": "search-capital-japan",
+        "format": "chatml/prefix-newline",
+        "hand_tokens": 41,
+        "status": "ok",
+        "template_tokens": 30
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              22,
+              23
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              19,
+              24
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              24,
+              27
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              25,
+              27
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137,
+              13,
+              13
+            ],
+            "hand_span": [
+              30,
+              41
+            ],
+            "template_ids": [],
+            "template_span": [
+              30,
+              30
+            ]
+          }
+        ],
+        "fixture": "search-product-12",
+        "format": "chatml/prefix-newline",
+        "hand_tokens": 41,
+        "status": "ok",
+        "template_tokens": 30
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [],
+            "hand_span": [
+              18,
+              18
+            ],
+            "template_ids": [
+              2,
+              29871,
+              13
+            ],
+            "template_span": [
+              15,
+              18
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              20,
+              23
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              20,
+              22
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137,
+              13,
+              13
+            ],
+            "hand_span": [
+              26,
+              37
+            ],
+            "template_ids": [],
+            "template_span": [
+              25,
+              25
+            ]
+          }
+        ],
+        "fixture": "search-copy-falcon",
+        "format": "chatml/prefix-newline",
+        "hand_tokens": 37,
+        "status": "ok",
+        "template_tokens": 25
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              19,
+              20
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              16,
+              21
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              21,
+              24
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              22,
+              24
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137
+            ],
+            "hand_span": [
+              27,
+              36
+            ],
+            "template_ids": [],
+            "template_span": [
+              27,
+              27
+            ]
+          }
+        ],
+        "fixture": "search-copy-blue",
+        "format": "chatml/prefix-trim",
+        "hand_tokens": 36,
+        "status": "ok",
+        "template_tokens": 27
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [],
+            "hand_span": [
+              18,
+              18
+            ],
+            "template_ids": [
+              2,
+              29871,
+              13
+            ],
+            "template_span": [
+              15,
+              18
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              20,
+              23
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              20,
+              22
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137
+            ],
+            "hand_span": [
+              26,
+              35
+            ],
+            "template_ids": [],
+            "template_span": [
+              25,
+              25
+            ]
+          }
+        ],
+        "fixture": "search-copy-maple",
+        "format": "chatml/prefix-trim",
+        "hand_tokens": 35,
+        "status": "ok",
+        "template_tokens": 25
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              17,
+              18
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              14,
+              19
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              19,
+              22
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              20,
+              22
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137
+            ],
+            "hand_span": [
+              25,
+              34
+            ],
+            "template_ids": [],
+            "template_span": [
+              25,
+              25
+            ]
+          }
+        ],
+        "fixture": "search-number-42",
+        "format": "chatml/prefix-trim",
+        "hand_tokens": 34,
+        "status": "ok",
+        "template_tokens": 25
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              22,
+              23
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              19,
+              24
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              24,
+              27
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              25,
+              27
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137
+            ],
+            "hand_span": [
+              30,
+              39
+            ],
+            "template_ids": [],
+            "template_span": [
+              30,
+              30
+            ]
+          }
+        ],
+        "fixture": "search-capital-france",
+        "format": "chatml/prefix-trim",
+        "hand_tokens": 39,
+        "status": "ok",
+        "template_tokens": 30
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              22,
+              23
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              19,
+              24
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              24,
+              27
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              25,
+              27
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137
+            ],
+            "hand_span": [
+              30,
+              39
+            ],
+            "template_ids": [],
+            "template_span": [
+              30,
+              30
+            ]
+          }
+        ],
+        "fixture": "search-sum-9",
+        "format": "chatml/prefix-trim",
+        "hand_tokens": 39,
+        "status": "ok",
+        "template_tokens": 30
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [],
+            "hand_span": [
+              18,
+              18
+            ],
+            "template_ids": [
+              2,
+              29871,
+              13
+            ],
+            "template_span": [
+              15,
+              18
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              20,
+              23
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              20,
+              22
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137
+            ],
+            "hand_span": [
+              26,
+              35
+            ],
+            "template_ids": [],
+            "template_span": [
+              25,
+              25
+            ]
+          }
+        ],
+        "fixture": "search-copy-otter",
+        "format": "chatml/prefix-trim",
+        "hand_tokens": 35,
+        "status": "ok",
+        "template_tokens": 25
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              24,
+              25
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              21,
+              26
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              26,
+              29
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              27,
+              29
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137
+            ],
+            "hand_span": [
+              32,
+              41
+            ],
+            "template_ids": [],
+            "template_span": [
+              32,
+              32
+            ]
+          }
+        ],
+        "fixture": "search-weekday-friday",
+        "format": "chatml/prefix-trim",
+        "hand_tokens": 41,
+        "status": "ok",
+        "template_tokens": 32
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              19,
+              20
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              16,
+              21
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              21,
+              24
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              22,
+              24
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137
+            ],
+            "hand_span": [
+              27,
+              36
+            ],
+            "template_ids": [],
+            "template_span": [
+              27,
+              27
+            ]
+          }
+        ],
+        "fixture": "search-copy-green",
+        "format": "chatml/prefix-trim",
+        "hand_tokens": 36,
+        "status": "ok",
+        "template_tokens": 27
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              24,
+              25
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              21,
+              26
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              26,
+              29
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              27,
+              29
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137
+            ],
+            "hand_span": [
+              32,
+              41
+            ],
+            "template_ids": [],
+            "template_span": [
+              32,
+              32
+            ]
+          }
+        ],
+        "fixture": "search-yes",
+        "format": "chatml/prefix-trim",
+        "hand_tokens": 41,
+        "status": "ok",
+        "template_tokens": 32
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              22,
+              23
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              19,
+              24
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              24,
+              27
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              25,
+              27
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137
+            ],
+            "hand_span": [
+              30,
+              39
+            ],
+            "template_ids": [],
+            "template_span": [
+              30,
+              30
+            ]
+          }
+        ],
+        "fixture": "search-capital-japan",
+        "format": "chatml/prefix-trim",
+        "hand_tokens": 39,
+        "status": "ok",
+        "template_tokens": 30
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [
+              19423
+            ],
+            "hand_span": [
+              22,
+              23
+            ],
+            "template_ids": [
+              29889,
+              2,
+              29871,
+              13,
+              29966
+            ],
+            "template_span": [
+              19,
+              24
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              24,
+              27
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              25,
+              27
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137
+            ],
+            "hand_span": [
+              30,
+              39
+            ],
+            "template_ids": [],
+            "template_span": [
+              30,
+              30
+            ]
+          }
+        ],
+        "fixture": "search-product-12",
+        "format": "chatml/prefix-trim",
+        "hand_tokens": 39,
+        "status": "ok",
+        "template_tokens": 30
+      },
+      {
+        "diff": [
+          {
+            "hand_ids": [
+              326,
+              29918,
+              2962
+            ],
+            "hand_span": [
+              2,
+              5
+            ],
+            "template_ids": [
+              1792
+            ],
+            "template_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "hand_ids": [
+              1792
+            ],
+            "hand_span": [
+              7,
+              8
+            ],
+            "template_ids": [],
+            "template_span": [
+              5,
+              5
+            ]
+          },
+          {
+            "hand_ids": [],
+            "hand_span": [
+              18,
+              18
+            ],
+            "template_ids": [
+              2,
+              29871,
+              13
+            ],
+            "template_span": [
+              15,
+              18
+            ]
+          },
+          {
+            "hand_ids": [
+              326,
+              29918,
+              355
+            ],
+            "hand_span": [
+              20,
+              23
+            ],
+            "template_ids": [
+              465,
+              22137
+            ],
+            "template_span": [
+              20,
+              22
+            ]
+          },
+          {
+            "hand_ids": [
+              29966,
+              29989,
+              326,
+              29918,
+              2962,
+              29989,
+              29958,
+              465,
+              22137
+            ],
+            "hand_span": [
+              26,
+              35
+            ],
+            "template_ids": [],
+            "template_span": [
+              25,
+              25
+            ]
+          }
+        ],
+        "fixture": "search-copy-falcon",
+        "format": "chatml/prefix-trim",
+        "hand_tokens": 35,
+        "status": "ok",
+        "template_tokens": 25
+      }
+    ],
+    "status": "ok"
+  }
+}

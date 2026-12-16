@@ -1050,5 +1050,55 @@ class TestReportingAndCli(unittest.TestCase):
         )
 
 
+class ClassifyCandidateDomainTests(unittest.TestCase):
+    """Malformed depth blocks fail closed (lane E F6) and
+    the outcome vocabulary is the frozen OUTCOMES tuple."""
+
+    def _block(self, n_paired=10, sh=0, sc=0, drift=0, gains=0):
+        return {
+            "n_paired": n_paired,
+            "self_history": {"sh_only": sh, "sc_only": sc},
+            "delivery": {"drift": drift, "gains": gains},
+            "scripted_contrast": {"drift": 0, "gains": 0},
+        }
+
+    def test_outcomes_vocabulary(self):
+        self.assertEqual(multiturn.classify_candidate({"2": self._block()}), "no_drift")
+        self.assertEqual(
+            multiturn.classify_candidate({"2": self._block(n_paired=3)}), "insufficient_evidence"
+        )
+        self.assertEqual(
+            multiturn.classify_candidate({"2": self._block(sh=3)}), "self_history_drift"
+        )
+        self.assertEqual(multiturn.classify_candidate({"2": self._block(drift=2)}), "framing_only")
+        self.assertEqual(multiturn.classify_candidate({"2": self._block(sh=1)}), "below_threshold")
+        for label in (
+            "no_drift",
+            "insufficient_evidence",
+            "self_history_drift",
+            "framing_only",
+            "below_threshold",
+        ):
+            self.assertIn(label, multiturn.OUTCOMES)
+
+    def test_malformed_depths_rejected(self):
+        bad = [
+            [],
+            {"2": []},
+            {"2": self._block(n_paired=-1)},
+            {"2": self._block(sh=-2)},
+            {"2": self._block(n_paired=4, sh=3, sc=2)},
+            {"2": self._block(drift=8, gains=5)},
+            {"2": {"n_paired": 10}},
+            {"2": self._block(n_paired=True)},
+        ]
+        for depths in bad:
+            with (
+                self.subTest(depths=depths),
+                self.assertRaisesRegex(ValueError, "invalid_multiturn_depths"),
+            ):
+                multiturn.classify_candidate(depths)
+
+
 if __name__ == "__main__":
     unittest.main()

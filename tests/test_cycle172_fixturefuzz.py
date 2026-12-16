@@ -549,5 +549,17 @@ class FixtureFuzzMutationGateTests(unittest.TestCase):
         )
 
 
+class GeneratorDomainTests(unittest.TestCase):
+    """Seed domain is exact (lane E F4)."""
+
+    def test_seed_domain(self):
+        for bad_seed in ("x", 1.5, True, None):
+            with (
+                self.subTest(seed=bad_seed),
+                self.assertRaisesRegex(ValueError, "seed must be an int"),
+            ):
+                ff.generate_cases(bad_seed)
+
+
 if __name__ == "__main__":
     unittest.main()
