@@ -153,13 +153,13 @@ class ValidationEnvironmentTests(unittest.TestCase):
         self.assertIn(version, spec, f"Python {version} not in {match.group(1)}")
 
     def test_torch_version(self):
-        # Doc: "torch 2.15.0" (the validated build). CI installs the
+        # Doc: "torch 2.16.0" (the validated build). CI installs the
         # CUDA wheel, so compare only the base version, not the local
         # build tag.
         """Torch version."""
         import torch
 
-        self.assertEqual(torch.__version__.split("+")[0], "2.15.0")
+        self.assertEqual(torch.__version__.split("+")[0], "2.16.0")
 
     def test_transformers_version(self):
         # Doc: "transformers 5.19.0" (the validated version). CI may resolve

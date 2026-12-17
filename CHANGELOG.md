@@ -6,6 +6,29 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (torch 2.16.0 lock landing — 2026-12-17)
+
+- The torch-bearing locks (`tools/requirements/dev-hf.txt` and
+  `tools/requirements/cocoindex.txt`) move to torch 2.16.0 on its
+  PyPI release day, re-derived from stable metadata and proven by
+  dry-run execution: nvidia-cublas 13.4.3.11, nvidia-cudnn-cu13
+  9.28.1.4, nvidia-cusparselt-cu13 0.8.1.post1, nvidia-nccl-cu13
+  2.32.3, and nvidia-nvshmem-cu13 3.8.0 move with it — the exact
+  six-pin delta the December 13 release-candidate proof predicted,
+  with no seventh mover. The December 15 CUDA pins
+  (cuda-bindings 13.5.0, cuda-pathfinder 1.9.1, nvidia-cuda-cccl
+  13.3.5.0.6, nvidia-nvjitlink 13.5.37), nvidia-cusolver
+  12.2.0.11, and triton 3.9.0 hold. Hash sets are the complete
+  PyPI digest sets, recorded in
+  `tools/requirements/hash_truth.json` in the same change.
+- Two bumps close with resolver evidence, unforced: cuda-toolkit
+  stays 13.2.2 because torch 2.16.0 still exact-pins it on Linux
+  (`torch==2.16.0` with `cuda-toolkit==13.4.3` or `==13.5.0` is
+  ResolutionImpossible, re-executed against stable), and mpmath
+  stays 1.3.0 because sympy 1.14.0 — still the latest sympy —
+  caps `mpmath<1.4`. Both unblock conditions stay watched: a
+  torch that drops the 13.2.2 exact pin, and sympy 1.15 stable.
+
 ### Changed (cycle 247, SCC break — 2026-12-17)
 
 - The package import graph is now acyclic in both the all-import

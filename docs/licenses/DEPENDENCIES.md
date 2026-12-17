@@ -46,7 +46,7 @@ PyPI releases at inventory time, shown for license posture only:
 
 | Package | PyPI release checked | License |
 | --- | --- | --- |
-| torch | 2.15.0 | Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND ISC AND MIT AND Zlib (the wheel's bundled-components expression) |
+| torch | 2.16.0 | Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND ISC AND MIT AND Zlib (the wheel's bundled-components expression) |
 | transformers | 5.22.1 | Apache 2.0 License |
 | safetensors | 0.8.0 | Apache Software License |
 | jinja2 | 3.1.6 | BSD License |

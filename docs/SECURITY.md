@@ -1123,7 +1123,15 @@ PR was closed, and its branch was deleted — the
 repository keeps exactly one branch, `main`. Nothing
 from PR #7 has landed; its bumps arrive only through
 the torch-lock regeneration cycle, which stays in the
-queue.
+queue. Update 2026-12-17: that regeneration executed on
+torch 2.16.0's release day — the locks now pin torch
+2.16.0 with its refreshed CUDA cluster — but neither
+blocker moved: torch 2.16.0 still exact-pins
+`cuda-toolkit==13.2.2` on Linux (the 13.4.3 and 13.5.0
+bumps re-proven ResolutionImpossible against stable),
+and sympy 1.14.0 still caps `mpmath<1.4`. PR #7's two
+blocked bumps therefore remain blocked, on the same
+evidence, now against torch 2.16.0.
 
 ### Secret scanning made effective (audit W1 — RR-01, 2026-11-11)
 
