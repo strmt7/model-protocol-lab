@@ -17,6 +17,15 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
+from .frontiermath import (
+    _SAFE_FLOOR_ABSENT,
+    MAX_FRONTIER_STEP_POINTS,
+    _fixture_total,
+    _frontier_series,
+    _sorted_str_keys,
+    margin_trajectory,
+    safe_budget_floor,
+)
 from .reporting_core import (
     _ANSWER_TEXT_SECTIONS,
     _CONTROL_CHARS,
@@ -37,19 +46,15 @@ from .reporting_core import (
     _WITHHELD_DIAGNOSTIC_DETAIL,
     _backend_divergence_section,
     _check_report_admission,
-    _config_section,
     _conformance_section,
     _decisive_section,
     _escape_text,
     _failure_diagnosis,
-    _fixture_total,
     _float_convertible,
     _fsync_directory,
     _logprob_fixture_details,
     _logprob_num_cell,
     _logprob_section,
-    _margin_chart_svg,
-    _margin_chart_svg_block,
     _marker_isolation_section,
     _matrix_cell_html,
     _outcome_grid_section,
@@ -60,7 +65,6 @@ from .reporting_core import (
     _selection_margin_line,
     _short_fingerprint,
     _sort_key,
-    _sorted_str_keys,
     _spark_svg,
     _sparkline,
     _stop_matrix_section,
@@ -75,13 +79,11 @@ from .reporting_core import (
     _valid_rate,
     _write_staged,
     attach_diagnostics,
-    margin_trajectory,
     prepare_report_dir,
-    render_html,
-    save_report,
     selection_margin,
     token_overhead,
 )
+from .reporting_dispatch import _config_section, render_html, save_report
 from .reporting_forms import (
     _choiceaudit_section,
     _confidence_section,
@@ -115,9 +117,7 @@ from .reporting_runlevel import (
     _DECISION_RIBBON_LABELS,
     _DECISION_RIBBON_ORDER,
     _FRONTIER_CHART_COLORS,
-    _SAFE_FLOOR_ABSENT,
     _STOPCAUSE_CAUSES,
-    MAX_FRONTIER_STEP_POINTS,
     _ablation_section,
     _answer_collision_section,
     _batchinv_section,
@@ -131,10 +131,11 @@ from .reporting_runlevel import (
     _frontier_chart_svg,
     _frontier_chart_svg_block,
     _frontier_section,
-    _frontier_series,
     _frontier_spark_table,
     _held_out_floor_callout,
     _held_out_section,
+    _margin_chart_svg,
+    _margin_chart_svg_block,
     _negation_section,
     _perturbation_section,
     _portfolio_section,
@@ -148,7 +149,6 @@ from .reporting_runlevel import (
     _token_healing_section,
     _transfer_section,
     _verbosity_section,
-    safe_budget_floor,
 )
 from .reporting_text import (
     _WSCAN_MUTATIONS,

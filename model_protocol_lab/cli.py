@@ -22,7 +22,7 @@ from .cli_parser import parse_boundary_map as parse_boundary_map
 from .datasets import load_dataset
 from .experiments_core import run_experiment
 from .report_schema import CACHED_FORWARD_WORK_SCHEMA, FORWARD_WORK_SCHEMA, FORWARD_WORK_SCOPE
-from .reporting_core import save_report
+from .reporting_dispatch import save_report
 
 _CONTROL_CHARS = re.compile(
     r"[\x00-\x1f\x7f-\x9f\ud800-\udfff\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]"
@@ -2680,6 +2680,37 @@ def _run_batch_probe(
         result[section] = stage
 
 
+def _run_surface_noise_diff(args: Any) -> int:
+    """Implement ``mpl surface-noise diff``; returns the exit code.
+
+    Composes the surface-noise probe loader with the diffreports
+    comparison at the CLI layer so neither instrument module imports
+    the other (cycle 247, SCC break). JSON goes to stdout, the
+    summary to stderr; exit 0 on success, 1 for invalid input.
+    """
+    from .diffreports import diff_surface_noise
+    from .surfacenoise import _load_probe_json
+
+    try:
+        old = _load_probe_json(args.old_probe)
+        new = _load_probe_json(args.new_probe)
+    except ValueError as exc:
+        print(f"surface-noise diff: {exc}", file=sys.stderr)
+        return 1
+    diff = diff_surface_noise(old, new)
+    print(json.dumps(diff, indent=2, ensure_ascii=True, sort_keys=True))
+    summary = (
+        f"surface-noise diff: available={diff['available']} "
+        f"changed={diff['changed']} identical={diff['identical']}"
+    )
+    if diff.get("protocol_drift"):
+        summary += " WARNING: protocol fingerprint changed — not comparable"
+    if diff.get("prompt_changed"):
+        summary += " (prompt text changed)"
+    print(summary, file=sys.stderr)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Execute a command and report its exit status.
 
@@ -2707,13 +2738,16 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         # ANCHOR: new top-level command dispatch goes here (one block per command).
         if args.command == "surface-noise":
+            if args.surface_noise_command == "diff":
+                return _run_surface_noise_diff(args)
             from .surfacenoise import run_surface_noise
 
             return run_surface_noise(args, parser)
         if args.command == "verify":
+            from .pack import run_verify_bundle
             from .verify import run_verify
 
-            return run_verify(args, parser)
+            return run_verify(args, parser, bundle_runner=run_verify_bundle)
         if args.command == "pack":
             from .pack import run_pack
 

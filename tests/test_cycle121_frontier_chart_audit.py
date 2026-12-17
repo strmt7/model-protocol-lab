@@ -108,6 +108,9 @@ def _load_mutant(scratch: Path, source_path: Path, old: str, new: str, tag: str)
         "reporting_forms.py",
         "reporting_probes.py",
         "reporting_runlevel.py",
+        "frontiermath.py",
+        "reporting_dispatch.py",
+        "cacheprofile.py",
     ):
         text = (source_path.parent / name).read_text(encoding="utf-8")
         if old and old in text:
@@ -406,8 +409,10 @@ class TestMutationGate(unittest.TestCase):
         module = _load_mutant(
             self.scratch,
             self.SOURCE,
-            "return (budget - 1) * width // denom_x",
-            "return budget * width // max_tokens",
+            "return (budget - 1) * width // denom_x"
+            "\n\n    # One shared Y axis over the largest fixture total.",
+            "return budget * width // max_tokens"
+            "\n\n    # One shared Y axis over the largest fixture total.",
             "x_shift",
         )
         svg = module._frontier_chart_svg(_example_frontier())

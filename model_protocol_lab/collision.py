@@ -76,6 +76,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from .control_tokens import HOSTILE_MARKER_STRINGS
+from .experiments_core import _share_in_unit
 
 PROTOCOL_VERSION = "answer-collision/1"
 
@@ -441,6 +442,104 @@ def score_observation(
         "verbatim": True,
         "occurrences": occurrences,
     }
+
+
+def _answer_collision_arm_valid(arm: Any, *, control: bool) -> bool:
+    """Structural + invariant check for one arm of an answer-collision cell."""
+    if type(arm) is not dict:
+        return False
+    int_keys = (
+        "n_evaluable",
+        "n_scored",
+        "n_collision",
+        "n_ends_at_marker",
+        "n_intact",
+        "n_anomalous",
+        "n_failed",
+        "n_roundtrip_excluded",
+        "n_no_pair",
+        "n_not_applicable",
+    )
+    for key in int_keys:
+        value = arm.get(key)
+        if type(value) is not int or value < 0:
+            return False
+    if not control and (arm["n_no_pair"] != 0 or arm["n_not_applicable"] != 0):
+        # The reserved arm always has an emission attempt per fixture.
+        return False
+    if arm["n_evaluable"] != (
+        arm["n_collision"] + arm["n_ends_at_marker"] + arm["n_intact"] + arm["n_anomalous"]
+    ):
+        return False
+    if arm["n_scored"] != arm["n_evaluable"] - arm["n_anomalous"]:
+        return False
+    rate_pairs = (("collision_rate", "n_collision"), ("ends_rate", "n_ends_at_marker"))
+    for key, count_key in rate_pairs:
+        rate = arm.get(key)
+        if arm["n_scored"] == 0:
+            if rate is not None:
+                return False
+            continue
+        if rate is None or not _share_in_unit(rate):
+            return False
+        if abs(float(rate) - arm[count_key] / arm["n_scored"]) > 1e-9:
+            return False
+    return True
+
+
+def _answer_collision_cell_valid(entry: Any) -> bool:
+    """Structural check for one candidate cell of an answer-collision stage."""
+    if entry is None:
+        return True
+    if type(entry) is not dict:
+        return False
+    n = entry.get("n")
+    if type(n) is not int or n < 0:
+        return False
+    boundary_ids = entry.get("boundary_ids")
+    if type(boundary_ids) is not int or boundary_ids < 1:
+        return False
+    reserved = entry.get("reserved")
+    subword = entry.get("subword")
+    if not _answer_collision_arm_valid(reserved, control=False):
+        return False
+    if not _answer_collision_arm_valid(subword, control=True):
+        return False
+    if type(reserved) is not dict or type(subword) is not dict:
+        return False
+    if reserved["n_failed"] + reserved["n_roundtrip_excluded"] + reserved["n_evaluable"] != n:
+        return False
+    if (
+        subword["n_failed"]
+        + subword["n_roundtrip_excluded"]
+        + subword["n_no_pair"]
+        + subword["n_not_applicable"]
+        + subword["n_evaluable"]
+        != n
+    ):
+        return False
+    for key in ("any_collision", "uniform_intact", "evaluable"):
+        if type(entry.get(key)) is not bool:
+            return False
+    if entry["any_collision"] != (reserved["n_collision"] + subword["n_collision"] > 0):
+        return False
+    total_scored = reserved["n_scored"] + subword["n_scored"]
+    expected_uniform = (
+        total_scored > 0
+        and reserved["n_collision"] == 0
+        and reserved["n_ends_at_marker"] == 0
+        and subword["n_collision"] == 0
+        and subword["n_ends_at_marker"] == 0
+    )
+    if entry["uniform_intact"] != expected_uniform:
+        return False
+    evaluable = entry.get("evaluable")
+    if type(evaluable) is not bool:
+        return False
+    n_evaluable = reserved.get("n_evaluable")
+    if type(n_evaluable) is not int:
+        return False
+    return evaluable == (n_evaluable >= 1)
 
 
 def collision_cell(

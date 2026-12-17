@@ -6,6 +6,34 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 247, SCC break — 2026-12-17)
+
+- The package import graph is now acyclic in both the all-import
+  and top-level graphs. A 17-module strongly connected component
+  (plus a pack↔verify 2-cycle) held together by lazy call-time
+  imports was dismantled by moving each cross-family dependency to
+  its owner: frontier mathematics to a new `frontiermath` leaf,
+  the confidentiality and answer-collision cell validators to
+  their instrument modules, a producer copy of the cache-profile
+  payload validator to `cacheprofile`, the serving fidelity
+  section and analysis to `servingbackends`, the surface-noise
+  diff and bundle-verification dispatch to the CLI layer, and the
+  cross-family dispatchers to new `diffreports_dispatch` and
+  `reporting_dispatch` modules (97 → 100 source files). Public
+  surfaces are unchanged: facade `__all__` counts hold
+  (diffreports 1130 names) and the sample report regenerates
+  byte-identically. `tests/test_cycle247_scc_pin.py` pins the DAG
+  (Tarjan over both graphs, first-import subprocess checks, a
+  synthetic back-edge sensitivity control).
+- Two mutation gates in `tests/test_cycle195_choiceaudit.py` were
+  vacuous: their anchors live in `diffreports_forms.py`, but the
+  harness mutated only the facade's text, so its own anchor
+  assertion satisfied the tests' `assertRaises`. The harness now
+  mutates a whole-package scratch copy (cycle-165 pattern) with a
+  passing control and a caught mutant, proven by execution.
+- One `# noqa: PLC0415` suppression was removed with the lazy
+  import it covered (marker census noqa 252 → 251).
+
 ### Fixed (movement review, bug-hunt wave 16, claims sweep — 2026-12-16)
 
 - Content-reviewed the November 30 – December 5 head movement

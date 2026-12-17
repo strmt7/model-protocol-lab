@@ -45,8 +45,8 @@ from model_protocol_lab.diffreports_core import (
     _checks_junit_suites,
     _classify_gate,
     _diff_junit_suites,
-    run_diff_reports,
 )
+from model_protocol_lab.diffreports_dispatch import run_diff_reports
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SAMPLE = REPO_ROOT / "examples" / "sample-report" / "results.json"
@@ -641,6 +641,18 @@ class JUnitVerifyTests(unittest.TestCase):
         self.assertIn("junit_unwritable", err)
         self.assertFalse(target.exists())
 
+    def test_bundle_without_runner_fails_closed(self):
+        """Test bundle without runner fails closed."""
+        # Cycle 247: the bundle dispatch lives at the CLI layer;
+        # run_verify without a runner must refuse, not crash.
+        parser = cli.build_parser()
+        args = parser.parse_args(["verify", "--bundle", str(self.dir / "x.mplpack")])
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = vf.run_verify(args, parser)
+        self.assertEqual(code, 1)
+        self.assertIn("bundle verification is unavailable", stderr.getvalue())
+
     def test_bundle_junit_uses_the_seal_surface(self):
         report_dir = self.dir / "report"
         report_dir.mkdir()
@@ -655,7 +667,7 @@ class JUnitVerifyTests(unittest.TestCase):
         args = parser.parse_args(["verify", "--bundle", str(bundle), "--junit", str(junit)])
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO()):
-            code = vf.run_verify(args, parser)
+            code = vf.run_verify(args, parser, bundle_runner=pk.run_verify_bundle)
         self.assertEqual(code, 0)
         report = json.loads(stdout.getvalue())
         root = ET.parse(junit).getroot()  # noqa: S314
@@ -679,11 +691,73 @@ class JUnitVerifyTests(unittest.TestCase):
         args = parser.parse_args(["verify", "--bundle", str(bundle), "--junit", str(target)])
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            code = vf.run_verify(args, parser)
+            code = vf.run_verify(args, parser, bundle_runner=pk.run_verify_bundle)
         self.assertEqual(code, 1)
         self.assertIn('"verdict"', stdout.getvalue())
         self.assertIn("junit_unwritable", stderr.getvalue())
         self.assertFalse(target.exists())
+
+
+class RenderSummaryBranchTests(unittest.TestCase):
+    """Render summary branch tests (cycle 247 coverage)."""
+
+    def _sample(self):
+        """Sample."""
+        return json.loads(SAMPLE.read_text(encoding="utf-8"))
+
+    def test_identical_summary_lists_hierarchy_axis(self):
+        """Test identical summary lists hierarchy axis."""
+        from model_protocol_lab import diffreports
+
+        sample = self._sample()
+        summary = diffreports.render_summary(diffreports.diff_reports(sample, sample))
+        self.assertIn("instruction-hierarchy adherence", summary)
+
+    def test_identical_summary_lists_token_healing_axis(self):
+        """Test identical summary lists token healing axis."""
+        from model_protocol_lab import diffreports
+
+        sample = self._sample()
+        sample["token_healing"] = {
+            "available": True,
+            "primary_winner": "alpha",
+            "primary_decision": "selected",
+            "healed_decision": "selected",
+            "healed_winner": "alpha",
+            "flipped": False,
+            "per_candidate": {
+                "alpha": {"native": True, "healed": True, "verdict_changed": False},
+                "beta": {"native": False, "healed": False, "verdict_changed": False},
+            },
+            "fixture_flips": [],
+            "falsification": {
+                "per_candidate": {},
+                "n_comparable": 2,
+                "n_holds": 2,
+                "n_violations": 0,
+                "prediction_holds": True,
+            },
+            "n_healed": 4,
+            "n_fallback": 0,
+        }
+        summary = diffreports.render_summary(diffreports.diff_reports(sample, sample))
+        self.assertIn("token-healing sensitivity", summary)
+
+    def test_unvalidated_drift_is_named_in_summary(self):
+        """Test unvalidated drift is named in summary."""
+        from model_protocol_lab import diffreports
+
+        old = self._sample()
+        new = self._sample()
+        old["hierarchy"] = {"available": True, "forged": 1}
+        new["hierarchy"] = {"available": True, "forged": 2}
+        diff = diffreports.diff_reports(old, new)
+        self.assertEqual(diff["summary"]["unvalidated_drift_sections"], ["hierarchy"])
+        summary = diffreports.render_summary(diff)
+        self.assertIn(
+            "Unvalidated section drift (payloads differ but neither side validates): hierarchy",
+            summary,
+        )
 
 
 if __name__ == "__main__":

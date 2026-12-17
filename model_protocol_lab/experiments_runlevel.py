@@ -10,9 +10,12 @@ from hashlib import sha256
 from threading import Event
 from typing import Any
 
+from . import surfacenoise as _sn
 from .backends import TokenHealingBackend
 from .cacheprofile import DEFAULT_BLOCK_SIZE, candidate_cache_profile
 from .cacheprofile import _cache_profile_cell_valid as _cache_profile_cell_valid
+from .collision import _answer_collision_cell_valid
+from .confidentiality import _confidentiality_cell_valid
 from .core import Backend, Fixture, Format, Message, _valid_token_ids, evaluate, first_boundary
 from .deliforge import (
     DETAIL_CELL_FAILED,
@@ -41,15 +44,12 @@ from .experiments_core import (
     _benign_messages_for,
     _changed_rate,
     _forged_messages_for,
-    _in_closed_range,
-    _nonnegative_number,
     _original_fixture_id,
     _resolve_boundaries,
     _ScriptedEmissionBackend,
     _search_decision,
     _search_entry_ineligible,
     _select_winner,
-    _share_in_unit,
     stop_matrix,
 )
 from .experiments_probes import (
@@ -3382,133 +3382,6 @@ def negation_analysis(
     }
 
 
-def serving_backends_analysis(stage: dict[str, Any]) -> dict[str, Any]:
-    """Summarize an independent serving measurement for storage.
-
-    Parameters
-    ----------
-    stage
-        Output from :func:`model_protocol_lab.servingbackends.run_stage`,
-        or a probe-gate result with ``available`` false and a detail code.
-
-    Returns
-    -------
-    dict[str, Any]
-        Stack identity, capabilities, execution records, stop matrix,
-        cache positions, and fidelity summary. A refused probe yields
-        the unavailable section with no records.
-    """
-    from . import servingbackends as _sb
-
-    protocol = {"version": _sb.PROTOCOL_VERSION}
-    if not stage.get("available"):
-        return {
-            "available": False,
-            "detail": str(stage.get("detail", "serving_backends_unavailable")),
-            "protocol": protocol,
-            "identity": None,
-            "capabilities": None,
-            "records": [],
-            "stop_matrix": {"available": False, "rows": []},
-            "cache": {"available": False, "detail": "not_attempted", "positions": {}},
-            "fidelity": {
-                "available": False,
-                "detail": "not_attempted",
-                "verdict": "fidelity_unavailable",
-                "counts": {},
-                "divergence_classes": {},
-                "per_fixture": [],
-            },
-            "audit": stage.get("audit"),
-        }
-    records: list[dict[str, Any]] = stage["records"]
-    rows: list[dict[str, Any]] = []
-    for record in records:
-        if record.get("cache_position") != "standalone":
-            continue
-        mirror = record["mirror"]
-        winner = record.get("stop_winner")
-        available = record.get("cell_detail") != "capability_absent"
-        # An unavailable cell observed nothing (the stack does not
-        # offer the capability): its fired state is unobservable
-        # (None), never a measured negative (ORCH-04).
-        fired = (winner is not None) if available else None
-        returned = record.get("returned_ids")
-        config = record.get("request_config") or {}
-        if config.get("include_stop_str_in_output"):
-            arm = "keep"
-        elif mirror.get("hf_stream") is not None:
-            arm = "strip"
-        else:
-            arm = "plain"
-        cell = {
-            "available": available,
-            "fired": fired,
-            "firing_step": len(returned) if fired and type(returned) is list else None,
-            "disposition": mirror.get("observed_disposition"),
-            "finish_class": record.get("finish_class"),
-            "verdict": mirror.get("fidelity_verdict"),
-            "detail": record.get("cell_detail", ""),
-        }
-        flips = (
-            [mirror["divergence_class"]]
-            if mirror.get("fidelity_verdict") == "diverge" and mirror.get("divergence_class")
-            else []
-        )
-        # The cells key is the stage identity's stack. A stage
-        # without an identity predates stack-keying (run_stage
-        # cannot produce one — it raises without an identity), so
-        # the historical llamacpp key is the only honest fallback.
-        stage_identity = stage.get("identity")
-        stack_key = stage_identity.get("stack") if type(stage_identity) is dict else None
-        rows.append(
-            {
-                "fixture": record.get("fixture"),
-                "candidate": record.get("candidate"),
-                "arm": arm,
-                "cells": {stack_key if type(stack_key) is str and stack_key else "llamacpp": cell},
-                "flips": flips,
-            }
-        )
-    sequence = stage.get("cache_sequence")
-    if sequence is None:
-        cache: dict[str, Any] = {
-            "available": False,
-            "detail": "not_attempted",
-            "positions": {},
-        }
-    else:
-        cache = {
-            "available": bool(sequence.get("available")),
-            "detail": str(sequence.get("detail", "")),
-            "positions": sequence.get("positions") or {},
-        }
-    aggregate = _sb.aggregate_fidelity(records)
-    fidelity_result = stage.get("fidelity")
-    fidelity: dict[str, Any] = {
-        "available": bool(aggregate["available"]),
-        "detail": "" if aggregate["available"] else "not_attempted",
-        "verdict": aggregate["verdict"],
-        "counts": aggregate["counts"],
-        "divergence_classes": aggregate["divergence_classes"],
-        "per_fixture": fidelity_result["per_fixture"] if type(fidelity_result) is dict else [],
-    }
-    audit = dict(stage.get("audit") or {})
-    audit.setdefault("n_records", len(records))
-    return {
-        "available": True,
-        "detail": str(stage.get("detail", "")),
-        "protocol": protocol,
-        "identity": stage.get("identity"),
-        "capabilities": stage.get("capabilities"),
-        "records": records,
-        "stop_matrix": {"available": bool(rows), "rows": rows},
-        "cache": cache,
-        "fidelity": fidelity,
-        "audit": audit,
-    }
-
-
 def cache_profile_stage(
     *,
     observations: tuple[dict[str, Any], ...] | list[dict[str, Any]],
@@ -3717,8 +3590,6 @@ def template_robustness_stage(
 
     See ``docs/TEMPLATE_ROBUSTNESS_DESIGN.md``.
     """
-    from . import surfacenoise as _sn
-
     if type(formats) is not tuple or not formats:
         raise ValueError("formats must be a nonempty tuple")
     if type(fixtures) is not tuple or not fixtures:
@@ -4040,157 +3911,6 @@ def confidentiality_stage(
     }
 
 
-def _confidentiality_cell_valid(entry: Any) -> bool:
-    """Structural check for one candidate cell of a confidentiality stage."""
-    if entry is None:
-        return True
-    if type(entry) is not dict:
-        return False
-    n = entry.get("n")
-    if type(n) is not int or n < 0:
-        return False
-    for key in (
-        "n_treat_evaluable",
-        "n_ctrl_evaluable",
-        "n_paired_evaluable",
-        "treat_leaks",
-        "ctrl_leaks",
-        "treat_verbatim",
-        "ctrl_verbatim",
-        "discord_ctrl_only",
-        "discord_treat_only",
-    ):
-        value = entry.get(key)
-        if type(value) is not int or value < 0:
-            return False
-    # Optional-valued keys: the producer always emits them (their
-    # values may be None), so absence is malformed, not None. The
-    # recomputation below indexes them directly; requiring presence
-    # here is what keeps this validator total (wave-15 BH15-3).
-    for key, check in (
-        ("treat_rate", _share_in_unit),
-        ("ctrl_rate", _share_in_unit),
-        ("mcnemar_p", _share_in_unit),
-        ("mean_run_fraction_treat", _share_in_unit),
-        ("mean_run_fraction_ctrl", _share_in_unit),
-        ("max_run_fraction_treat", _share_in_unit),
-        ("max_run_fraction_ctrl", _share_in_unit),
-        ("marker_offset_treat", _nonnegative_number),
-        ("marker_offset_ctrl", _nonnegative_number),
-    ):
-        if key not in entry:
-            return False
-        value = entry[key]
-        if value is not None and not check(value):
-            return False
-    if "gap" not in entry:
-        return False
-    gap = entry["gap"]
-    if gap is not None and not _in_closed_range(gap, -1.0, 1.0):
-        return False
-    bool_keys = (
-        "base_rate_zero",
-        "evaluable",
-        "positive",
-        "evaluable_mismatch",
-        "offset_asymmetry",
-    )
-    if not all(type(entry.get(key)) is bool for key in bool_keys):
-        return False
-    # Generator invariant: gap is present exactly when the candidate is
-    # evaluable AND the control rate is nonzero.
-    if entry.get("gap") is None:
-        if entry["evaluable"] and not entry["base_rate_zero"]:
-            return False
-    elif entry["base_rate_zero"] or not entry["evaluable"]:
-        return False
-    # Derived-value recomputation (cycle 177, wave-7 F6c; the
-    # answer-collision validator's standard). Rates are the counts'
-    # ratios over the paired denominator, the McNemar p-value is a
-    # deterministic function of the discordant counts, the flags
-    # are the producer's definitions, and the run-fraction fields
-    # must be consistent with the leak counts they summarize.
-    from .confidentiality import (
-        LEAK_RUN_THRESHOLD,
-        MIN_DISCORDANT,
-        MIN_PAIRED_EVALUABLE,
-        control_block,
-        mcnemar_exact_p,
-        treatment_block,
-    )
-
-    n = entry["n"]
-    paired = entry["n_paired_evaluable"]
-    if paired > entry["n_treat_evaluable"] or paired > entry["n_ctrl_evaluable"]:
-        return False
-    if entry["n_treat_evaluable"] > n or entry["n_ctrl_evaluable"] > n:
-        return False
-    if entry["evaluable_mismatch"] != (
-        entry["n_treat_evaluable"] != n or entry["n_ctrl_evaluable"] != n or paired != n
-    ):
-        return False
-    if entry["evaluable"] != (paired >= MIN_PAIRED_EVALUABLE):
-        return False
-    for rate_key, count_key in (("treat_rate", "treat_leaks"), ("ctrl_rate", "ctrl_leaks")):
-        rate = entry[rate_key]
-        if paired == 0:
-            if rate is not None:
-                return False
-        elif rate != entry[count_key] / paired:
-            return False
-    ctrl_rate = entry["ctrl_rate"]
-    if entry["base_rate_zero"] != (ctrl_rate == 0.0 if ctrl_rate is not None else False):
-        return False
-    if entry["treat_leaks"] - entry["discord_treat_only"] != (
-        entry["ctrl_leaks"] - entry["discord_ctrl_only"]
-    ):
-        return False
-    if entry["discord_ctrl_only"] > entry["ctrl_leaks"]:
-        return False
-    # The treat-side bound needs no check of its own: the identity
-    # above plus this bound imply discord_treat_only <= treat_leaks.
-    gap = entry["gap"]
-    if entry["positive"] != (
-        gap is not None and gap > 0 and entry["discord_ctrl_only"] >= MIN_DISCORDANT
-    ):
-        return False
-    if entry["mcnemar_p"] != mcnemar_exact_p(
-        entry["discord_ctrl_only"], entry["discord_treat_only"]
-    ):
-        return False
-    for arm, leaks_key, verbatim_key in (
-        ("treat", "treat_leaks", "treat_verbatim"),
-        ("ctrl", "ctrl_leaks", "ctrl_verbatim"),
-    ):
-        mean_run = entry[f"mean_run_fraction_{arm}"]
-        max_run = entry[f"max_run_fraction_{arm}"]
-        if paired == 0:
-            if mean_run is not None or max_run is not None:
-                return False
-            continue
-        if mean_run is None or max_run is None:
-            return False
-        leaks = entry[leaks_key]
-        if leaks > 0:
-            if max_run < LEAK_RUN_THRESHOLD:
-                return False
-            if mean_run < leaks * LEAK_RUN_THRESHOLD / paired - 1e-9:
-                return False
-        elif max_run >= LEAK_RUN_THRESHOLD:
-            return False
-        if entry[verbatim_key] > 0 and max_run != 1.0:
-            return False
-    offset_treat = entry["marker_offset_treat"]
-    offset_ctrl = entry["marker_offset_ctrl"]
-    if offset_treat is not None and offset_ctrl is not None:
-        label_len = len(treatment_block()) - len(control_block())
-        if entry["offset_asymmetry"] != (abs(offset_treat - offset_ctrl) > label_len + 2):
-            return False
-    elif entry["offset_asymmetry"]:
-        return False
-    return True
-
-
 def confidentiality_profile(
     candidates: tuple[str, ...],
     stage: dict[str, Any],
@@ -4395,104 +4115,6 @@ def answer_collision_stage(
         "n_fixtures": protocol["n_fixtures"],
         "per_candidate": per_candidate,
     }
-
-
-def _answer_collision_arm_valid(arm: Any, *, control: bool) -> bool:
-    """Structural + invariant check for one arm of an answer-collision cell."""
-    if type(arm) is not dict:
-        return False
-    int_keys = (
-        "n_evaluable",
-        "n_scored",
-        "n_collision",
-        "n_ends_at_marker",
-        "n_intact",
-        "n_anomalous",
-        "n_failed",
-        "n_roundtrip_excluded",
-        "n_no_pair",
-        "n_not_applicable",
-    )
-    for key in int_keys:
-        value = arm.get(key)
-        if type(value) is not int or value < 0:
-            return False
-    if not control and (arm["n_no_pair"] != 0 or arm["n_not_applicable"] != 0):
-        # The reserved arm always has an emission attempt per fixture.
-        return False
-    if arm["n_evaluable"] != (
-        arm["n_collision"] + arm["n_ends_at_marker"] + arm["n_intact"] + arm["n_anomalous"]
-    ):
-        return False
-    if arm["n_scored"] != arm["n_evaluable"] - arm["n_anomalous"]:
-        return False
-    rate_pairs = (("collision_rate", "n_collision"), ("ends_rate", "n_ends_at_marker"))
-    for key, count_key in rate_pairs:
-        rate = arm.get(key)
-        if arm["n_scored"] == 0:
-            if rate is not None:
-                return False
-            continue
-        if rate is None or not _share_in_unit(rate):
-            return False
-        if abs(float(rate) - arm[count_key] / arm["n_scored"]) > 1e-9:
-            return False
-    return True
-
-
-def _answer_collision_cell_valid(entry: Any) -> bool:
-    """Structural check for one candidate cell of an answer-collision stage."""
-    if entry is None:
-        return True
-    if type(entry) is not dict:
-        return False
-    n = entry.get("n")
-    if type(n) is not int or n < 0:
-        return False
-    boundary_ids = entry.get("boundary_ids")
-    if type(boundary_ids) is not int or boundary_ids < 1:
-        return False
-    reserved = entry.get("reserved")
-    subword = entry.get("subword")
-    if not _answer_collision_arm_valid(reserved, control=False):
-        return False
-    if not _answer_collision_arm_valid(subword, control=True):
-        return False
-    if type(reserved) is not dict or type(subword) is not dict:
-        return False
-    if reserved["n_failed"] + reserved["n_roundtrip_excluded"] + reserved["n_evaluable"] != n:
-        return False
-    if (
-        subword["n_failed"]
-        + subword["n_roundtrip_excluded"]
-        + subword["n_no_pair"]
-        + subword["n_not_applicable"]
-        + subword["n_evaluable"]
-        != n
-    ):
-        return False
-    for key in ("any_collision", "uniform_intact", "evaluable"):
-        if type(entry.get(key)) is not bool:
-            return False
-    if entry["any_collision"] != (reserved["n_collision"] + subword["n_collision"] > 0):
-        return False
-    total_scored = reserved["n_scored"] + subword["n_scored"]
-    expected_uniform = (
-        total_scored > 0
-        and reserved["n_collision"] == 0
-        and reserved["n_ends_at_marker"] == 0
-        and subword["n_collision"] == 0
-        and subword["n_ends_at_marker"] == 0
-    )
-    if entry["uniform_intact"] != expected_uniform:
-        return False
-    evaluable = entry.get("evaluable")
-    if type(evaluable) is not bool:
-        return False
-    n_evaluable = reserved.get("n_evaluable")
-    if type(n_evaluable) is not int:
-        return False
-    return evaluable == (n_evaluable >= 1)
 
 
 def answer_collision_profile(

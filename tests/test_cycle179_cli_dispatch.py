@@ -1281,5 +1281,54 @@ class CliValidationTests(unittest.TestCase):
                 self.assertFalse(outdir.exists(), "validation must precede the output claim")
 
 
+class ForwardReceiptValidatorTests(unittest.TestCase):
+    """Forward receipt validator tests (cycle 247 coverage)."""
+
+    def _work(self, **over):
+        """Work."""
+        from model_protocol_lab import report_schema as rs
+
+        counts = {
+            "submitted_calls": 1,
+            "submitted_positions": 1,
+            "returned_calls": 1,
+            "returned_positions": 1,
+        }
+        work = {
+            "schema": rs.CACHED_FORWARD_WORK_SCHEMA,
+            "scope": "primary_cpu_backend",
+            "search": {"decode": counts},
+            "held_out": {},
+            "diagnostics": {},
+        }
+        work.update(over)
+        return work
+
+    def test_valid_work_and_caps_accepted(self):
+        """Test valid work and caps accepted."""
+        from model_protocol_lab import report_schema as rs
+
+        work = self._work()
+        caps = {"search": {"limit": 1, "submitted_positions": 1, "refused_requests": 0}}
+        self.assertTrue(rs.valid_forward_work(work))
+        self.assertTrue(rs.valid_forward_position_caps(caps, work))
+
+    def test_work_wrong_scope_rejected(self):
+        """Test work wrong scope rejected."""
+        from model_protocol_lab import report_schema as rs
+
+        self.assertFalse(rs.valid_forward_work(self._work(scope="other")))
+
+    def test_caps_rejections(self):
+        """Test caps rejections."""
+        from model_protocol_lab import report_schema as rs
+
+        work = self._work()
+        caps = {"search": {"limit": 1, "submitted_positions": 1, "refused_requests": 0}}
+        self.assertFalse(rs.valid_forward_position_caps({}, work))
+        self.assertFalse(rs.valid_forward_position_caps(caps, self._work(scope="other")))
+        self.assertFalse(rs.valid_forward_position_caps({"search": {"limit": 1}}, work))
+
+
 if __name__ == "__main__":
     unittest.main()

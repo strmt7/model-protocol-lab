@@ -1037,6 +1037,7 @@ class CLITests(unittest.TestCase):
 _DIFFREPORTS_FAMILY = (
     "diffreports.py",
     "diffreports_core.py",
+    "diffreports_dispatch.py",
     "diffreports_text.py",
     "diffreports_forms.py",
     "diffreports_probes.py",
@@ -1253,6 +1254,15 @@ class InertModelTests(unittest.TestCase):
             _build_cli_backend(argparse.Namespace(backend="selftest", model="some-model"))
         backend = _build_cli_backend(argparse.Namespace(backend="selftest", model=None))
         self.assertIsInstance(backend, SelfTestBackend)
+
+
+class LoadProbeJsonTests(unittest.TestCase):
+    """Load probe json tests (cycle 247 coverage)."""
+
+    def test_unreadable_probe_path_raises_value_error(self):
+        """Test unreadable probe path raises value error."""
+        with self.assertRaisesRegex(ValueError, "cannot read"):
+            sn._load_probe_json(Path("/nonexistent/probe.json"))
 
 
 if __name__ == "__main__":

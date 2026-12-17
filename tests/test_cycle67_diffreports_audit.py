@@ -27687,6 +27687,7 @@ class DiffreportsFuzzTest(unittest.TestCase):
 _DIFFREPORTS_FAMILY = (
     "diffreports.py",
     "diffreports_core.py",
+    "diffreports_dispatch.py",
     "diffreports_text.py",
     "diffreports_forms.py",
     "diffreports_probes.py",

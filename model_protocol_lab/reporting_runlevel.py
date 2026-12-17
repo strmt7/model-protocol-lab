@@ -7,68 +7,236 @@ import re
 from html import escape
 from typing import Any
 
+from .cacheprofile import _valid_cache_profile
+from .frontiermath import (
+    _fixture_total,
+    _frontier_series,
+    _sorted_str_keys,
+    margin_trajectory,
+    safe_budget_floor,
+)
 from .reporting_core import (
     _FRONTIER_CHART_H,
     _FRONTIER_CHART_W,
+    _MARGIN_TIE_COLOR,
     _escape_text,
-    _fixture_total,
     _float_convertible,
-    _margin_chart_svg_block,
-    _sorted_str_keys,
     _spark_svg,
     _valid_rate,
 )
 
-MAX_FRONTIER_STEP_POINTS = 100_000
+
+def _margin_chart_svg_block(frontier: dict[str, Any]) -> str:
+    """The margin trajectory chart wrapped with heading and note."""
+    chart_svg = _margin_chart_svg(frontier)
+    if not chart_svg:
+        return ""
+    return (
+        "<h3>Margin trajectory: how decisive was the lead</h3>"
+        '<div class="chart-wrap">' + chart_svg + "</div>"
+        '<p class="chart-note">At each token budget, the margin is the '
+        "leading candidate\u2019s pass count minus the best remaining "
+        "candidate\u2019s; a tied lead has margin 0. Each step segment is "
+        "colored by the leading candidate, using the same palette as the "
+        "frontier chart above (gray: tied lead). Derived post-hoc from the "
+        "recorded pass steps; no extra model calls. The dashed amber line "
+        "marks the safe budget floor, as in the frontier chart.</p>"
+    )
 
 
-def _frontier_series(frontier: dict[str, Any]) -> tuple[list[str], int] | None:
-    """Validated frontier series: (sorted candidate names, max_new_tokens).
+def _margin_chart_svg(frontier: dict[str, Any]) -> str:
+    """Selection-margin trajectory as deterministic inline SVG.
 
-    Shared validation for the frontier chart and the margin trajectory:
-    candidates must be a nonempty dict, ``max_new_tokens`` a positive int,
-    and each candidate must carry at least one well-typed ``pass_steps``
-    point inside the budget range with a nonzero fixture total. The total
-    validated point count is capped at :data:`MAX_FRONTIER_STEP_POINTS`
-    (hostile-payload guard -- see the constant). Malformed entries are
-    skipped; returns None when nothing chartable remains.
+    One exact step curve: at each token budget, the leading candidate's
+    pass count minus the best remaining candidate's (0 on a tied lead),
+    from :func:`margin_trajectory`. Each step segment is stroked in the
+    leading candidate's frontier-chart color (gray for tied leads), so the
+    chart reads as "who was ahead, and by how much, at every budget".
+    Same x-scale as the frontier chart above; integer geometry, integer
+    tick labels, HTML-escaped text, no scripts or external references.
+    Returns "" when there is nothing chartable.
     """
-    if type(frontier) is not dict:
-        return None
-    candidates = frontier.get("candidates")
-    if type(candidates) is not dict or not candidates:
-        return None
-    max_tokens = frontier.get("max_new_tokens")
-    if type(max_tokens) is not int or max_tokens <= 0:
-        return None
-    names: list[str] = []
-    total_points = 0
-    for name in _sorted_str_keys(candidates):
-        data = candidates[name]
-        if type(data) is not dict:
-            continue
-        if _fixture_total(data) <= 0:
-            continue
-        points = 0
-        steps = data.get("pass_steps")
-        for point in steps if type(steps) is list else ():
-            if (
-                type(point) is list
-                and len(point) == 2
-                and type(point[0]) is int
-                and type(point[1]) is int
-                and 1 <= point[0] <= max_tokens
-            ):
-                points += 1
-        if not points:
-            continue
-        total_points += points
-        if total_points > MAX_FRONTIER_STEP_POINTS:
-            return None
-        names.append(name)
-    if not names:
-        return None
-    return (names, max_tokens)
+    traj = margin_trajectory(frontier)
+    if not traj:
+        return ""
+    validated = _frontier_series(frontier)
+    if validated is None:  # margin_trajectory already validated; defensive
+        return ""
+    _, max_tokens = validated
+    color_of = _frontier_candidate_colors(frontier)
+
+    width, height = _FRONTIER_CHART_W, _FRONTIER_CHART_H
+    denom_x = max(max_tokens - 1, 1)
+
+    def x_of(budget: int) -> int:
+        """Map a budget to its x pixel coordinate."""
+        return (budget - 1) * width // denom_x
+
+    y_max = max(margin for _, _, margin in traj)
+    denom_y = max(y_max, 1)
+
+    def y_of(margin: int) -> int:
+        """Map a value to its y pixel coordinate."""
+        return (y_max - margin) * height // denom_y
+
+    elems: list[str] = []
+    # X ticks mirror the frontier chart: up to 5 integer budgets.
+    tick_k = min(5, max_tokens)
+    x_ticks = (
+        sorted({1 + i * (max_tokens - 1) // (tick_k - 1) for i in range(tick_k)})
+        if tick_k > 1
+        else [1]
+    )
+    for tick in x_ticks:
+        x = x_of(tick)
+        elems.append(
+            '<line x1="'
+            + str(x)
+            + '" y1="0" x2="'
+            + str(x)
+            + '" y2="'
+            + str(height)
+            + '" stroke="#1e293b" stroke-width="1"/>'
+        )
+        elems.append(
+            '<text x="'
+            + str(x)
+            + '" y="'
+            + str(height + 16)
+            + '" text-anchor="middle" font-size="10" fill="#a9bcd2">'
+            + str(tick)
+            + "</text>"
+        )
+    y_ticks = list(range(y_max + 1)) if y_max <= 6 else sorted({i * y_max // 4 for i in range(5)})
+    for tick in y_ticks:
+        y = y_of(tick)
+        stroke = "#475569" if tick == 0 else "#1e293b"
+        elems.append(
+            '<line x1="0" y1="'
+            + str(y)
+            + '" x2="'
+            + str(width)
+            + '" y2="'
+            + str(y)
+            + '" stroke="'
+            + stroke
+            + '" stroke-width="1"/>'
+        )
+        elems.append(
+            '<text x="-6" y="'
+            + str(y + 3)
+            + '" text-anchor="end" font-size="10" fill="#a9bcd2">'
+            + str(tick)
+            + "</text>"
+        )
+    # Axes and labels.
+    elems.append(
+        '<line x1="0" y1="0" x2="0" y2="' + str(height) + '" stroke="#475569" stroke-width="1"/>'
+    )
+    elems.append(
+        '<line x1="0" y1="'
+        + str(height)
+        + '" x2="'
+        + str(width)
+        + '" y2="'
+        + str(height)
+        + '" stroke="#475569" stroke-width="1"/>'
+    )
+    elems.append(
+        '<text x="'
+        + str(width // 2)
+        + '" y="'
+        + str(height + 28)
+        + '" text-anchor="middle" font-size="10" fill="#a9bcd2">'
+        "token budget</text>"
+    )
+    elems.append(
+        '<text x="-6" y="-8" text-anchor="end" font-size="10" fill="#a9bcd2">'
+        "lead margin (passes)</text>"
+    )
+
+    # Area under the curve, drawn first (behind the segments).
+    area = "M " + str(x_of(traj[0][0])) + " " + str(y_of(traj[0][2]))
+    for budget, _, margin in traj[1:]:
+        area += " H " + str(x_of(budget)) + " V " + str(y_of(margin))
+    area += " H " + str(x_of(max_tokens)) + " V " + str(height)
+    area += " H " + str(x_of(traj[0][0])) + " Z"
+    elems.append('<path d="' + area + '" fill="#38bdf8" fill-opacity="0.10"/>')
+
+    # Step segments, each stroked in its leader's color (gray on ties).
+    seg_bits: list[str] = []
+    extended = traj + [(max_tokens, traj[-1][1], traj[-1][2])]
+    for (b0, leader0, m0), (b1, _leader1, m1) in zip(extended, extended[1:], strict=False):
+        color = color_of.get(leader0, _MARGIN_TIE_COLOR) if leader0 else _MARGIN_TIE_COLOR
+        elems.append(
+            '<path d="M '
+            + str(x_of(b0))
+            + " "
+            + str(y_of(m0))
+            + " H "
+            + str(x_of(b1))
+            + " V "
+            + str(y_of(m1))
+            + '" fill="none" stroke="'
+            + color
+            + '" stroke-width="2.5"/>'
+        )
+        seg_bits.append(
+            "budgets "
+            + str(b0)
+            + "\u2013"
+            + str(b1)
+            + ": leader "
+            + (leader0 if leader0 else "tied")
+            + ", margin "
+            + str(m0)
+        )
+    # Safe-floor marker, same x-scale and style as the frontier chart:
+    # the first budget from which the native decision never flips.
+    floor = safe_budget_floor(frontier)
+    if floor is not None and 1 < floor <= max_tokens:
+        fx = x_of(floor)
+        elems.append(
+            '<line x1="'
+            + str(fx)
+            + '" y1="0" x2="'
+            + str(fx)
+            + '" y2="'
+            + str(height)
+            + '" stroke="#fbbf24" stroke-width="2" stroke-dasharray="5 4"/>'
+        )
+        seg_bits.append("safe budget floor at budget " + str(floor))
+    aria = (
+        "Selection margin trajectory chart: "
+        + str(len(color_of))
+        + " candidates, budgets 1 to "
+        + str(max_tokens)
+        + ". "
+        + "; ".join(seg_bits)
+    )
+    margin_left, margin_top, margin_right = 40, 16, 8
+    outer_w = margin_left + width + margin_right
+    outer_h = margin_top + height + 34
+    return (
+        '<svg class="margin-svg" width="'
+        + str(outer_w)
+        + '" height="'
+        + str(outer_h)
+        + '" viewBox="0 0 '
+        + str(outer_w)
+        + " "
+        + str(outer_h)
+        + '" role="img" aria-label="'
+        + escape(aria)
+        + '">'
+        + '<g transform="translate('
+        + str(margin_left)
+        + ","
+        + str(margin_top)
+        + ')">'
+        + "".join(elems)
+        + "</g></svg>"
+    )
 
 
 def _frontier_candidate_colors(frontier: dict[str, Any]) -> dict[str, str]:
@@ -88,65 +256,6 @@ def _frontier_candidate_colors(frontier: dict[str, Any]) -> dict[str, str]:
         name: _FRONTIER_CHART_COLORS[i % len(_FRONTIER_CHART_COLORS)]
         for i, name in enumerate(names)
     }
-
-
-_SAFE_FLOOR_ABSENT: Any = object()
-
-
-def safe_budget_floor(frontier: Any) -> int | None:
-    """Read or derive the first budget that preserves the native decision.
-
-    Parameters
-    ----------
-    frontier : Any
-        Recorded token-budget frontier. A valid stored floor takes precedence.
-        For older reports, derive the floor from integer flip spans clipped to
-        the recorded sweep.
-
-    Returns
-    -------
-    int or None
-        One when no budget flips. The budget after the final flip otherwise,
-        when it lies inside the sweep. Returns ``None`` for a stored null floor,
-        a flip at the sweep maximum or an unusable sweep.
-    """
-    if type(frontier) is not dict:
-        return None
-    recorded = frontier.get("safe_budget_floor", _SAFE_FLOOR_ABSENT)
-    if recorded is not _SAFE_FLOOR_ABSENT and (
-        recorded is None or (type(recorded) is int and recorded >= 1)
-    ):
-        return recorded
-    max_tokens = frontier.get("max_new_tokens")
-    if type(max_tokens) is not int or max_tokens <= 0:
-        return None
-    spans: list[list[int]] = []
-    # Shape before consumption (RR-02): a non-list flip_ranges is
-    # treated as absent -- the "never raises" contract above covers
-    # truthy scalars too, which the `or []` idiom iterated or raised on.
-    flip_ranges = frontier.get("flip_ranges")
-    for span in flip_ranges if type(flip_ranges) is list else ():
-        if type(span) is not list or len(span) != 2:
-            continue
-        lo, hi = span
-        if type(lo) is not int or type(hi) is not int:
-            continue
-        lo = max(1, lo)
-        hi = min(max_tokens, hi)
-        if lo > hi:
-            continue
-        spans.append([lo, hi])
-    spans.sort()
-    merged: list[list[int]] = []
-    for lo, hi in spans:
-        if merged and merged[-1][1] >= lo - 1:
-            merged[-1][1] = max(merged[-1][1], hi)
-        else:
-            merged.append([lo, hi])
-    if not merged:
-        return 1
-    last_hi = merged[-1][1]
-    return last_hi + 1 if last_hi < max_tokens else None
 
 
 def _contamination_line(contamination: Any) -> str:
@@ -2946,8 +3055,6 @@ def _cache_profile_section(result: dict[str, Any]) -> str:
     # Render only payloads the diff validator accepts: shape
     # alone let forged fractions ("99.0%", "nan%") render as
     # measurements (wave 16, BH16-31).
-    from .diffreports_runlevel import _valid_cache_profile
-
     if not _valid_cache_profile(audit):
         return ""
     per_candidate = audit.get("per_candidate")

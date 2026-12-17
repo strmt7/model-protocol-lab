@@ -281,10 +281,11 @@ class DocsCurrencyTests(unittest.TestCase):
         # 240 -> 241 in cycle 241; 241 -> 242 in cycle 242;
         # 242 -> 243 in cycle 243; 243 -> 244 in cycle 244;
         # 244 -> 246 in cycle 246 — cycle 245 was a lock-only
-        # change that did not update this section).
+        # change that did not update this section;
+        # 246 -> 247 in cycle 247).
         """Validation header covers latest cycle."""
         top = VALIDATION.split("\n## ")[1]
-        self.assertIn("cycles 10–246", top)
+        self.assertIn("cycles 10–247", top)
 
 
 class ValidationRuffCountPinTests(unittest.TestCase):

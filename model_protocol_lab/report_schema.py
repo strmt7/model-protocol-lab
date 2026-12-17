@@ -16,6 +16,19 @@ _FORWARD_COUNTS = frozenset(
     {"submitted_calls", "submitted_positions", "returned_calls", "returned_positions"}
 )
 
+#: Byte cap for stored ``results.json`` inputs read by report consumers.
+MAX_RESULTS_BYTES = 32 * 1024 * 1024
+
+#: Observation bound for the differential stop-semantics entry. The bound is
+#: far below DoS territory: each observation costs one full
+#: ``diff_backends`` emulation (~2-3 s worst case per stop text at
+#: ``MAX_OUTPUT_IDS``), so a hostile report with millions of observations
+#: would otherwise burn open-ended hours. Over-count input degrades by
+#: omission, never by exception: the first 512 observations are processed
+#: in input order and the output records ``observations_truncated: true``
+#: plus the offered count.
+MAX_DIVERGENCE_OBSERVATIONS = 512
+
 
 def _float_convertible(value: int) -> bool:
     """Check whether an integer can enter floating-point report arithmetic.
@@ -35,6 +48,46 @@ def _float_convertible(value: int) -> bool:
     except OverflowError:
         return False
     return True
+
+
+def _recomputed_equal(stored: Any, expected: Any) -> bool:
+    """Type-strict equality for validator recompute comparisons.
+
+    Bare ``==`` lets a JSON ``true`` validate as the integer 1 (bool
+    is an int subclass), so an equality-compared count or version in
+    a hostile payload could slip past a recompute check in the wrong
+    type. Every scalar must match in type AND value, on either side:
+    the pre-fix fallthrough admitted a stored ``False`` against an
+    expected float ``0.0`` (and a stored int against an expected
+    float) because only the bool and int branches gated the type
+    (RR-04). The float branch now gates too, and the fallthrough is
+    type-exact. Dicts and lists recurse. (Number unification across
+    the int/float spelling applies to JSON Schema enum membership
+    — SA-05 — not to these recompute validators, whose contract is
+    exactness against this package's own producers; cycle 227 pins
+    a stored ``0.0`` against a recomputed int ``0`` as a rejection.)
+    """
+    if type(expected) is bool:
+        return type(stored) is bool and stored == expected
+    if type(expected) is int:
+        return type(stored) is int and stored == expected
+    if type(expected) is float:
+        return type(stored) is float and stored == expected
+    if type(expected) is dict:
+        return (
+            type(stored) is dict
+            and stored.keys() == expected.keys()
+            and all(_recomputed_equal(stored[key], value) for key, value in expected.items())
+        )
+    if type(expected) is list:
+        return (
+            type(stored) is list
+            and len(stored) == len(expected)
+            and all(
+                _recomputed_equal(item, value) for item, value in zip(stored, expected, strict=True)
+            )
+        )
+    return type(stored) is type(expected) and bool(stored == expected)
 
 
 def valid_forward_work(work: Any) -> bool:

@@ -175,9 +175,36 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**10,927 tests** with the hashed `dev-hf` lock (re-measured
-2026-12-16 after the movement-review, wave-16, and test-integrity
-repairs added 137 test methods).
+**10,940 tests** with the hashed `dev-hf` lock (re-measured
+2026-12-17 after cycle 247 added the four import-graph pin tests
+and nine branch-coverage tests for the moved validators and
+dispatchers).
+
+Cycle 247 broke the package import graph's 17-module strongly
+connected component (and the pack↔verify 2-cycle) that lazy
+call-time imports had been holding together: the frontier
+mathematics moved to a `frontiermath` leaf, the confidentiality
+and answer-collision cell validators moved to their instrument
+modules, the cache-profile payload validator gained a producer
+copy in `cacheprofile`, the serving fidelity section and analysis
+moved to `servingbackends`, the surface-noise diff and the bundle
+verification dispatch moved to the CLI layer, and the two family
+dispatchers (`diff_reports`/`render_summary`/`run_diff_reports`,
+`render_html`/`save_report`) moved to `diffreports_dispatch` and
+`reporting_dispatch`. Tarjan over the all-import graph now reports
+no SCC in either graph, pinned by `tests/test_cycle247_scc_pin.py`
+(including first-import subprocess checks for every formerly
+cyclic module and a synthetic back-edge sensitivity control; a
+reintroduced lazy back-edge was executed against a disposable copy
+and the pin failed as designed). The sample report regenerates
+byte-identically (verified twice with `__pycache__` cleared
+between runs), facade `__all__` counts are unchanged (diffreports
+1130), and the cycle also repaired two vacuous mutation gates in
+`tests/test_cycle195_choiceaudit.py` whose anchors lived in a
+family module the old harness never mutated — the repaired gates
+run a passing control and a caught mutant. One scanner exclusion
+was removed with the deleted lazy import (marker census noqa
+252 → 251).
 
 A controlled December 3 probe reproduced false search flips when only the
 primary run's held-out label changed, including all three option-position
@@ -189,7 +216,7 @@ portfolio, and forward-work accounting matched. A position-only replay
 preserved three more measured changes. The four sealed report pairs
 passed all 14 checks each. [Model and fixture settings](docs/REAL_CHECKPOINT_VALIDATION.md#native-chatml-on-cpu-2026-11-30)
 
-## Evidence — continuous development, cycles 10–246 (executed 2026-10-14 → 2026-11-11, Python 3.12.3, Linux x86-64)
+## Evidence — continuous development, cycles 10–247 (executed 2026-10-14 → 2026-11-11, Python 3.12.3, Linux x86-64)
 
 Consolidated record for the continuous autonomous development period
 (2026-10-14 → 2026-10-25). All commands run from the repository root in
@@ -816,10 +843,10 @@ parent enforces on every platform).
   cross-pin test guards the §6/§15 split.
 - `ruff check model_protocol_lab tests examples` — clean;
   `ruff format --check model_protocol_lab tests examples` — clean
-  (394 files in that CI scope; the repo-root scope counts more.
+  (398 files in that CI scope; the repo-root scope counts more.
   A pin test in `tests/test_cycle178_docs_currency.py` compares
   this count against a live CI-scope run).
-- `mypy model_protocol_lab` — clean (97 source files, measured 2026-12-16).
+- `mypy model_protocol_lab` — clean (100 source files, measured 2026-12-17).
 - `bandit -r model_protocol_lab` — **no issues identified** at any
   severity/confidence (the targeted `# nosec B105` suppressions on
   report-schema fields carry justifications).

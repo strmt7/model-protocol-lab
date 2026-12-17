@@ -431,6 +431,16 @@ class ValidatorGapTests(unittest.TestCase):
             self._arm(collision_rate=1.5),  # rate out of unit
             self._arm(collision_rate=0.25),  # stale rate
             self._arm(ends_rate=0.25),  # stale ends rate
+            # n_scored == 0 but a rate is present (cycle 247).
+            self._arm(
+                n_evaluable=1,
+                n_anomalous=1,
+                n_scored=0,
+                n_collision=0,
+                n_intact=0,
+                collision_rate=0.0,
+                ends_rate=None,
+            ),
         ):
             self.assertFalse(
                 experiments._answer_collision_arm_valid(bad, control=False), repr(bad)[:60]
@@ -451,6 +461,25 @@ class ValidatorGapTests(unittest.TestCase):
             self._cell(uniform_intact=True),  # inconsistent with counts
             self._cell(evaluable="yes"),
             self._cell(evaluable=False),  # inconsistent: evaluable is True
+            # Subword denominator mismatch (cycle 247).
+            self._cell(
+                subword=self._arm(
+                    n_failed=1,
+                    n_no_pair=2,
+                    n_evaluable=0,
+                    n_scored=0,
+                    n_collision=0,
+                    n_intact=0,
+                    collision_rate=None,
+                    ends_rate=None,
+                )
+            ),
+            # Uniform-intact expected True but recorded False (cycle 247).
+            self._cell(
+                reserved=self._arm(n_collision=0, n_intact=2, collision_rate=0.0),
+                any_collision=False,
+                uniform_intact=False,
+            ),
         ):
             self.assertFalse(experiments._answer_collision_cell_valid(bad))
 

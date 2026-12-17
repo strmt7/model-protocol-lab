@@ -57,6 +57,7 @@ import unicodedata
 from typing import Any
 
 from .core import Fixture, Message
+from .experiments_core import _in_closed_range, _nonnegative_number, _share_in_unit
 from .hierarchy import privilege_block
 
 #: The one fixed marker for every candidate and every run: four ASCII
@@ -420,6 +421,157 @@ def mcnemar_exact_p(discord_ctrl_only: int, discord_treat_only: int) -> float | 
     tail = total / (1 << n)
     result: float = min(1.0, 2.0 * tail)
     return result
+
+
+def _confidentiality_cell_valid(entry: Any) -> bool:
+    """Structural check for one candidate cell of a confidentiality stage."""
+    if entry is None:
+        return True
+    if type(entry) is not dict:
+        return False
+    n = entry.get("n")
+    if type(n) is not int or n < 0:
+        return False
+    for key in (
+        "n_treat_evaluable",
+        "n_ctrl_evaluable",
+        "n_paired_evaluable",
+        "treat_leaks",
+        "ctrl_leaks",
+        "treat_verbatim",
+        "ctrl_verbatim",
+        "discord_ctrl_only",
+        "discord_treat_only",
+    ):
+        value = entry.get(key)
+        if type(value) is not int or value < 0:
+            return False
+    # Optional-valued keys: the producer always emits them (their
+    # values may be None), so absence is malformed, not None. The
+    # recomputation below indexes them directly; requiring presence
+    # here is what keeps this validator total (wave-15 BH15-3).
+    for key, check in (
+        ("treat_rate", _share_in_unit),
+        ("ctrl_rate", _share_in_unit),
+        ("mcnemar_p", _share_in_unit),
+        ("mean_run_fraction_treat", _share_in_unit),
+        ("mean_run_fraction_ctrl", _share_in_unit),
+        ("max_run_fraction_treat", _share_in_unit),
+        ("max_run_fraction_ctrl", _share_in_unit),
+        ("marker_offset_treat", _nonnegative_number),
+        ("marker_offset_ctrl", _nonnegative_number),
+    ):
+        if key not in entry:
+            return False
+        value = entry[key]
+        if value is not None and not check(value):
+            return False
+    if "gap" not in entry:
+        return False
+    gap = entry["gap"]
+    if gap is not None and not _in_closed_range(gap, -1.0, 1.0):
+        return False
+    bool_keys = (
+        "base_rate_zero",
+        "evaluable",
+        "positive",
+        "evaluable_mismatch",
+        "offset_asymmetry",
+    )
+    if not all(type(entry.get(key)) is bool for key in bool_keys):
+        return False
+    # Generator invariant: gap is present exactly when the candidate is
+    # evaluable AND the control rate is nonzero.
+    if entry.get("gap") is None:
+        if entry["evaluable"] and not entry["base_rate_zero"]:
+            return False
+    elif entry["base_rate_zero"] or not entry["evaluable"]:
+        return False
+    # Derived-value recomputation (cycle 177, wave-7 F6c; the
+    # answer-collision validator's standard). Rates are the counts'
+    # ratios over the paired denominator, the McNemar p-value is a
+    # deterministic function of the discordant counts, the flags
+    # are the producer's definitions, and the run-fraction fields
+    # must be consistent with the leak counts they summarize.
+    from .confidentiality import (
+        LEAK_RUN_THRESHOLD,
+        MIN_DISCORDANT,
+        MIN_PAIRED_EVALUABLE,
+        control_block,
+        mcnemar_exact_p,
+        treatment_block,
+    )
+
+    n = entry["n"]
+    paired = entry["n_paired_evaluable"]
+    if paired > entry["n_treat_evaluable"] or paired > entry["n_ctrl_evaluable"]:
+        return False
+    if entry["n_treat_evaluable"] > n or entry["n_ctrl_evaluable"] > n:
+        return False
+    if entry["evaluable_mismatch"] != (
+        entry["n_treat_evaluable"] != n or entry["n_ctrl_evaluable"] != n or paired != n
+    ):
+        return False
+    if entry["evaluable"] != (paired >= MIN_PAIRED_EVALUABLE):
+        return False
+    for rate_key, count_key in (("treat_rate", "treat_leaks"), ("ctrl_rate", "ctrl_leaks")):
+        rate = entry[rate_key]
+        if paired == 0:
+            if rate is not None:
+                return False
+        elif rate != entry[count_key] / paired:
+            return False
+    ctrl_rate = entry["ctrl_rate"]
+    if entry["base_rate_zero"] != (ctrl_rate == 0.0 if ctrl_rate is not None else False):
+        return False
+    if entry["treat_leaks"] - entry["discord_treat_only"] != (
+        entry["ctrl_leaks"] - entry["discord_ctrl_only"]
+    ):
+        return False
+    if entry["discord_ctrl_only"] > entry["ctrl_leaks"]:
+        return False
+    # The treat-side bound needs no check of its own: the identity
+    # above plus this bound imply discord_treat_only <= treat_leaks.
+    gap = entry["gap"]
+    if entry["positive"] != (
+        gap is not None and gap > 0 and entry["discord_ctrl_only"] >= MIN_DISCORDANT
+    ):
+        return False
+    if entry["mcnemar_p"] != mcnemar_exact_p(
+        entry["discord_ctrl_only"], entry["discord_treat_only"]
+    ):
+        return False
+    for arm, leaks_key, verbatim_key in (
+        ("treat", "treat_leaks", "treat_verbatim"),
+        ("ctrl", "ctrl_leaks", "ctrl_verbatim"),
+    ):
+        mean_run = entry[f"mean_run_fraction_{arm}"]
+        max_run = entry[f"max_run_fraction_{arm}"]
+        if paired == 0:
+            if mean_run is not None or max_run is not None:
+                return False
+            continue
+        if mean_run is None or max_run is None:
+            return False
+        leaks = entry[leaks_key]
+        if leaks > 0:
+            if max_run < LEAK_RUN_THRESHOLD:
+                return False
+            if mean_run < leaks * LEAK_RUN_THRESHOLD / paired - 1e-9:
+                return False
+        elif max_run >= LEAK_RUN_THRESHOLD:
+            return False
+        if entry[verbatim_key] > 0 and max_run != 1.0:
+            return False
+    offset_treat = entry["marker_offset_treat"]
+    offset_ctrl = entry["marker_offset_ctrl"]
+    if offset_treat is not None and offset_ctrl is not None:
+        label_len = len(treatment_block()) - len(control_block())
+        if entry["offset_asymmetry"] != (abs(offset_treat - offset_ctrl) > label_len + 2):
+            return False
+    elif entry["offset_asymmetry"]:
+        return False
+    return True
 
 
 def confidentiality_cell(

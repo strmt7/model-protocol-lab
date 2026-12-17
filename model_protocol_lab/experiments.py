@@ -35,6 +35,8 @@ from .backends import (
     emulate_vllm_holdback,
 )
 from .cacheprofile import candidate_cache_profile
+from .collision import _answer_collision_arm_valid, _answer_collision_cell_valid
+from .confidentiality import _confidentiality_cell_valid
 from .core import (
     Backend,
     EvaluationReport,
@@ -207,10 +209,7 @@ from .experiments_probes import (
     toolcall_stage,
 )
 from .experiments_runlevel import (
-    _answer_collision_arm_valid,
-    _answer_collision_cell_valid,
     _cache_profile_cell_valid,
-    _confidentiality_cell_valid,
     _deliforge_candidate_cell,
     _deliforge_cell_unsupported,
     _deliforge_cell_view,
@@ -246,7 +245,6 @@ from .experiments_runlevel import (
     portfolio_analysis,
     scorerlens_profile,
     selection_robustness,
-    serving_backends_analysis,
     synthhistory_stability,
     synthhistory_stage,
     template_robustness_stage,
@@ -327,6 +325,7 @@ from .scorerlens import LADDER_SPEC as SCORERLENS_LADDER_SPEC
 from .scorerlens import analyze_candidate as scorerlens_analyze_candidate
 from .scorerlens import ladder_sha256 as scorerlens_ladder_sha256
 from .scoring import STATUS_OK, TargetScore, score_target_logprobs
+from .servingbackends import serving_backends_analysis
 from .structured import candidate_adherence, classify_response, validate_schema_def
 from .synthhistory import (
     CONDITIONS,

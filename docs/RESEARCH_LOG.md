@@ -13631,3 +13631,43 @@ recorded for future briefs: a launch brief prepared from cycle
 records must be checked against the current tree's evidence pages
 before execution — the tree had already answered the question the
 brief was asking.
+
+### Cycle 247 — import-graph SCC break (2026-12-17)
+
+The December 16 architecture analysis measured a 17-module
+strongly connected component in the all-import graph (held
+together by 18 lazy edge-pairs) plus a pack↔verify 2-cycle, and
+the adjudication's Bucket A1 proposed breaking it. Its step 2 as
+literally written would have grown the SCC to 18: the proposed
+171-line frontier leaf omitted `_frontier_series`, which
+`margin_trajectory` lazy-imports, so the leaf itself would have
+joined the cycle. The adjusted plan (225-line leaf including
+`_frontier_series` and `_sorted_str_keys`, step 7 inverted so the
+confidentiality validators move into the core instead of the
+labeled-block helper moving to the facade, dispatch modules
+instead of facades) was proven by stepwise graph simulation
+before any edit: 17 → 11+5 → 5+5+4 → 5+5 → fully acyclic, with
+the top-level graph a DAG at every intermediate state.
+
+Execution followed the simulation exactly, with three
+brief-vs-reality completions found by census: `save_report` and
+`run_diff_reports` are their dispatchers' only core callers, so
+they moved to the dispatch modules as well (otherwise core →
+dispatch → core recreates the cycle); `run_exec_backends`
+imported `serving_backends_analysis` from the experiments facade
+at call time, a caller the brief's census had not named, and the
+import was deleted once the function lived in its own module;
+and two mutation gates in `tests/test_cycle195_choiceaudit.py`
+proved vacuous (their anchors live in `diffreports_forms.py`
+while the harness mutated only the facade text, so the harness's
+own assertion satisfied the tests' `assertRaises`) and were
+repaired to the whole-package scratch pattern with a passing
+control and a caught mutant, proven by execution. Post-change
+Tarjan reports no SCC in either graph; the sample report
+regenerates byte-identically twice; facade `__all__` counts are
+unchanged; a reintroduced lazy back-edge executed against a
+disposable copy fails the new pin test as designed. The
+resulting graph is also robust to the single most likely
+regression: re-adding a `diffreports_runlevel → reporting` lazy
+edge no longer closes a cycle, because step 4 removed the
+reporting → diffreports reachability it used to close against.

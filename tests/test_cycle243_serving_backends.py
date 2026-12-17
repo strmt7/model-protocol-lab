@@ -39,7 +39,6 @@ from unittest import mock
 
 from model_protocol_lab import (
     backends,
-    diffbackends,
     diffreports,
     experiments,
     reporting,
@@ -1158,7 +1157,7 @@ class PredictorAndFidelityTests(ServingBackendsTestBase):
                     "output_ids": [6, 11, EOS],  # recorded stream differs at index 1
                 }
             ]
-            section = diffbackends.fidelity_section_data(
+            section = servingbackends.fidelity_section_data(
                 observations=observations,
                 stop_texts=("STOP",),
                 eos_id=EOS,
@@ -3082,7 +3081,7 @@ class CoverageRecoveryTests(ServingBackendsTestBase):
         }
         with _FakeServer(self.gguf) as server:
             backend = self.probed_backend(server)
-            section = diffbackends.fidelity_section_data(
+            section = servingbackends.fidelity_section_data(
                 observations=(valid,),
                 stop_texts=("STOP",),
                 eos_id=EOS,
@@ -3092,7 +3091,7 @@ class CoverageRecoveryTests(ServingBackendsTestBase):
             )
             self.assertIsNotNone(section)
             with self.assertRaises(ValueError):
-                diffbackends.fidelity_section_data(
+                servingbackends.fidelity_section_data(
                     observations="nope",  # type: ignore[arg-type]
                     stop_texts=("STOP",),
                     eos_id=EOS,
@@ -3101,7 +3100,7 @@ class CoverageRecoveryTests(ServingBackendsTestBase):
                     decode=backend.decode_ids,
                 )
             self.assertIsNone(
-                diffbackends.fidelity_section_data(
+                servingbackends.fidelity_section_data(
                     observations=[{}] * 513,
                     stop_texts=("STOP",),
                     eos_id=EOS,
@@ -3111,7 +3110,7 @@ class CoverageRecoveryTests(ServingBackendsTestBase):
                 )
             )
             with self.assertRaises(ValueError):
-                diffbackends.fidelity_section_data(
+                servingbackends.fidelity_section_data(
                     observations=[valid],
                     stop_texts=("STOP",),
                     eos_id=-1,
@@ -3120,7 +3119,7 @@ class CoverageRecoveryTests(ServingBackendsTestBase):
                     decode=backend.decode_ids,
                 )
             with self.assertRaises(ValueError):
-                diffbackends.fidelity_section_data(
+                servingbackends.fidelity_section_data(
                     observations=[valid],
                     stop_texts=("STOP",),
                     eos_id=EOS,
@@ -3129,7 +3128,7 @@ class CoverageRecoveryTests(ServingBackendsTestBase):
                     decode=backend.decode_ids,
                 )
             with self.assertRaises(ValueError):
-                diffbackends.fidelity_section_data(
+                servingbackends.fidelity_section_data(
                     observations=[valid],
                     stop_texts=("STOP",),
                     eos_id=EOS,
@@ -3138,7 +3137,7 @@ class CoverageRecoveryTests(ServingBackendsTestBase):
                     decode=backend.decode_ids,
                 )
             with self.assertRaises(ValueError):
-                diffbackends.fidelity_section_data(
+                servingbackends.fidelity_section_data(
                     observations=[valid],
                     stop_texts=("STOP",),
                     eos_id=EOS,
@@ -3149,7 +3148,7 @@ class CoverageRecoveryTests(ServingBackendsTestBase):
             cancel = threading.Event()
             cancel.set()
             with self.assertRaises(servingbackends.ExecutionCancelled):
-                diffbackends.fidelity_section_data(
+                servingbackends.fidelity_section_data(
                     observations=[valid],
                     stop_texts=("STOP",),
                     eos_id=EOS,
@@ -3158,7 +3157,7 @@ class CoverageRecoveryTests(ServingBackendsTestBase):
                     decode=backend.decode_ids,
                     cancel=cancel,
                 )
-            section = diffbackends.fidelity_section_data(
+            section = servingbackends.fidelity_section_data(
                 observations=["junk", valid],
                 stop_texts=("STOP",),
                 eos_id=EOS,
@@ -3168,7 +3167,7 @@ class CoverageRecoveryTests(ServingBackendsTestBase):
             )
             self.assertEqual(len(section["per_fixture"]), 1)
             server.state.mode = "spurious"
-            section = diffbackends.fidelity_section_data(
+            section = servingbackends.fidelity_section_data(
                 observations=[valid],
                 stop_texts=("STOP",),
                 eos_id=EOS,
@@ -3232,7 +3231,7 @@ class CoverageRecoveryTests(ServingBackendsTestBase):
     def _fidelity_section(self, server: _FakeServer) -> dict[str, Any]:
         backend = self.probed_backend(server)
         server.state.mode = "eos"
-        fidelity = diffbackends.fidelity_section_data(
+        fidelity = servingbackends.fidelity_section_data(
             observations=[
                 {
                     "fixture": "fx",

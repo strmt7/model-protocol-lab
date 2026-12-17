@@ -1505,6 +1505,9 @@ class TestMutantGate(unittest.TestCase):
                 "reporting_forms.py",
                 "reporting_probes.py",
                 "reporting_runlevel.py",
+                "frontiermath.py",
+                "reporting_dispatch.py",
+                "cacheprofile.py",
             )
         }
         jobs = [("control", [], list(_CHECKS), "")]

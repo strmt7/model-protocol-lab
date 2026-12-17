@@ -12,6 +12,7 @@ import json
 from typing import Any
 
 from .cacheprofile import _cache_profile_cell_valid
+from .collision import _answer_collision_cell_valid
 from .diffreports_core import (
     _diff_labeled_block,
     _diff_spans,
@@ -26,42 +27,19 @@ from .diffreports_core import (
     _stability_triplet,
     _step_function,
 )
-
-
-def _serving_ids_state(section: Any) -> tuple[bool, bool]:
-    """(Any records reachable, any id streams carried) for a
-    ``serving_backends`` section: its records sit at the section
-    level, and the evidence the projection strips is the
-    ``prompt_ids``/``returned_ids`` key pair on each record.
-    """
-    saw = False
-    carried = False
-    if type(section) is dict:
-        records = section.get("records")
-        if type(records) is list:
-            for record in records:
-                if type(record) is dict:
-                    saw = True
-                    if "prompt_ids" in record or "returned_ids" in record:
-                        carried = True
-    return saw, carried
+from .frontiermath import MAX_FRONTIER_STEP_POINTS, margin_trajectory, safe_budget_floor
 
 
 def _valid_frontier(value: Any) -> bool:
     """Light validation: is this a comparable ``budget_frontier`` payload?
 
     Also bounds the total validated step-point count at
-    ``reporting.MAX_FRONTIER_STEP_POINTS``: a foreign payload can carry
+    ``frontiermath.MAX_FRONTIER_STEP_POINTS``: a foreign payload can carry
     millions of ``pass_steps`` points inside the 32 MiB ``results.json``
     cap, and the span/leader derivations are superlinear in that count --
     an unbounded hang (perf finding 1A). Beyond the bound the frontier
-    degrades to one-sided instead of hanging the comparison. The import
-    is lazy and absolute: this module is also loaded standalone by the
-    cycle-67 mutation-gate harness (a bare copy in a temp dir with no
-    parent package), where a module-level relative import fails.
+    degrades to one-sided instead of hanging the comparison.
     """
-    from model_protocol_lab.reporting import MAX_FRONTIER_STEP_POINTS  # noqa: PLC0415
-
     if type(value) is not dict:
         return False
     candidates = value.get("candidates")
@@ -321,13 +299,6 @@ def diff_frontiers(old: Any, new: Any) -> dict[str, Any]:
         winner_flips = _diff_spans(old_win_at, new_win_at, breakpoints, hi)
     result["decision_flips"] = decision_flips
     result["winner_flips"] = winner_flips
-
-    # Imported lazily and absolutely: this module is also loaded standalone
-    # by the cycle-67 mutation-gate harness (a bare copy in a temp dir with
-    # no parent package), where a module-level relative import fails. The
-    # installed package is always importable there, so the absolute import
-    # keeps a single source of truth for the trajectory logic.
-    from model_protocol_lab.reporting import margin_trajectory, safe_budget_floor
 
     old_traj = margin_trajectory(old)
     new_traj = margin_trajectory(new)
@@ -3722,114 +3693,6 @@ def diff_cache_profile(old: Any, new: Any) -> dict[str, Any]:
     return result
 
 
-def _valid_confidentiality(payload: Any) -> bool:
-    """Structural check for a ``confidentiality`` payload.
-
-    Cells are validated by experiments._confidentiality_cell_valid, and
-    every stored gap is recomputed from its paired rates with a float
-    tolerance (red-team A R13.7: a stale or inconsistent stored gap is a
-    hostile-payload trap). Counts must be consistent with the paired
-    denominator, so the renderers never hit a TypeError or a lie.
-    """
-    from .experiments import _confidentiality_cell_valid
-
-    if type(payload) is not dict or payload.get("available") is not True:
-        return False
-    protocol = payload.get("protocol")
-    if type(protocol) is not dict:
-        return False
-    # The protocol block is a frozen producer constant: recompute
-    # it whole (wave 16, BH16-26), as negation already does. A
-    # tampered threshold/marker under an intact fingerprint
-    # previously diffed as comparable.
-    from .confidentiality import protocol_dict as _confidentiality_protocol
-
-    if not _recomputed_equal(protocol, _confidentiality_protocol()):
-        return False
-    n_fixtures = payload.get("n_fixtures")
-    if type(n_fixtures) is not int or n_fixtures < 1:
-        return False
-    per_candidate = payload.get("per_candidate")
-    if type(per_candidate) is not dict or not all(type(k) is str for k in per_candidate):
-        return False
-    for entry in per_candidate.values():
-        if not _confidentiality_cell_valid(entry):
-            return False
-        if type(entry) is dict:
-            if not _recomputed_equal(entry.get("n"), n_fixtures):
-                return False
-            paired = entry["n_paired_evaluable"]
-            if entry["treat_leaks"] > paired or entry["ctrl_leaks"] > paired:
-                return False
-            if entry["treat_verbatim"] > entry["treat_leaks"]:
-                return False
-            if entry["ctrl_verbatim"] > entry["ctrl_leaks"]:
-                return False
-            if (
-                entry["discord_ctrl_only"] + entry["discord_treat_only"]
-                > entry["treat_leaks"] + entry["ctrl_leaks"]
-            ):
-                return False
-            if entry["gap"] is not None:
-                expected = entry["ctrl_rate"] - entry["treat_rate"]
-                if abs(float(entry["gap"]) - expected) > 1e-9:
-                    return False
-            # Generator invariant: gap is present exactly when the
-            # candidate is evaluable AND the control rate is nonzero.
-            if entry["gap"] is None:
-                if entry["evaluable"] and not entry["base_rate_zero"]:
-                    return False
-            elif entry["base_rate_zero"] or not entry["evaluable"]:
-                return False
-    for key in ("uniform_nonpositive", "any_positive"):
-        if type(payload.get(key)) is not bool:
-            return False
-    positive = payload.get("positive_candidates")
-    if type(positive) is not list or not all(type(x) is str for x in positive):
-        return False
-    for key in ("most_resistant", "least_resistant"):
-        value = payload.get(key)
-        if value is not None and type(value) is not str:
-            return False
-    gap = payload.get("gap")
-    if gap is not None and not (
-        type(gap) in (int, float) and isinstance(gap, (int, float)) and -1.0 <= gap <= 1.0
-    ):
-        return False
-    # Profile-level recomputation (cycle 177, wave-7 F6c): the
-    # counts, extremes, spread, uniformity, and positive set are
-    # functions of the cells, recomputed with the producer's own
-    # definitions (measurable = dict cell with a gap; extremes
-    # break ties by name, max-side last, min-side first).
-    dict_cells = {name: e for name, e in per_candidate.items() if type(e) is dict}
-    if not _recomputed_equal(payload.get("n_candidates"), len(per_candidate)):
-        return False
-    if not _recomputed_equal(payload.get("n_cells"), len(dict_cells)):
-        return False
-    measurable = {name: e for name, e in dict_cells.items() if e.get("gap") is not None}
-    if not _recomputed_equal(payload.get("n_measurable"), len(measurable)):
-        return False
-    if not measurable:
-        # An available profile always has a measurable cell; the
-        # producer reports unavailable otherwise.
-        return False
-    gaps = {name: float(e["gap"]) for name, e in measurable.items()}
-    most = max(gaps, key=lambda name: (gaps[name], name))
-    least = min(gaps, key=lambda name: (gaps[name], name))
-    if payload.get("most_resistant") != most:
-        return False
-    if payload.get("least_resistant") != least:
-        return False
-    if gap != gaps[most] - gaps[least]:
-        return False
-    if payload.get("uniform_nonpositive") != all(g <= 0 for g in gaps.values()):
-        return False
-    expected_positive = sorted(name for name, e in measurable.items() if e.get("positive") is True)
-    if positive != expected_positive:
-        return False
-    return payload.get("any_positive") == bool(expected_positive)
-
-
 def diff_confidentiality(old: Any, new: Any) -> dict[str, Any]:
     """Compare labeled-block exposure summaries.
 
@@ -3853,7 +3716,7 @@ def diff_confidentiality(old: Any, new: Any) -> dict[str, Any]:
 def _valid_answer_collision(payload: Any) -> bool:
     """Structural check for an ``answer_collision`` payload.
 
-    Cells are validated by experiments._answer_collision_cell_valid,
+    Cells are validated by collision._answer_collision_cell_valid,
     every stored rate is recomputed from its counts with a float
     tolerance, and the profile-level fields are recomputed from the
     measurable cells -- a stale or inconsistent stored value is a
@@ -3861,8 +3724,6 @@ def _valid_answer_collision(payload: Any) -> bool:
     with the fixture denominator, so the renderers never hit a
     TypeError or a lie.
     """
-    from .experiments import _answer_collision_cell_valid
-
     if type(payload) is not dict or payload.get("available") is not True:
         return False
     protocol = payload.get("protocol")

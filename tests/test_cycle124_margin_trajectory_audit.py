@@ -232,10 +232,16 @@ class TestSectionWiring(unittest.TestCase):
 class TestMutationGate(unittest.TestCase):
     """Test mutation gate."""
 
-    # W7-2: margin_trajectory and the margin chart live in
-    # reporting_core.py since the reporting split; the gate mutates
-    # the implementation module (reporting.py is the facade now).
-    SOURCE = _REPO_ROOT / "model_protocol_lab" / "reporting_core.py"
+    # Cycle 247 (SCC break): margin_trajectory lives in the
+    # frontiermath leaf and the margin chart in reporting_runlevel.py;
+    # each mutant's anchor lives in the file named by the parallel
+    # MUTANT_FILES entry (the cycle125 pattern).
+    MUTANT_FILES = (
+        "frontiermath.py",
+        "frontiermath.py",
+        "frontiermath.py",
+        "reporting_runlevel.py",
+    )
 
     MUTANTS = [
         # Leader margin computed as runner-up minus leader (sign flip).
@@ -287,12 +293,14 @@ class TestMutationGate(unittest.TestCase):
         specs = [
             MutantSpec(
                 name=f"m{i + 1}",
-                source=self.SOURCE,
+                source=_REPO_ROOT / "model_protocol_lab" / fname,
                 anchor=original,
                 replacement=mutant,
                 audit_tests=self.AUDIT_TESTS[f"m{i + 1}"],
             )
-            for i, (original, mutant) in enumerate(self.MUTANTS)
+            for i, ((original, mutant), fname) in enumerate(
+                zip(self.MUTANTS, self.MUTANT_FILES, strict=True)
+            )
         ]
         # The child excludes the gate itself via -k (never
         # --deselect with an absolute path: pytest normalizes node

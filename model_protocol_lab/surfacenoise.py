@@ -1774,8 +1774,9 @@ def run_surface_noise(args: Any, _parser: Any) -> int:
     summary to stderr, dashboard.html alongside. Exit 0 when the sweep
     completed, 130 when it was cancelled, 3 when the baseline was
     unavailable (no score produced), 1 for invalid input.
-    diff: JSON to stdout, summary to stderr, exit 0/1.
     protocol: descriptor JSON to stdout, exit 0.
+    The diff subcommand is dispatched by the CLI (it composes this
+    module's probe loader with the diffreports comparison).
 
     Returns
     -------
@@ -1785,27 +1786,6 @@ def run_surface_noise(args: Any, _parser: Any) -> int:
     command = args.surface_noise_command
     if command == "protocol":
         print(json.dumps(describe_instrument(), indent=2, ensure_ascii=True, sort_keys=True))
-        return 0
-    if command == "diff":
-        try:
-            old = _load_probe_json(args.old_probe)
-            new = _load_probe_json(args.new_probe)
-        except ValueError as exc:
-            print(f"surface-noise diff: {exc}", file=sys.stderr)
-            return 1
-        from .diffreports import diff_surface_noise
-
-        diff = diff_surface_noise(old, new)
-        print(json.dumps(diff, indent=2, ensure_ascii=True, sort_keys=True))
-        summary = (
-            f"surface-noise diff: available={diff['available']} "
-            f"changed={diff['changed']} identical={diff['identical']}"
-        )
-        if diff.get("protocol_drift"):
-            summary += " WARNING: protocol fingerprint changed — not comparable"
-        if diff.get("prompt_changed"):
-            summary += " (prompt text changed)"
-        print(summary, file=sys.stderr)
         return 0
     # command == "probe"
     try:

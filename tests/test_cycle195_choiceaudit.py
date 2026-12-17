@@ -37,6 +37,7 @@ Coverage map:
 
 import importlib.util
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -1282,25 +1283,71 @@ class TestValidatorBattery(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 
-def _run_gate(mutant_name, replacements, scenario):
-    """Run gate."""
-    source = (REPO_ROOT / "model_protocol_lab" / "diffreports.py").read_text(encoding="utf-8")
+_DIFFREPORTS_FAMILY = (
+    "diffreports.py",
+    "diffreports_core.py",
+    "diffreports_dispatch.py",
+    "diffreports_text.py",
+    "diffreports_forms.py",
+    "diffreports_probes.py",
+    "diffreports_runlevel.py",
+)
+_GATE_SCRATCH = Path(tempfile.gettempdir()) / f"mpl_cycle195_mutants_{os.getpid()}"
+
+
+def _load_scratch_facade(name, replacements):
+    """Load a scratch-package copy of the diffreports family.
+
+    Cycle 247 repair: the previous harness mutated the facade's
+    own text, but both gate anchors live in diffreports_forms.py,
+    so its anchor assertion fired inside the tests'
+    ``assertRaises(AssertionError)`` and both gates passed
+    vacuously -- the mutants were never applied. The whole
+    package is copied to a scratch package, each anchor must
+    occur exactly once across the family and is mutated in the
+    file carrying it, and the scratch facade is returned (the
+    cycle165 pattern).
+    """
+    pkg_root = REPO_ROOT / "model_protocol_lab"
+    texts = {fname: (pkg_root / fname).read_text(encoding="utf-8") for fname in _DIFFREPORTS_FAMILY}
     for original, mutant in replacements:
-        assert source.count(original) == 1, f"gate anchor not unique: {original[:60]}"
-        source = source.replace(original, mutant)
-    module_name = f"model_protocol_lab.diffreports_mut_{mutant_name}"
-    with tempfile.TemporaryDirectory() as tmp:
-        path = os.path.join(tmp, f"diffreports_mut_{mutant_name}.py")
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write(source)
-        spec = importlib.util.spec_from_file_location(module_name, path)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[module_name] = module
-        try:
-            spec.loader.exec_module(module)
-            scenario(module)
-        finally:
-            sys.modules.pop(module_name, None)
+        total = sum(text.count(original) for text in texts.values())
+        assert total == 1, f"gate anchor not unique: {original[:60]} (count={total})"
+        for fname, text in texts.items():
+            if original in text:
+                texts[fname] = text.replace(original, mutant)
+    workdir = _GATE_SCRATCH / name
+    if workdir.exists():
+        shutil.rmtree(workdir)
+    pkgdir = workdir / "mutpkg"
+    pkgdir.mkdir(parents=True)
+    (pkgdir / "__init__.py").write_text("", encoding="utf-8")
+    for path in pkg_root.glob("*.py"):
+        if path.name not in texts:
+            (pkgdir / path.name).write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+    for fname, text in texts.items():
+        (pkgdir / fname).write_text(text, encoding="utf-8")
+    pkg_name = f"cycle195_mutant_{name}"
+    spec = importlib.util.spec_from_file_location(
+        pkg_name, pkgdir / "__init__.py", submodule_search_locations=[str(pkgdir)]
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[pkg_name] = module
+    spec.loader.exec_module(module)
+    return importlib.import_module(f"{pkg_name}.diffreports")
+
+
+def _run_gate(mutant_name, replacements, scenario):
+    """Run gate: control passes, mutant must break the scenario."""
+    try:
+        control = _load_scratch_facade(f"{mutant_name}_control", [])
+        scenario(control)
+        mutant = _load_scratch_facade(mutant_name, replacements)
+        scenario(mutant)
+    finally:
+        shutil.rmtree(_GATE_SCRATCH / f"{mutant_name}_control", ignore_errors=True)
+        shutil.rmtree(_GATE_SCRATCH / mutant_name, ignore_errors=True)
 
 
 class TestMutationGates(unittest.TestCase):

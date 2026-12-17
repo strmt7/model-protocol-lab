@@ -88,6 +88,13 @@ class StageValidatorGapTests(unittest.TestCase):
     def test_negative_n_rejected(self):
         """Test negative n rejected."""
         self.assertFalse(experiments._confidentiality_cell_valid(_valid_cell(n=-1)))
+        # base_rate_zero must agree with the control rate (cycle 247).
+        self.assertFalse(experiments._confidentiality_cell_valid(_valid_cell(base_rate_zero=True)))
+        self.assertFalse(
+            experiments._confidentiality_cell_valid(
+                _valid_cell(ctrl_rate=0.0, ctrl_leaks=0, gap=0.0, base_rate_zero=False)
+            )
+        )
 
     def test_out_of_range_rate_rejected(self):
         """Test out of range rate rejected."""

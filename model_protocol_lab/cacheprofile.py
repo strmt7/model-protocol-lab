@@ -73,7 +73,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-from .report_schema import _float_convertible
+from .report_schema import _float_convertible, _recomputed_equal
 
 #: Lab default for the full-block estimate, recorded with the result.
 DEFAULT_BLOCK_SIZE = 16
@@ -268,6 +268,107 @@ def _cache_profile_cell_valid(entry: Any, block_size: int | None = None) -> bool
         achievable_block <= achievable_token <= potential_token
         and achievable_block <= potential_block <= potential_token
     )
+
+
+def _valid_cache_profile(payload: Any) -> bool:
+    """Validate the cache-profile rows and recompute their summary."""
+    if type(payload) is not dict or payload.get("available") is not True:
+        return False
+    # Closed shape (wave 16, BH16-35): the producer emits exactly
+    # these keys; extra top-level keys previously validated.
+    if set(payload) != {
+        "available",
+        "block_size",
+        "n_observations",
+        "per_candidate",
+        "most_sharable",
+        "least_sharable",
+        "sharability_gap",
+        "uniform",
+        "excluded_candidates",
+        "evaluable_mismatch",
+    }:
+        return False
+    block_size = payload.get("block_size")
+    if type(block_size) is not int or block_size < 1 or not _float_convertible(block_size):
+        return False
+    n_observations = payload.get("n_observations")
+    if (
+        type(n_observations) is not int
+        or n_observations < 0
+        or not _float_convertible(n_observations)
+    ):
+        return False
+    per_candidate = payload.get("per_candidate")
+    if type(per_candidate) is not dict or not all(type(k) is str for k in per_candidate):
+        return False
+    if any(
+        entry is not None and not _cache_profile_cell_valid(entry, block_size)
+        for entry in per_candidate.values()
+    ):
+        return False
+    # Observation recount (movement review 2026-12-16): the stage
+    # count covers every stage candidate, including rows outside
+    # the requested comparison, so it is at least the sum of the
+    # carried cells' n -- a smaller count contradicts the cells.
+    if sum(entry["n"] for entry in per_candidate.values() if entry is not None) > n_observations:
+        return False
+    for key in ("most_sharable", "least_sharable", "excluded_candidates"):
+        value = payload.get(key)
+        if type(value) is not list or not all(type(c) is str for c in value):
+            return False
+    gap = payload.get("sharability_gap")
+    if gap is not None and not (type(gap) in (int, float) and gap >= 0):
+        return False
+    if payload.get("uniform") is not None and type(payload.get("uniform")) is not bool:
+        return False
+    if type(payload.get("evaluable_mismatch")) is not bool:
+        return False
+    # Profile-level recomputation (cycle 177, wave-7 F6b): the
+    # evaluable set, exclusions, gap, extremes, uniformity, and
+    # the mismatch flag are all functions of the cells above,
+    # recomputed with the producer's own definitions.
+    evaluable: dict[str, float] = {}
+    excluded: list[str] = []
+    evaluable_counts: list[int] = []
+    for name, entry in per_candidate.items():
+        if entry is None or entry["n_evaluable"] == 0:
+            excluded.append(name)
+            continue
+        evaluable[name] = float(entry["achievable_block_fraction"])
+        evaluable_counts.append(entry["n_evaluable"])
+    if payload.get("excluded_candidates") != sorted(excluded):
+        return False
+    if payload.get("evaluable_mismatch") != (len(set(evaluable_counts)) > 1):
+        return False
+    if not evaluable:
+        return (
+            gap is None
+            and payload.get("uniform") is None
+            and not payload["most_sharable"]
+            and not payload["least_sharable"]
+        )
+    values = list(evaluable.values())
+    if not _recomputed_equal(gap, max(values) - min(values)):
+        return False
+    top = max(values)
+    bottom = min(values)
+    if payload["most_sharable"] != sorted(n for n, v in evaluable.items() if v == top):
+        return False
+    if payload["least_sharable"] != sorted(n for n, v in evaluable.items() if v == bottom):
+        return False
+    fraction_keys = (
+        "achievable_block_fraction",
+        "achievable_token_fraction",
+        "potential_block_fraction",
+        "potential_token_fraction",
+    )
+    first = per_candidate[next(iter(evaluable))]
+    expected_uniform = all(
+        all(per_candidate[name].get(key) == first.get(key) for name in evaluable)
+        for key in fraction_keys
+    )
+    return payload.get("uniform") == expected_uniform
 
 
 def candidate_cache_profile(

@@ -69,6 +69,10 @@ from pathlib import Path
 from typing import Any, Protocol, cast
 
 from . import diffbackends
+from .core import request_seed_for
+from .determinism import compare_token_ids
+from .diffbackends import DIVERGENCE_SEVERITY, _checked_stop_texts, _observation_ids
+from .report_schema import MAX_DIVERGENCE_OBSERVATIONS, MAX_RESULTS_BYTES
 
 __all__ = [
     "EXECUTION_BUDGET_DETAIL",
@@ -93,6 +97,7 @@ __all__ = [
     "StackObservation",
     "StackRequest",
     "aggregate_fidelity",
+    "fidelity_section_data",
     "build_execution_record",
     "canonical_json",
     "config_fingerprint_for",
@@ -102,6 +107,7 @@ __all__ = [
     "run_cache_sequence",
     "run_exec_backends",
     "run_stage",
+    "serving_backends_analysis",
     "sha256_hex",
     "tier_a_sampler_params",
     "tier_a_sampling_params_vllm",
@@ -3813,7 +3819,7 @@ def run_stage(
     fidelity_result: dict[str, Any] | None = None
     if fidelity_input is not None and not budget_spent:
         try:
-            fidelity_result = diffbackends.fidelity_section_data(
+            fidelity_result = fidelity_section_data(
                 observations=fidelity_input["observations"],
                 stop_texts=fidelity_input["stop_texts"],
                 eos_id=fidelity_input["eos_id"],
@@ -4049,6 +4055,319 @@ def _validate_stack_args(args: Any, parser: argparse.ArgumentParser) -> str:
     return stack
 
 
+def serving_backends_analysis(stage: dict[str, Any]) -> dict[str, Any]:
+    """Summarize an independent serving measurement for storage.
+
+    Parameters
+    ----------
+    stage
+        Output from :func:`model_protocol_lab.servingbackends.run_stage`,
+        or a probe-gate result with ``available`` false and a detail code.
+
+    Returns
+    -------
+    dict[str, Any]
+        Stack identity, capabilities, execution records, stop matrix,
+        cache positions, and fidelity summary. A refused probe yields
+        the unavailable section with no records.
+    """
+    protocol = {"version": PROTOCOL_VERSION}
+    if not stage.get("available"):
+        return {
+            "available": False,
+            "detail": str(stage.get("detail", "serving_backends_unavailable")),
+            "protocol": protocol,
+            "identity": None,
+            "capabilities": None,
+            "records": [],
+            "stop_matrix": {"available": False, "rows": []},
+            "cache": {"available": False, "detail": "not_attempted", "positions": {}},
+            "fidelity": {
+                "available": False,
+                "detail": "not_attempted",
+                "verdict": "fidelity_unavailable",
+                "counts": {},
+                "divergence_classes": {},
+                "per_fixture": [],
+            },
+            "audit": stage.get("audit"),
+        }
+    records: list[dict[str, Any]] = stage["records"]
+    rows: list[dict[str, Any]] = []
+    for record in records:
+        if record.get("cache_position") != "standalone":
+            continue
+        mirror = record["mirror"]
+        winner = record.get("stop_winner")
+        available = record.get("cell_detail") != "capability_absent"
+        # An unavailable cell observed nothing (the stack does not
+        # offer the capability): its fired state is unobservable
+        # (None), never a measured negative (ORCH-04).
+        fired = (winner is not None) if available else None
+        returned = record.get("returned_ids")
+        config = record.get("request_config") or {}
+        if config.get("include_stop_str_in_output"):
+            arm = "keep"
+        elif mirror.get("hf_stream") is not None:
+            arm = "strip"
+        else:
+            arm = "plain"
+        cell = {
+            "available": available,
+            "fired": fired,
+            "firing_step": len(returned) if fired and type(returned) is list else None,
+            "disposition": mirror.get("observed_disposition"),
+            "finish_class": record.get("finish_class"),
+            "verdict": mirror.get("fidelity_verdict"),
+            "detail": record.get("cell_detail", ""),
+        }
+        flips = (
+            [mirror["divergence_class"]]
+            if mirror.get("fidelity_verdict") == "diverge" and mirror.get("divergence_class")
+            else []
+        )
+        # The cells key is the stage identity's stack. A stage
+        # without an identity predates stack-keying (run_stage
+        # cannot produce one — it raises without an identity), so
+        # the historical llamacpp key is the only honest fallback.
+        stage_identity = stage.get("identity")
+        stack_key = stage_identity.get("stack") if type(stage_identity) is dict else None
+        rows.append(
+            {
+                "fixture": record.get("fixture"),
+                "candidate": record.get("candidate"),
+                "arm": arm,
+                "cells": {stack_key if type(stack_key) is str and stack_key else "llamacpp": cell},
+                "flips": flips,
+            }
+        )
+    sequence = stage.get("cache_sequence")
+    if sequence is None:
+        cache: dict[str, Any] = {
+            "available": False,
+            "detail": "not_attempted",
+            "positions": {},
+        }
+    else:
+        cache = {
+            "available": bool(sequence.get("available")),
+            "detail": str(sequence.get("detail", "")),
+            "positions": sequence.get("positions") or {},
+        }
+    aggregate = aggregate_fidelity(records)
+    fidelity_result = stage.get("fidelity")
+    fidelity: dict[str, Any] = {
+        "available": bool(aggregate["available"]),
+        "detail": "" if aggregate["available"] else "not_attempted",
+        "verdict": aggregate["verdict"],
+        "counts": aggregate["counts"],
+        "divergence_classes": aggregate["divergence_classes"],
+        "per_fixture": fidelity_result["per_fixture"] if type(fidelity_result) is dict else [],
+    }
+    audit = dict(stage.get("audit") or {})
+    audit.setdefault("n_records", len(records))
+    return {
+        "available": True,
+        "detail": str(stage.get("detail", "")),
+        "protocol": protocol,
+        "identity": stage.get("identity"),
+        "capabilities": stage.get("capabilities"),
+        "records": records,
+        "stop_matrix": {"available": bool(rows), "rows": rows},
+        "cache": cache,
+        "fidelity": fidelity,
+        "audit": audit,
+    }
+
+
+def fidelity_section_data(
+    *,
+    observations: list[dict[str, Any]] | tuple[dict[str, Any], ...],
+    stop_texts: tuple[str, ...] | list[str],
+    eos_id: int | None,
+    min_tokens: int,
+    backend: Any,
+    decode: Any,
+    seed: int = 0,
+    cancel: Any = None,
+    on_record: Callable[[dict[str, Any]], None] | None = None,
+    _reserve_execution: Callable[[], None] | None = None,
+) -> dict[str, Any] | None:
+    """Build the fidelity-mode section data (§9.3 of the serving design).
+
+    The one place emulation and measurement meet: for each recorded
+    HF observation, the prompt is executed on the measured stack
+    (a :mod:`model_protocol_lab.servingbackends` execution backend)
+    under the Tier-A configuration mirroring the shipped emulation
+    cells — the same stop texts, the same ``min_tokens``, both
+    disposition arms where the stack has them (the keep arm is a
+    ``capability_absent`` record on stacks without it) — and the
+    measured record is compared against the lab's predictor.
+
+    Per fixture the verdicts are stream-conditioned: the returned
+    stream is compared against the recorded HF stream
+    (:func:`model_protocol_lab.determinism.compare_token_ids`); a
+    diverged stream is reported beside the verdicts
+    (``GENERATION_STREAM_DIVERGED`` with the first-divergence index),
+    never instead of them — two stacks may stop identically over
+    different text, and the report says both things.
+
+    Returns the section dict (``verdict`` in the
+    ``fidelity_agree`` / ``fidelity_diverge`` /
+    ``fidelity_unavailable`` vocabulary, ``counts``,
+    ``divergence_classes``, ``per_fixture``, ``records``, and the
+    observation accounting in the divergence entry's shape), or None
+    when no observation is usable. Observations are truncated at
+    ``MAX_DIVERGENCE_OBSERVATIONS`` like the divergence entry.
+    ``on_record`` receives each completed arm before the next dispatch.
+
+    Parameters
+    ----------
+    observations
+        Search observations recorded by the reference backend.
+    stop_texts
+        Stop texts shared by emulation and serving.
+    eos_id
+        Observed EOS token ID, when available.
+    min_tokens
+        Generation floor for applicable stop handling.
+    backend
+        Serving adapter used to repeat the observed requests.
+    decode
+        Reference token decoding callback.
+    seed
+        Seed used when repeating the serving requests.
+    cancel
+        Optional cooperative cancellation event.
+    on_record
+        Optional callback for each completed fidelity record.
+    _reserve_execution
+        Optional reservation callback used before executing serving work.
+
+    Returns
+    -------
+    dict[str, Any] | None
+        Fidelity evidence for usable observations, or ``None`` when no records are
+        available.
+    """
+    if type(observations) is tuple:
+        candidates: list[Any] = list(observations)
+    elif type(observations) is list:
+        candidates = list(observations)
+    else:
+        raise ValueError("invalid_observations")
+    observations_total = len(candidates)
+    truncated = observations_total > MAX_DIVERGENCE_OBSERVATIONS
+    if truncated:
+        candidates = candidates[:MAX_DIVERGENCE_OBSERVATIONS]
+    stops = _checked_stop_texts(stop_texts)
+    if eos_id is not None and (type(eos_id) is not int or eos_id < 0):
+        raise ValueError("invalid_eos_id")
+    if type(min_tokens) is not int or min_tokens < 0:
+        raise ValueError("invalid_min_tokens")
+    if getattr(backend, "identity", None) is None or not callable(
+        getattr(backend, "execute", None)
+    ):
+        raise ValueError("stack_identity_unavailable")
+    if not callable(decode):
+        raise ValueError("invalid_backend")
+
+    records: list[dict[str, Any]] = []
+    per_fixture: list[dict[str, Any]] = []
+    for index, observation in enumerate(candidates):
+        if cancel is not None and cancel.is_set():
+            raise ExecutionCancelled
+        if type(observation) is not dict:
+            continue
+        prompt_ids = _observation_ids(observation, "input_ids")
+        output_ids = _observation_ids(observation, "output_ids")
+        if prompt_ids is None or output_ids is None or not output_ids:
+            continue
+        name = observation.get("fixture")
+        fixture = name if type(name) is str and name else f"fixture_{index}"
+        fixture_records: list[dict[str, Any]] = []
+        stream: dict[str, Any] | None = None
+        for arm, include_stop in (("strip", False), ("keep", True)):
+            request = StackRequest(
+                prompt_ids=prompt_ids,
+                seed=request_seed_for(seed, f"fidelity:{index}:{arm}"),
+                max_new_tokens=len(output_ids),
+                stop_texts=stops,
+                eos_id=eos_id,
+                include_stop_str_in_output=include_stop,
+                min_tokens=min_tokens,
+            )
+            record = execute_cell(
+                backend,
+                request=request,
+                decode=decode,
+                candidate="hf",
+                fixture=fixture,
+                cache_position="standalone",
+                cancel=cancel,
+                _reserve_execution=_reserve_execution,
+            )
+            if arm == "strip":
+                returned = record["returned_ids"]
+                if type(returned) is list:
+                    comparison = compare_token_ids(output_ids, tuple(returned))
+                    stream = {
+                        "match": bool(comparison["match"]),
+                        "first_divergence": comparison["first_divergence"],
+                        "shared_prefix": comparison["shared_prefix"],
+                        "recorded_length": comparison["recorded_length"],
+                        "replayed_length": comparison["replayed_length"],
+                        "class": None if comparison["match"] else "GENERATION_STREAM_DIVERGED",
+                    }
+                    record["mirror"]["hf_stream"] = stream
+            fixture_records.append(record)
+            records.append(record)
+            if on_record is not None:
+                on_record(record)
+        base = fixture_records[0]
+        mirror = base["mirror"]
+        findings: list[dict[str, Any]] = []
+        if mirror["fidelity_verdict"] == "diverge":
+            findings.append(
+                {
+                    "class": mirror["divergence_class"],
+                    "detail": mirror["divergence_detail"],
+                    "severity": DIVERGENCE_SEVERITY.get(mirror["divergence_class"], "medium"),
+                }
+            )
+        per_fixture.append(
+            {
+                "fixture": fixture,
+                "verdict": mirror["fidelity_verdict"],
+                "divergences": findings,
+                "stream": stream,
+                "arms": [record["mirror"]["fidelity_verdict"] for record in fixture_records],
+            }
+        )
+    if not per_fixture:
+        return None
+    aggregate = aggregate_fidelity(records)
+    return {
+        "available": True,
+        "verdict": aggregate["verdict"],
+        "counts": aggregate["counts"],
+        "divergence_classes": aggregate["divergence_classes"],
+        "severities": {
+            kind: DIVERGENCE_SEVERITY[kind]
+            for kind in aggregate["divergence_classes"]
+            if kind in DIVERGENCE_SEVERITY
+        },
+        "per_fixture": per_fixture,
+        "records": records,
+        "stop_texts": list(stops),
+        "eos_id": eos_id,
+        "min_tokens": min_tokens,
+        "observations_truncated": truncated,
+        "observations_total": observations_total,
+        "observations_processed": len(per_fixture),
+    }
+
+
 def run_exec_backends(args: Any, parser: argparse.ArgumentParser) -> int:
     """Run the serving measurement command and emit a local artifact.
 
@@ -4123,8 +4442,6 @@ def run_exec_backends(args: Any, parser: argparse.ArgumentParser) -> int:
     if args.results is not None:
         if not stops:
             parser.error("exec-backends: --results requires at least one stop text in --stops")
-        from .diffreports import MAX_RESULTS_BYTES
-
         try:
             with Path(args.results).open("rb") as handle:
                 content = handle.read(MAX_RESULTS_BYTES + 1)
@@ -4196,8 +4513,6 @@ def run_exec_backends(args: Any, parser: argparse.ArgumentParser) -> int:
     except ValueError as exc:
         print(f"exec-backends: {exc}", file=sys.stderr)
         return 2 if str(exc) == "stack_endpoint_refused" else 1
-
-    from .experiments import serving_backends_analysis
 
     def finish_unavailable(detail: str) -> int:
         section = serving_backends_analysis({"available": False, "detail": detail})

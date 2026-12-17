@@ -123,6 +123,9 @@ def _load_mutant(source_path: Path, old: str, new: str, tag: str):
         "reporting_forms.py",
         "reporting_probes.py",
         "reporting_runlevel.py",
+        "frontiermath.py",
+        "reporting_dispatch.py",
+        "cacheprofile.py",
     ):
         text = (source_path.parent / name).read_text(encoding="utf-8")
         if old and old in text:

@@ -1570,6 +1570,9 @@ class TestMutantSensitivity(unittest.TestCase):
                 "reporting_forms.py",
                 "reporting_probes.py",
                 "reporting_runlevel.py",
+                "frontiermath.py",
+                "reporting_dispatch.py",
+                "cacheprofile.py",
             )
         }
         # Sanity: every anchor below must match the real source exactly,

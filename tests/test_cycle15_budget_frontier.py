@@ -745,5 +745,23 @@ class BudgetFrontierSensitivityTests(unittest.TestCase):
         )
 
 
+class FrontierSeriesSkipTests(unittest.TestCase):
+    """Frontier series skip tests (cycle 247 coverage)."""
+
+    def test_zero_fixture_candidate_is_skipped(self):
+        """Test zero fixture candidate is skipped."""
+        from model_protocol_lab.frontiermath import _frontier_series
+
+        frontier = {
+            "max_new_tokens": 4,
+            "candidates": {
+                "alpha": {"fixture_ids": ["f1"], "pass_steps": [[1, 1]]},
+                "beta": {"fixture_ids": [], "pass_steps": [[1, 0]]},
+                "gamma": "junk",
+            },
+        }
+        self.assertEqual(_frontier_series(frontier), (["alpha"], 4))
+
+
 if __name__ == "__main__":
     unittest.main()

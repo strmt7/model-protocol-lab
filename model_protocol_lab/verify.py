@@ -33,6 +33,7 @@ import argparse
 import json
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -901,7 +902,11 @@ def _append_determinism_check(report: dict[str, Any], audit: dict[str, Any]) -> 
     report["verdict"] = "ok" if all(c["status"] != _FAILED for c in checks) else "failed"
 
 
-def run_verify(args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
+def run_verify(
+    args: argparse.Namespace,
+    _parser: argparse.ArgumentParser,
+    bundle_runner: Callable[[argparse.Namespace], int] | None = None,
+) -> int:
     """Verify stored results or a sealed report bundle.
 
     Parameters
@@ -911,6 +916,11 @@ def run_verify(args: argparse.Namespace, _parser: argparse.ArgumentParser) -> in
         observations using the local checkpoint and recorded cache policy.
     _parser
         Root parser accepted for the common CLI handler signature.
+    bundle_runner
+        Sealed-bundle verifier supplied by the CLI (``pack`` composes
+        this module's result verification, so the dispatch lives at
+        the CLI layer; cycle 247, SCC break). ``--bundle`` without a
+        runner fails closed.
 
     Returns
     -------
@@ -946,9 +956,10 @@ def run_verify(args: argparse.Namespace, _parser: argparse.ArgumentParser) -> in
         print("verify: --max-context must be between 1 and 32768", file=sys.stderr)
         return 1
     if args.bundle is not None:
-        from .pack import run_verify_bundle
-
-        return run_verify_bundle(args)
+        if bundle_runner is None:
+            print("verify: bundle verification is unavailable", file=sys.stderr)
+            return 1
+        return bundle_runner(args)
     if args.expect_digest is not None:
         print("verify: --expect-digest requires --bundle", file=sys.stderr)
         return 1
