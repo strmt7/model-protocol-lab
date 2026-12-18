@@ -175,10 +175,29 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**10,945 tests** with the hashed `dev-hf` lock (re-measured
-2026-12-18 after cycle 248 added the three facade
-incidental-parity pin tests and two evidence-state branch
-tests).
+**10,973 tests** with the hashed `dev-hf` lock (re-measured
+2026-12-18 after cycle 249 added the wave-17
+evidence-integrity regression suite).
+
+Cycle 249 repaired the wave-17 evidence-integrity core
+(BH17-13/14/15/16/22/23/24): the diff gate and the
+`identical` verdict recompute the stored decision from the
+recorded evidence (a forged `compatible_on_fixture_set` over
+failing candidates previously gated as `improvement`, exit 0,
+while `verify` rejected it), zero-evaluable and
+dropped-entry comparisons cannot read identical, candidate
+verdicts bind to their observations, duplicated candidate
+names degrade to `unknown` with no evidence, marker
+isolation reports `unavailable` on zero measured probes, the
+template probe's inconclusive aggregation covers the
+role-arm denominator (protocol version 2, TinyLlama evidence
+re-banked clean 8/8), and template conformance applies the
+majority rule. Both diff oracles (cycle 67, cycle 27) mirror
+the new semantics and agree on 840 + 800 replicated fuzz
+pairs; seven named mutants are killed by the new regression
+tests; the committed sample report was regenerated, its only
+delta being the new marker-isolation `detail`/`n_unavailable`
+fields (the HTML rendering is byte-identical).
 
 Cycle 248 retired the facades' incidental monolith-parity names:
 an AST census over package, tests, tools, and examples (every
@@ -230,7 +249,7 @@ portfolio, and forward-work accounting matched. A position-only replay
 preserved three more measured changes. The four sealed report pairs
 passed all 14 checks each. [Model and fixture settings](docs/REAL_CHECKPOINT_VALIDATION.md#native-chatml-on-cpu-2026-11-30)
 
-## Evidence — continuous development, cycles 10–247 (executed 2026-10-14 → 2026-11-11, Python 3.12.3, Linux x86-64)
+## Evidence — continuous development, cycles 10–249 (executed 2026-10-14 → 2026-11-11, Python 3.12.3, Linux x86-64)
 
 Consolidated record for the continuous autonomous development period
 (2026-10-14 → 2026-10-25). All commands run from the repository root in
@@ -857,7 +876,7 @@ parent enforces on every platform).
   cross-pin test guards the §6/§15 split.
 - `ruff check model_protocol_lab tests examples` — clean;
   `ruff format --check model_protocol_lab tests examples` — clean
-  (398 files in that CI scope; the repo-root scope counts more.
+  (399 files in that CI scope; the repo-root scope counts more.
   A pin test in `tests/test_cycle178_docs_currency.py` compares
   this count against a live CI-scope run).
 - `mypy model_protocol_lab` — clean (100 source files, measured 2026-12-17).

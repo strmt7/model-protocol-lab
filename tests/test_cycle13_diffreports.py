@@ -89,7 +89,7 @@ def _results(
     decision="compatible_on_fixture_set",
     winner="llama3",
     candidates=("llama3", "chatml"),
-    passes=(2, 2),
+    passes=(2, 1),
     planned=2,
     outcomes=(("f1", True), ("f2", True)),
     held_outcomes=(("h1", True),),
@@ -97,12 +97,20 @@ def _results(
     max_new_tokens=64,
     fingerprint="fp-backend-1",
 ):
-    """Results."""
-    search = [
-        _entry(name, p, planned, outcomes=outcomes, boundary=boundary)
-        for name, p in zip(candidates, passes, strict=False)
-    ]
-    held = _held_out(planned, planned, held_outcomes) if winner is not None else None
+    """Results.
+
+    Producer-consistent by construction (BH17-13/16): each
+    candidate's observation outcomes recompute its summary, the
+    default has a unique search winner, and the held-out
+    summary matches its rows -- so the stored decision binds.
+    """
+    planned = len(outcomes)
+    search = []
+    for name, p in zip(candidates, passes, strict=False):
+        rows = [(fixture, index < p) for index, (fixture, _ok) in enumerate(outcomes)]
+        search.append(_entry(name, p, planned, outcomes=rows, boundary=boundary))
+    held_passes = sum(1 for _fixture, ok in held_outcomes if ok)
+    held = _held_out(held_passes, len(held_outcomes), held_outcomes) if winner is not None else None
     return {
         "schema_version": 1,
         "seed": 0,
@@ -224,17 +232,16 @@ class DiffreportsTests(unittest.TestCase):
         """Test verdict flips search and held out."""
         old = _results()
         new = _results(decision="held_out_failed", passes=(1, 0), held_outcomes=(("h1", False),))
-        # make held-out summary match the failing observation count
-        new["held_out"]["summary"] = _summary(0, 1)
         payload = diff_reports(old, new)
         flips = {
             (change["stage"], change["candidate"]): (change["old"], change["new"])
             for change in payload["candidate_verdicts"]
         }
         assert flips[("search", "llama3")] == ("pass", "fail")
-        assert flips[("search", "chatml")] == ("pass", "fail")
+        # chatml was already failing (1/2) and still fails (0/2)
+        assert ("search", "chatml") not in flips
         assert flips[("held_out", "llama3")] == ("pass", "fail")
-        assert payload["summary"]["candidates_changed_status"] == 2
+        assert payload["summary"]["candidates_changed_status"] == 1
 
     @staticmethod
     def test_absent_candidate_verdict_flip():
@@ -265,13 +272,13 @@ class DiffreportsTests(unittest.TestCase):
     def test_fixture_diffs_changed_only_by_default():
         """Test fixture diffs changed only by default."""
         old = _results()
-        new = _results(outcomes=(("f1", True), ("f2", False)))
+        new = _results(passes=(1, 0))
         payload = diff_reports(old, new)
         changed = [entry for entry in payload["fixture_diffs"] if entry["old"] != entry["new"]]
-        # both search candidates flipped on f2
+        # llama3 flipped on f2, chatml flipped on f1
         assert {(e["candidate"], e["fixture"]) for e in changed} == {
             ("llama3", "f2"),
-            ("chatml", "f2"),
+            ("chatml", "f1"),
         }
         assert all(e["old"] == "pass" and e["new"] == "fail" for e in changed)
         assert payload["summary"]["fixtures_flipped"] == 2
@@ -283,7 +290,7 @@ class DiffreportsTests(unittest.TestCase):
     def test_all_flag_lists_unchanged_fixtures():
         """Test all flag lists unchanged fixtures."""
         old = _results()
-        new = _results(outcomes=(("f1", True), ("f2", False)))
+        new = _results(passes=(1, 0))
         payload = diff_reports(old, new, all_fixtures=True)
         assert payload["fixture_diffs_include_unchanged"] is True
         # 2 search candidates x 2 fixtures + 1 held-out fixture
@@ -317,8 +324,11 @@ class DiffreportsTests(unittest.TestCase):
         new["search"][0]["observations"].append("not-a-dict")
         payload = diff_reports(old, new)
         assert payload["evidence"]["skipped_observations"] == {"old": 0, "new": 2}
-        # Skipped junk never changes the verdict: identical on every compared axis.
-        assert payload["summary"]["identical"] is True
+        # Skipped junk is counted, and it contradicts the
+        # summary's attempted count, so that verdict degrades
+        # to unknown and identical cannot hold (BH17-16).
+        assert payload["summary"]["identical"] is False
+        assert payload["summary"]["decision_unbound"] is True
 
     @staticmethod
     def test_identical_runs_no_differences():
@@ -418,6 +428,7 @@ class DiffreportsTests(unittest.TestCase):
             "old": True,
             "new": False,
             "skipped_observations": {"old": 0, "new": 0},
+            "dropped_entries": {"old": 0, "new": 0},
         }
         assert payload["fixture_diffs"] == []
         # verdicts still compare (summaries are always present)
@@ -626,7 +637,7 @@ class DiffreportsTests(unittest.TestCase):
     def test_cli_summary_counts_and_exit_zero_with_differences(self):
         """Test cli summary counts and exit zero with differences."""
         old = _results()
-        new = _results(outcomes=(("f1", False), ("f2", True)))
+        new = _results(passes=(0, 1))
         code, payload, err = _run_cli(
             _write_results(self.tmp_path, "old", old),
             _write_results(self.tmp_path, "new", new),
@@ -640,7 +651,7 @@ class DiffreportsTests(unittest.TestCase):
     def test_cli_all_flag(self):
         """Test cli all flag."""
         old = _results()
-        new = _results(outcomes=(("f1", True), ("f2", False)))
+        new = _results(passes=(1, 0))
         code, payload, _err = _run_cli(
             _write_results(self.tmp_path, "old", old),
             _write_results(self.tmp_path, "new", new),
@@ -693,8 +704,12 @@ class DiffreportsTests(unittest.TestCase):
     @staticmethod
     def test_planned_count_drift_flags_silent_mismatch():
         """Test planned count drift flags silent mismatch."""
-        old = _results(planned=2, passes=(2, 2))
-        new = _results(planned=50, passes=(50, 50))
+        old = _results(held_outcomes=(("h1", True), ("h2", True)))
+        new = _results(
+            outcomes=tuple((f"f{i}", True) for i in range(50)),
+            passes=(50, 49),
+            held_outcomes=tuple((f"h{i}", True) for i in range(50)),
+        )
         payload = diff_reports(old, new)
         drift = _drift_fields(payload)
         assert drift["planned:llama3"] == {"field": "planned:llama3", "old": 2, "new": 50}
@@ -702,7 +717,8 @@ class DiffreportsTests(unittest.TestCase):
         # RR-09 (W2 push 4): the held-out stage's counts are compared
         # under the same rule -- this fixture feeds the same planned
         # value to the held-out summary, so its planned and attempted
-        # counts drift too (2 more warnings, 4 total).
+        # counts drift too; the grown fixture sets add two more
+        # warnings (6 total).
         assert drift["held_out_planned:llama3"] == {
             "field": "held_out_planned:llama3",
             "old": 2,
@@ -714,7 +730,7 @@ class DiffreportsTests(unittest.TestCase):
             "new": 50,
         }
         assert payload["summary"]["identical"] is False
-        assert payload["summary"]["config_drift_warnings"] == 4
+        assert payload["summary"]["config_drift_warnings"] == 6
         rendered = render_summary(payload)
         assert "planned:llama3" in rendered
         assert "2 -> 50" in rendered
@@ -723,8 +739,12 @@ class DiffreportsTests(unittest.TestCase):
     def test_stderr_sanitizes_hostile_planned_drift_field():
         """Test stderr sanitizes hostile planned drift field."""
         evil = "llama3\x1b[31mPWNED\x07"
-        old = _results(candidates=(evil, "chatml"), passes=(2, 2), planned=2)
-        new = _results(candidates=(evil, "chatml"), passes=(50, 50), planned=50)
+        old = _results(candidates=(evil, "chatml"), passes=(2, 1))
+        new = _results(
+            candidates=(evil, "chatml"),
+            outcomes=tuple((f"f{i}", True) for i in range(50)),
+            passes=(50, 49),
+        )
         payload = diff_reports(old, new)
         drift = _drift_fields(payload)
         assert f"planned:{evil}" in drift  # hostile field reaches the payload

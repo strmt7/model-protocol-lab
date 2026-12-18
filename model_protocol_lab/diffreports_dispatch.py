@@ -16,6 +16,7 @@ from .diffreports_core import (
     GATE_ENV_VAR,
     _classify_gate,
     _compact,
+    _decision_bound,
     _degrade_evidence_excluded,
     _diff_junit_suites,
     _diff_labeled_block,
@@ -28,9 +29,10 @@ from .diffreports_core import (
     _render_junit,
     _render_labeled_block_summary,
     _resolve_gate_threshold,
-    _search_verdicts,
+    _search_accounting,
     _section_states,
     _stage_evidence,
+    _verdicts_evaluable,
     _write_junit,
     load_results,
 )
@@ -165,8 +167,11 @@ def diff_reports(
     """
     if not supports_report_schema(old) or not supports_report_schema(new):
         raise ValueError("results_unsupported_schema_version")
-    old_decision = old["decision"]
-    new_decision = new["decision"]
+    # A missing/non-string decision is not a crash: it is an
+    # unbound decision axis (BH17-13), compared raw for change
+    # purposes and never trusted for a verdict.
+    old_decision = old.get("decision")
+    new_decision = new.get("decision")
     old_winner = old.get("selected_candidate")
     new_winner = new.get("selected_candidate")
     # Normalize "" to None, matching _held_verdict (which treats a falsy
@@ -174,9 +179,15 @@ def diff_reports(
     old_winner = old_winner if type(old_winner) is str and old_winner else None
     new_winner = new_winner if type(new_winner) is str and new_winner else None
 
-    # Candidate verdict flips on search and held-out.
-    old_search, old_planned = _search_verdicts(old)
-    new_search, new_planned = _search_verdicts(new)
+    # Candidate verdict flips on search and held-out. Verdicts are
+    # observation-bound and malformed/duplicated entries are
+    # accounted as dropped (BH17-15/16); the stored decisions are
+    # recomputed from the evidence before either can support an
+    # identical verdict (BH17-13/14).
+    old_search, old_planned, old_dropped, _old_duplicated = _search_accounting(old)
+    new_search, new_planned, new_dropped, _new_duplicated = _search_accounting(new)
+    decision_unbound = not (_decision_bound(old) and _decision_bound(new))
+    verdicts_evaluable = _verdicts_evaluable(old) and _verdicts_evaluable(new)
     old_held_name, old_held = _held_verdict(old)
     new_held_name, new_held = _held_verdict(new)
     verdict_changes: list[dict[str, str]] = []
@@ -689,6 +700,10 @@ def diff_reports(
         and not changed_fixture_diffs
         and not config_drift
         and not evidence_asymmetric
+        and not decision_unbound
+        and verdicts_evaluable
+        and old_dropped == 0
+        and new_dropped == 0
         and not frontier_diff["changed"]
         and not frontier_asymmetric
         and not held_out_floor_diff["changed"]
@@ -812,6 +827,8 @@ def diff_reports(
         "fixtures_flipped": len(flips),
         "config_drift_warnings": len(config_drift),
         "evidence_asymmetric": evidence_asymmetric,
+        "decision_unbound": decision_unbound,
+        "verdicts_evaluable": verdicts_evaluable,
         "frontier_changed": frontier_diff["changed"],
         "frontier_asymmetric": frontier_asymmetric,
         "held_out_floor_changed": held_out_floor_diff["changed"],
@@ -999,6 +1016,7 @@ def diff_reports(
             "old": evidence_present["old"],
             "new": evidence_present["new"],
             "skipped_observations": skipped,
+            "dropped_entries": {"old": old_dropped, "new": new_dropped},
         },
         "fixture_diffs": fixture_diffs,
         "fixture_diffs_include_unchanged": all_fixtures,
@@ -1132,6 +1150,23 @@ def render_summary(diff: dict[str, Any]) -> str:
             f"({', '.join(axes)})."
         )
     else:
+        if summary.get("decision_unbound"):
+            lines.append(
+                "Decision axis unbound: a stored decision/winner does not "
+                "recompute from the recorded evidence, so the decision "
+                "comparison proves nothing."
+            )
+        dropped = evidence.get("dropped_entries") or {}
+        if dropped.get("old") or dropped.get("new"):
+            lines.append(
+                "Dropped search entries (malformed or duplicated, not "
+                f"compared): old {dropped.get('old', 0)}, new {dropped.get('new', 0)}."
+            )
+        if summary.get("verdicts_evaluable") is False:
+            lines.append(
+                "No evaluable candidate verdicts on at least one side: "
+                "the comparison exercised no pass/fail denominator."
+            )
         lines.append(
             "Summary: "
             f"decision {'CHANGED' if summary['decision_changed'] else 'unchanged'}, "

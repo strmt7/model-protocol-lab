@@ -990,10 +990,33 @@ class PrefillDiffIntegrationTests(unittest.TestCase):
     def _reports(prefill_old, prefill_new):
         """Reports."""
         base = {
-            "decision": "select_best",
+            "decision": "compatible_on_fixture_set",
             "selected_candidate": "alpha",
-            "search": [],
-            "held_out": {},
+            "search": [
+                {
+                    "format": {"name": "alpha"},
+                    "summary": {
+                        "planned": 1,
+                        "attempted": 1,
+                        "exact_and_boundary_passes": 1,
+                        "aggregate_eligible": True,
+                        "rate": 1.0,
+                    },
+                    "observations": [
+                        {"fixture": "f1", "exact_match": True, "boundary_found": True}
+                    ],
+                }
+            ],
+            "held_out": {
+                "summary": {
+                    "planned": 1,
+                    "attempted": 1,
+                    "exact_and_boundary_passes": 1,
+                    "aggregate_eligible": True,
+                    "rate": 1.0,
+                },
+                "observations": [{"fixture": "h1", "exact_match": True, "boundary_found": True}],
+            },
         }
         old = dict(base, prefill=prefill_old)
         new = dict(base, prefill=prefill_new)
@@ -1612,10 +1635,33 @@ class PrefillGroupLabelSanitizationTests(unittest.TestCase):
     def test_group_label_terminal_escapes_stripped(self):
         """Test group label terminal escapes stripped."""
         base = {
-            "decision": "select_best",
+            "decision": "compatible_on_fixture_set",
             "selected_candidate": "alpha",
-            "search": [],
-            "held_out": {},
+            "search": [
+                {
+                    "format": {"name": "alpha"},
+                    "summary": {
+                        "planned": 1,
+                        "attempted": 1,
+                        "exact_and_boundary_passes": 1,
+                        "aggregate_eligible": True,
+                        "rate": 1.0,
+                    },
+                    "observations": [
+                        {"fixture": "f1", "exact_match": True, "boundary_found": True}
+                    ],
+                }
+            ],
+            "held_out": {
+                "summary": {
+                    "planned": 1,
+                    "attempted": 1,
+                    "exact_and_boundary_passes": 1,
+                    "aggregate_eligible": True,
+                    "rate": 1.0,
+                },
+                "observations": [{"fixture": "h1", "exact_match": True, "boundary_found": True}],
+            },
         }
         evil = "\x1b[2J\x1b[31mPREF\x1b[0m"
         old = _prefill_payload()

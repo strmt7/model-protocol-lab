@@ -32,18 +32,25 @@ Method
 
 COMPARISON RULES (as found in diffreports.py, verified by execution)
 -------------------------------------------------------------------
-- decision: exact ``!=`` on the raw values ("select_best" vs "abstain").
+- decision: exact ``!=`` on the raw values; the stored decision
+  must also recompute from the recorded evidence (BH17-13) --
+  an unbound decision blocks identical and gates unavailable.
 - winner: ``selected_candidate`` with non-str values and ``""``
   normalized to None (matching ``_held_verdict``),
   BUT the empty string is kept as-is (``""`` vs missing/``None`` counts
   as "winner changed"). This differs from ``_held_verdict``, which
   treats ``""`` as absent -- see BUG-1 below.
-- candidate verdicts (search): first occurrence of each candidate name
-  wins; verdict "pass" iff summary has int planned/passes, bool
-  ``aggregate_eligible`` True, planned > 0, and passes == planned;
-  "fail" covers partial passes, ineligible runs, and planned <= 0;
-  anything malformed -> "unknown" (bool planned is NOT int, so it is
-  "unknown"). Missing on one side -> "absent".
+- candidate verdicts (search): verdict "pass" iff summary has int
+  planned/passes, bool ``aggregate_eligible`` True, planned > 0,
+  and passes == planned; "fail" covers partial passes, ineligible
+  runs, and planned <= 0; anything malformed -> "unknown" (bool
+  planned is NOT int, so it is "unknown"). Recorded observations
+  bind the verdict (BH17-16): attempted must equal the row count
+  and counted passes must equal the stored passes, with distinct
+  fixture ids, or the verdict degrades to "unknown". A duplicated
+  candidate name degrades to "unknown" and contributes no
+  evidence; rejected entries are counted as dropped (BH17-15).
+  Missing on one side -> "absent".
 - candidate verdicts (held_out): winner name vs held_out summary
   verdict; compared over the union of the two winner names.
 - per-fixture outcomes: evidence-gated. A side "has evidence" iff ANY
@@ -194,6 +201,10 @@ def _entry(
     if summary == "auto":
         entry["summary"] = {
             "planned": planned,
+            # The producer writes attempted beside recorded rows
+            # (BH17-16 binding); stripped evidence carries
+            # attempted == planned.
+            "attempted": len(observations) if type(observations) is list else planned,
             "exact_and_boundary_passes": passes,
             "aggregate_eligible": eligible,
         }
@@ -207,16 +218,22 @@ def _entry(
 
 
 def _base_report() -> dict[str, Any]:
-    """Canonical report both sides of a minimal pair start from."""
+    """Canonical report both sides of a minimal pair start from.
+
+    Producer-consistent (BH17-13/14/16): alpha passes both
+    search fixtures and the held-out fixture, beta/mut fails
+    one, so the stored decision recomputes and the pair can
+    read identical.
+    """
     return {
-        "decision": "select_best",
+        "decision": "compatible_on_fixture_set",
         "selected_candidate": "alpha",
         "max_new_tokens": 64,
         "backend_fingerprint": "fp-1",
         "search": [
             _entry(
                 "alpha",
-                observations=[_obs("f1"), _obs("f2", True, False)],
+                observations=[_obs("f1"), _obs("f2")],
                 boundary_ids=[10, 20],
             ),
             _entry(
@@ -229,6 +246,7 @@ def _base_report() -> dict[str, Any]:
         "held_out": {
             "summary": {
                 "planned": 1,
+                "attempted": 1,
                 "exact_and_boundary_passes": 1,
                 "aggregate_eligible": True,
             },
@@ -242,7 +260,7 @@ def _identical_expected(all_fixtures: bool = False) -> dict[str, Any]:
     cells = [
         {"stage": "held_out", "candidate": "alpha", "fixture": "h1", "old": "pass", "new": "pass"},
         {"stage": "search", "candidate": "alpha", "fixture": "f1", "old": "pass", "new": "pass"},
-        {"stage": "search", "candidate": "alpha", "fixture": "f2", "old": "fail", "new": "fail"},
+        {"stage": "search", "candidate": "alpha", "fixture": "f2", "old": "pass", "new": "pass"},
         {
             "stage": "search",
             "candidate": "beta/mut",
@@ -262,7 +280,11 @@ def _identical_expected(all_fixtures: bool = False) -> dict[str, Any]:
         "tool": "diff-reports",
         "old": {"source": "old"},
         "new": {"source": "new"},
-        "decision": {"old": "select_best", "new": "select_best", "changed": False},
+        "decision": {
+            "old": "compatible_on_fixture_set",
+            "new": "compatible_on_fixture_set",
+            "changed": False,
+        },
         "winner": {"old": "alpha", "new": "alpha", "changed": False},
         "frontier": {"available": "neither", "changed": False},
         "held_out_floor": {"available": "neither", "changed": False},
@@ -328,6 +350,7 @@ def _identical_expected(all_fixtures: bool = False) -> dict[str, Any]:
             "old": True,
             "new": True,
             "skipped_observations": {"old": 0, "new": 0},
+            "dropped_entries": {"old": 0, "new": 0},
         },
         "fixture_diffs": cells if all_fixtures else [],
         "fixture_diffs_include_unchanged": all_fixtures,
@@ -338,6 +361,8 @@ def _identical_expected(all_fixtures: bool = False) -> dict[str, Any]:
             "fixtures_flipped": 0,
             "config_drift_warnings": 0,
             "evidence_asymmetric": False,
+            "decision_unbound": False,
+            "verdicts_evaluable": True,
             "frontier_changed": False,
             "frontier_asymmetric": False,
             "held_out_floor_changed": False,
@@ -540,19 +565,148 @@ def _o_outcomes(observations: Any) -> tuple[dict[str, str], int]:
     return found, skipped
 
 
-def _o_search_profile(result: dict[str, Any]) -> tuple[dict[str, str], dict[str, int | None]]:
-    """O search profile."""
+def _o_bound_verdict(summary: Any, observations: Any) -> str:
+    """O bound verdict (BH17-16): summary recomputed from its rows."""
+    verdict = _o_verdict(summary)
+    if verdict == "unknown" or type(observations) is not list:
+        return verdict
+    attempted = summary.get("attempted") if type(summary) is dict else None
+    if type(attempted) is not int or attempted != len(observations):
+        return "unknown"
+    seen: set[str] = set()
+    counted = 0
+    for row in observations:
+        if (
+            type(row) is not dict
+            or type(row.get("fixture")) is not str
+            or not row["fixture"]
+            or row["fixture"] in seen
+            or type(row.get("exact_match")) is not bool
+            or type(row.get("boundary_found")) is not bool
+        ):
+            return "unknown"
+        seen.add(row["fixture"])
+        if row["exact_match"] and row["boundary_found"]:
+            counted += 1
+    if summary.get("exact_and_boundary_passes") != counted:
+        return "unknown"
+    return verdict
+
+
+def _o_entry_verdict(entry: Any) -> str:
+    """O entry verdict."""
+    summary = entry.get("summary") if type(entry) is dict else None
+    observations = entry.get("observations") if type(entry) is dict else None
+    return _o_bound_verdict(summary, observations)
+
+
+def _o_search_accounting(
+    result: dict[str, Any],
+) -> tuple[dict[str, str], dict[str, int | None], int, frozenset[str]]:
+    """O search accounting (BH17-15/16): dropped + duplicated tracked."""
+    search = result.get("search")
+    if type(search) is not list:
+        return {}, {}, (0 if search is None else 1), frozenset()
     verdicts: dict[str, str] = {}
     planned: dict[str, int | None] = {}
-    for entry in result.get("search") or []:
+    dropped = 0
+    duplicated: set[str] = set()
+    for entry in search:
         name = _o_name(entry)
-        if name is None or name in verdicts:
+        if name is None:
+            dropped += 1
+            continue
+        if name in verdicts:
+            dropped += 1
+            duplicated.add(name)
+            verdicts[name] = "unknown"
+            planned[name] = None
             continue
         summary = entry.get("summary") if type(entry) is dict else None
-        verdicts[name] = _o_verdict(summary)
+        verdicts[name] = _o_entry_verdict(entry)
         raw = summary.get("planned") if type(summary) is dict else None
         planned[name] = raw if type(raw) is int else None
+    return verdicts, planned, dropped, frozenset(duplicated)
+
+
+def _o_search_profile(result: dict[str, Any]) -> tuple[dict[str, str], dict[str, int | None]]:
+    """O search profile."""
+    verdicts, planned, _dropped, _duplicated = _o_search_accounting(result)
     return verdicts, planned
+
+
+_O_KNOWN_DECISIONS = frozenset(
+    {
+        "compatible_on_fixture_set",
+        "held_out_failed",
+        "ambiguous",
+        "no_candidate",
+        "cancelled",
+        "failed",
+    }
+)
+
+
+def _o_replay_decision(result: dict[str, Any]) -> tuple[str, str | None] | None:
+    """O replay decision (BH17-13)."""
+    verdicts, _planned, _dropped, _duplicated = _o_search_accounting(result)
+    search = result.get("search")
+    entries = search if type(search) is list else []
+    for entry in entries:
+        name = _o_name(entry)
+        if name is None:
+            return None
+        summary = entry.get("summary") if type(entry) is dict else None
+        if type(summary) is not dict:
+            return None
+        if summary.get("aggregate_eligible") is not True:
+            status = summary.get("status")
+            return (status if type(status) is str else "failed"), None
+        if verdicts[name] == "unknown":
+            return None
+    winners = [name for name, verdict in verdicts.items() if verdict == "pass"]
+    if not winners:
+        return "no_candidate", None
+    if len(winners) > 1:
+        return "ambiguous", None
+    winner = winners[0]
+    held = result.get("held_out")
+    if type(held) is not dict:
+        return None
+    held_summary = held.get("summary")
+    if type(held_summary) is not dict:
+        return None
+    if held_summary.get("aggregate_eligible") is not True:
+        status = held_summary.get("status")
+        return (status if type(status) is str else "failed"), winner
+    held_verdict = _o_bound_verdict(held_summary, held.get("observations"))
+    if held_verdict == "pass":
+        return "compatible_on_fixture_set", winner
+    if held_verdict == "fail":
+        return "held_out_failed", winner
+    return None
+
+
+def _o_decision_bound(result: dict[str, Any]) -> bool:
+    """O decision bound (BH17-13)."""
+    stored = result.get("decision")
+    if type(stored) is not str or stored not in _O_KNOWN_DECISIONS:
+        return False
+    replayed = _o_replay_decision(result)
+    if replayed is None:
+        return False
+    decision, winner = replayed
+    if stored == "cancelled" and decision != "cancelled":
+        return False
+    stored_winner = result.get("selected_candidate")
+    stored_winner = stored_winner if type(stored_winner) is str and stored_winner else None
+    return stored == decision and stored_winner == winner
+
+
+def _o_verdicts_evaluable(result: dict[str, Any]) -> bool:
+    """O verdicts evaluable (BH17-14): search verdicts only."""
+    verdicts, _planned, _dropped, _duplicated = _o_search_accounting(result)
+    return any(verdict in ("pass", "fail") for verdict in verdicts.values())
 
 
 def _o_held_profile(result: dict[str, Any]) -> tuple[str | None, str]:
@@ -562,7 +716,8 @@ def _o_held_profile(result: dict[str, Any]) -> tuple[str | None, str]:
         return None, "absent"
     held = result.get("held_out")
     summary = held.get("summary") if type(held) is dict else None
-    return winner, _o_verdict(summary)
+    observations = held.get("observations") if type(held) is dict else None
+    return winner, _o_bound_verdict(summary, observations)
 
 
 def _o_held_counts(result: dict[str, Any]) -> tuple[str | None, dict[str, int | None]]:
@@ -698,9 +853,12 @@ def _o_evidence(result: dict[str, Any], stage: str) -> tuple[dict[str, dict[str,
     per_candidate: dict[str, dict[str, str]] = {}
     skipped = 0
     if stage == "search":
-        for entry in result.get("search") or []:
+        search = result.get("search")
+        entries = search if type(search) is list else []
+        _v, _p, _d, duplicated = _o_search_accounting(result)
+        for entry in entries:
             name = _o_name(entry)
-            if name is None:
+            if name is None or name in duplicated:
                 continue
             observations = entry.get("observations") if type(entry) is dict else None
             outcomes, skipped_here = _o_outcomes(observations)
@@ -719,12 +877,20 @@ def _o_evidence(result: dict[str, Any], stage: str) -> tuple[dict[str, dict[str,
 
 def _o_snapshot(result: dict[str, Any]) -> dict[str, Any]:
     """O snapshot."""
-    names = sorted({_o_name(e) for e in result.get("search") or []} - {None})
+    search = result.get("search")
+    entries = search if type(search) is list else []
+    names = sorted({_o_name(e) for e in entries} - {None})
     bounds: dict[str, list[int]] = {}
-    for entry in result.get("search") or []:
+    _v, _p, _d, duplicated = _o_search_accounting(result)
+    for entry in entries:
         name = _o_name(entry)
         ids = entry.get("boundary_token_ids") if type(entry) is dict else None
-        if name is not None and type(ids) is list and all(type(token) is int for token in ids):
+        if (
+            name is not None
+            and name not in duplicated
+            and type(ids) is list
+            and all(type(token) is int for token in ids)
+        ):
             bounds[name] = list(ids)
     max_new = result.get("max_new_tokens")
     fingerprint = result.get("backend_fingerprint")
@@ -20645,7 +20811,7 @@ def _oracle_diff(
     new_label: str = "new",
 ) -> dict[str, Any]:
     """Independent reimplementation of ``diff_reports`` from the rules."""
-    decision_changed = old["decision"] != new["decision"]
+    decision_changed = old.get("decision") != new.get("decision")
     # The winner section normalizes "" to None, matching _held_verdict
     # (which treats a falsy winner as absent).
     old_w_raw, new_w_raw = old.get("selected_candidate"), new.get("selected_candidate")
@@ -20653,8 +20819,10 @@ def _oracle_diff(
     new_w = new_w_raw if type(new_w_raw) is str and new_w_raw else None
     winner_changed = old_w != new_w
 
-    old_sv, old_pl = _o_search_profile(old)
-    new_sv, new_pl = _o_search_profile(new)
+    old_sv, old_pl, old_dropped, _old_dup = _o_search_accounting(old)
+    new_sv, new_pl, new_dropped, _new_dup = _o_search_accounting(new)
+    decision_unbound = not (_o_decision_bound(old) and _o_decision_bound(new))
+    verdicts_evaluable = _o_verdicts_evaluable(old) and _o_verdicts_evaluable(new)
     old_hw, old_hv = _o_held_profile(old)
     new_hw, new_hv = _o_held_profile(new)
 
@@ -20952,6 +21120,10 @@ def _oracle_diff(
         and not changed_sorted
         and not config_drift
         and not evidence_asymmetric
+        and not decision_unbound
+        and verdicts_evaluable
+        and old_dropped == 0
+        and new_dropped == 0
         and not o_frontier_changed
         and not o_frontier_asymmetric
         and not o_hof_changed
@@ -21068,7 +21240,11 @@ def _oracle_diff(
         "tool": "diff-reports",
         "old": {"source": old_label},
         "new": {"source": new_label},
-        "decision": {"old": old["decision"], "new": new["decision"], "changed": decision_changed},
+        "decision": {
+            "old": old.get("decision"),
+            "new": new.get("decision"),
+            "changed": decision_changed,
+        },
         "winner": {"old": old_w, "new": new_w, "changed": winner_changed},
         "frontier": o_frontier,
         "held_out_floor": o_hof,
@@ -21130,7 +21306,12 @@ def _oracle_diff(
         "section_states": o_section_states,
         "config_drift": config_drift,
         "candidate_verdicts": verdict_changes,
-        "evidence": {"old": old_ok, "new": new_ok, "skipped_observations": skipped},
+        "evidence": {
+            "old": old_ok,
+            "new": new_ok,
+            "skipped_observations": skipped,
+            "dropped_entries": {"old": old_dropped, "new": new_dropped},
+        },
         "fixture_diffs": fixture_diffs,
         "fixture_diffs_include_unchanged": all_fixtures,
         "summary": {
@@ -21140,6 +21321,8 @@ def _oracle_diff(
             "fixtures_flipped": len(flips),
             "config_drift_warnings": len(config_drift),
             "evidence_asymmetric": evidence_asymmetric,
+            "decision_unbound": decision_unbound,
+            "verdicts_evaluable": verdicts_evaluable,
             "frontier_changed": o_frontier_changed,
             "frontier_asymmetric": o_frontier_asymmetric,
             "held_out_floor_changed": o_hof_changed,
@@ -23067,7 +23250,12 @@ class DiffreportsAuditTest(unittest.TestCase):
             config_drift=[],
             candidate_verdicts=[],
             fixture_diffs=[],
-            evidence={"old": False, "new": False, "skipped_observations": {"old": 0, "new": 0}},
+            evidence={
+                "old": False,
+                "new": False,
+                "skipped_observations": {"old": 0, "new": 0},
+                "dropped_entries": {"old": 0, "new": 0},
+            },
         )
         self.assertTrue(diff["summary"]["identical"])
         self.assertFalse(diff["summary"]["evidence_asymmetric"])
@@ -23116,8 +23304,14 @@ class DiffreportsAuditTest(unittest.TestCase):
         diff = diffreports.diff_reports(old, new)
         self.assertFalse(diff["evidence"]["old"])
         self.assertFalse(diff["evidence"]["new"])
-        self.assertTrue(diff["summary"]["identical"])
         self.assertEqual(diff["fixture_diffs"], [])
+        # Both spellings mean no evidence, but they are not the
+        # same record: an empty observation list contradicts its
+        # summary's attempted count (BH17-16), so that side's
+        # verdicts degrade to unknown and the pair cannot read
+        # identical.
+        self.assertFalse(diff["summary"]["identical"])
+        self.assertTrue(diff["summary"]["decision_unbound"])
 
     # -- minimal pairs: one changed field per section ------------------------
 
@@ -23127,7 +23321,7 @@ class DiffreportsAuditTest(unittest.TestCase):
         diff = diffreports.diff_reports(old, new)
         self._assert_sections(
             diff,
-            decision={"old": "select_best", "new": "abstain", "changed": True},
+            decision={"old": "compatible_on_fixture_set", "new": "abstain", "changed": True},
             winner={"old": "alpha", "new": "alpha", "changed": False},
             config_drift=[],
             candidate_verdicts=[],
@@ -23142,6 +23336,8 @@ class DiffreportsAuditTest(unittest.TestCase):
                 "fixtures_flipped": 0,
                 "config_drift_warnings": 0,
                 "evidence_asymmetric": False,
+                "decision_unbound": True,
+                "verdicts_evaluable": True,
                 "frontier_changed": False,
                 "frontier_asymmetric": False,
                 "held_out_floor_changed": False,
@@ -23267,7 +23463,11 @@ class DiffreportsAuditTest(unittest.TestCase):
         diff = diffreports.diff_reports(old, new)
         self._assert_sections(
             diff,
-            decision={"old": "select_best", "new": "select_best", "changed": False},
+            decision={
+                "old": "compatible_on_fixture_set",
+                "new": "compatible_on_fixture_set",
+                "changed": False,
+            },
             winner={"old": "alpha", "new": "beta/mut", "changed": True},
             candidate_verdicts=[
                 {"candidate": "alpha", "stage": "held_out", "old": "pass", "new": "absent"},
@@ -23301,6 +23501,10 @@ class DiffreportsAuditTest(unittest.TestCase):
 
         def flip(report):
             """Flip."""
+            # Producer-consistent flip: the observation and the
+            # summary move together (a summary-only edit now
+            # degrades the verdict to unknown, BH17-16).
+            report["search"][1]["observations"][0]["exact_match"] = True
             report["search"][1]["summary"]["exact_and_boundary_passes"] = 2
 
         old, new = self._pair(flip)
@@ -23310,10 +23514,19 @@ class DiffreportsAuditTest(unittest.TestCase):
             candidate_verdicts=[
                 {"candidate": "beta/mut", "stage": "search", "old": "fail", "new": "pass"}
             ],
-            fixture_diffs=[],  # observations unchanged: verdict moved, evidence did not
+            fixture_diffs=[
+                {
+                    "stage": "search",
+                    "candidate": "beta/mut",
+                    "fixture": "f1",
+                    "old": "fail",
+                    "new": "pass",
+                }
+            ],
             config_drift=[],
         )
         self.assertEqual(diff["summary"]["candidates_changed_status"], 1)
+        self.assertEqual(diff["summary"]["fixtures_flipped"], 1)
         self.assertFalse(diff["summary"]["identical"])
 
     def test_minimal_pair_held_out_verdict_flip(self):
@@ -23321,6 +23534,7 @@ class DiffreportsAuditTest(unittest.TestCase):
 
         def flip(report):
             """Flip."""
+            report["held_out"]["observations"][0]["exact_match"] = False
             report["held_out"]["summary"]["exact_and_boundary_passes"] = 0
 
         old, new = self._pair(flip)
@@ -23330,10 +23544,19 @@ class DiffreportsAuditTest(unittest.TestCase):
             candidate_verdicts=[
                 {"candidate": "alpha", "stage": "held_out", "old": "pass", "new": "fail"}
             ],
-            fixture_diffs=[],
+            fixture_diffs=[
+                {
+                    "stage": "held_out",
+                    "candidate": "alpha",
+                    "fixture": "h1",
+                    "old": "pass",
+                    "new": "fail",
+                }
+            ],
             config_drift=[],
         )
         self.assertEqual(diff["summary"]["candidates_changed_status"], 1)
+        self.assertEqual(diff["summary"]["fixtures_flipped"], 1)
         self.assertFalse(diff["summary"]["identical"])
 
     def test_minimal_pair_single_fixture_flip(self):
@@ -23342,12 +23565,15 @@ class DiffreportsAuditTest(unittest.TestCase):
         def flip(report):
             """Flip."""
             report["search"][0]["observations"][0]["exact_match"] = False
+            report["search"][0]["summary"]["exact_and_boundary_passes"] = 1
 
         old, new = self._pair(flip)
         diff = diffreports.diff_reports(old, new)
         self._assert_sections(
             diff,
-            candidate_verdicts=[],
+            candidate_verdicts=[
+                {"candidate": "alpha", "stage": "search", "old": "pass", "new": "fail"}
+            ],
             config_drift=[],
             fixture_diffs=[
                 {
@@ -23360,6 +23586,7 @@ class DiffreportsAuditTest(unittest.TestCase):
             ],
         )
         self.assertEqual(diff["summary"]["fixtures_flipped"], 1)
+        self.assertEqual(diff["summary"]["candidates_changed_status"], 1)
         self.assertFalse(diff["summary"]["identical"])
 
     def test_minimal_pair_max_new_tokens_drift(self):
@@ -23484,11 +23711,19 @@ class DiffreportsAuditTest(unittest.TestCase):
             """Change."""
             summary = report["search"][0]["summary"]
             summary["planned"] = 4
+            summary["attempted"] = 4
             summary["exact_and_boundary_passes"] = 4
+            report["search"][0]["observations"].extend([_obs("f3"), _obs("f4")])
 
         old, new = self._pair(change)
         diff = diffreports.diff_reports(old, new)
-        self.assertEqual(diff["config_drift"], [{"field": "planned:alpha", "old": 2, "new": 4}])
+        self.assertEqual(
+            diff["config_drift"],
+            [
+                {"field": "planned:alpha", "old": 2, "new": 4},
+                {"field": "fixtures:search", "old": ["f1", "f2"], "new": ["f1", "f2", "f3", "f4"]},
+            ],
+        )
         self.assertEqual(diff["candidate_verdicts"], [])  # still pass on both sides
         self.assertFalse(diff["summary"]["identical"])
 
@@ -23568,7 +23803,12 @@ class DiffreportsAuditTest(unittest.TestCase):
         diff = diffreports.diff_reports(old, new)
         self.assertEqual(
             diff["evidence"],
-            {"old": True, "new": False, "skipped_observations": {"old": 0, "new": 0}},
+            {
+                "old": True,
+                "new": False,
+                "skipped_observations": {"old": 0, "new": 0},
+                "dropped_entries": {"old": 0, "new": 0},
+            },
         )
         self.assertEqual(diff["fixture_diffs"], [])
         self.assertEqual(diff["config_drift"], [])  # fixtures:* drift also gated
@@ -23604,7 +23844,12 @@ class DiffreportsAuditTest(unittest.TestCase):
         diff = diffreports.diff_reports(old, new)
         self.assertFalse(diff["evidence"]["old"])
         self.assertFalse(diff["evidence"]["new"])
-        self.assertTrue(diff["summary"]["identical"])
+        # The held-out observations are ignored without a winner,
+        # but the stored winner (None) contradicts the replayed
+        # winner (alpha), so the decision is unbound and the
+        # pair cannot read identical (BH17-13).
+        self.assertFalse(diff["summary"]["identical"])
+        self.assertTrue(diff["summary"]["decision_unbound"])
 
     def test_cross_stage_evidence_still_emits_absent_diffs_and_set_drift(self):
         # old: search evidence only; new: held-out evidence only.
@@ -23645,7 +23890,7 @@ class DiffreportsAuditTest(unittest.TestCase):
                     "stage": "search",
                     "candidate": "alpha",
                     "fixture": "f2",
-                    "old": "fail",
+                    "old": "pass",
                     "new": "absent",
                 },
                 {
@@ -23812,30 +24057,32 @@ class DiffreportsAuditTest(unittest.TestCase):
                     "old": "pass",
                     "new": "fail",
                 },
-                {
-                    "stage": "search",
-                    "candidate": "alpha",
-                    "fixture": "f2",
-                    "old": "fail",
-                    "new": "pass",
-                },
             ],
         )
-        self.assertEqual(diff["summary"]["fixtures_flipped"], 2)
+        # The duplicated fixture id breaks the summary binding
+        # (BH17-16): the new verdict degrades to unknown.
+        self.assertEqual(
+            diff["candidate_verdicts"],
+            [{"candidate": "alpha", "stage": "search", "old": "pass", "new": "unknown"}],
+        )
+        self.assertEqual(diff["summary"]["fixtures_flipped"], 1)
         self.assertFalse(diff["summary"]["identical"])
 
-    def test_duplicate_candidate_names_verdict_first_wins_evidence_last_wins(self):
-        """Duplicate candidate names verdict first wins evidence last wins."""
+    def test_duplicate_candidate_names_verdict_unknown_evidence_excluded(self):
+        """Duplicate candidate names: verdict unknown, evidence excluded (BH17-16)."""
         old, new = self._pair()
         old["search"] = [
-            _entry("alpha", observations=[_obs("f1")]),  # verdict pass (first wins)
-            _entry("alpha", passes=0, observations=[_obs("f1", False, True)]),  # evidence fail
+            _entry("alpha", observations=[_obs("f1")]),
+            _entry("alpha", passes=0, observations=[_obs("f1", False, True)]),
             _entry("beta/mut", passes=1, observations=[_obs("f1", False, True), _obs("f2")]),
         ]
         diff = diffreports.diff_reports(old, new)
-        # verdicts: alpha pass on both sides (first-wins) -> no verdict change
-        self.assertEqual(diff["candidate_verdicts"], [])
-        # evidence: last-wins -> old alpha f1 fail vs new pass; old lacks f2
+        # verdicts: the duplicated name degrades to unknown
+        self.assertEqual(
+            diff["candidate_verdicts"],
+            [{"candidate": "alpha", "stage": "search", "old": "unknown", "new": "pass"}],
+        )
+        # evidence: the duplicated name contributes nothing
         self.assertEqual(
             diff["fixture_diffs"],
             [
@@ -23843,7 +24090,7 @@ class DiffreportsAuditTest(unittest.TestCase):
                     "stage": "search",
                     "candidate": "alpha",
                     "fixture": "f1",
-                    "old": "fail",
+                    "old": "absent",
                     "new": "pass",
                 },
                 {
@@ -23851,36 +24098,48 @@ class DiffreportsAuditTest(unittest.TestCase):
                     "candidate": "alpha",
                     "fixture": "f2",
                     "old": "absent",
-                    "new": "fail",
+                    "new": "pass",
                 },
             ],
         )
-        self.assertEqual(diff["summary"]["fixtures_flipped"], 1)
+        self.assertEqual(diff["evidence"]["dropped_entries"], {"old": 1, "new": 0})
+        self.assertEqual(diff["summary"]["fixtures_flipped"], 0)
         self.assertFalse(diff["summary"]["identical"])
 
-    def test_duplicate_candidate_later_entry_without_evidence_keeps_earlier(self):
-        """Duplicate candidate later entry without evidence keeps earlier."""
+    def test_duplicate_candidate_later_entry_without_evidence_still_excluded(self):
+        """Duplicate candidate later entry without evidence still excluded."""
         old, new = self._pair()
         old["search"] = [
             _entry("alpha", observations=[_obs("f1")]),
-            _entry("alpha", passes=0),  # no observations: earlier outcomes stay
+            _entry("alpha", passes=0),  # no observations: still a contradiction
             _entry("beta/mut", passes=1, observations=[_obs("f1", False, True), _obs("f2")]),
         ]
         diff = diffreports.diff_reports(old, new)
-        self.assertEqual(diff["candidate_verdicts"], [])
-        # earlier outcomes stay: old alpha has {f1: pass}, new has {f1: pass, f2: fail}
+        self.assertEqual(
+            diff["candidate_verdicts"],
+            [{"candidate": "alpha", "stage": "search", "old": "unknown", "new": "pass"}],
+        )
+        # the duplicated name contributes no evidence on the old side
         self.assertEqual(
             diff["fixture_diffs"],
             [
                 {
                     "stage": "search",
                     "candidate": "alpha",
+                    "fixture": "f1",
+                    "old": "absent",
+                    "new": "pass",
+                },
+                {
+                    "stage": "search",
+                    "candidate": "alpha",
                     "fixture": "f2",
                     "old": "absent",
-                    "new": "fail",
-                }
+                    "new": "pass",
+                },
             ],
         )
+        self.assertEqual(diff["evidence"]["dropped_entries"], {"old": 1, "new": 0})
         self.assertEqual(diff["summary"]["fixtures_flipped"], 0)
         self.assertFalse(diff["summary"]["identical"])
 
@@ -23906,13 +24165,6 @@ class DiffreportsAuditTest(unittest.TestCase):
                 {
                     "stage": "search",
                     "candidate": "alpha",
-                    "fixture": "f2",
-                    "old": "fail",
-                    "new": "pass",
-                },
-                {
-                    "stage": "search",
-                    "candidate": "alpha",
                     "fixture": "f3",
                     "old": "absent",
                     "new": "pass",
@@ -23924,7 +24176,7 @@ class DiffreportsAuditTest(unittest.TestCase):
             # fixture-ID set is unioned across candidates: beta/mut still has f1/f2
             [{"field": "fixtures:search", "old": ["f1", "f2"], "new": ["f1", "f2", "f3"]}],
         )
-        self.assertEqual(diff["summary"]["fixtures_flipped"], 1)  # f2 fail->pass
+        self.assertEqual(diff["summary"]["fixtures_flipped"], 0)  # absent legs are not flips
         self.assertFalse(diff["summary"]["identical"])
 
     def test_fixture_ids_case_sensitive_no_normalization(self):
@@ -24003,8 +24255,13 @@ class DiffreportsAuditTest(unittest.TestCase):
             )
 
         _old, new = self._pair(change)
-        diff = diffreports.diff_reports(new, new)  # sanity: self-diff identical
-        self.assertTrue(diff["summary"]["identical"])
+        diff = diffreports.diff_reports(new, new)
+        # Self-diff: no fixture diffs, but the appended rows
+        # contradict the summary's attempted count, so the
+        # verdict is unknown and identical cannot hold (BH17-16).
+        self.assertEqual(diff["fixture_diffs"], [])
+        self.assertFalse(diff["summary"]["identical"])
+        self.assertTrue(diff["summary"]["decision_unbound"])
         old2, new2 = self._pair()
         change(old2)
         diff2 = diffreports.diff_reports(old2, new2)
@@ -24053,11 +24310,16 @@ class DiffreportsAuditTest(unittest.TestCase):
         self.assertEqual(diff["winner"], {"old": None, "new": None, "changed": False})
         self.assertEqual(diff["candidate_verdicts"], [])
         self.assertFalse(diff["summary"]["winner_changed"])
-        self.assertTrue(diff["summary"]["identical"])
+        # The winner normalization holds; identical does not:
+        # zero candidates compared nothing and "a" is not a
+        # producer decision (BH17-13/14).
+        self.assertFalse(diff["summary"]["identical"])
+        self.assertTrue(diff["summary"]["decision_unbound"])
+        self.assertFalse(diff["summary"]["verdicts_evaluable"])
         # "" vs "" is stable too
         same = diffreports.diff_reports(old, old)
         self.assertEqual(same["winner"], {"old": None, "new": None, "changed": False})
-        self.assertTrue(same["summary"]["identical"])
+        self.assertFalse(same["summary"]["identical"])
 
     # -- render_summary identical axes ------------------------------------------
 
@@ -24577,10 +24839,91 @@ def _fuzz_batchinv_section(rng: random.Random) -> dict[str, Any]:
     }
 
 
+def _fuzz_consistent_core(rng: random.Random) -> dict[str, Any]:
+    """Producer-consistent decision core (BH17-13/14 bound path)."""
+    names: list[str] = []
+    for _ in range(rng.randint(1, 3)):
+        name = rng.choice(_FUZZ_NAMES)
+        if name not in names:
+            names.append(name)
+    search: list[dict[str, Any]] = []
+    winners: list[str] = []
+    for name in names:
+        n_fixtures = rng.randint(1, 3)
+        observations = [
+            {
+                "fixture": f"f{i}",
+                "exact_match": rng.random() < 0.7,
+                "boundary_found": rng.random() < 0.7,
+            }
+            for i in range(n_fixtures)
+        ]
+        passes = sum(1 for o in observations if o["exact_match"] and o["boundary_found"])
+        search.append(
+            {
+                "format": {"name": name},
+                "summary": {
+                    "planned": n_fixtures,
+                    "attempted": n_fixtures,
+                    "exact_and_boundary_passes": passes,
+                    "aggregate_eligible": True,
+                    "rate": passes / n_fixtures,
+                },
+                "observations": observations,
+                "boundary_token_ids": [rng.randint(0, 50000)],
+            }
+        )
+        if passes == n_fixtures:
+            winners.append(name)
+    core: dict[str, Any] = {"search": search}
+    if len(winners) == 1:
+        held_obs = [
+            {
+                "fixture": "h0",
+                "exact_match": rng.random() < 0.7,
+                "boundary_found": rng.random() < 0.7,
+            }
+        ]
+        held_passes = 1 if (held_obs[0]["exact_match"] and held_obs[0]["boundary_found"]) else 0
+        core["held_out"] = {
+            "summary": {
+                "planned": 1,
+                "attempted": 1,
+                "exact_and_boundary_passes": held_passes,
+                "aggregate_eligible": True,
+                "rate": float(held_passes),
+            },
+            "observations": held_obs,
+        }
+        core["selected_candidate"] = winners[0]
+        core["decision"] = "compatible_on_fixture_set" if held_passes == 1 else "held_out_failed"
+    elif len(winners) > 1:
+        core["selected_candidate"] = None
+        core["held_out"] = None
+        core["decision"] = "ambiguous"
+    else:
+        core["selected_candidate"] = None
+        core["held_out"] = None
+        core["decision"] = "no_candidate"
+    return core
+
+
 def _fuzz_report(rng: random.Random) -> dict[str, Any]:
     """Fuzz report."""
     report: dict[str, Any] = {
-        "decision": rng.choice(["select_best", "abstain", "select_best", "x"]),
+        "decision": rng.choice(
+            [
+                "compatible_on_fixture_set",
+                "held_out_failed",
+                "ambiguous",
+                "no_candidate",
+                "cancelled",
+                "failed",
+                "select_best",
+                "abstain",
+                "x",
+            ]
+        ),
         "selected_candidate": rng.choice(["alpha", "beta/mut", "", None, "Ω", 42]),
         "search": [_fuzz_entry(rng) for _ in range(rng.randint(0, 4))],
     }
@@ -24605,6 +24948,10 @@ def _fuzz_report(rng: random.Random) -> dict[str, Any]:
     elif pick < 0.80:
         report["held_out"] = None
     # else: missing held_out
+    if rng.random() < 0.25:
+        # Producer-consistent core so the bound identical path
+        # stays exercised after BH17-13/14.
+        report.update(_fuzz_consistent_core(rng))
     if rng.random() < 0.30:
         report["unknown_key"] = {"nested": [1, 2, {"three": None}]}
     # Newest diff sections (transfer, contamination, selection
@@ -27476,7 +27823,19 @@ def _fuzz_mutate(rng: random.Random, report: dict[str, Any]) -> None:
     for _ in range(rng.randint(0, 4)):
         op = rng.randrange(19)
         if op == 0:
-            report["decision"] = rng.choice(["select_best", "abstain", "mutated"])
+            report["decision"] = rng.choice(
+                [
+                    "compatible_on_fixture_set",
+                    "held_out_failed",
+                    "ambiguous",
+                    "no_candidate",
+                    "cancelled",
+                    "failed",
+                    "select_best",
+                    "abstain",
+                    "mutated",
+                ]
+            )
         elif op == 1:
             report["selected_candidate"] = rng.choice(["alpha", "beta/mut", "", None, "zzz"])
         elif op == 2:
@@ -27798,6 +28157,10 @@ class DiffreportsMutationGateTest(unittest.TestCase):
             "        and not changed_fixture_diffs\n"
             "        and not config_drift\n"
             "        and not evidence_asymmetric\n"
+            "        and not decision_unbound\n"
+            "        and verdicts_evaluable\n"
+            "        and old_dropped == 0\n"
+            "        and new_dropped == 0\n"
             '        and not frontier_diff["changed"]\n'
             "        and not frontier_asymmetric\n"
             '        and not held_out_floor_diff["changed"]\n'
@@ -27921,6 +28284,10 @@ class DiffreportsMutationGateTest(unittest.TestCase):
             "        or changed_fixture_diffs\n"
             "        or config_drift\n"
             "        or evidence_asymmetric\n"
+            "        or decision_unbound\n"
+            "        or not verdicts_evaluable\n"
+            "        or old_dropped != 0\n"
+            "        or new_dropped != 0\n"
             '        or frontier_diff["changed"]\n'
             "        or frontier_asymmetric\n"
             '        or held_out_floor_diff["changed"]\n'
@@ -28069,6 +28436,7 @@ class DiffreportsMutationGateTest(unittest.TestCase):
         def scenario(mod):
             """Scenario."""
             old, new = _base_report(), _base_report()
+            new["search"][1]["observations"][0]["exact_match"] = True
             new["search"][1]["summary"]["exact_and_boundary_passes"] = 2
             diff = mod.diff_reports(old, new)
             self.assertEqual(

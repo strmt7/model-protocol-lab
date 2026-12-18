@@ -2032,8 +2032,11 @@ def _marker_isolation_section(result: dict[str, Any]) -> str:
 
     header = "".join('<th scope="col">' + escape(m) + "</th>" for m in HOSTILE_MARKER_STRINGS)
     rows = []
-    for family in sorted(cells):
-        fam_cells = cells[family]
+    # Families whose probes all failed to measure still render a
+    # row (n/a cells, n/a rate): vanishing from the matrix would
+    # hide the blindness the scores now disclose (BH17-22).
+    for family in sorted(set(cells) | set(scores)):
+        fam_cells = cells.get(family, {})
         tds = []
         for marker in HOSTILE_MARKER_STRINGS:
             probe = fam_cells.get(marker)

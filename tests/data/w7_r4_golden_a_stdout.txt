@@ -135,6 +135,10 @@
     "changed": false
   },
   "evidence": {
+    "dropped_entries": {
+      "new": 0,
+      "old": 0
+    },
     "new": false,
     "old": false,
     "skipped_observations": {
@@ -777,6 +781,7 @@
     "dateline_asymmetric": false,
     "dateline_changed": false,
     "decision_changed": false,
+    "decision_unbound": false,
     "deliforge_asymmetric": false,
     "deliforge_changed": false,
     "density_asymmetric": false,
@@ -863,6 +868,7 @@
     "unvalidated_drift_sections": [],
     "verbosity_asymmetric": false,
     "verbosity_changed": false,
+    "verdicts_evaluable": true,
     "winner_changed": false,
     "ws_canonical_asymmetric": false,
     "ws_canonical_changed": false

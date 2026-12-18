@@ -48,7 +48,12 @@
         "sha256": "6e6001da2106d4757498752a021df6c2bdc332c650aae4bae6b0c004dcf14933"
       }
     ],
-    "special_tokens": {},
+    "special_tokens": {
+      "unk_token": 0,
+      "bos_token": 1,
+      "eos_token": 2,
+      "pad_token": 2
+    },
     "added_tokens": {
       "<unk>": 0,
       "<s>": 1,
@@ -60,8 +65,8 @@
     "status": "ok",
     "detail": "",
     "protocol": {
-      "version": 1,
-      "fingerprint": "394097c32bc7c7df60ac28a93ae1d266b2c7f275cfeaf22db9d604986a04ef35",
+      "version": 2,
+      "fingerprint": "4c90c177cd7330ae57860c1cb8b70c5be488e7804d09a7e80cf28ee36973098b",
       "pairs": 8,
       "role_arms": 2,
       "max_renders": 128,
@@ -71,7 +76,7 @@
         "transformers": "5.22.1",
         "jinja2": "3.1.6"
       },
-      "run_date_utc": "2026-12-16"
+      "run_date_utc": "2026-12-18"
     },
     "template_sha256": "66291cf0045c2425a3a667cf3cbb7af2b11f09e025c02f97245323ab79119362",
     "sentinel_in_template_source": false,

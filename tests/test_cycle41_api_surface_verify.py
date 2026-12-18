@@ -837,8 +837,12 @@ class TestDiffReports(unittest.TestCase):
             "format": {"name": name},
             "summary": {
                 "planned": planned,
+                # Producer-consistent accounting (BH17-13/16): the
+                # recorded rows and rate recompute from the summary.
+                "attempted": len(observations) if observations is not None else planned,
                 "exact_and_boundary_passes": passes,
                 "aggregate_eligible": eligible,
+                "rate": passes / planned if planned else 0.0,
             },
         }
         if observations is not None:
@@ -877,8 +881,10 @@ class TestDiffReports(unittest.TestCase):
                 "observations": [self._obs("h1", True), self._obs("h2", True)],
                 "summary": {
                     "planned": 2,
+                    "attempted": 2,
                     "exact_and_boundary_passes": 2,
                     "aggregate_eligible": True,
+                    "rate": 1.0,
                 },
             },
         )

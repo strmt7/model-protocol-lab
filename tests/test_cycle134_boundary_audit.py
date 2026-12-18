@@ -485,9 +485,33 @@ class TestDiffReportsWiring(unittest.TestCase):
     def _report(rate):
         """Report."""
         return {
-            "decision": "select_best",
+            "decision": "compatible_on_fixture_set",
             "selected_candidate": "chatml",
-            "search": [],
+            "search": [
+                {
+                    "format": {"name": "chatml"},
+                    "summary": {
+                        "planned": 1,
+                        "attempted": 1,
+                        "exact_and_boundary_passes": 1,
+                        "aggregate_eligible": True,
+                        "rate": 1.0,
+                    },
+                    "observations": [
+                        {"fixture": "f1", "exact_match": True, "boundary_found": True}
+                    ],
+                }
+            ],
+            "held_out": {
+                "summary": {
+                    "planned": 1,
+                    "attempted": 1,
+                    "exact_and_boundary_passes": 1,
+                    "aggregate_eligible": True,
+                    "rate": 1.0,
+                },
+                "observations": [{"fixture": "h1", "exact_match": True, "boundary_found": True}],
+            },
             "boundary_audit": {
                 "available": True,
                 "n_observations": 2,

@@ -431,13 +431,16 @@
   },
   "marker_isolation": {
     "status": "ok",
+    "detail": "",
     "special_token_count": 16,
     "n_probes": 160,
+    "n_unavailable": 0,
     "n_isolated": 0,
     "overall_isolation_rate": 0.0,
     "family_scores": {
       "llama3": {
         "n_probes": 160,
+        "n_unavailable": 0,
         "n_isolated": 0,
         "isolation_rate": 0.0
       }

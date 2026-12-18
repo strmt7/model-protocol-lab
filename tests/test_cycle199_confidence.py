@@ -682,16 +682,37 @@ class TestDiffSection(unittest.TestCase):
     def test_full_diff_reports_integration(self):
         """Test full diff reports integration."""
         payload = _stage_payload()
-        old = {
+        core = {
             "decision": "compatible_on_fixture_set",
             "selected_candidate": "alpha",
-            "confidence": payload,
+            "search": [
+                {
+                    "format": {"name": "alpha"},
+                    "summary": {
+                        "planned": 1,
+                        "attempted": 1,
+                        "exact_and_boundary_passes": 1,
+                        "aggregate_eligible": True,
+                        "rate": 1.0,
+                    },
+                    "observations": [
+                        {"fixture": "f1", "exact_match": True, "boundary_found": True}
+                    ],
+                }
+            ],
+            "held_out": {
+                "summary": {
+                    "planned": 1,
+                    "attempted": 1,
+                    "exact_and_boundary_passes": 1,
+                    "aggregate_eligible": True,
+                    "rate": 1.0,
+                },
+                "observations": [{"fixture": "h1", "exact_match": True, "boundary_found": True}],
+            },
         }
-        new = {
-            "decision": "compatible_on_fixture_set",
-            "selected_candidate": "alpha",
-            "confidence": payload,
-        }
+        old = {**core, "confidence": payload}
+        new = {**core, "confidence": payload}
         diff = diffreports.diff_reports(old, new)
         self.assertEqual(diff["confidence"]["available"], "both")
         self.assertFalse(diff["summary"]["confidence_changed"])

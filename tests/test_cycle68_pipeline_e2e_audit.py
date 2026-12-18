@@ -244,6 +244,27 @@ class PipelineEndToEndTests(unittest.TestCase):
                 break
         self.assertIsNotNone(target, "expected at least one valid observation")
         entry, obs = target
+        # Keep the perturbation producer-consistent (BH17-16):
+        # the entry summary recomputes from its observations, so
+        # the verdict moves only if the flip crosses the
+        # pass/fail boundary -- never into "unknown".
+        summary = entry["summary"]
+        passes = sum(
+            1
+            for row in entry["observations"]
+            if row.get("exact_match") and row.get("boundary_found")
+        )
+        summary["exact_and_boundary_passes"] = passes
+        summary["rate"] = passes / summary["planned"] if summary.get("aggregate_eligible") else None
+        from model_protocol_lab.diffreports import _search_verdicts
+
+        old_verdicts, _ = _search_verdicts(original)
+        new_verdicts, _ = _search_verdicts(perturbed)
+        expected_status_changes = sum(
+            1
+            for name in set(old_verdicts) | set(new_verdicts)
+            if old_verdicts.get(name, "absent") != new_verdicts.get(name, "absent")
+        )
         # Candidate name as the differ itself derives it (format.name).
         fmt = entry.get("format") if isinstance(entry, dict) else None
         candidate = fmt.get("name") if isinstance(fmt, dict) else None
@@ -255,14 +276,15 @@ class PipelineEndToEndTests(unittest.TestCase):
         diff = json.loads(proc.stdout)
         summary = diff["summary"]
         self.assertFalse(summary["identical"])
-        # Exactly one fixture cell moved; every other axis is untouched.
+        # Exactly one fixture cell moved; the verdict axis moves
+        # only where the recomputed verdicts say it must.
         self.assertEqual(summary["fixtures_flipped"], 1)
-        self.assertEqual(summary["candidates_changed_status"], 0)
+        self.assertEqual(summary["candidates_changed_status"], expected_status_changes)
         self.assertEqual(summary["config_drift_warnings"], 0)
         self.assertFalse(summary["decision_changed"])
         self.assertFalse(summary["winner_changed"])
         self.assertFalse(summary["evidence_asymmetric"])
-        self.assertEqual(diff["candidate_verdicts"], [])
+        self.assertEqual(len(diff["candidate_verdicts"]), expected_status_changes)
         changed = [d for d in diff["fixture_diffs"] if d["old"] != d["new"]]
         self.assertEqual(len(changed), 1)
         cell = changed[0]
@@ -388,7 +410,21 @@ class PipelineAdversarialTests(unittest.TestCase):
         report_dir.mkdir()
         payload = {
             "decision": "no_candidate",
-            "search": [],
+            "search": [
+                {
+                    "format": {"name": "alpha"},
+                    "summary": {
+                        "planned": 1,
+                        "attempted": 1,
+                        "exact_and_boundary_passes": 0,
+                        "aggregate_eligible": True,
+                        "rate": 0.0,
+                    },
+                    "observations": [
+                        {"fixture": "f1", "exact_match": False, "boundary_found": True}
+                    ],
+                }
+            ],
             "selected_candidate": None,
             "held_out": None,
         }

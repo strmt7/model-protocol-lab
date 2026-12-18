@@ -1655,8 +1655,37 @@ class TestDiffNumform(unittest.TestCase):
 
     def test_diff_reports_integration(self):
         """Test diff reports integration."""
-        old = {"numform": self.faithful, "decision": "x", "selected_candidate": None}
-        new = {"numform": self.plain, "decision": "x", "selected_candidate": None}
+        core = {
+            "decision": "compatible_on_fixture_set",
+            "selected_candidate": "alpha",
+            "search": [
+                {
+                    "format": {"name": "alpha"},
+                    "summary": {
+                        "planned": 1,
+                        "attempted": 1,
+                        "exact_and_boundary_passes": 1,
+                        "aggregate_eligible": True,
+                        "rate": 1.0,
+                    },
+                    "observations": [
+                        {"fixture": "f1", "exact_match": True, "boundary_found": True}
+                    ],
+                }
+            ],
+            "held_out": {
+                "summary": {
+                    "planned": 1,
+                    "attempted": 1,
+                    "exact_and_boundary_passes": 1,
+                    "aggregate_eligible": True,
+                    "rate": 1.0,
+                },
+                "observations": [{"fixture": "h1", "exact_match": True, "boundary_found": True}],
+            },
+        }
+        old = {"numform": self.faithful, **core}
+        new = {"numform": self.plain, **core}
         report = diff_reports(old, new)
         self.assertEqual(report["numform"]["available"], "both")
         self.assertTrue(report["summary"]["numform_changed"])

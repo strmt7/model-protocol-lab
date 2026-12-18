@@ -729,8 +729,64 @@ class DiffPortfolioTests(unittest.TestCase):
 
     def test_diff_reports_summary_flags_feed_identical(self):
         """Test diff reports summary flags feed identical."""
-        old = {"decision": "selected", "selected_candidate": "alpha", "search": []}
-        new = {"decision": "selected", "selected_candidate": "alpha", "search": []}
+        old = {
+            "decision": "compatible_on_fixture_set",
+            "selected_candidate": "alpha",
+            "search": [
+                {
+                    "format": {"name": "alpha"},
+                    "summary": {
+                        "planned": 1,
+                        "attempted": 1,
+                        "exact_and_boundary_passes": 1,
+                        "aggregate_eligible": True,
+                        "rate": 1.0,
+                    },
+                    "observations": [
+                        {"fixture": "f1", "exact_match": True, "boundary_found": True}
+                    ],
+                }
+            ],
+            "held_out": {
+                "summary": {
+                    "planned": 1,
+                    "attempted": 1,
+                    "exact_and_boundary_passes": 1,
+                    "aggregate_eligible": True,
+                    "rate": 1.0,
+                },
+                "observations": [{"fixture": "h1", "exact_match": True, "boundary_found": True}],
+            },
+        }
+        new = {
+            "decision": "compatible_on_fixture_set",
+            "selected_candidate": "alpha",
+            "search": [
+                {
+                    "format": {"name": "alpha"},
+                    "summary": {
+                        "planned": 1,
+                        "attempted": 1,
+                        "exact_and_boundary_passes": 1,
+                        "aggregate_eligible": True,
+                        "rate": 1.0,
+                    },
+                    "observations": [
+                        {"fixture": "f1", "exact_match": True, "boundary_found": True}
+                    ],
+                }
+            ],
+            "held_out": {
+                "summary": {
+                    "planned": 1,
+                    "attempted": 1,
+                    "exact_and_boundary_passes": 1,
+                    "aggregate_eligible": True,
+                    "rate": 1.0,
+                },
+                "observations": [{"fixture": "h1", "exact_match": True, "boundary_found": True}],
+            },
+        }
         diff = diffreports.diff_reports(old, new)
         self.assertFalse(diff["summary"]["portfolio_changed"])
         self.assertFalse(diff["summary"]["portfolio_asymmetric"])
@@ -757,9 +813,33 @@ class DiffPortfolioTests(unittest.TestCase):
     def test_stderr_summary_names_portfolio_axis_when_identical(self):
         """Test stderr summary names portfolio axis when identical."""
         report = {
-            "decision": "selected",
+            "decision": "compatible_on_fixture_set",
             "selected_candidate": "alpha",
-            "search": [],
+            "search": [
+                {
+                    "format": {"name": "alpha"},
+                    "summary": {
+                        "planned": 1,
+                        "attempted": 1,
+                        "exact_and_boundary_passes": 1,
+                        "aggregate_eligible": True,
+                        "rate": 1.0,
+                    },
+                    "observations": [
+                        {"fixture": "f1", "exact_match": True, "boundary_found": True}
+                    ],
+                }
+            ],
+            "held_out": {
+                "summary": {
+                    "planned": 1,
+                    "attempted": 1,
+                    "exact_and_boundary_passes": 1,
+                    "aggregate_eligible": True,
+                    "rate": 1.0,
+                },
+                "observations": [{"fixture": "h1", "exact_match": True, "boundary_found": True}],
+            },
             "portfolio": _portfolio_payload(),
         }
         diff = diffreports.diff_reports(report, dict(report))

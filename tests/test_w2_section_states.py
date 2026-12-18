@@ -57,7 +57,21 @@ def _base() -> dict:
     return {
         "decision": "no_candidate",
         "selected_candidate": None,
-        "search": [],
+        # One evaluable failing candidate: bound no_candidate
+        # with an exercised denominator (BH17-13/14).
+        "search": [
+            {
+                "format": {"name": "alpha"},
+                "summary": {
+                    "planned": 1,
+                    "attempted": 1,
+                    "exact_and_boundary_passes": 0,
+                    "aggregate_eligible": True,
+                    "rate": 0.0,
+                },
+                "observations": [{"fixture": "f1", "exact_match": False, "boundary_found": True}],
+            }
+        ],
         "held_out": None,
     }
 
@@ -138,9 +152,19 @@ class UnvalidatedDriftTests(unittest.TestCase):
 
 
 def _held_payload(planned: object, attempted: object, passes: object) -> dict:
-    """A results payload whose held-out stage has the given counts."""
+    """A results payload whose held-out stage has the given counts.
+
+    Producer-consistent (BH17-13/16): alpha passes search, the
+    held-out rows recompute the summary, and the decision is
+    the one the producer would have written.
+    """
     payload = _base()
+    payload["search"][0]["summary"].update({"exact_and_boundary_passes": 1, "rate": 1.0})
+    payload["search"][0]["observations"] = [
+        {"fixture": "f1", "exact_match": True, "boundary_found": True}
+    ]
     payload["selected_candidate"] = "alpha"
+    payload["decision"] = "compatible_on_fixture_set" if passes == planned else "held_out_failed"
     payload["held_out"] = {
         "candidate": "alpha",
         "summary": {
@@ -149,11 +173,21 @@ def _held_payload(planned: object, attempted: object, passes: object) -> dict:
             "attempted": attempted,
             "aggregate_eligible": True,
             "exact_and_boundary_passes": passes,
-            "rate": None,
+            "rate": passes / planned if type(planned) is int and planned else None,
             "encoded_input_tokens": 0,
             "retained_output_tokens": 0,
             "failure_code": None,
         },
+        "observations": [
+            {
+                "fixture": f"h{i}",
+                "exact_match": i < passes,
+                "boundary_found": True,
+            }
+            for i in range(attempted)
+        ]
+        if type(attempted) is int and type(passes) is int
+        else [],
     }
     return payload
 

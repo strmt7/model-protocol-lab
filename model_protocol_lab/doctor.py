@@ -1010,10 +1010,16 @@ def template_conformance(
         # The circuit breaker tripped: the section fails closed rather
         # than reporting a partial sweep as if it were complete.
         return {"status": "unavailable", "detail": exc.code, "diffs": []}
-    if not any(entry["status"] == "ok" for entry in diffs):
+    ok_count = sum(1 for entry in diffs if entry["status"] == "ok")
+    if ok_count == 0:
         # Zero token comparisons were performed; an unconditional
         # ok read as conformance measured (wave 16, BH16-11).
         return {"status": "unavailable", "detail": "no_comparisons_computed", "diffs": diffs}
+    if (len(diffs) - ok_count) * 2 > len(diffs):
+        # A minority of computed comparisons cannot carry an ok
+        # verdict for the whole sweep (wave 17, BH17-24): the
+        # same majority rule the template probe applies.
+        return {"status": "unavailable", "detail": "comparisons_inconclusive", "diffs": diffs}
     return {"status": "ok", "diffs": diffs}
 
 
@@ -1215,8 +1221,7 @@ def template_probe_section(
         if budget_hit:
             section["detail"] = "template_probe_budget_exceeded"
             return section
-        total = sum(summary["counts"].values())
-        if total and summary["inconclusive_pairs"] * 2 > total:
+        if tp.probe_inconclusive(summary["counts"], [arm["facts"] for arm in role_results]):
             # The probe could not see this template; that must not
             # read as a quiet pass.
             section["detail"] = "template_probe_inconclusive"

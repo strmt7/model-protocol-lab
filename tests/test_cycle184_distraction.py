@@ -1170,6 +1170,31 @@ class TestValidatorAndDiff(unittest.TestCase):
         base = {
             "decision": "compatible_on_fixture_set",
             "selected_candidate": "dst-a",
+            "search": [
+                {
+                    "format": {"name": "dst-a"},
+                    "summary": {
+                        "planned": 1,
+                        "attempted": 1,
+                        "exact_and_boundary_passes": 1,
+                        "aggregate_eligible": True,
+                        "rate": 1.0,
+                    },
+                    "observations": [
+                        {"fixture": "f1", "exact_match": True, "boundary_found": True}
+                    ],
+                }
+            ],
+            "held_out": {
+                "summary": {
+                    "planned": 1,
+                    "attempted": 1,
+                    "exact_and_boundary_passes": 1,
+                    "aggregate_eligible": True,
+                    "rate": 1.0,
+                },
+                "observations": [{"fixture": "h1", "exact_match": True, "boundary_found": True}],
+            },
             "distraction": self.payload,
         }
         same = diff_reports(base, copy.deepcopy(base))

@@ -265,11 +265,27 @@ class TestFrontierSectionCallout(unittest.TestCase):
 
 
 def _base(frontier):
-    """Base."""
+    """Base: a producer-consistent report (BH17-13/14 bound), so
+    the frontier axis is the only thing that can move identical."""
+    summary = {
+        "planned": 1,
+        "attempted": 1,
+        "exact_and_boundary_passes": 1,
+        "aggregate_eligible": True,
+        "rate": 1.0,
+    }
+    observation = [{"fixture": "f1", "exact_match": True, "boundary_found": True}]
     return {
         "decision": "compatible_on_fixture_set",
         "selected_candidate": "alpha",
-        "search": [],
+        "search": [
+            {
+                "format": {"name": "alpha"},
+                "summary": dict(summary),
+                "observations": [dict(observation[0])],
+            }
+        ],
+        "held_out": {"summary": dict(summary), "observations": [dict(observation[0])]},
         "budget_frontier": frontier,
     }
 
@@ -298,6 +314,10 @@ class TestDiffFloor(unittest.TestCase):
         """Test floor change flips identical."""
         old = _payload([[2, 5]], max_tokens=10)
         new = _payload([[2, 6]], max_tokens=10)
+        # Control: equal floors on the bound base read identical,
+        # so the floor change below is the sole discriminator.
+        control = diff_reports(_base(old), _base(old), old_label="a", new_label="b")
+        self.assertTrue(control["summary"]["identical"])
         report = diff_reports(_base(old), _base(new), old_label="a", new_label="b")
         self.assertFalse(report["summary"]["identical"])
         self.assertTrue(report["frontier"]["safe_budget_floor"]["changed"])

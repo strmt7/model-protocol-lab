@@ -690,37 +690,128 @@ def _verdict(summary: Any) -> str:
     return "pass" if passes == planned else "fail"
 
 
-def _search_verdicts(result: dict[str, Any]) -> tuple[dict[str, str], dict[str, int | None]]:
-    """Per-candidate search verdicts plus per-candidate planned counts.
+def _search_entries(result: dict[str, Any]) -> list[Any]:
+    """The result's search entries as a list ([] when not a list).
 
-    Both come from the candidate's first "search" entry (duplicate names
-    are first-wins). The planned count matters because a "pass" verdict
-    means "all *planned* fixtures passed" -- planned 2 vs 50 with no
-    evidence on either side must not compare as silently identical.
-    ``None`` marks a malformed/missing summary; it compares as its own
-    distinct value so it still shows up in drift.
+    Shape-gated replacement for ``result.get("search") or []``: a
+    truthy scalar search value must degrade to no entries, never
+    escape as a raw ``TypeError`` from iterating it (BH17-8).
+    """
+    search = result.get("search")
+    return search if type(search) is list else []
+
+
+def _bound_verdict(summary: Any, observations: Any) -> str:
+    """``_verdict`` bound to the recorded observations (BH17-16).
+
+    When observations are recorded, the summary must recompute from
+    them: ``attempted`` equals the row count, the pass counter
+    equals the rows passing exactly with a boundary, every row is
+    well-formed, and fixture ids are distinct. Any disagreement
+    degrades the verdict to ``"unknown"`` -- a summary that
+    contradicts its own evidence proves nothing, so it must not
+    diff as a pass against a genuine run. Stripped evidence (no
+    observation list) keeps the summary-only verdict, mirroring
+    ``verify``'s binding discipline.
+    """
+    verdict = _verdict(summary)
+    if verdict == "unknown" or type(observations) is not list:
+        return verdict
+    attempted = summary.get("attempted") if type(summary) is dict else None
+    if type(attempted) is not int or attempted != len(observations):
+        return "unknown"
+    seen: set[str] = set()
+    counted = 0
+    for obs in observations:
+        if (
+            type(obs) is not dict
+            or type(obs.get("fixture")) is not str
+            or not obs["fixture"]
+            or type(obs.get("exact_match")) is not bool
+            or type(obs.get("boundary_found")) is not bool
+        ):
+            return "unknown"
+        if obs["fixture"] in seen:
+            return "unknown"
+        seen.add(obs["fixture"])
+        if obs["exact_match"] and obs["boundary_found"]:
+            counted += 1
+    if summary.get("exact_and_boundary_passes") != counted:
+        return "unknown"
+    return verdict
+
+
+def _entry_verdict(entry: Any) -> str:
+    """One search entry's observation-bound verdict."""
+    if type(entry) is not dict:
+        return "unknown"
+    return _bound_verdict(entry.get("summary"), entry.get("observations"))
+
+
+def _search_accounting(
+    result: dict[str, Any],
+) -> tuple[dict[str, str], dict[str, int | None], int, frozenset[str]]:
+    """Per-candidate verdicts with dropped-entry accounting.
+
+    Returns ``(verdicts, planned_counts, dropped, duplicated)``.
+    An entry ``_candidate_name`` rejects (non-dict, or a missing /
+    non-string / empty ``format.name``) is *dropped*: counted, not
+    silently invisible, because content that was not compared
+    cannot support an identical verdict (BH17-15). A repeated
+    candidate name is ambiguous evidence -- two entries claiming
+    one candidate -- so the name's verdict degrades to
+    ``"unknown"``, its planned count to ``None``, and each repeat
+    counts as dropped (BH17-16). Verdicts are observation-bound
+    via ``_entry_verdict``.
     """
     verdicts: dict[str, str] = {}
     planned_counts: dict[str, int | None] = {}
-    for entry in result.get("search") or []:
+    dropped = 0
+    duplicated: set[str] = set()
+    for entry in _search_entries(result):
         name = _candidate_name(entry)
-        if name is None or name in verdicts:
+        if name is None:
+            dropped += 1
+            continue
+        if name in verdicts:
+            dropped += 1
+            duplicated.add(name)
             continue
         summary = entry.get("summary") if type(entry) is dict else None
-        verdicts[name] = _verdict(summary)
+        verdicts[name] = _entry_verdict(entry)
         planned = summary.get("planned") if type(summary) is dict else None
         planned_counts[name] = planned if type(planned) is int else None
+    for name in duplicated:
+        verdicts[name] = "unknown"
+        planned_counts[name] = None
+    return verdicts, planned_counts, dropped, frozenset(duplicated)
+
+
+def _search_verdicts(result: dict[str, Any]) -> tuple[dict[str, str], dict[str, int | None]]:
+    """Per-candidate search verdicts plus per-candidate planned counts.
+
+    Verdicts are observation-bound (``_bound_verdict``) and a
+    duplicated candidate name degrades to ``"unknown"`` (see
+    ``_search_accounting``). The planned count matters because a
+    "pass" verdict means "all *planned* fixtures passed" --
+    planned 2 vs 50 with no evidence on either side must not
+    compare as silently identical. ``None`` marks a
+    malformed/missing summary; it compares as its own distinct
+    value so it still shows up in drift.
+    """
+    verdicts, planned_counts, _dropped, _duplicated = _search_accounting(result)
     return verdicts, planned_counts
 
 
 def _held_verdict(result: dict[str, Any]) -> tuple[str | None, str]:
-    """Return the held verdict."""
+    """Return the held verdict, bound to the held observations."""
     winner = result.get("selected_candidate")
     if type(winner) is not str or not winner:
         return None, "absent"
     held = result.get("held_out")
     summary = held.get("summary") if type(held) is dict else None
-    return winner, _verdict(summary)
+    observations = held.get("observations") if type(held) is dict else None
+    return winner, _bound_verdict(summary, observations)
 
 
 def _held_counts(result: dict[str, Any]) -> tuple[str | None, dict[str, int | None]]:
@@ -745,6 +836,109 @@ def _held_counts(result: dict[str, Any]) -> tuple[str | None, dict[str, int | No
         value = summary.get(field) if type(summary) is dict else None
         counts[field] = value if type(value) is int else None
     return name, counts
+
+
+#: Decisions a saved artifact can legitimately carry (mirror of
+#: ``verify._KNOWN_DECISIONS``; the two instruments stay independent
+#: N-version mirrors, cross-pinned by test).
+_KNOWN_DECISIONS = frozenset(
+    {
+        "compatible_on_fixture_set",
+        "held_out_failed",
+        "ambiguous",
+        "no_candidate",
+        "cancelled",
+        "failed",
+    }
+)
+
+
+def _replay_decision(result: dict[str, Any]) -> tuple[str, str | None] | None:
+    """Re-derive ``(decision, winner)`` from the recorded evidence.
+
+    Independent mirror of ``verify._replay_selection`` over this
+    module's own observation-bound verdicts (BH17-13): the search
+    aborts at the first entry whose summary is not
+    aggregate-eligible (its recorded status is the decision);
+    otherwise the unique passing candidate is carried to the
+    held-out stage. ``None`` means the decision cannot be
+    recomputed -- a malformed entry, an inconsistent summary, or
+    a missing held-out record -- so no stored decision can be
+    trusted against it. Stricter than verify on inconsistent
+    summaries: an artifact whose summaries contradict their
+    observations is not verify-clean either, and the diff must
+    not certify its decision.
+    """
+    verdicts, _planned, _dropped, _duplicated = _search_accounting(result)
+    for entry in _search_entries(result):
+        name = _candidate_name(entry)
+        if name is None:
+            return None
+        summary = entry.get("summary") if type(entry) is dict else None
+        if type(summary) is not dict:
+            return None
+        if summary.get("aggregate_eligible") is not True:
+            status = summary.get("status")
+            return (status if type(status) is str else "failed"), None
+        if verdicts[name] == "unknown":
+            return None
+    winners = [name for name, verdict in verdicts.items() if verdict == "pass"]
+    if not winners:
+        return "no_candidate", None
+    if len(winners) > 1:
+        return "ambiguous", None
+    winner = winners[0]
+    held = result.get("held_out")
+    if type(held) is not dict:
+        return None
+    held_summary = held.get("summary")
+    if type(held_summary) is not dict:
+        return None
+    if held_summary.get("aggregate_eligible") is not True:
+        status = held_summary.get("status")
+        return (status if type(status) is str else "failed"), winner
+    held_verdict = _bound_verdict(held_summary, held.get("observations"))
+    if held_verdict == "pass":
+        return "compatible_on_fixture_set", winner
+    if held_verdict == "fail":
+        return "held_out_failed", winner
+    return None
+
+
+def _decision_bound(result: dict[str, Any]) -> bool:
+    """Whether the stored decision/winner recompute from evidence.
+
+    Bound means: the stored decision is in the known vocabulary,
+    the replay derives it, and the stored winner (normalized like
+    ``_held_verdict``) matches the replayed winner. A stored
+    ``"cancelled"`` whose replay reaches selection is unbound:
+    the cancel signal is not recorded, so a cancelled run is not
+    evidence of no regression (mirrors verify's
+    ``cancel_unverifiable``).
+    """
+    stored = result.get("decision")
+    if type(stored) is not str or stored not in _KNOWN_DECISIONS:
+        return False
+    replay = _replay_decision(result)
+    if replay is None:
+        return False
+    expected_decision, expected_winner = replay
+    if stored == "cancelled" and expected_decision != "cancelled":
+        return False
+    winner = result.get("selected_candidate")
+    winner = winner if type(winner) is str and winner else None
+    return stored == expected_decision and winner == expected_winner
+
+
+def _verdicts_evaluable(result: dict[str, Any]) -> bool:
+    """Whether the run exercised at least one pass/fail verdict.
+
+    The denominator rule (BH17-14): a comparison whose sides
+    carry no evaluable candidate verdict compared nothing, so it
+    cannot read identical.
+    """
+    verdicts, _planned, _dropped, _duplicated = _search_accounting(result)
+    return any(verdict in ("pass", "fail") for verdict in verdicts.values())
 
 
 def _fixture_outcomes(observations: Any) -> tuple[dict[str, str], int]:
@@ -799,16 +993,20 @@ def _stage_evidence(
     -------
     tuple[dict[str, dict[str, str]], int, bool]
         Candidate-to-fixture outcomes, count of skipped rows, and whether
-        any usable evidence was present. Repeated candidate names use the
-        last entry with usable evidence.
+        any usable evidence was present. A repeated candidate name is
+        ambiguous evidence and contributes none (BH17-16).
     """
     per_candidate: dict[str, dict[str, str]] = {}
     skipped = 0
     if stage == "search":
-        entries = result.get("search") or []
-        for entry in entries:
+        # A duplicated candidate name is ambiguous evidence: its
+        # observations are excluded entirely rather than letting
+        # first-wins verdicts and last-wins evidence describe
+        # different entries (BH17-16).
+        _verdicts, _planned, _dropped, duplicated = _search_accounting(result)
+        for entry in _search_entries(result):
             name = _candidate_name(entry)
-            if name is None:
+            if name is None or name in duplicated:
                 continue
             observations = entry.get("observations") if type(entry) is dict else None
             outcomes, skipped_here = _fixture_outcomes(observations)
@@ -845,16 +1043,26 @@ def _config_snapshot(result: dict[str, Any]) -> dict[str, Any]:
     # stability of the sorted() output contract.
     names: list[str] = []
     seen: set[str] = set()
-    for entry in result.get("search") or []:
+    for entry in _search_entries(result):
         name = _candidate_name(entry)
         if name is not None and name not in seen:
             seen.add(name)
             names.append(name)
+    # A duplicated candidate name is ambiguous evidence; its
+    # boundary ids are excluded like its fixture evidence
+    # (BH17-16), so no axis describes a different entry than the
+    # verdict axis does.
+    _verdicts, _planned, _dropped, duplicated = _search_accounting(result)
     boundaries: dict[str, list[int]] = {}
-    for entry in result.get("search") or []:
+    for entry in _search_entries(result):
         name = _candidate_name(entry)
         ids = entry.get("boundary_token_ids") if type(entry) is dict else None
-        if name is not None and type(ids) is list and all(type(token) is int for token in ids):
+        if (
+            name is not None
+            and name not in duplicated
+            and type(ids) is list
+            and all(type(token) is int for token in ids)
+        ):
             boundaries[name] = list(ids)
     max_new_tokens = result.get("max_new_tokens")
     fingerprint = result.get("backend_fingerprint")
@@ -1395,6 +1603,18 @@ _VERDICT_RANK = {  # nosec B105 -- verdict vocabulary, not a credential
 }
 
 
+def _dict_entries(value: Any) -> list[dict[str, Any]]:
+    """Dict entries of a list-shaped diff field ([] otherwise).
+
+    Shape-gated replacement for ``diff.get(...) or []`` iteration:
+    a truthy scalar must degrade to no entries, never escape as a
+    raw ``TypeError`` (BH17-8).
+    """
+    if type(value) is not list:
+        return []
+    return [entry for entry in value if type(entry) is dict]
+
+
 def _gate_events(diff: dict[str, Any]) -> tuple[int, int]:
     """Count gate regression/improvement events in a finished diff.
 
@@ -1405,16 +1625,27 @@ def _gate_events(diff: dict[str, Any]) -> tuple[int, int]:
     transitions through ``absent`` are not flips (the payload's own
     definition requires both outcomes in {pass, fail}), and a winner
     change between two present winners is neither a loss nor a gain.
+
+    Two evidence-integrity refinements (BH17-13/14): a verdict
+    transition involving ``"unknown"`` is not an event -- unknown
+    is the absence of a measurement, not a quality rank, so
+    absent->unknown must not count as an improvement; and when a
+    stored decision does not recompute from its evidence
+    (``decision_unbound``), decision/winner changes are not
+    events either -- the gate is unavailable regardless, and
+    counting a forged decision change would dress it as signal.
     """
     regressions = 0
     improvements = 0
-    for entry in diff.get("fixture_diffs") or []:
+    for entry in _dict_entries(diff.get("fixture_diffs")):
         if entry.get("old") == "pass" and entry.get("new") == "fail":
             regressions += 1
         elif entry.get("old") == "fail" and entry.get("new") == "pass":
             improvements += 1
-    for change in diff.get("candidate_verdicts") or []:
+    for change in _dict_entries(diff.get("candidate_verdicts")):
         old_value, new_value = change.get("old"), change.get("new")
+        if old_value == "unknown" or new_value == "unknown":
+            continue
         old_rank = _VERDICT_RANK.get(old_value) if type(old_value) is str else None
         new_rank = _VERDICT_RANK.get(new_value) if type(new_value) is str else None
         if old_rank is None or new_rank is None or old_rank == new_rank:
@@ -1423,14 +1654,17 @@ def _gate_events(diff: dict[str, Any]) -> tuple[int, int]:
             regressions += 1
         else:
             improvements += 1
-    decision = diff.get("decision") or {}
-    if decision.get("changed"):
+    summary = diff.get("summary")
+    if type(summary) is dict and summary.get("decision_unbound"):
+        return regressions, improvements
+    decision = diff.get("decision")
+    if type(decision) is dict and decision.get("changed"):
         if decision.get("old") == "compatible_on_fixture_set":
             regressions += 1
         elif decision.get("new") == "compatible_on_fixture_set":
             improvements += 1
-    winner = diff.get("winner") or {}
-    if winner.get("changed"):
+    winner = diff.get("winner")
+    if type(winner) is dict and winner.get("changed"):
         if winner.get("new") is None:
             regressions += 1
         elif winner.get("old") is None:
@@ -1453,12 +1687,34 @@ def _classify_gate(
     regressions inside the tolerated maximum -- is ``change``: the
     gate passes and both direction counts stay printed, so nothing
     is hidden behind the neutral word.
+
+    ``unavailable`` also covers the evidence-integrity failures
+    (BH17-13/14/15): a stored decision that does not recompute
+    from its evidence, a comparison with no evaluable candidate
+    verdicts on a side, or search entries that had to be dropped
+    as malformed/duplicated. In each case the comparison did not
+    exercise the denominator a judgement needs. Hand-built diff
+    dicts predating those summary keys keep the old behavior via
+    the ``.get`` defaults.
     """
     regressions, improvements = _gate_events(diff)
     summary = diff["summary"]
+    evidence = diff.get("evidence")
+    dropped = evidence.get("dropped_entries") if type(evidence) is dict else None
+    dropped_total = 0
+    if type(dropped) is dict:
+        for side in ("old", "new"):
+            count = dropped.get(side)
+            if type(count) is int and count > 0:
+                dropped_total += count
     if summary["identical"]:
         verdict = "no_change"
-    elif summary["evidence_asymmetric"]:
+    elif (
+        summary["evidence_asymmetric"]
+        or summary.get("decision_unbound", False)
+        or not summary.get("verdicts_evaluable", True)
+        or dropped_total > 0
+    ):
         verdict = "unavailable"
     elif regressions > max_regressions:
         verdict = "regression"
@@ -1596,6 +1852,23 @@ def _write_junit(path: Any, xml_text: str) -> bool:
     return True
 
 
+def _gate_unavailable_reason(diff: dict[str, Any]) -> str:
+    """Why the gate could not judge, for JUnit skip messages."""
+    summary = diff.get("summary")
+    if type(summary) is dict and summary.get("decision_unbound"):
+        return (
+            "gate verdict unavailable: a stored decision does not "
+            "recompute from the recorded evidence"
+        )
+    evidence = diff.get("evidence")
+    dropped = evidence.get("dropped_entries") if type(evidence) is dict else None
+    if type(dropped) is dict and (dropped.get("old") or dropped.get("new")):
+        return "gate verdict unavailable: malformed or duplicated search entries were dropped"
+    if type(summary) is dict and summary.get("verdicts_evaluable") is False:
+        return "gate verdict unavailable: no evaluable candidate verdicts"
+    return "gate verdict unavailable: evidence asymmetric"
+
+
 def _diff_junit_suites(diff: dict[str, Any], gate: dict[str, Any] | None) -> list[dict[str, Any]]:
     """Build JUnit suites for a diff: one per compared candidate.
 
@@ -1607,15 +1880,23 @@ def _diff_junit_suites(diff: dict[str, Any], gate: dict[str, Any] | None) -> lis
     as not comparable in pass/fail terms -- the suite never claims
     fixture coverage the evidence does not support. When the gate
     verdict is ``unavailable`` the candidate testcases are emitted
-    as skipped: the gate could not judge them.
+    as skipped: the gate could not judge them. An unavailable
+    gate with no candidate suites still emits one skipped
+    testcase, so JUnit never reports a zero-test green run for a
+    comparison that judged nothing (BH17-14).
     """
     verdict_changes: dict[str, list[dict[str, Any]]] = {}
-    for change in diff.get("candidate_verdicts") or []:
-        verdict_changes.setdefault(change["candidate"], []).append(change)
+    for change in _dict_entries(diff.get("candidate_verdicts")):
+        name = change.get("candidate")
+        if type(name) is str:
+            verdict_changes.setdefault(name, []).append(change)
     fixture_entries: dict[str, list[dict[str, Any]]] = {}
-    for entry in diff.get("fixture_diffs") or []:
-        fixture_entries.setdefault(entry["candidate"], []).append(entry)
+    for entry in _dict_entries(diff.get("fixture_diffs")):
+        name = entry.get("candidate")
+        if type(name) is str:
+            fixture_entries.setdefault(name, []).append(entry)
     unavailable = gate is not None and gate["verdict"] == "unavailable"
+    unavailable_reason = _gate_unavailable_reason(diff) if unavailable else ""
     suites: list[dict[str, Any]] = []
     for name in sorted(set(verdict_changes) | set(fixture_entries)):
         cases: list[dict[str, Any]] = []
@@ -1627,7 +1908,7 @@ def _diff_junit_suites(diff: dict[str, Any], gate: dict[str, Any] | None) -> lis
             message = f"{change.get('old')} -> {change.get('new')}"
             if unavailable:
                 status = "skipped"
-                message = "gate verdict unavailable: evidence asymmetric"
+                message = unavailable_reason
             elif regressed:
                 status = "failed"
             else:
@@ -1663,6 +1944,21 @@ def _diff_junit_suites(diff: dict[str, Any], gate: dict[str, Any] | None) -> lis
                 }
             )
         suites.append({"name": name, "cases": cases})
+    if unavailable and not suites:
+        suites.append(
+            {
+                "name": "diff-reports",
+                "cases": [
+                    {
+                        "classname": "diff-reports",
+                        "name": "gate verdict",
+                        "status": "skipped",
+                        "message": unavailable_reason,
+                        "detail": unavailable_reason,
+                    }
+                ],
+            }
+        )
     return suites
 
 

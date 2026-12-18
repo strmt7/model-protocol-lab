@@ -1415,9 +1415,35 @@ class DiffFewshotTests(unittest.TestCase):
         def report(**kwargs):
             """Report."""
             return {
-                "decision": "select_best",
+                "decision": "compatible_on_fixture_set",
                 "selected_candidate": "c",
-                "search": [],
+                "search": [
+                    {
+                        "format": {"name": "c"},
+                        "summary": {
+                            "planned": 1,
+                            "attempted": 1,
+                            "exact_and_boundary_passes": 1,
+                            "aggregate_eligible": True,
+                            "rate": 1.0,
+                        },
+                        "observations": [
+                            {"fixture": "f1", "exact_match": True, "boundary_found": True}
+                        ],
+                    }
+                ],
+                "held_out": {
+                    "summary": {
+                        "planned": 1,
+                        "attempted": 1,
+                        "exact_and_boundary_passes": 1,
+                        "aggregate_eligible": True,
+                        "rate": 1.0,
+                    },
+                    "observations": [
+                        {"fixture": "h1", "exact_match": True, "boundary_found": True}
+                    ],
+                },
                 "fewshot": _diff_payload(**kwargs),
             }
 
@@ -1426,7 +1452,37 @@ class DiffFewshotTests(unittest.TestCase):
         self.assertFalse(diff["summary"]["identical"])
         diff2 = diffreports.diff_reports(
             report(gain=1.0),
-            {"decision": "select_best", "selected_candidate": "c", "search": []},
+            {
+                "decision": "compatible_on_fixture_set",
+                "selected_candidate": "c",
+                "search": [
+                    {
+                        "format": {"name": "c"},
+                        "summary": {
+                            "planned": 1,
+                            "attempted": 1,
+                            "exact_and_boundary_passes": 1,
+                            "aggregate_eligible": True,
+                            "rate": 1.0,
+                        },
+                        "observations": [
+                            {"fixture": "f1", "exact_match": True, "boundary_found": True}
+                        ],
+                    }
+                ],
+                "held_out": {
+                    "summary": {
+                        "planned": 1,
+                        "attempted": 1,
+                        "exact_and_boundary_passes": 1,
+                        "aggregate_eligible": True,
+                        "rate": 1.0,
+                    },
+                    "observations": [
+                        {"fixture": "h1", "exact_match": True, "boundary_found": True}
+                    ],
+                },
+            },
         )
         self.assertTrue(diff2["summary"]["fewshot_asymmetric"])
         self.assertFalse(diff2["summary"]["identical"])

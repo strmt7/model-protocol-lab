@@ -894,7 +894,27 @@ class FixturesValidationTests(unittest.TestCase):
 class DiffReportsValidationTests(unittest.TestCase):
     """`diff-reports`: fixed error-code table (exit 1, stderr, no traceback)."""
 
-    MINIMAL = {"decision": "x", "search": [], "selected_candidate": None, "held_out": None}
+    # Bound no_candidate with one evaluable failing candidate
+    # (BH17-13/14): a shape-valid report whose self-diff is
+    # identical, used as the valid side of the error-code cases.
+    MINIMAL = {
+        "decision": "no_candidate",
+        "search": [
+            {
+                "format": {"name": "alpha"},
+                "summary": {
+                    "planned": 1,
+                    "attempted": 1,
+                    "exact_and_boundary_passes": 0,
+                    "aggregate_eligible": True,
+                    "rate": 0.0,
+                },
+                "observations": [{"fixture": "f1", "exact_match": False, "boundary_found": True}],
+            }
+        ],
+        "selected_candidate": None,
+        "held_out": None,
+    }
 
     @staticmethod
     def _write(tmp: Path, name: str, data) -> Path:

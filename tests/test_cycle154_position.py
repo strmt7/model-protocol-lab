@@ -881,7 +881,36 @@ class DiffPositionTests(unittest.TestCase):
 
     def test_feeds_identical(self):
         """Test feeds identical."""
-        old_report = {"decision": "x", "winner": "y", "position": _position_payload()}
+        old_report = {
+            "decision": "compatible_on_fixture_set",
+            "selected_candidate": "alpha",
+            "search": [
+                {
+                    "format": {"name": "alpha"},
+                    "summary": {
+                        "planned": 1,
+                        "attempted": 1,
+                        "exact_and_boundary_passes": 1,
+                        "aggregate_eligible": True,
+                        "rate": 1.0,
+                    },
+                    "observations": [
+                        {"fixture": "f1", "exact_match": True, "boundary_found": True}
+                    ],
+                }
+            ],
+            "held_out": {
+                "summary": {
+                    "planned": 1,
+                    "attempted": 1,
+                    "exact_and_boundary_passes": 1,
+                    "aggregate_eligible": True,
+                    "rate": 1.0,
+                },
+                "observations": [{"fixture": "h1", "exact_match": True, "boundary_found": True}],
+            },
+            "position": _position_payload(),
+        }
         new_report = copy.deepcopy(old_report)
         diff = diff_reports(old_report, new_report)
         self.assertTrue(diff["summary"]["identical"])
@@ -953,7 +982,35 @@ class PositionCoverageTests(unittest.TestCase):
     @staticmethod
     def _reports(old_pos, new_pos):
         """Reports."""
-        base = {"decision": "selected", "winner": "alpha"}
+        base = {
+            "decision": "compatible_on_fixture_set",
+            "selected_candidate": "alpha",
+            "search": [
+                {
+                    "format": {"name": "alpha"},
+                    "summary": {
+                        "planned": 1,
+                        "attempted": 1,
+                        "exact_and_boundary_passes": 1,
+                        "aggregate_eligible": True,
+                        "rate": 1.0,
+                    },
+                    "observations": [
+                        {"fixture": "f1", "exact_match": True, "boundary_found": True}
+                    ],
+                }
+            ],
+            "held_out": {
+                "summary": {
+                    "planned": 1,
+                    "attempted": 1,
+                    "exact_and_boundary_passes": 1,
+                    "aggregate_eligible": True,
+                    "rate": 1.0,
+                },
+                "observations": [{"fixture": "h1", "exact_match": True, "boundary_found": True}],
+            },
+        }
         return {**base, "position": old_pos}, {**base, "position": new_pos}
 
     def test_summary_position_only_in_old(self):

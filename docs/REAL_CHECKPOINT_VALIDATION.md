@@ -295,6 +295,12 @@ statement with executed evidence.
   (`docs/evidence/2026-12-16-template-probe/doctor_tinyllama.json`):
   all 8 frozen word-swap pairs exercised, **clean 8/8**,
   40 renders, `findings: []`, both role arms `unchanged`.
+  The record was re-banked on 2026-12-18 under probe protocol
+  version 2 (the inconclusive aggregation gained the
+  unverifiable/dropped classes and the role-arm denominator,
+  BH17-23): same outcome -- clean 8/8, 40 renders, no
+  findings -- with the checkpoint's declared specials now
+  recorded in the report (`bos`/`eos`/`pad`/`unk`).
   Scoped to that probe set, the template shows no
   content-conditional logic outside the swapped span and no
   in-span content mismatch. Template conformance on the

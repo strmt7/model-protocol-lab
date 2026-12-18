@@ -1380,9 +1380,35 @@ class DiffDeliforgeTests(unittest.TestCase):
         def report(gaps):
             """Report."""
             return {
-                "decision": "select_best",
+                "decision": "compatible_on_fixture_set",
                 "selected_candidate": "chatml",
-                "search": [],
+                "search": [
+                    {
+                        "format": {"name": "chatml"},
+                        "summary": {
+                            "planned": 1,
+                            "attempted": 1,
+                            "exact_and_boundary_passes": 1,
+                            "aggregate_eligible": True,
+                            "rate": 1.0,
+                        },
+                        "observations": [
+                            {"fixture": "f1", "exact_match": True, "boundary_found": True}
+                        ],
+                    }
+                ],
+                "held_out": {
+                    "summary": {
+                        "planned": 1,
+                        "attempted": 1,
+                        "exact_and_boundary_passes": 1,
+                        "aggregate_eligible": True,
+                        "rate": 1.0,
+                    },
+                    "observations": [
+                        {"fixture": "h1", "exact_match": True, "boundary_found": True}
+                    ],
+                },
                 "deliforge": _diff_payload(gaps=gaps),
             }
 
@@ -1391,7 +1417,37 @@ class DiffDeliforgeTests(unittest.TestCase):
         self.assertFalse(diff["summary"]["identical"])
         diff2 = diffreports.diff_reports(
             report((1.0,)),
-            {"decision": "select_best", "selected_candidate": "chatml", "search": []},
+            {
+                "decision": "compatible_on_fixture_set",
+                "selected_candidate": "chatml",
+                "search": [
+                    {
+                        "format": {"name": "chatml"},
+                        "summary": {
+                            "planned": 1,
+                            "attempted": 1,
+                            "exact_and_boundary_passes": 1,
+                            "aggregate_eligible": True,
+                            "rate": 1.0,
+                        },
+                        "observations": [
+                            {"fixture": "f1", "exact_match": True, "boundary_found": True}
+                        ],
+                    }
+                ],
+                "held_out": {
+                    "summary": {
+                        "planned": 1,
+                        "attempted": 1,
+                        "exact_and_boundary_passes": 1,
+                        "aggregate_eligible": True,
+                        "rate": 1.0,
+                    },
+                    "observations": [
+                        {"fixture": "h1", "exact_match": True, "boundary_found": True}
+                    ],
+                },
+            },
         )
         self.assertTrue(diff2["summary"]["deliforge_asymmetric"])
         self.assertFalse(diff2["summary"]["identical"])

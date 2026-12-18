@@ -5,9 +5,13 @@ find two docstrings whose claims did not match the (pinned, unchanged)
 code behavior. The docstrings were corrected in cycle 28; these tests pin
 the code behavior so a future doc edit cannot quietly lie again:
 
-1. Duplicate candidate names in "search": verdicts are first-wins
-   (``_search_verdicts`` skips repeat names), but per-fixture evidence is
-   LAST-wins (``_stage_evidence`` has no repeat-name guard).
+1. Duplicate candidate names in "search" (contract changed in
+   cycle 249, BH17-16): the name degrades to an "unknown" verdict
+   and contributes no per-fixture evidence -- two entries under
+   one name are contradictory records, and the earlier
+   first-wins-verdict/last-wins-evidence split let one report
+   produce a regression verdict and fixture improvements from
+   the same entries.
 2. Fixture-set drift gating is a single any-stage flag per side: one side
    carrying only search evidence and the other only held-out evidence
    still emits ``fixtures:search``/``fixtures:held_out`` drift entries and
@@ -35,7 +39,7 @@ def _summary(planned: int, passes: int) -> dict[str, Any]:
 
 
 class EvidenceDuplicateNameContractTests(unittest.TestCase):
-    """Verdicts first-wins, evidence last-wins on duplicate candidate names."""
+    """Duplicate names: verdict unknown, evidence excluded (BH17-16)."""
 
     @staticmethod
     def _dup_run() -> dict[str, Any]:
@@ -60,20 +64,22 @@ class EvidenceDuplicateNameContractTests(unittest.TestCase):
             "held_out": None,
         }
 
-    def test_verdicts_first_wins(self) -> None:
-        """The verdict uses the FIRST entry's summary (pass)."""
-        verdicts, _ = diffreports._search_verdicts(self._dup_run())
-        self.assertEqual(verdicts, {"dup": "pass"})
+    def test_verdicts_degrade_to_unknown(self) -> None:
+        """A duplicated name's verdict is unknown, planned None."""
+        verdicts, planned = diffreports._search_verdicts(self._dup_run())
+        self.assertEqual(verdicts, {"dup": "unknown"})
+        self.assertEqual(planned, {"dup": None})
 
-    def test_evidence_last_wins(self) -> None:
-        """The evidence map uses the SECOND entry's observations (last-wins)."""
+    def test_evidence_excluded(self) -> None:
+        """The evidence map carries nothing for a duplicated name."""
         evidence, _, present = diffreports._stage_evidence(self._dup_run(), "search")
-        self.assertTrue(present)
-        self.assertEqual(evidence, {"dup": {"f1": "fail", "f2": "pass"}})
+        self.assertFalse(present)
+        self.assertEqual(evidence, {})
 
-    def test_later_entry_without_usable_evidence_keeps_earlier(self) -> None:
-        """A later duplicate with no usable observations leaves the earlier
-        entry's outcomes in place (no repeat-name guard AND no empty-overwrite).
+    def test_later_entry_without_usable_evidence_still_excluded(self) -> None:
+        """A later duplicate with no usable observations still
+        excludes the name: the contradiction is the duplication
+        itself, not the second entry's evidence.
         """
         run = {
             "decision": "s",
@@ -96,8 +102,8 @@ class EvidenceDuplicateNameContractTests(unittest.TestCase):
             "held_out": None,
         }
         evidence, _, present = diffreports._stage_evidence(run, "search")
-        self.assertTrue(present)
-        self.assertEqual(evidence, {"dup": {"f1": "pass"}})
+        self.assertFalse(present)
+        self.assertEqual(evidence, {})
 
 
 class FixtureSetDriftGatingContractTests(unittest.TestCase):

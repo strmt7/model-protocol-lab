@@ -66,12 +66,6 @@
       "stage": "search"
     },
     {
-      "candidate": "chatml",
-      "new": "pass",
-      "old": "absent",
-      "stage": "held_out"
-    },
-    {
       "candidate": "llama3",
       "new": "absent",
       "old": "pass",
@@ -127,8 +121,8 @@
     "changed": false
   },
   "decision": {
-    "changed": false,
-    "new": "compatible_on_fixture_set",
+    "changed": true,
+    "new": "no_candidate",
     "old": "compatible_on_fixture_set"
   },
   "deliforge": {
@@ -154,6 +148,10 @@
     "changed": false
   },
   "evidence": {
+    "dropped_entries": {
+      "new": 0,
+      "old": 0
+    },
     "new": false,
     "old": false,
     "skipped_observations": {
@@ -777,7 +775,7 @@
     "budget_changed": false,
     "cache_profile_asymmetric": false,
     "cache_profile_changed": false,
-    "candidates_changed_status": 2,
+    "candidates_changed_status": 1,
     "canonical_form_asymmetric": false,
     "canonical_form_changed": false,
     "choice_audit_asymmetric": false,
@@ -795,7 +793,8 @@
     "contamination_changed": false,
     "dateline_asymmetric": false,
     "dateline_changed": false,
-    "decision_changed": false,
+    "decision_changed": true,
+    "decision_unbound": false,
     "deliforge_asymmetric": false,
     "deliforge_changed": false,
     "density_asymmetric": false,
@@ -882,6 +881,7 @@
     "unvalidated_drift_sections": [],
     "verbosity_asymmetric": false,
     "verbosity_changed": false,
+    "verdicts_evaluable": true,
     "winner_changed": true,
     "ws_canonical_asymmetric": false,
     "ws_canonical_changed": false
@@ -975,7 +975,7 @@
   },
   "winner": {
     "changed": true,
-    "new": "chatml",
+    "new": null,
     "old": "llama3"
   },
   "ws_canonical": {

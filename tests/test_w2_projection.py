@@ -173,7 +173,23 @@ class EvidenceExclusionDegradationTests(unittest.TestCase):
             "schema_version": 1,
             "decision": "no_candidate",
             "selected_candidate": None,
-            "search": [],
+            # One evaluable failing candidate: bound no_candidate
+            # with an exercised denominator (BH17-13/14).
+            "search": [
+                {
+                    "format": {"name": "alpha"},
+                    "summary": {
+                        "planned": 1,
+                        "attempted": 1,
+                        "exact_and_boundary_passes": 0,
+                        "aggregate_eligible": True,
+                        "rate": 0.0,
+                    },
+                    "observations": [
+                        {"fixture": "f1", "exact_match": False, "boundary_found": True}
+                    ],
+                }
+            ],
             "held_out": None,
             section_key: section,
         }

@@ -59,16 +59,18 @@ def _sample() -> dict:
 
 
 def _perturbed() -> dict:
-    """The golden pair-B input: winner flips and one verdict degrades.
+    """The golden pair-B input: the winner degrades and is lost.
 
-    The degraded summary stays producer-consistent: the stored rate
-    is recomputed from the new pass count, because the diff verdict
-    binds the headline rate to passes/planned (BH16-16) -- an
-    unrecomputed rate would read "unknown" (inconsistent headline),
-    not the intended "fail".
+    The perturbed report stays producer-consistent end to end:
+    the degraded summary's stored rate is recomputed from the
+    new pass count (BH16-16 binding), and the decision/winner
+    are what the producer would have written for the degraded
+    evidence -- no search winner remains, so the decision is
+    ``no_candidate`` with no held-out stage (BH17-13 binding;
+    a stored decision that does not recompute gates as
+    unavailable, not as the regression this pair exercises).
     """
     payload = _sample()
-    payload["selected_candidate"] = "chatml"
     for entry in payload["search"]:
         summary = entry.get("summary") or {}
         if summary.get("planned") and summary.get("planned") == summary.get(
@@ -77,6 +79,9 @@ def _perturbed() -> dict:
             summary["exact_and_boundary_passes"] = summary["planned"] - 1
             summary["rate"] = summary["exact_and_boundary_passes"] / summary["planned"]
             break
+    payload["decision"] = "no_candidate"
+    payload["selected_candidate"] = None
+    payload["held_out"] = None
     return payload
 
 
@@ -153,28 +158,35 @@ class ClassifierTests(unittest.TestCase):
         self.assertEqual(gate["verdict"], "change")
 
     def test_verdict_rank_edges(self):
-        # pass(3) > fail(2) > unknown(1) > absent(0): toward lower is a
-        # regression, toward higher an improvement, in every pairing.
+        # pass(3) > fail(2) > absent(0): toward lower is a
+        # regression, toward higher an improvement. Transitions
+        # involving "unknown" are not events (BH17-14): an
+        # unknown verdict measured nothing, so absent->unknown
+        # must not read as an improvement and pass->unknown
+        # must not read as a regression.
         cases = [
             ("pass", "fail", "regression"),
-            ("pass", "unknown", "regression"),
             ("pass", "absent", "regression"),
-            ("fail", "unknown", "regression"),
             ("fail", "absent", "regression"),
-            ("unknown", "absent", "regression"),
-            ("absent", "unknown", "improvement"),
             ("absent", "fail", "improvement"),
             ("absent", "pass", "improvement"),
-            ("unknown", "fail", "improvement"),
-            ("unknown", "pass", "improvement"),
             ("fail", "pass", "improvement"),
+            ("pass", "unknown", "change"),
+            ("fail", "unknown", "change"),
+            ("unknown", "absent", "change"),
+            ("absent", "unknown", "change"),
+            ("unknown", "fail", "change"),
+            ("unknown", "pass", "change"),
         ]
         for old, new, expected in cases:
             with self.subTest(old=old, new=new):
                 diff = _diff_dict(
                     candidate_verdicts=[{"old": old, "new": new}],
                 )
-                self.assertEqual(self.verdict(diff)["verdict"], expected)
+                gate = self.verdict(diff)
+                self.assertEqual(gate["verdict"], expected)
+                if expected == "change":
+                    self.assertEqual((gate["regressions"], gate["improvements"]), (0, 0))
 
     def test_equal_unranked_and_nonstring_verdicts_are_not_events(self):
         # The event definition counts only changes between two ranked
@@ -336,24 +348,25 @@ class GateWrapperTests(_PairDir):
         code, out, _ = _run_diff(["old.json", "new.json", "--gate"], self.dir)
         self.assertEqual(code, 2)
         gate = json.loads(out)["gate"]
-        # llama3 search pass->fail and held_out pass->absent regress;
-        # chatml held_out absent->pass improves; the winner swap is
-        # neither. Counts from the pair's known diff, by hand.
+        # llama3 search pass->fail, held_out pass->absent, the
+        # decision leaving compatible_on_fixture_set, and the
+        # winner loss each regress. Counts from the pair's
+        # known diff, by hand.
         self.assertEqual(gate["verdict"], "regression")
-        self.assertEqual((gate["regressions"], gate["improvements"]), (2, 1))
+        self.assertEqual((gate["regressions"], gate["improvements"]), (4, 0))
 
     def test_flag_threshold_tolerates_and_reports_flag_source(self):
         code, out, _ = _run_diff(
-            ["old.json", "new.json", "--gate", "--max-regressions", "2"], self.dir
+            ["old.json", "new.json", "--gate", "--max-regressions", "4"], self.dir
         )
         self.assertEqual(code, 0)
         gate = json.loads(out)["gate"]
         self.assertEqual(gate["verdict"], "change")
         self.assertEqual(gate["threshold_source"], "flag")
-        self.assertEqual(gate["max_regressions"], 2)
+        self.assertEqual(gate["max_regressions"], 4)
 
     def test_env_threshold_and_flag_precedence(self):
-        with mock.patch.dict(os.environ, {ENV_VAR: "2"}):
+        with mock.patch.dict(os.environ, {ENV_VAR: "4"}):
             code, out, _ = _run_diff(["old.json", "new.json", "--gate"], self.dir)
             self.assertEqual(code, 0)
             gate = json.loads(out)["gate"]
@@ -506,10 +519,10 @@ class JUnitDiffTests(_PairDir):
         self.assertEqual(root.tag, "testsuites")
         self.assertEqual(
             (root.get("tests"), root.get("failures"), root.get("skipped")),
-            ("3", "2", "0"),
+            ("2", "2", "0"),
         )
         suites = {suite.get("name"): suite for suite in root}
-        self.assertEqual(set(suites), {"chatml", "llama3"})
+        self.assertEqual(set(suites), {"llama3"})
         llama_failures = [
             case for case in suites["llama3"] if any(child.tag == "failure" for child in case)
         ]

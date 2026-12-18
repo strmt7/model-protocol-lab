@@ -55,7 +55,12 @@ import hashlib
 import json
 from typing import Any
 
-PROTOCOL_VERSION = 1
+# Version 2 (cycle 249, BH17-23): the inconclusive aggregation
+# gained transform_unverifiable/content_dropped and the role arms
+# entered the denominator, so the same outcome table can carry a
+# different verdict than under version 1. The TinyLlama evidence
+# was re-banked under version 2.
+PROTOCOL_VERSION = 2
 
 # Sentinel alphabet: uppercase ASCII alphanumerics survive ``|upper``
 # and ``|trim``. No alphabet survives a template that rewrites content
@@ -201,12 +206,44 @@ _ROLES: tuple[str, ...] = ("user", "assistant", "system")
 # probe could not see the template, which must not read as quiet.
 # render_error belongs here (wave 16, BH16-6): a template whose
 # renders all raise was reported ok with zero pairs exercised.
+# transform_unverifiable and content_dropped belong here too
+# (wave 17, BH17-23): a pair whose swap the probe could not
+# verify, or whose swapped content never reached the render, did
+# not exercise the measurement either -- 8/8 unverifiable pairs
+# reported ok before this.
 _INCONCLUSIVE: tuple[str, ...] = (
     "span_unresolvable",
     "unexercised",
     "nondeterministic_render",
     "render_error",
+    "transform_unverifiable",
+    "content_dropped",
 )
+
+# Role-arm facts that mean the arm measured nothing: the render
+# raised, or repeated renders disagreed, so the span questions
+# the arm exists to answer went unanswered.
+_BLIND_ROLE_FACTS: frozenset[str] = frozenset({"role_render_error", "nondeterministic_render"})
+
+
+def probe_inconclusive(counts: dict[str, int], role_facts_list: list[list[str]]) -> bool:
+    """Whether a probe run measured too little to read as quiet.
+
+    Two denominators, each majority-ruled per axis (BH17-23): the
+    section is inconclusive when inconclusive pair outcomes
+    dominate the pair total, or when role arms ran and every arm
+    was blind (its facts are only render failures). A single
+    degraded pair or arm among exercised ones stays a disclosed
+    minority, not a verdict.
+    """
+    total = sum(counts.values())
+    inconclusive = sum(counts.get(name, 0) for name in _INCONCLUSIVE)
+    if total and inconclusive * 2 > total:
+        return True
+    return bool(
+        role_facts_list
+        and all(facts and set(facts) <= _BLIND_ROLE_FACTS for facts in role_facts_list)
+    )
 
 
 def left_sentinel(logical_id: int) -> str:

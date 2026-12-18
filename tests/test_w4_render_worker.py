@@ -851,14 +851,38 @@ class WorkerUnavailableMappingTests(unittest.TestCase):
             ):
                 out = _conformance(base / "clean", (_case(),))
                 seen.add(str(out.get("detail", "")))
+            # BH17-24: a template raising only on 'magic' content
+            # computes 1 of 3 comparisons; a minority denominator
+            # names comparisons_inconclusive instead of reading ok.
+            magic_template = (
+                "{% for m in messages %}{% if 'magic' in m.content %}"
+                "{{ 1 / 0 }}{% endif %}{{ m.content }}{% endfor %}"
+            )
+            out = _conformance(
+                _write_checkpoint(base / "magic", magic_template),
+                (
+                    _case("f1", "hi"),
+                    _case("f2", "magic one"),
+                    _case("f3", "magic two"),
+                ),
+            )
+            seen.add(str(out.get("detail", "")))
+            self.assertEqual(out["status"], "unavailable")
+            self.assertEqual(
+                [entry["status"] for entry in out["diffs"]],
+                ["ok", "unavailable", "unavailable"],
+            )
         # BH16-11 added no_comparisons_computed to the vocabulary:
         # an all-unavailable conformance names it instead of
         # reading ok. The error template above exercises it.
         self.assertLessEqual(
-            seen, PRE_W4_DETAILS | {"render_worker_failed", "no_comparisons_computed"}
+            seen,
+            PRE_W4_DETAILS
+            | {"render_worker_failed", "no_comparisons_computed", "comparisons_inconclusive"},
         )
         self.assertIn("render_worker_failed", seen)
         self.assertIn("no_comparisons_computed", seen)
+        self.assertIn("comparisons_inconclusive", seen)
 
 
 class WorkerUnitTests(unittest.TestCase):

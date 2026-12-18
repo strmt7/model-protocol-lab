@@ -224,7 +224,18 @@ def family_of(candidate_name: object) -> str:
 def summarize_probes(probes: list[dict[str, Any]], special_token_count: int) -> dict[str, Any]:
     """Aggregate per-(format, fixture, marker) probe dicts into the
     ``marker_isolation`` payload shape: per-family isolation scores and the
-    overall isolation rate. Only ``"ok"`` probes feed the scores.
+    overall isolation rate. Only ``"ok"`` probes feed the rates.
+
+    The section status proves its denominator (BH17-22): ``"ok"``
+    requires at least one measured probe; zero measured probes is
+    ``"unavailable"`` with detail ``"no_probes_measured"``, never
+    an ok over an empty denominator. Every family present in the
+    probe list appears in ``family_scores`` -- a family whose
+    probes all failed to measure carries ``n_probes: 0`` and a
+    ``None`` rate instead of vanishing from the report. No
+    majority rule: marker triples share baselines and are
+    correlated, so partial blindness is disclosed per family
+    (``n_unavailable``) rather than collapsed into the verdict.
 
     Parameters
     ----------
@@ -238,21 +249,27 @@ def summarize_probes(probes: list[dict[str, Any]], special_token_count: int) -> 
     dict[str, Any]
         Individual observations and aggregate isolation rates over usable rows.
     """
+    dict_probes = [p for p in probes if type(p) is dict]
+    ok = [p for p in dict_probes if p.get("status") == "ok"]
     family_scores: dict[str, dict[str, Any]] = {}
-    ok = [p for p in probes if type(p) is dict and p.get("status") == "ok"]
-    for family in sorted({family_of(p.get("format")) for p in ok}):
-        fam = [p for p in ok if family_of(p.get("format")) == family]
-        n_iso = sum(1 for p in fam if p.get("isolated"))
+    for family in sorted({family_of(p.get("format")) for p in dict_probes}):
+        fam_ok = [p for p in ok if family_of(p.get("format")) == family]
+        fam_all = [p for p in dict_probes if family_of(p.get("format")) == family]
+        n_iso = sum(1 for p in fam_ok if p.get("isolated"))
         family_scores[family] = {
-            "n_probes": len(fam),
+            "n_probes": len(fam_ok),
+            "n_unavailable": len(fam_all) - len(fam_ok),
             "n_isolated": n_iso,
-            "isolation_rate": n_iso / len(fam) if fam else None,
+            "isolation_rate": n_iso / len(fam_ok) if fam_ok else None,
         }
     n_iso_all = sum(1 for p in ok if p.get("isolated"))
+    measured = bool(ok)
     return {
-        "status": "ok",
+        "status": "ok" if measured else "unavailable",
+        "detail": "" if measured else "no_probes_measured",
         "special_token_count": special_token_count,
         "n_probes": len(ok),
+        "n_unavailable": len(dict_probes) - len(ok),
         "n_isolated": n_iso_all,
         "overall_isolation_rate": (n_iso_all / len(ok)) if ok else None,
         "family_scores": family_scores,

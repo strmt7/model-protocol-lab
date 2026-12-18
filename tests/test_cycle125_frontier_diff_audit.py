@@ -47,11 +47,27 @@ def _frontier(
 
 
 def _base(frontier: dict) -> dict:
-    """Base."""
+    """Base: producer-consistent (BH17-13/14 bound), so the
+    frontier axis alone decides identical."""
+    summary = {
+        "planned": 1,
+        "attempted": 1,
+        "exact_and_boundary_passes": 1,
+        "aggregate_eligible": True,
+        "rate": 1.0,
+    }
+    observation = [{"fixture": "f1", "exact_match": True, "boundary_found": True}]
     return {
         "decision": "compatible_on_fixture_set",
         "selected_candidate": "alpha",
-        "search": [],
+        "search": [
+            {
+                "format": {"name": "alpha"},
+                "summary": dict(summary),
+                "observations": [dict(observation[0])],
+            }
+        ],
+        "held_out": {"summary": dict(summary), "observations": [dict(observation[0])]},
         "budget_frontier": frontier,
     }
 

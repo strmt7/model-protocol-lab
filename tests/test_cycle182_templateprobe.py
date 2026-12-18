@@ -50,7 +50,11 @@ from model_protocol_lab import templateprobe as tp
 from model_protocol_lab.cli import build_parser
 from model_protocol_lab.doctor import doctor, template_probe_section
 
-FINGERPRINT_PIN = "394097c32bc7c7df60ac28a93ae1d266b2c7f275cfeaf22db9d604986a04ef35"
+# Protocol version 2 (cycle 249, BH17-23): inconclusive
+# aggregation gained transform_unverifiable/content_dropped and
+# the role-arm denominator; the fingerprint moved with the
+# version and the TinyLlama evidence was re-banked under it.
+FINGERPRINT_PIN = "4c90c177cd7330ae57860c1cb8b70c5be488e7804d09a7e80cf28ee36973098b"
 
 CLEAN_TEMPLATE = (
     "{% for m in messages %}<|im_start|>{{ m.role }}\n{{ m.content }}<|im_end|>\n"
@@ -578,11 +582,17 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(section["status"], "unavailable")
         self.assertEqual(section["detail"], "template_probe_inconclusive")
 
-    def test_uppercase_template_transform_unverifiable_not_flagged(self):
-        """Test uppercase template transform unverifiable not flagged."""
+    def test_uppercase_template_transform_unverifiable_inconclusive_not_flagged(self):
+        """8/8 unverifiable pairs measured nothing: inconclusive, no findings.
+
+        BH17-23 corrected this test's earlier expectation: a probe
+        that could not verify any swap must not read ok.
+        """
         template = "{% for m in messages %}[{{ m.role }}] {{ m.content|upper }}{% endfor %}GEN:"
         section = self._section(template)
-        self.assertEqual(section["status"], "ok")
+        self.assertEqual(section["status"], "unavailable")
+        self.assertEqual(section["detail"], "template_probe_inconclusive")
+        self.assertEqual(section["findings"], [])
         self.assertEqual(section["counts"]["transform_unverifiable"], len(tp.PAIRS))
 
     @unittest.skipUnless(os.name == "posix", "strftime %f unsupported by the Windows CRT")
@@ -607,6 +617,11 @@ class DriverTests(unittest.TestCase):
         facts = {arm["arm_id"]: arm["facts"] for arm in section["role_arms"]}
         self.assertEqual(facts["add_system"], ["role_render_error"])
         self.assertEqual(facts["promote_first_user"], ["role_render_error"])
+        # Both role arms blind: the role axis measured nothing, so
+        # the section is inconclusive even with clean pairs
+        # (BH17-23: role arms are part of the denominator).
+        self.assertEqual(section["status"], "unavailable")
+        self.assertEqual(section["detail"], "template_probe_inconclusive")
 
     def test_role_arm_vanish_when_system_present(self):
         """Test role arm vanish when system present."""

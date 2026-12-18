@@ -6,6 +6,51 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 249, wave-17 evidence-integrity core — 2026-12-18)
+
+- The diff gate and the `identical` verdict now recompute what
+  they certify (BH17-13/14/15/16). A stored decision that does
+  not replay from the recorded evidence — a forged
+  `compatible_on_fixture_set` over failing candidates, a ghost
+  winner, a decision outside the producer vocabulary — makes
+  the pair `decision_unbound`: never identical, and the gate
+  reports `unavailable` instead of trusting the stored claim
+  (previously such a report gated as `improvement`, exit 0,
+  while `verify` rejected it). A comparison with no evaluable
+  candidate verdicts on a side, or with search entries dropped
+  as malformed or duplicated, likewise cannot read identical;
+  dropped entries are counted in `evidence.dropped_entries`.
+  Candidate verdicts are bound to their recorded observations:
+  `attempted` must equal the row count and counted
+  exact-and-boundary passes must equal the stored passes, with
+  distinct fixture ids, or the verdict degrades to `unknown`.
+  A duplicated candidate name degrades to `unknown` and
+  contributes no evidence (the first-wins/last-wins split
+  between the verdict and evidence paths is resolved by
+  exclusion). Gate events involving `unknown` verdicts are no
+  longer counted in either direction (`absent → unknown` is
+  not an improvement), and an unavailable gate with no suites
+  emits a skipped JUnit testcase instead of a green
+  `tests="0"` document.
+- `marker_isolation` proves its denominator (BH17-22): zero
+  measured probes is `unavailable`/`no_probes_measured`, never
+  `ok` with a null rate; every probed family appears in
+  `family_scores` with its unavailable count, and
+  all-unavailable families render an `n/a` matrix row instead
+  of vanishing. The committed sample report was regenerated;
+  its only delta is the new `detail`/`n_unavailable` fields.
+- The template probe's inconclusive aggregation covers both
+  denominators (BH17-23): `transform_unverifiable` and
+  `content_dropped` join the inconclusive classes, and the
+  role arms enter the denominator (all-blind arms make the
+  section inconclusive even with clean pairs). Probe protocol
+  version 2; the TinyLlama evidence was re-banked under it
+  (clean 8/8, unchanged outcome).
+- Template conformance applies the same majority rule
+  (BH17-24): a minority of computed comparisons reports
+  `unavailable`/`comparisons_inconclusive` instead of `ok`;
+  the zero-comparison case keeps `no_comparisons_computed`.
+
 ### Changed (cycle 248, facade incidental-parity retirement — 2026-12-18)
 
 - The three W7 facades (`diffreports`, `reporting`, `experiments`)

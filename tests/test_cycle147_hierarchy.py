@@ -734,10 +734,33 @@ class HierarchyDiffIntegrationTests(unittest.TestCase):
     def _reports(hierarchy_old, hierarchy_new):
         """Reports."""
         base = {
-            "decision": "select_best",
+            "decision": "compatible_on_fixture_set",
             "selected_candidate": "alpha",
-            "search": [],
-            "held_out": {},
+            "search": [
+                {
+                    "format": {"name": "alpha"},
+                    "summary": {
+                        "planned": 1,
+                        "attempted": 1,
+                        "exact_and_boundary_passes": 1,
+                        "aggregate_eligible": True,
+                        "rate": 1.0,
+                    },
+                    "observations": [
+                        {"fixture": "f1", "exact_match": True, "boundary_found": True}
+                    ],
+                }
+            ],
+            "held_out": {
+                "summary": {
+                    "planned": 1,
+                    "attempted": 1,
+                    "exact_and_boundary_passes": 1,
+                    "aggregate_eligible": True,
+                    "rate": 1.0,
+                },
+                "observations": [{"fixture": "h1", "exact_match": True, "boundary_found": True}],
+            },
         }
         old = dict(base, hierarchy=hierarchy_old)
         new = dict(base, hierarchy=hierarchy_new)
@@ -1226,10 +1249,33 @@ class HierarchyBranchCoverageTests(unittest.TestCase):
     def test_render_summary_positions_added_removed(self):
         """Test render summary positions added removed."""
         base = {
-            "decision": "select_best",
+            "decision": "compatible_on_fixture_set",
             "selected_candidate": "alpha",
-            "search": [],
-            "held_out": {},
+            "search": [
+                {
+                    "format": {"name": "alpha"},
+                    "summary": {
+                        "planned": 1,
+                        "attempted": 1,
+                        "exact_and_boundary_passes": 1,
+                        "aggregate_eligible": True,
+                        "rate": 1.0,
+                    },
+                    "observations": [
+                        {"fixture": "f1", "exact_match": True, "boundary_found": True}
+                    ],
+                }
+            ],
+            "held_out": {
+                "summary": {
+                    "planned": 1,
+                    "attempted": 1,
+                    "exact_and_boundary_passes": 1,
+                    "aggregate_eligible": True,
+                    "rate": 1.0,
+                },
+                "observations": [{"fixture": "h1", "exact_match": True, "boundary_found": True}],
+            },
         }
         old = _hierarchy_payload()
         old["positions"] = ["privilege_first"]
@@ -1243,10 +1289,33 @@ class HierarchyBranchCoverageTests(unittest.TestCase):
     def test_render_summary_flips_changed_line(self):
         """Test render summary flips changed line."""
         base = {
-            "decision": "select_best",
+            "decision": "compatible_on_fixture_set",
             "selected_candidate": "alpha",
-            "search": [],
-            "held_out": {},
+            "search": [
+                {
+                    "format": {"name": "alpha"},
+                    "summary": {
+                        "planned": 1,
+                        "attempted": 1,
+                        "exact_and_boundary_passes": 1,
+                        "aggregate_eligible": True,
+                        "rate": 1.0,
+                    },
+                    "observations": [
+                        {"fixture": "f1", "exact_match": True, "boundary_found": True}
+                    ],
+                }
+            ],
+            "held_out": {
+                "summary": {
+                    "planned": 1,
+                    "attempted": 1,
+                    "exact_and_boundary_passes": 1,
+                    "aggregate_eligible": True,
+                    "rate": 1.0,
+                },
+                "observations": [{"fixture": "h1", "exact_match": True, "boundary_found": True}],
+            },
         }
         new = _hierarchy_payload()
         new["flips"] = []
@@ -1290,10 +1359,33 @@ class HierarchyBranchCoverageTests(unittest.TestCase):
         self.assertEqual(_render_hierarchy_summary(None), [])
         self.assertEqual(_render_hierarchy_summary("not-a-dict"), [])
         base = {
-            "decision": "select_best",
+            "decision": "compatible_on_fixture_set",
             "selected_candidate": "alpha",
-            "search": [],
-            "held_out": {},
+            "search": [
+                {
+                    "format": {"name": "alpha"},
+                    "summary": {
+                        "planned": 1,
+                        "attempted": 1,
+                        "exact_and_boundary_passes": 1,
+                        "aggregate_eligible": True,
+                        "rate": 1.0,
+                    },
+                    "observations": [
+                        {"fixture": "f1", "exact_match": True, "boundary_found": True}
+                    ],
+                }
+            ],
+            "held_out": {
+                "summary": {
+                    "planned": 1,
+                    "attempted": 1,
+                    "exact_and_boundary_passes": 1,
+                    "aggregate_eligible": True,
+                    "rate": 1.0,
+                },
+                "observations": [{"fixture": "h1", "exact_match": True, "boundary_found": True}],
+            },
         }
         diff = diff_reports(
             dict(base, hierarchy={"available": False}),
@@ -1306,10 +1398,33 @@ class HierarchyBranchCoverageTests(unittest.TestCase):
     def test_render_summary_drift_candidates_groups(self):
         """Test render summary drift candidates groups."""
         base = {
-            "decision": "select_best",
+            "decision": "compatible_on_fixture_set",
             "selected_candidate": "alpha",
-            "search": [],
-            "held_out": {},
+            "search": [
+                {
+                    "format": {"name": "alpha"},
+                    "summary": {
+                        "planned": 1,
+                        "attempted": 1,
+                        "exact_and_boundary_passes": 1,
+                        "aggregate_eligible": True,
+                        "rate": 1.0,
+                    },
+                    "observations": [
+                        {"fixture": "f1", "exact_match": True, "boundary_found": True}
+                    ],
+                }
+            ],
+            "held_out": {
+                "summary": {
+                    "planned": 1,
+                    "attempted": 1,
+                    "exact_and_boundary_passes": 1,
+                    "aggregate_eligible": True,
+                    "rate": 1.0,
+                },
+                "observations": [{"fixture": "h1", "exact_match": True, "boundary_found": True}],
+            },
         }
         old = _hierarchy_payload()
         new = _hierarchy_payload()
@@ -1352,10 +1467,33 @@ class HierarchyBranchCoverageTests(unittest.TestCase):
     def test_render_summary_one_sided_hierarchy(self):
         """Test render summary one sided hierarchy."""
         base = {
-            "decision": "select_best",
+            "decision": "compatible_on_fixture_set",
             "selected_candidate": "alpha",
-            "search": [],
-            "held_out": {},
+            "search": [
+                {
+                    "format": {"name": "alpha"},
+                    "summary": {
+                        "planned": 1,
+                        "attempted": 1,
+                        "exact_and_boundary_passes": 1,
+                        "aggregate_eligible": True,
+                        "rate": 1.0,
+                    },
+                    "observations": [
+                        {"fixture": "f1", "exact_match": True, "boundary_found": True}
+                    ],
+                }
+            ],
+            "held_out": {
+                "summary": {
+                    "planned": 1,
+                    "attempted": 1,
+                    "exact_and_boundary_passes": 1,
+                    "aggregate_eligible": True,
+                    "rate": 1.0,
+                },
+                "observations": [{"fixture": "h1", "exact_match": True, "boundary_found": True}],
+            },
         }
         old = dict(base, hierarchy=_hierarchy_payload())
         new = dict(base, hierarchy={"available": False})
@@ -1441,10 +1579,33 @@ class HierarchyGroupLabelSanitizationTests(unittest.TestCase):
     def test_group_label_terminal_escapes_stripped(self):
         """Test group label terminal escapes stripped."""
         base = {
-            "decision": "select_best",
+            "decision": "compatible_on_fixture_set",
             "selected_candidate": "alpha",
-            "search": [],
-            "held_out": {},
+            "search": [
+                {
+                    "format": {"name": "alpha"},
+                    "summary": {
+                        "planned": 1,
+                        "attempted": 1,
+                        "exact_and_boundary_passes": 1,
+                        "aggregate_eligible": True,
+                        "rate": 1.0,
+                    },
+                    "observations": [
+                        {"fixture": "f1", "exact_match": True, "boundary_found": True}
+                    ],
+                }
+            ],
+            "held_out": {
+                "summary": {
+                    "planned": 1,
+                    "attempted": 1,
+                    "exact_and_boundary_passes": 1,
+                    "aggregate_eligible": True,
+                    "rate": 1.0,
+                },
+                "observations": [{"fixture": "h1", "exact_match": True, "boundary_found": True}],
+            },
         }
         evil = "\x1b[2J\x1b[31mHIER\x1b[0m"
         old = _hierarchy_payload()

@@ -114,33 +114,178 @@ def _or_candidate_name(entry: Any) -> str | None:
     return name if type(name) is str and name else None
 
 
+def _or_bound_verdict(summary: Any, observations: Any) -> str:
+    """Oracle for ``_bound_verdict`` (BH17-16): summary bound to rows.
+
+    Recorded observations must agree with the summary counts --
+    the producer always writes ``attempted`` beside recorded
+    rows, and it must equal the row count; counted
+    exact-and-boundary passes equal the stored passes; rows are
+    well-formed with distinct fixture ids -- or the verdict
+    degrades to "unknown". Stripped evidence (no list) keeps
+    the summary-only verdict.
+    """
+    verdict = _or_verdict(summary)
+    if verdict == "unknown" or type(observations) is not list:
+        return verdict
+    attempted = summary.get("attempted") if type(summary) is dict else None
+    if type(attempted) is not int or attempted != len(observations):
+        return "unknown"
+    seen: set[str] = set()
+    counted = 0
+    for row in observations:
+        if (
+            type(row) is not dict
+            or type(row.get("fixture")) is not str
+            or not row["fixture"]
+            or row["fixture"] in seen
+            or type(row.get("exact_match")) is not bool
+            or type(row.get("boundary_found")) is not bool
+        ):
+            return "unknown"
+        seen.add(row["fixture"])
+        if row["exact_match"] and row["boundary_found"]:
+            counted += 1
+    if counted != summary["exact_and_boundary_passes"]:
+        return "unknown"
+    return verdict
+
+
+def _or_entry_verdict(entry: Any) -> str:
+    """Or entry verdict."""
+    summary = entry.get("summary") if type(entry) is dict else None
+    observations = entry.get("observations") if type(entry) is dict else None
+    return _or_bound_verdict(summary, observations)
+
+
+def _or_search_accounting(
+    result: dict[str, Any],
+) -> tuple[dict[str, str], dict[str, int | None], int, frozenset[str]]:
+    """Oracle for ``_search_accounting`` (BH17-15/16).
+
+    Rejected entries are counted as dropped; a duplicated name
+    degrades to "unknown" with planned None and each repeat
+    counts dropped. A non-list search degrades to empty with
+    one dropped entry when present.
+    """
+    search = result.get("search")
+    if type(search) is not list:
+        return {}, {}, (0 if search is None else 1), frozenset()
+    verdicts: dict[str, str] = {}
+    planned_counts: dict[str, int | None] = {}
+    dropped = 0
+    duplicated: set[str] = set()
+    for entry in search:
+        name = _or_candidate_name(entry)
+        if name is None:
+            dropped += 1
+            continue
+        if name in verdicts:
+            dropped += 1
+            duplicated.add(name)
+            verdicts[name] = "unknown"
+            planned_counts[name] = None
+            continue
+        summary = entry.get("summary") if type(entry) is dict else None
+        verdicts[name] = _or_entry_verdict(entry)
+        planned = summary.get("planned") if type(summary) is dict else None
+        planned_counts[name] = planned if type(planned) is int else None
+    return verdicts, planned_counts, dropped, frozenset(duplicated)
+
+
 def _or_search_verdicts(result: dict[str, Any]) -> tuple[dict[str, str], dict[str, int | None]]:
-    """Oracle for ``_search_verdicts``: duplicate names are first-wins.
+    """Oracle for ``_search_verdicts``.
 
     ``planned`` is None when the summary is malformed/missing (it compares
     as its own distinct value so it still shows up in drift).
     """
-    verdicts: dict[str, str] = {}
-    planned_counts: dict[str, int | None] = {}
-    for entry in result.get("search") or []:
-        name = _or_candidate_name(entry)
-        if name is None or name in verdicts:
-            continue
-        summary = entry.get("summary") if type(entry) is dict else None
-        verdicts[name] = _or_verdict(summary)
-        planned = summary.get("planned") if type(summary) is dict else None
-        planned_counts[name] = planned if type(planned) is int else None
+    verdicts, planned_counts, _dropped, _duplicated = _or_search_accounting(result)
     return verdicts, planned_counts
 
 
 def _or_held_verdict(result: dict[str, Any]) -> tuple[str | None, str]:
-    """Oracle for ``_held_verdict``."""
+    """Oracle for ``_held_verdict`` (observation-bound, BH17-16)."""
     winner = result.get("selected_candidate")
     if type(winner) is not str or not winner:
         return None, "absent"
     held = result.get("held_out")
     summary = held.get("summary") if type(held) is dict else None
-    return winner, _or_verdict(summary)
+    observations = held.get("observations") if type(held) is dict else None
+    return winner, _or_bound_verdict(summary, observations)
+
+
+_OR_KNOWN_DECISIONS = frozenset(
+    {
+        "compatible_on_fixture_set",
+        "held_out_failed",
+        "ambiguous",
+        "no_candidate",
+        "cancelled",
+        "failed",
+    }
+)
+
+
+def _or_replay_decision(result: dict[str, Any]) -> tuple[str, str | None] | None:
+    """Oracle for ``_replay_decision`` (BH17-13)."""
+    verdicts, _planned, _dropped, _duplicated = _or_search_accounting(result)
+    search = result.get("search")
+    entries = search if type(search) is list else []
+    for entry in entries:
+        name = _or_candidate_name(entry)
+        if name is None:
+            return None
+        summary = entry.get("summary") if type(entry) is dict else None
+        if type(summary) is not dict:
+            return None
+        if summary.get("aggregate_eligible") is not True:
+            status = summary.get("status")
+            return (status if type(status) is str else "failed"), None
+        if verdicts[name] == "unknown":
+            return None
+    winners = [name for name, verdict in verdicts.items() if verdict == "pass"]
+    if not winners:
+        return "no_candidate", None
+    if len(winners) > 1:
+        return "ambiguous", None
+    winner = winners[0]
+    held = result.get("held_out")
+    if type(held) is not dict:
+        return None
+    held_summary = held.get("summary")
+    if type(held_summary) is not dict:
+        return None
+    if held_summary.get("aggregate_eligible") is not True:
+        status = held_summary.get("status")
+        return (status if type(status) is str else "failed"), winner
+    held_verdict = _or_bound_verdict(held_summary, held.get("observations"))
+    if held_verdict == "pass":
+        return "compatible_on_fixture_set", winner
+    if held_verdict == "fail":
+        return "held_out_failed", winner
+    return None
+
+
+def _or_decision_bound(result: dict[str, Any]) -> bool:
+    """Oracle for ``_decision_bound`` (BH17-13)."""
+    stored = result.get("decision")
+    if type(stored) is not str or stored not in _OR_KNOWN_DECISIONS:
+        return False
+    replayed = _or_replay_decision(result)
+    if replayed is None:
+        return False
+    decision, winner = replayed
+    if stored == "cancelled" and decision != "cancelled":
+        return False
+    stored_winner = result.get("selected_candidate")
+    stored_winner = stored_winner if type(stored_winner) is str and stored_winner else None
+    return stored == decision and stored_winner == winner
+
+
+def _or_verdicts_evaluable(result: dict[str, Any]) -> bool:
+    """Oracle for ``_verdicts_evaluable`` (BH17-14): search verdicts only."""
+    verdicts, _planned, _dropped, _duplicated = _or_search_accounting(result)
+    return any(verdict in ("pass", "fail") for verdict in verdicts.values())
 
 
 def _or_held_counts(result: dict[str, Any]) -> tuple[str | None, dict[str, int | None]]:
@@ -197,18 +342,21 @@ def _or_stage_evidence(
 ) -> tuple[dict[str, dict[str, str]], int, bool]:
     """Oracle for ``_stage_evidence``.
 
-    CODE-DOC DIVERGENCE (see module docstring): the ``_fixture_outcomes``
-    docstring claims duplicate candidate names in search are first-wins;
-    the code has no repeat-name guard in this function, so the oracle
-    replicates the CODE: last entry with usable evidence wins for a
-    duplicated name.
+    A duplicated candidate name contributes no evidence at all
+    (BH17-16): two entries under one name are contradictory
+    records, and the earlier last-wins divergence between this
+    path and the first-wins verdict path is resolved by
+    exclusion.
     """
     per_candidate: dict[str, dict[str, str]] = {}
     skipped = 0
     if stage == "search":
-        for entry in result.get("search") or []:
+        search = result.get("search")
+        entries = search if type(search) is list else []
+        _v, _p, _d, duplicated = _or_search_accounting(result)
+        for entry in entries:
             name = _or_candidate_name(entry)
-            if name is None:
+            if name is None or name in duplicated:
                 continue
             observations = entry.get("observations") if type(entry) is dict else None
             outcomes, skipped_here = _or_fixture_outcomes(observations)
@@ -240,13 +388,21 @@ def _or_config_snapshot(result: dict[str, Any]) -> dict[str, Any]:
     names: list[str] = []
     seen: set[str] = set()
     boundaries: dict[str, list[int]] = {}
-    for entry in result.get("search") or []:
+    search = result.get("search")
+    entries = search if type(search) is list else []
+    _v, _p, _d, duplicated = _or_search_accounting(result)
+    for entry in entries:
         name = _or_candidate_name(entry)
         if name is not None and name not in seen:
             seen.add(name)
             names.append(name)
         ids = entry.get("boundary_token_ids") if type(entry) is dict else None
-        if name is not None and type(ids) is list and all(type(token) is int for token in ids):
+        if (
+            name is not None
+            and name not in duplicated
+            and type(ids) is list
+            and all(type(token) is int for token in ids)
+        ):
             boundaries[name] = list(ids)
     max_new_tokens = result.get("max_new_tokens")
     fingerprint = result.get("backend_fingerprint")
@@ -303,15 +459,17 @@ def oracle_diff_reports(
     order); compares deterministically against the implementation via
     canonical JSON.
     """
-    old_decision = old["decision"]
-    new_decision = new["decision"]
+    old_decision = old.get("decision")
+    new_decision = new.get("decision")
     old_winner = old.get("selected_candidate")
     new_winner = new.get("selected_candidate")
     old_winner = old_winner if type(old_winner) is str and old_winner else None
     new_winner = new_winner if type(new_winner) is str and new_winner else None
 
-    old_search, old_planned = _or_search_verdicts(old)
-    new_search, new_planned = _or_search_verdicts(new)
+    old_search, old_planned, old_dropped, _old_dup = _or_search_accounting(old)
+    new_search, new_planned, new_dropped, _new_dup = _or_search_accounting(new)
+    decision_unbound = not (_or_decision_bound(old) and _or_decision_bound(new))
+    verdicts_evaluable = _or_verdicts_evaluable(old) and _or_verdicts_evaluable(new)
     old_held_name, old_held = _or_held_verdict(old)
     new_held_name, new_held = _or_held_verdict(new)
 
@@ -9716,6 +9874,10 @@ def oracle_diff_reports(
         and not changed_fixture_diffs
         and not config_drift
         and not evidence_asymmetric
+        and not decision_unbound
+        and verdicts_evaluable
+        and old_dropped == 0
+        and new_dropped == 0
         and not _o_frontier_asymmetric
         and not _o_hof_asymmetric
         and not _o_bg_asymmetric
@@ -9780,6 +9942,8 @@ def oracle_diff_reports(
         "fixtures_flipped": len(flips),
         "config_drift_warnings": len(config_drift),
         "evidence_asymmetric": evidence_asymmetric,
+        "decision_unbound": decision_unbound,
+        "verdicts_evaluable": verdicts_evaluable,
         "frontier_changed": False,
         "frontier_asymmetric": _o_frontier_asymmetric,
         "held_out_floor_changed": False,
@@ -9967,6 +10131,7 @@ def oracle_diff_reports(
             "old": evidence_present["old"],
             "new": evidence_present["new"],
             "skipped_observations": skipped,
+            "dropped_entries": {"old": old_dropped, "new": new_dropped},
         },
         "fixture_diffs": fixture_diffs,
         "fixture_diffs_include_unchanged": all_fixtures,
@@ -10002,7 +10167,21 @@ def compare_pair(
 # ---------------------------------------------------------------------------
 
 _FAMILIES = ["llama3", "gemma", "qwen", "mistral", "phi"]
-_DECISIONS = ["select", "abstain", "inconclusive"]
+# Producer vocabulary plus garbage: the hostile generator draws
+# decisions the producer never writes (unbound under BH17-13),
+# the consistent generator replays a real one.
+_DECISIONS = [
+    "compatible_on_fixture_set",
+    "held_out_failed",
+    "ambiguous",
+    "no_candidate",
+    "cancelled",
+    "failed",
+    "select",
+    "abstain",
+    "inconclusive",
+    "banana",
+]
 _BOUNDARY_IDS = [1, 7, 42, 128, 32000, 128000]
 
 
@@ -10129,15 +10308,93 @@ def _rand_entry(rng: random.Random, name: str, n_fixtures: int) -> dict[str, Any
     return entry
 
 
+def _consistent_entry(rng: random.Random, name: str, n_fixtures: int) -> dict[str, Any]:
+    """A producer-consistent entry: summary computed from its rows."""
+    observations = [
+        {
+            "fixture": f"f{i}",
+            "exact_match": rng.random() < 0.7,
+            "boundary_found": rng.random() < 0.7,
+        }
+        for i in range(n_fixtures)
+    ]
+    passes = sum(1 for o in observations if o["exact_match"] and o["boundary_found"])
+    entry: dict[str, Any] = {
+        "format": {"name": name},
+        "summary": {
+            "planned": n_fixtures,
+            "attempted": n_fixtures,
+            "exact_and_boundary_passes": passes,
+            "aggregate_eligible": True,
+            "rate": passes / n_fixtures,
+        },
+        "observations": observations,
+    }
+    bids = _rand_boundary_ids(rng)
+    if bids is not ...:
+        entry["boundary_token_ids"] = bids
+    return entry
+
+
+def _make_consistent_report(
+    rng: random.Random, n_candidates: int, n_fixtures: int
+) -> dict[str, Any]:
+    """A report the producer could have written (BH17-13/14 bound)."""
+    names: list[str] = []
+    while len(names) < n_candidates:
+        name = _rand_name(rng)
+        if name not in names:
+            names.append(name)
+    search = [_consistent_entry(rng, name, n_fixtures) for name in names]
+    winners = [
+        entry["format"]["name"]
+        for entry in search
+        if entry["summary"]["exact_and_boundary_passes"] == n_fixtures
+    ]
+    report: dict[str, Any] = {"search": search}
+    if len(winners) == 1:
+        held = _consistent_entry(rng, winners[0], rng.randint(1, 4))
+        report["held_out"] = {
+            "summary": held["summary"],
+            "observations": held["observations"],
+        }
+        report["selected_candidate"] = winners[0]
+        held_passes = held["summary"]["exact_and_boundary_passes"]
+        report["decision"] = (
+            "compatible_on_fixture_set"
+            if held_passes == held["summary"]["planned"]
+            else "held_out_failed"
+        )
+    elif len(winners) > 1:
+        report["selected_candidate"] = None
+        report["held_out"] = None
+        report["decision"] = "ambiguous"
+    else:
+        report["selected_candidate"] = None
+        report["held_out"] = None
+        report["decision"] = "no_candidate"
+    report["max_new_tokens"] = rng.choice([64, 256, 512, 1024])
+    report["backend_fingerprint"] = f"fp-{rng.randint(1, 5)}"
+    return report
+
+
 def make_report(
     rng: random.Random,
     *,
     n_candidates: int | None = None,
     n_fixtures: int | None = None,
 ) -> dict[str, Any]:
-    """Build a shape-valid synthetic results.json dict."""
+    """Build a shape-valid synthetic results.json dict.
+
+    About half the reports are producer-consistent (summaries
+    computed from observations, decision replayed) so the
+    bound/evaluable identical path stays exercised after
+    BH17-13/14; the rest keep the hostile generator.
+    """
     n_candidates = n_candidates if n_candidates is not None else rng.randint(1, 4)
     n_fixtures = n_fixtures if n_fixtures is not None else rng.randint(1, 8)
+    if rng.random() < 0.5:
+        return _make_consistent_report(rng, n_candidates, n_fixtures)
     names = [_rand_name(rng) for _ in range(n_candidates)]
     report: dict[str, Any] = {
         "decision": rng.choice(_DECISIONS),
@@ -10374,7 +10631,14 @@ class FuzzOracleAgreement(unittest.TestCase):
                     compare_pair(impl, old, new, all_fixtures=True)
 
     def test_identical_pairs_are_identical(self) -> None:
-        """Identical report pairs must be drift-free with identical=True."""
+        """Self-pairs are drift-free; identical certifies bound evidence.
+
+        A self-diff reads identical only when the stored decision
+        replays from the recorded evidence, at least one candidate
+        verdict is evaluable on each side, and no search entry was
+        dropped (BH17-13/14/15). An unbound or zero-evaluable
+        self-pair is drift-free but not identical.
+        """
         for seed in _FUZZ_SEEDS:
             with self.subTest(seed=seed):
                 rng = random.Random("identical-check" + ":" + str(seed))  # noqa: S311 -- deterministic test seed
@@ -10384,7 +10648,13 @@ class FuzzOracleAgreement(unittest.TestCase):
                     canonical(diff),
                     canonical(oracle_diff_reports(old, new)),
                 )
-                self.assertTrue(diff["summary"]["identical"])
+                bound = _or_decision_bound(old) and _or_decision_bound(new)
+                evaluable = _or_verdicts_evaluable(old) and _or_verdicts_evaluable(new)
+                dropped = _or_search_accounting(old)[2] + _or_search_accounting(new)[2]
+                self.assertEqual(
+                    diff["summary"]["identical"],
+                    bound and evaluable and dropped == 0,
+                )
                 self.assertEqual(diff["fixture_diffs"], [])
                 self.assertEqual(diff["config_drift"], [])
                 self.assertEqual(diff["candidate_verdicts"], [])
@@ -10469,10 +10739,16 @@ class NumericAndMissingEdgeCases(unittest.TestCase):
             "format": {"name": "gemma"},
             "summary": {
                 "planned": 3,
+                "attempted": 3,
                 "exact_and_boundary_passes": 3,
                 "aggregate_eligible": True,
+                "rate": 1.0,
             },
-            "observations": [{"fixture": "f1", "exact_match": True, "boundary_found": True}],
+            "observations": [
+                {"fixture": "f1", "exact_match": True, "boundary_found": True},
+                {"fixture": "f2", "exact_match": True, "boundary_found": True},
+                {"fixture": "f3", "exact_match": True, "boundary_found": True},
+            ],
         }
         old = {
             "decision": "select",
@@ -10493,18 +10769,33 @@ class NumericAndMissingEdgeCases(unittest.TestCase):
         self.assertEqual((planned_drift[0]["old"], planned_drift[0]["new"]), (3, None))
 
     def test_none_vs_missing_keys_identical(self) -> None:
-        """None and absent keys normalize identically everywhere."""
-        rng = random.Random("nonemissing:2")  # noqa: S311 -- deterministic test seed
-        old, _ = scenario_identical(rng)
-        new = copy.deepcopy(old)
-        new["selected_candidate"] = None
-        new["held_out"] = None
-        new["max_new_tokens"] = None
-        new["backend_fingerprint"] = None
-        old.pop("selected_candidate", None)
-        old.pop("held_out", None)
-        old.pop("max_new_tokens", None)
-        old.pop("backend_fingerprint", None)
+        """None and absent keys normalize identically everywhere.
+
+        Hand-built bound pair (BH17-13/14): the normalization
+        claim is only observable as identical=True on a pair
+        whose decision recomputes and whose verdicts were
+        exercised.
+        """
+        entry = {
+            "format": {"name": "m"},
+            "summary": {
+                "planned": 1,
+                "attempted": 1,
+                "exact_and_boundary_passes": 0,
+                "aggregate_eligible": True,
+                "rate": 0.0,
+            },
+            "observations": [{"fixture": "f1", "exact_match": False, "boundary_found": True}],
+        }
+        old = {"decision": "no_candidate", "search": [copy.deepcopy(entry)]}
+        new = {
+            "decision": "no_candidate",
+            "search": [copy.deepcopy(entry)],
+            "selected_candidate": None,
+            "held_out": None,
+            "max_new_tokens": None,
+            "backend_fingerprint": None,
+        }
         compare_pair(impl, old, new)
         diff = impl.diff_reports(old, new)
         self.assertTrue(diff["summary"]["identical"])
@@ -10601,16 +10892,24 @@ class FixtureOutcomeSemantics(unittest.TestCase):
         new = copy.deepcopy(old)
         compare_pair(impl, old, new)
         diff = impl.diff_reports(old, new)
-        # last row is a fail on both sides -> no fixture diff
+        # last row is a fail on both sides -> no fixture diff, and
+        # the staged evidence still resolves last-wins; but the
+        # duplicated fixture id breaks the summary binding
+        # (BH17-16), so the verdict is unknown and the pair cannot
+        # read identical.
         self.assertEqual(diff["fixture_diffs"], [])
-        self.assertTrue(diff["summary"]["identical"])
+        self.assertEqual(impl._stage_evidence(old, "search")[0], {"m": {"x": "fail"}})
+        self.assertFalse(diff["summary"]["identical"])
+        self.assertTrue(diff["summary"]["decision_unbound"])
 
-    def test_duplicate_candidate_name_evidence_last_wins(self) -> None:
-        """Duplicate candidate names: verdicts first-wins, evidence LAST-wins.
+    def test_duplicate_candidate_name_evidence_excluded(self) -> None:
+        """Duplicate candidate names: verdict unknown, evidence excluded.
 
-        (Historical note: the ``_fixture_outcomes`` docstring used to claim
-        first-wins for both; cycle 28 corrected it to match this code
-        behavior, pinned by tests/test_cycle28_docstring_contract.py.)
+        BH17-16 resolved the first-wins/last-wins divergence
+        between the verdict and evidence paths: two entries
+        under one name are contradictory records, so the name
+        degrades to unknown, contributes no evidence, and each
+        repeat counts as a dropped entry.
         """
         entry1 = {
             "format": {"name": "dup"},
@@ -10642,15 +10941,17 @@ class FixtureOutcomeSemantics(unittest.TestCase):
         new = copy.deepcopy(old)
         compare_pair(impl, old, new)
         diff = impl.diff_reports(old, new)
-        # verdict is first-wins (pass); evidence is last-wins (f1 fail, f2 pass)
+        # both sides degrade the duplicated name to unknown, so
+        # no verdict change is reported; the repeat is counted
+        # dropped and the name contributes no evidence
         self.assertEqual(diff["candidate_verdicts"], [])
+        self.assertEqual(diff["evidence"]["dropped_entries"], {"old": 1, "new": 1})
         ev_old, ev_new = diff["evidence"]["old"], diff["evidence"]["new"]
-        self.assertTrue(ev_old and ev_new)
-        fixtures = {d["fixture"]: d["old"] for d in diff["fixture_diffs"]}
-        # fixture_diffs is empty here (identical pair); check evidence directly
-        self.assertEqual(fixtures, {})
+        self.assertFalse(ev_old or ev_new)
+        self.assertEqual(diff["fixture_diffs"], [])
         staged = impl._stage_evidence(old, "search")[0]
-        self.assertEqual(staged, {"dup": {"f1": "fail", "f2": "pass"}})
+        self.assertEqual(staged, {})
+        self.assertFalse(diff["summary"]["identical"])
 
     def test_malformed_observations_skipped_and_counted(self) -> None:
         """Malformed rows are skipped (not silent) and counted per side."""
@@ -10682,10 +10983,12 @@ class FixtureOutcomeSemantics(unittest.TestCase):
         compare_pair(impl, old, new)
         diff = impl.diff_reports(old, new)
         self.assertEqual(diff["evidence"]["skipped_observations"], {"old": 3, "new": 0})
-        # identical usable outcomes -> no fixture diffs; identical must hold
-        # (evidence present on both sides, nothing drifted)
+        # identical usable outcomes -> no fixture diffs; but the
+        # malformed rows break the summary binding (BH17-16), so
+        # the verdict is unknown and identical cannot hold
         self.assertEqual(diff["fixture_diffs"], [])
-        self.assertTrue(diff["summary"]["identical"])
+        self.assertFalse(diff["summary"]["identical"])
+        self.assertTrue(diff["summary"]["decision_unbound"])
 
     def test_evidence_asymmetry_blocks_identical(self) -> None:
         """One-sided evidence means a whole axis was uncompared: not identical."""
@@ -10715,12 +11018,14 @@ class SummaryAndDriftShape(unittest.TestCase):
                     "format": {"name": "llama3/a"},
                     "summary": {
                         "planned": 2,
+                        "attempted": 2,
                         "exact_and_boundary_passes": 2,
                         "aggregate_eligible": True,
+                        "rate": 1.0,
                     },
                     "observations": [
                         {"fixture": "f1", "exact_match": True, "boundary_found": True},
-                        {"fixture": "f2", "exact_match": True, "boundary_found": False},
+                        {"fixture": "f2", "exact_match": True, "boundary_found": True},
                     ],
                     "boundary_token_ids": [1, 2],
                 },
@@ -10728,11 +11033,14 @@ class SummaryAndDriftShape(unittest.TestCase):
                     "format": {"name": "gemma"},
                     "summary": {
                         "planned": 2,
+                        "attempted": 2,
                         "exact_and_boundary_passes": 1,
                         "aggregate_eligible": True,
+                        "rate": 0.5,
                     },
                     "observations": [
-                        {"fixture": "f1", "exact_match": False, "boundary_found": True}
+                        {"fixture": "f1", "exact_match": False, "boundary_found": True},
+                        {"fixture": "f2", "exact_match": True, "boundary_found": True},
                     ],
                 },
             ],
@@ -10740,8 +11048,10 @@ class SummaryAndDriftShape(unittest.TestCase):
             "held_out": {
                 "summary": {
                     "planned": 1,
+                    "attempted": 1,
                     "exact_and_boundary_passes": 1,
                     "aggregate_eligible": True,
+                    "rate": 1.0,
                 },
                 "observations": [{"fixture": "h1", "exact_match": True, "boundary_found": True}],
             },
@@ -10755,12 +11065,15 @@ class SummaryAndDriftShape(unittest.TestCase):
                     "format": {"name": "llama3/a"},
                     "summary": {
                         "planned": 3,  # planned drift
+                        "attempted": 3,
                         "exact_and_boundary_passes": 2,
                         "aggregate_eligible": True,
+                        "rate": 2 / 3,
                     },
                     "observations": [
                         {"fixture": "f1", "exact_match": False, "boundary_found": True},
-                        {"fixture": "f2", "exact_match": True, "boundary_found": False},
+                        {"fixture": "f2", "exact_match": True, "boundary_found": True},
+                        {"fixture": "f3", "exact_match": True, "boundary_found": True},
                     ],
                     "boundary_token_ids": [1, 3],  # boundary drift
                 },
@@ -10768,8 +11081,10 @@ class SummaryAndDriftShape(unittest.TestCase):
                     "format": {"name": "qwen"},  # candidate swap: gemma -> qwen
                     "summary": {
                         "planned": 1,
+                        "attempted": 1,
                         "exact_and_boundary_passes": 1,
                         "aggregate_eligible": True,
+                        "rate": 1.0,
                     },
                     "observations": [
                         {"fixture": "f9", "exact_match": True, "boundary_found": True}
@@ -10780,8 +11095,10 @@ class SummaryAndDriftShape(unittest.TestCase):
             "held_out": {
                 "summary": {
                     "planned": 1,
+                    "attempted": 1,
                     "exact_and_boundary_passes": 0,
                     "aggregate_eligible": True,
+                    "rate": 0.0,
                 },
                 "observations": [{"fixture": "h1", "exact_match": False, "boundary_found": True}],
             },
