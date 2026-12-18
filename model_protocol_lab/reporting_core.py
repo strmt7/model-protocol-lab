@@ -17,7 +17,13 @@ from .report_schema import (
     supports_report_schema,
 )
 
-_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
+# Controls stripped before any payload text reaches the report:
+# C0/C1, lone surrogates, and the bidi/format controls (BH17-11) --
+# the same set the CLI and debug surfaces strip, so a candidate name
+# cannot visually reorder the text around it.
+_CONTROL_CHARS = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\ud800-\udfff\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]"
+)
 
 
 def _escape_text(value: Any) -> str:
@@ -583,14 +589,16 @@ def _conformance_section(result: dict[str, Any]) -> str:
         )
     else:
         rows = []
-        for entry in conformance.get("diffs") or []:
+        diffs = conformance.get("diffs")
+        for entry in diffs if type(diffs) is list else ():
             if type(entry) is not dict:
                 continue
             if entry.get("status") != "ok":
                 cell = '<span class="badge neutral">unavailable</span>'
                 diff_key = "unavailable"
             else:
-                segments = entry.get("diff") or []
+                segments_raw = entry.get("diff")
+                segments = segments_raw if type(segments_raw) is list else []
                 if not segments:
                     cell = '<span class="badge pass">identical</span>'
                     diff_key = "identical"
@@ -711,7 +719,8 @@ def _stop_matrix_section(result: dict[str, Any]) -> str:
                     else '<span class="badge fail">fail</span>'
                 )
                 cells = row.get("cells") or {}
-                flips = row.get("flips") or []
+                flips_raw = row.get("flips")
+                flips = flips_raw if type(flips_raw) is list else []
                 flip_note = (
                     '<span class="mono">' + escape(", ".join(str(f) for f in flips)) + "</span>"
                     if type(flips) is list and flips
@@ -982,7 +991,8 @@ def _sweep_section(result: dict[str, Any]) -> str:
     if type(sweep) is not dict:
         return ""
     rows = []
-    for depth in sweep.get("depths") or []:
+    depths = sweep.get("depths")
+    for depth in depths if type(depths) is list else ():
         if type(depth) is not dict:
             continue
         drop = depth.get("drop_bytes")
@@ -1042,7 +1052,8 @@ def _token_depth_section(result: dict[str, Any]) -> str:
     if type(sweep) is not dict:
         return ""
     rows = []
-    for depth in sweep.get("depths") or []:
+    depths = sweep.get("depths")
+    for depth in depths if type(depths) is list else ():
         if type(depth) is not dict:
             continue
         drop = depth.get("drop_tokens")
@@ -1297,15 +1308,18 @@ def _search_outcomes(
     names: list[str] = []
     order: list[str] = []
     per_candidate: dict[str, dict[str, bool | None]] = {}
-    for run in result.get("search") or []:
+    search = result.get("search")
+    for run in search if type(search) is list else ():
         if type(run) is not dict:
             continue
-        name = (run.get("format") or {}).get("name")
+        fmt = run.get("format")
+        name = fmt.get("name") if type(fmt) is dict else None
         if type(name) is not str or not name or name in per_candidate:
             continue
         names.append(name)
         outcomes: dict[str, bool | None] = {}
-        for obs in run.get("observations") or []:
+        observations = run.get("observations")
+        for obs in observations if type(observations) is list else ():
             if type(obs) is not dict:
                 continue
             fid = obs.get("fixture")
@@ -1565,9 +1579,6 @@ ribbon colors: a gray span reads as "no unique leader" at a glance.
 """
 
 
-"""Sentinel distinguishing a missing ``safe_budget_floor`` field from None."""
-
-
 def token_overhead(result: dict[str, Any]) -> dict[str, Any]:
     """Summarize recorded prompt and retained-output token counts.
 
@@ -1593,7 +1604,8 @@ def token_overhead(result: dict[str, Any]) -> dict[str, Any]:
     if type(result) is not dict:
         raise ValueError("result must be a dict")
     per_candidate: dict[str, dict[str, float | int | None]] = {}
-    for run in result.get("search") or []:
+    search = result.get("search")
+    for run in search if type(search) is list else ():
         if type(run) is not dict:
             continue
         fmt = run.get("format")
@@ -1602,7 +1614,8 @@ def token_overhead(result: dict[str, Any]) -> dict[str, Any]:
             continue
         prompt_counts: list[int] = []
         output_counts: list[int] = []
-        for obs in run.get("observations") or []:
+        observations = run.get("observations")
+        for obs in observations if type(observations) is list else ():
             if type(obs) is not dict or obs.get("status") != "completed":
                 continue
             input_ids = obs.get("input_ids")
@@ -1838,11 +1851,14 @@ def _token_overhead_section(result: dict[str, Any]) -> str:
 def _search_rows(result: dict[str, Any]) -> str:
     """Return the search rows."""
     rows = []
-    for run in result.get("search") or []:
+    search = result.get("search")
+    for run in search if type(search) is list else ():
         if type(run) is not dict:
             continue
-        summary = run.get("summary") or {}
-        format_info = run.get("format") or {}
+        summary_raw = run.get("summary")
+        summary = summary_raw if type(summary_raw) is dict else {}
+        format_raw = run.get("format")
+        format_info = format_raw if type(format_raw) is dict else {}
         name = format_info.get("name", "?")
         boundary_ids = run.get("boundary_token_ids")
         boundary_text = (

@@ -14,6 +14,7 @@ from typing import Any
 
 from .diffreports_core import (
     GATE_ENV_VAR,
+    SECTION_DIFF_KEYS,
     _classify_gate,
     _compact,
     _decision_bound,
@@ -1145,6 +1146,48 @@ def render_summary(diff: dict[str, Any]) -> str:
             axes.append("assistant-prefill sensitivity")
         if diff["portfolio"]["available"] == "both":
             axes.append("protocol-portfolio gap")
+        # Name every remaining compared section (BH17 lead): the
+        # identical claim covers all of them, so the axis list must
+        # not silently omit the ones without a bespoke label above.
+        _axis_labels = {
+            "boundary_audit": "prompt-boundary canonicality",
+            "selection_robustness": "selection robustness",
+            "ws_canonical": "whitespace canonicalization",
+            "batch_invariance": "batch invariance",
+            "stop_cause": "stop cause",
+            "canonical_form": "canonical form",
+            "instruction_distance": "instruction distance",
+            "history_frame": "history frame",
+            "prune_sweep": "prune sweep",
+            "record_notation": "record notation",
+            "invisible_chars": "invisible characters",
+            "confusable_skeleton": "confusable skeleton",
+            "compatibility_form": "compatibility form",
+            "enumeration_convention": "enumeration convention",
+            "typographic_emphasis": "typographic emphasis",
+            "choice_audit": "choice audit",
+            "field_order": "field order",
+            "cache_profile": "cache profile",
+            "template_robustness": "template robustness",
+            "answer_collision": "answer collision",
+            "serving_backends": "serving backends",
+        }
+        _named_axes = {
+            "frontier",
+            "held_out_floor",
+            "budget",
+            "perturbation",
+            "token_healing",
+            "hierarchy",
+            "prefill",
+            "portfolio",
+        }
+        for _diff_key in SECTION_DIFF_KEYS.values():
+            if _diff_key in _named_axes:
+                continue
+            _section = diff.get(_diff_key)
+            if type(_section) is dict and _section.get("available") == "both":
+                axes.append(_axis_labels.get(_diff_key, _diff_key.replace("_", " ")))
         lines.append(
             "No differences: the two runs are identical on every compared axis "
             f"({', '.join(axes)})."

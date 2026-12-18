@@ -111,6 +111,9 @@ def _load_mutant(scratch: Path, source_path: Path, old: str, new: str, tag: str)
         "frontiermath.py",
         "reporting_dispatch.py",
         "cacheprofile.py",
+        "stopcause.py",
+        "wscanonical.py",
+        "core.py",
     ):
         text = (source_path.parent / name).read_text(encoding="utf-8")
         if old and old in text:
@@ -436,7 +439,7 @@ class TestMutationGate(unittest.TestCase):
         module = _load_mutant(
             self.scratch,
             self.SOURCE,
-            '+ escape(name)\n            + "</text>"',
+            '+ _escape_text(name)\n            + "</text>"',
             '+ name\n            + "</text>"',
             "no_escape",
         )

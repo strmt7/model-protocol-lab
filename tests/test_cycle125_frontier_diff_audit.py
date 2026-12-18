@@ -28,21 +28,47 @@ def _frontier(
     steps: dict,
     decision_steps: list,
     max_tokens: int = 10,
-    robust: bool = False,
 ) -> dict:
-    """Frontier."""
+    """Frontier: producer-consistent (BH17-1..5).
+
+    Flip spans, robustness, the safe floor, and full-pass budgets
+    are derived from the recorded steps exactly as the producer
+    derives them, so the payload passes the recomputing validator.
+    """
     candidates = {}
     for name, pts in steps.items():
+        full = next((b for b, c in pts if c == 2), None)
         candidates[name] = {
             "fixture_ids": ["f1", "f2"],
             "pass_steps": [[b, c] for b, c in pts],
-            "full_pass_budget": None,
+            "full_pass_budget": full,
         }
+    flips: list[list[int]] = []
+    if type(decision_steps) is list and decision_steps:
+        native = (decision_steps[-1][1], decision_steps[-1][2])
+        current = (decision_steps[0][1], decision_steps[0][2])
+        index = 0
+        for budget in range(1, max_tokens + 1):
+            while index + 1 < len(decision_steps) and decision_steps[index + 1][0] <= budget:
+                index += 1
+                current = (decision_steps[index][1], decision_steps[index][2])
+            if current != native:
+                if flips and flips[-1][1] == budget - 1:
+                    flips[-1][1] = budget
+                else:
+                    flips.append([budget, budget])
+    floor = 1 if not flips else (flips[-1][1] + 1 if flips[-1][1] < max_tokens else None)
     return {
         "max_new_tokens": max_tokens,
         "candidates": candidates,
         "decision_steps": decision_steps,
-        "budget_robust": robust,
+        "flip_ranges": flips,
+        "budget_robust": not flips,
+        "safe_budget_floor": floor,
+        "native_decision": "compatible_on_fixture_set",
+        "native_winner": decision_steps[-1][2]
+        if type(decision_steps) is list and decision_steps
+        else None,
     }
 
 
@@ -80,7 +106,6 @@ class TestDiffFrontiers(unittest.TestCase):
         frontier = _frontier(
             {"alpha": [(1, 2)], "beta": [(1, 0), (5, 2)]},
             [[1, "selected", "alpha"]],
-            robust=True,
         )
         diff = diff_frontiers(frontier, frontier)
         self.assertEqual(diff["available"], "both")
@@ -164,9 +189,12 @@ class TestDiffFrontiers(unittest.TestCase):
         self.assertTrue(diff["changed"])
 
     def test_robustness_flip(self) -> None:
-        """Test robustness flip."""
-        old = _frontier({"alpha": [(1, 2)]}, [[1, "selected", "alpha"]], robust=True)
-        new = _frontier({"alpha": [(1, 2)]}, [[1, "selected", "alpha"]], robust=False)
+        """Test robustness flip (BH17-4: derived, not stored)."""
+        old = _frontier({"alpha": [(1, 2)]}, [[1, "selected", "alpha"]])
+        new = _frontier(
+            {"alpha": [(1, 2)]},
+            [[1, "no_candidate", None], [5, "selected", "alpha"]],
+        )
         diff = diff_frontiers(old, new)
         self.assertTrue(diff["budget_robust"]["changed"])
         self.assertTrue(diff["changed"])
@@ -186,15 +214,16 @@ class TestDiffFrontiers(unittest.TestCase):
             self.assertEqual(diff["available"], expected, f"old={old} new={new}")
             self.assertFalse(diff["changed"])
 
-    def test_malformed_decision_steps_skip_axis(self) -> None:
-        """Test malformed decision steps skip axis."""
+    def test_malformed_decision_steps_unavailable(self) -> None:
+        """Test malformed decision steps unavailable (BH17-5)."""
         old = _frontier({"alpha": [(1, 2)], "beta": [(1, 0)]}, "not-a-list")
         new = _frontier({"alpha": [(1, 2)], "beta": [(1, 0)]}, [[1, "selected", "alpha"]])
         diff = diff_frontiers(old, new)
-        self.assertEqual(diff["available"], "both")
-        # Decision/winner axes cannot be compared; the leader axis still can.
-        self.assertEqual(diff["decision_flips"], [])
-        self.assertEqual(diff["winner_flips"], [])
+        # A present-but-malformed decision_steps is not a producer
+        # payload: the side is unavailable, not comparable with the
+        # decision axis silently skipped.
+        self.assertEqual(diff["available"], "new")
+        self.assertFalse(diff["changed"])
 
     def test_deterministic_json(self) -> None:
         """Test deterministic json."""
@@ -247,7 +276,7 @@ class TestDiffReportsIntegration(unittest.TestCase):
 
     def test_identical_frontiers_keep_identical(self) -> None:
         """Test identical frontiers keep identical."""
-        frontier = _frontier({"alpha": [(1, 2)]}, [[1, "selected", "alpha"]], robust=True)
+        frontier = _frontier({"alpha": [(1, 2)]}, [[1, "selected", "alpha"]])
         diff = diff_reports(_base(frontier), _base(frontier), old_label="a", new_label="b")
         self.assertTrue(diff["summary"]["identical"])
         self.assertIn("token-budget frontier", render_summary(diff))
@@ -258,13 +287,14 @@ class TestRenderSummary(unittest.TestCase):
 
     def test_flip_spans_rendered(self) -> None:
         """Test flip spans rendered."""
+        steps = [[1, "no_candidate", None], [5, "selected", "alpha"]]
         old = _frontier(
             {"alpha": [(1, 2)], "beta": [(1, 0), (5, 2)]},
-            [[1, "selected", "alpha"]],
+            steps,
         )
         new = _frontier(
             {"alpha": [(1, 1), (5, 2)], "beta": [(1, 0), (3, 2)]},
-            [[1, "selected", "alpha"]],
+            steps,
         )
         text = render_summary(diff_reports(_base(old), _base(new), old_label="a", new_label="b"))
         self.assertIn("Per-budget leader differs (1 span(s)):", text)

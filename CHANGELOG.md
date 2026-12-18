@@ -6,6 +6,50 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 250, wave-17 frontier recomputation — 2026-12-18)
+
+- Stored frontier derivations are recomputed, never trusted
+  (BH17-1/3/4/5/7). The safe budget floor derives from the
+  recorded flip spans alone: absent or malformed spans make the
+  derivation unavailable (previously zero evaluable spans
+  earned floor 1, and a stored floor of 10^9 rendered a passing
+  verdict outside the sweep); a stored floor is only a bounded
+  fallback inside the sweep when no derivation is available,
+  and the frontier validator binds stored floor/robustness to
+  the derived values. `budget_robust` derives from the spans
+  in diffs and renders, so a stored flag can no longer badge a
+  flipping decision stable. One point rule (budget inside the
+  producer sweep, count inside the distinct-fixture total)
+  governs the series, margin, chart, and winner-table paths;
+  count-invalid points invalidate the frontier instead of
+  inflating the margin denominator, duplicate point and
+  decision budgets are rejected, and the held-out floor
+  validator recomputes its floor from the recorded minima.
+- The boundary audit recomputes its rates (BH17-6): stored
+  rates must equal the recorded counts' division exactly, the
+  per-family and per-candidate partitions must conserve, and
+  zero usable observations is unavailable rather than
+  `both/unchanged`. The rendered certificate is issued only
+  on a recomputed zero rate with every family valid and
+  problem-free.
+- Frontier rendering is shape-gated and bounded (BH17-2/8/9/
+  10/11/12): winner percentages come only from valid points
+  (never 4950%), truthy non-list payload fields degrade
+  instead of escaping as raw `TypeError`s across the reporting,
+  diff, and CLI paths, flip-span attribution resolves by
+  bisection instead of a quadratic scan, oversized integers
+  degrade to placeholders instead of crashing `str()`, the
+  reporting control-character set now strips the bidi controls
+  every sibling definition strips (candidate names in charts
+  included), and chart accessibility text names the first
+  step's own budget with the leading tie segment drawn.
+- Duplicated vocabularies have one canonical home each: the
+  stop-cause causes (`stopcause.CAUSES`), the whitespace
+  mutations (`wscanonical.MUTATIONS`), and the cache-profile
+  validator (`cacheprofile`), ending three drift risks the
+  wave-17 hunt recorded as leads. The diff summary's
+  identical-axes list now names every compared section.
+
 ### Fixed (cycle 249, wave-17 evidence-integrity core — 2026-12-18)
 
 - The diff gate and the `identical` verdict now recompute what

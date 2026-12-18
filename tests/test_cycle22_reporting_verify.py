@@ -35,10 +35,11 @@ Brief-vs-docstring discrepancies found while grounding the oracles:
    ``TokenOverheadOracleTests.test_tax_null_when_cheapest_mean_zero``.)
 
 3. The docstrings are silent on ``selected_candidate`` naming a candidate that
-   is not among the search runs, and on truthy non-dict ``format`` values
-   (the implementation raises ``AttributeError`` on the latter). The oracles
-   follow the implementation's observable behavior on both; the fuzz
-   generator covers them and asserts exception parity.
+   is not among the search runs, and on truthy non-dict ``format`` values.
+   The oracles follow the implementation's observable behavior on both; the
+   fuzz generator covers them. (Cycle 250, BH17-8: the implementation
+   shape-gates non-dict ``format`` values instead of raising
+   ``AttributeError``; the oracle mirrors the gated behavior.)
 
 Leaks found and fixed (Part B):
 
@@ -118,19 +119,20 @@ def _oracle_search_outcomes(result):
     names = []
     order = []
     per_candidate = {}
-    for run in result.get("search") or []:
+    search = result.get("search")
+    for run in search if type(search) is list else ():
         if type(run) is not dict:
             continue
-        # Same observable behavior as the implementation, including the
-        # AttributeError on truthy non-dict format values (see module
-        # docstring, discrepancy 3).
-        fmt = run.get("format") or {}
-        name = fmt.get("name")
+        # Shape-gated like the implementation (BH17-8): a truthy
+        # non-dict format value degrades to no candidate name.
+        fmt = run.get("format")
+        name = fmt.get("name") if type(fmt) is dict else None
         if type(name) is not str or not name or name in per_candidate:
             continue
         names.append(name)
         outcomes = {}
-        for obs in run.get("observations") or []:
+        observations = run.get("observations")
+        for obs in observations if type(observations) is list else ():
             if type(obs) is not dict:
                 continue
             fid = obs.get("fixture")
@@ -225,7 +227,8 @@ def oracle_token_overhead(result):
     if type(result) is not dict:
         raise ValueError("result must be a dict")
     per_candidate = {}
-    for run in result.get("search") or []:
+    search = result.get("search")
+    for run in search if type(search) is list else ():
         if type(run) is not dict:
             continue
         fmt = run.get("format")
@@ -234,7 +237,8 @@ def oracle_token_overhead(result):
             continue
         prompt_counts = []
         output_counts = []
-        for obs in run.get("observations") or []:
+        observations = run.get("observations")
+        for obs in observations if type(observations) is list else ():
             if type(obs) is not dict or obs.get("status") != "completed":
                 continue
             input_ids = obs.get("input_ids")
@@ -372,7 +376,7 @@ def _rand_result(rng):
             elif shape < 0.94:
                 run["format"] = {}  # missing name
             elif shape < 0.97:
-                run["format"] = "truthy-non-dict-format"  # impl raises here
+                run["format"] = "truthy-non-dict-format"  # shape-gated (BH17-8)
             # else: missing format entirely
             observations = []
             if rng.random() < 0.9:

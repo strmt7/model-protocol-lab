@@ -7,22 +7,62 @@ cross-family import edge (cycle 247, SCC break).
 """
 
 import heapq
-from typing import Any
+from typing import Any, TypeGuard
 
 MAX_FRONTIER_STEP_POINTS = 100_000
+
+# Producer bound (experiments.budget_frontier): the sweep maximum is
+# an output allowance of 1..4096 tokens. A larger recorded maximum is
+# not a producer payload; bounding it also keeps every rendered
+# budget string short (BH17-10).
+MAX_FRONTIER_TOKENS = 4096
+
+# Validity bound for a recorded sweep maximum: positive and
+# str/float-safe (at most 63 bits). The producer sweep caps at
+# MAX_FRONTIER_TOKENS, but foreign frontiers above it still
+# diff and render exactly; only digit-unsafe magnitudes
+# (BH17-10) are refused.
+_MAX_TOKENS_BITS = 63
+
+
+def _valid_max_tokens(value: Any) -> TypeGuard[int]:
+    """Whether a recorded sweep maximum is usable."""
+    return type(value) is int and value >= 1 and value.bit_length() <= _MAX_TOKENS_BITS
 
 
 _SAFE_FLOOR_ABSENT: Any = object()
 
 
 def _fixture_total(data: dict[str, Any]) -> int:
-    """Number of fixture ids recorded for a frontier candidate.
+    """Number of distinct fixture ids recorded for a frontier candidate.
 
-    Malformed ``fixture_ids`` (anything but a list) count as zero so a
-    hostile payload can never crash the report through ``len()``.
+    Only distinct string ids count: a duplicated or non-string id
+    cannot inflate the pass-count denominator (BH17-5). Malformed
+    ``fixture_ids`` (anything but a list) count as zero so a hostile
+    payload can never crash the report through ``len()``.
     """
     ids = data.get("fixture_ids")
-    return len(ids) if type(ids) is list else 0
+    if type(ids) is not list:
+        return 0
+    return len({item for item in ids if type(item) is str})
+
+
+def _valid_point(point: Any, max_tokens: int, total: int) -> bool:
+    """Whether a pass-step point is producer-shaped (BH17-2/5).
+
+    One rule shared by the series validation, the margin trajectory,
+    the winner table, and the diff validator: a two-element list of
+    exact ints, budget inside the sweep, pass count inside the
+    fixture total.
+    """
+    return (
+        type(point) is list
+        and len(point) == 2
+        and type(point[0]) is int
+        and type(point[1]) is int
+        and 1 <= point[0] <= max_tokens
+        and 0 <= point[1] <= total
+    )
 
 
 def _sorted_str_keys(candidates: dict[str, Any]) -> list[str]:
@@ -51,7 +91,7 @@ def _frontier_series(frontier: dict[str, Any]) -> tuple[list[str], int] | None:
     if type(candidates) is not dict or not candidates:
         return None
     max_tokens = frontier.get("max_new_tokens")
-    if type(max_tokens) is not int or max_tokens <= 0:
+    if not _valid_max_tokens(max_tokens):
         return None
     names: list[str] = []
     total_points = 0
@@ -59,18 +99,13 @@ def _frontier_series(frontier: dict[str, Any]) -> tuple[list[str], int] | None:
         data = candidates[name]
         if type(data) is not dict:
             continue
-        if _fixture_total(data) <= 0:
+        total = _fixture_total(data)
+        if total <= 0:
             continue
         points = 0
         steps = data.get("pass_steps")
         for point in steps if type(steps) is list else ():
-            if (
-                type(point) is list
-                and len(point) == 2
-                and type(point[0]) is int
-                and type(point[1]) is int
-                and 1 <= point[0] <= max_tokens
-            ):
+            if _valid_point(point, max_tokens, total):
                 points += 1
         if not points:
             continue
@@ -83,48 +118,33 @@ def _frontier_series(frontier: dict[str, Any]) -> tuple[list[str], int] | None:
     return (names, max_tokens)
 
 
-def safe_budget_floor(frontier: Any) -> int | None:
-    """Read or derive the first budget that preserves the native decision.
+def _evaluable_spans(frontier: Any) -> list[list[int]] | None:
+    """Merged flip spans the floor derivation can trust, or None.
 
-    Parameters
-    ----------
-    frontier : Any
-        Recorded token-budget frontier. A valid stored floor takes precedence.
-        For older reports, derive the floor from integer flip spans clipped to
-        the recorded sweep.
-
-    Returns
-    -------
-    int or None
-        One when no budget flips. The budget after the final flip otherwise,
-        when it lies inside the sweep. Returns ``None`` for a stored null floor,
-        a flip at the sweep maximum or an unusable sweep.
+    The derivation is unavailable (None) when the sweep maximum is
+    not a producer-bounded int, ``flip_ranges`` is absent or not a
+    list, the raw span count exceeds the step-point cap, or any span
+    is malformed. An evaluable span is a two-element list of exact
+    ints with ``1 <= lo <= hi <= max_new_tokens``: producer spans
+    always satisfy this, so an out-of-range span is malformed data,
+    never clipped into a measurement (BH17-3). An empty list is
+    evaluable and merges to no spans.
     """
     if type(frontier) is not dict:
         return None
-    recorded = frontier.get("safe_budget_floor", _SAFE_FLOOR_ABSENT)
-    if recorded is not _SAFE_FLOOR_ABSENT and (
-        recorded is None or (type(recorded) is int and recorded >= 1)
-    ):
-        return recorded
     max_tokens = frontier.get("max_new_tokens")
-    if type(max_tokens) is not int or max_tokens <= 0:
+    if not _valid_max_tokens(max_tokens):
+        return None
+    flip_ranges = frontier.get("flip_ranges")
+    if type(flip_ranges) is not list or len(flip_ranges) > MAX_FRONTIER_STEP_POINTS:
         return None
     spans: list[list[int]] = []
-    # Shape before consumption (RR-02): a non-list flip_ranges is
-    # treated as absent -- the "never raises" contract above covers
-    # truthy scalars too, which the `or []` idiom iterated or raised on.
-    flip_ranges = frontier.get("flip_ranges")
-    for span in flip_ranges if type(flip_ranges) is list else ():
+    for span in flip_ranges:
         if type(span) is not list or len(span) != 2:
-            continue
+            return None
         lo, hi = span
-        if type(lo) is not int or type(hi) is not int:
-            continue
-        lo = max(1, lo)
-        hi = min(max_tokens, hi)
-        if lo > hi:
-            continue
+        if type(lo) is not int or type(hi) is not int or not 1 <= lo <= hi <= max_tokens:
+            return None
         spans.append([lo, hi])
     spans.sort()
     merged: list[list[int]] = []
@@ -133,10 +153,82 @@ def safe_budget_floor(frontier: Any) -> int | None:
             merged[-1][1] = max(merged[-1][1], hi)
         else:
             merged.append([lo, hi])
-    if not merged:
-        return 1
-    last_hi = merged[-1][1]
-    return last_hi + 1 if last_hi < max_tokens else None
+    return merged
+
+
+def budget_floor_state(frontier: Any) -> tuple[str, int | None]:
+    """The derived safe-floor state: floor, no_floor, or unavailable.
+
+    ``("floor", n)`` when the native decision holds from budget n
+    through the sweep maximum, ``("no_floor", None)`` when a flip
+    span reaches the maximum, and ``("unavailable", None)`` when the
+    recorded spans cannot support a derivation (BH17-1/3). The state
+    is derived from the spans alone; a stored floor never enters it.
+    """
+    spans = _evaluable_spans(frontier)
+    if spans is None:
+        return ("unavailable", None)
+    if not spans:
+        return ("floor", 1)
+    max_tokens = frontier["max_new_tokens"]
+    last_hi = spans[-1][1]
+    if last_hi < max_tokens:
+        return ("floor", last_hi + 1)
+    return ("no_floor", None)
+
+
+def frontier_robust(frontier: Any) -> bool | None:
+    """Whether the decision is budget-robust, derived from the spans.
+
+    True exactly when the evaluable flip spans are empty, False when
+    any span exists, None when the derivation is unavailable. The
+    stored ``budget_robust`` flag is never read (BH17-4).
+    """
+    spans = _evaluable_spans(frontier)
+    if spans is None:
+        return None
+    return not spans
+
+
+def safe_budget_floor(frontier: Any) -> int | None:
+    """The first budget that preserves the native decision, recomputed.
+
+    Parameters
+    ----------
+    frontier : Any
+        Recorded token-budget frontier.
+
+    Returns
+    -------
+    int or None
+        The derived floor when the recorded flip spans support a
+        derivation. When they do not (absent or malformed spans), a
+        stored floor inside the sweep is the bounded fallback for
+        older reports; a stored value outside the sweep, of the
+        wrong type, or contradicted by an available derivation is
+        never trusted (BH17-1). ``None`` covers both "no floor in
+        the sweep" and "no usable derivation"; callers that must
+        distinguish them use :func:`budget_floor_state`.
+    """
+    state, floor = budget_floor_state(frontier)
+    if state == "floor":
+        return floor
+    if state == "no_floor":
+        return None
+    if type(frontier) is not dict:
+        return None
+    recorded = frontier.get("safe_budget_floor", _SAFE_FLOOR_ABSENT)
+    max_tokens = frontier.get("max_new_tokens")
+    if recorded is None:
+        return None
+    if (
+        type(recorded) is int
+        and type(max_tokens) is int
+        and 1 <= recorded <= max_tokens
+        and _valid_max_tokens(max_tokens)
+    ):
+        return recorded
+    return None
 
 
 def margin_trajectory(frontier: dict[str, Any]) -> list[tuple[int, str | None, int]]:
@@ -172,16 +264,12 @@ def margin_trajectory(frontier: dict[str, Any]) -> list[tuple[int, str | None, i
         data = candidates[name]
         by_budget: dict[int, int] = {}
         steps = data.get("pass_steps")
+        total = _fixture_total(data)
         for point in steps if type(steps) is list else ():
-            if (
-                type(point) is list
-                and len(point) == 2
-                and type(point[0]) is int
-                and type(point[1]) is int
-                and 1 <= point[0] <= max_tokens
-                and 0 <= point[1] <= _fixture_total(data)
-            ):
-                by_budget[point[0]] = point[1]
+            if _valid_point(point, max_tokens, total):
+                # First recorded point wins on a duplicated budget,
+                # matching the diff decision-point rule (BH17-5).
+                by_budget.setdefault(point[0], point[1])
         for budget, count in by_budget.items():
             events.setdefault(budget, []).append((name, count))
     if not events:

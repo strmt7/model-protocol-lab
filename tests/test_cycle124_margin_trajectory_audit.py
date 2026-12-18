@@ -27,16 +27,23 @@ def _frontier() -> dict:
         "candidates": {
             "alpha": {
                 "fixture_ids": ["f1", "f2"],
+                "min_budget_per_fixture": [4, 8],
                 "pass_steps": [[1, 0], [4, 1], [8, 2]],
                 "full_pass_budget": 8,
             },
             "beta": {
                 "fixture_ids": ["f1", "f2"],
+                "min_budget_per_fixture": [6, 6],
                 "pass_steps": [[1, 0], [6, 2]],
                 "full_pass_budget": 6,
             },
         },
-        "decision_steps": [[1, "no_candidate", None], [6, "no_candidate", None]],
+        "decision_steps": [[1, "no_candidate", None]],
+        "flip_ranges": [],
+        "budget_robust": True,
+        "safe_budget_floor": 1,
+        "native_decision": "no_candidate",
+        "native_winner": None,
     }
 
 

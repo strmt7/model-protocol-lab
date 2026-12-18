@@ -4,18 +4,25 @@ Facades keep the public surface: import from model_protocol_lab.reporting, not f
 """
 
 import re
+from bisect import bisect_right
 from html import escape
 from typing import Any
 
 from .cacheprofile import _valid_cache_profile
 from .frontiermath import (
+    _evaluable_spans,
     _fixture_total,
     _frontier_series,
     _sorted_str_keys,
+    _valid_max_tokens,
+    _valid_point,
+    budget_floor_state,
+    frontier_robust,
     margin_trajectory,
     safe_budget_floor,
 )
 from .reporting_core import (
+    _CONTROL_CHARS,
     _FRONTIER_CHART_H,
     _FRONTIER_CHART_W,
     _MARGIN_TIE_COLOR,
@@ -24,6 +31,11 @@ from .reporting_core import (
     _spark_svg,
     _valid_rate,
 )
+from .stopcause import CAUSES
+
+# Canonical stop-cause vocabulary (stopcause.CAUSES), bound under
+# the reporting family's historical name for the facade.
+_STOPCAUSE_CAUSES = CAUSES
 
 
 def _margin_chart_svg_block(frontier: dict[str, Any]) -> str:
@@ -59,6 +71,11 @@ def _margin_chart_svg(frontier: dict[str, Any]) -> str:
     traj = margin_trajectory(frontier)
     if not traj:
         return ""
+    if traj[0][0] > 1:
+        # Budgets before the first recorded change are an all-zero
+        # tie by producer semantics; name that segment instead of
+        # starting the curve mid-sweep (BH17-12).
+        traj = [(1, None, 0), *traj]
     validated = _frontier_series(frontier)
     if validated is None:  # margin_trajectory already validated; defensive
         return ""
@@ -187,7 +204,7 @@ def _margin_chart_svg(frontier: dict[str, Any]) -> str:
             + "\u2013"
             + str(b1)
             + ": leader "
-            + (leader0 if leader0 else "tied")
+            + (_CONTROL_CHARS.sub("", leader0) if leader0 else "tied")
             + ", margin "
             + str(m0)
         )
@@ -332,22 +349,27 @@ def _held_out_section(result: dict[str, Any]) -> str:
 def _held_out_floor_callout(floor: Any) -> str:
     """Verification budget-floor callout for the held-out section.
 
-    Renders nothing for missing, unavailable-marker, or malformed
-    payloads; never raises.
+    The claim is bound to the recorded values locally (BH17-7): the
+    robust text requires a floor of exactly 1, the floor text a
+    floor inside the producer-bounded sweep, and the failed text a
+    null floor. Renders nothing for missing, unavailable-marker, or
+    malformed payloads; never raises.
     """
     if type(floor) is not dict or floor.get("available", True) is False:
         return ""
     native = floor.get("native_verdict")
     safe = floor.get("safe_budget_floor")
-    max_tokens = floor.get("max_new_tokens", "?")
-    if native == "compatible_on_fixture_set" and floor.get("budget_robust") is True:
+    max_tokens = floor.get("max_new_tokens")
+    if not _valid_max_tokens(max_tokens):
+        return ""
+    if native == "compatible_on_fixture_set" and floor.get("budget_robust") is True and safe == 1:
         return (
             '<p><span class="badge pass">verification robust</span> '
             "The held-out verification passes at every token budget 1&ndash;"
             + escape(str(max_tokens))
             + ".</p>"
         )
-    if native == "compatible_on_fixture_set" and type(safe) is int:
+    if native == "compatible_on_fixture_set" and type(safe) is int and 1 <= safe <= max_tokens:
         return (
             '<p><span class="badge pass">verification floor</span> '
             "Held-out verification floor: <strong>&ge; "
@@ -355,7 +377,7 @@ def _held_out_floor_callout(floor: Any) -> str:
             + " tokens</strong> &mdash; the verification passes unchanged "
             "from budget " + escape(str(safe)) + " through " + escape(str(max_tokens)) + ".</p>"
         )
-    if native == "held_out_failed":
+    if native == "held_out_failed" and safe is None:
         return (
             '<p><span class="badge fail">verification failed</span> '
             "The held-out verification failed natively; no budget floor "
@@ -415,10 +437,10 @@ def _frontier_chart_svg(frontier: dict[str, Any]) -> str:
     if type(candidates) is not dict or not candidates:
         return ""
     max_tokens = frontier.get("max_new_tokens")
-    if type(max_tokens) is not int or max_tokens <= 0:
+    if not _valid_max_tokens(max_tokens):
         return ""
-    # Validate each series: strictly-typed step points inside the budget
-    # range; malformed entries are skipped, never crash the report.
+    # Validate each series with the shared producer point rule
+    # (BH17-2/5/10); malformed entries are skipped, never crash.
     series: list[tuple[str, int, list[tuple[int, int]], int | None]] = []
     for name in _sorted_str_keys(candidates):
         data = candidates[name]
@@ -430,20 +452,22 @@ def _frontier_chart_svg(frontier: dict[str, Any]) -> str:
         by_budget: dict[int, int] = {}
         steps = data.get("pass_steps")
         for point in steps if type(steps) is list else ():
-            if (
-                type(point) is list
-                and len(point) == 2
-                and type(point[0]) is int
-                and type(point[1]) is int
-                and 1 <= point[0] <= max_tokens
-                and 0 <= point[1] <= total
-            ):
-                by_budget[point[0]] = point[1]
+            if _valid_point(point, max_tokens, total):
+                # First recorded point wins on a duplicated budget,
+                # matching the diff decision-point rule (BH17-5).
+                by_budget.setdefault(point[0], point[1])
         steps = sorted(by_budget.items())
         if not steps:
             continue
         full = data.get("full_pass_budget")
-        series.append((name, total, steps, full if type(full) is int else None))
+        series.append(
+            (
+                name,
+                total,
+                steps,
+                full if type(full) is int and 1 <= full <= max_tokens else None,
+            )
+        )
     if not series:
         return ""
 
@@ -453,20 +477,25 @@ def _frontier_chart_svg(frontier: dict[str, Any]) -> str:
     raw_steps = frontier.get("decision_steps")
     raw_decisions = raw_steps if type(raw_steps) is list else []
     dec_points: list[tuple[int, str]] = []
+    seen_budgets: set[int] = set()
     for point in raw_decisions:
         if (
             type(point) is list
             and len(point) == 3
             and type(point[0]) is int
+            and 1 <= point[0] <= max_tokens
             and type(point[1]) is str
+            and point[0] not in seen_budgets
         ):
+            # Out-of-sweep budgets are skipped, never clamped into
+            # the sweep (BH17-12); duplicates keep the first point.
+            seen_budgets.add(point[0])
             dec_points.append((point[0], point[1]))
     dec_points.sort()
     dec_spans: list[tuple[int, int, str]] = []
     for i, (budget, decision) in enumerate(dec_points):
-        lo = max(1, min(budget, max_tokens))
+        lo = budget
         hi = dec_points[i + 1][0] - 1 if i + 1 < len(dec_points) else max_tokens
-        hi = max(lo, min(hi, max_tokens))
         if dec_spans and dec_spans[-1][2] == decision and dec_spans[-1][1] == lo - 1:
             dec_spans[-1] = (dec_spans[-1][0], hi, decision)
         else:
@@ -599,7 +628,22 @@ def _frontier_chart_svg(frontier: dict[str, Any]) -> str:
     for name, _total, steps, full in ordered:
         color = color_of[name]
         first_budget, first_count = steps[0]
-        path = "M " + str(x_of(first_budget)) + " " + str(y_of(first_count))
+        if first_budget > 1:
+            # Before its first recorded step a candidate passes
+            # nothing; draw that leading segment instead of starting
+            # the curve at the first step (BH17-12).
+            path = (
+                "M "
+                + str(x_of(1))
+                + " "
+                + str(y_of(0))
+                + " H "
+                + str(x_of(first_budget))
+                + " V "
+                + str(y_of(first_count))
+            )
+        else:
+            path = "M " + str(x_of(first_budget)) + " " + str(y_of(first_count))
         for budget, count in steps[1:]:
             path += " H " + str(x_of(budget)) + " V " + str(y_of(count))
         path += " H " + str(x_of(max_tokens))
@@ -625,10 +669,11 @@ def _frontier_chart_svg(frontier: dict[str, Any]) -> str:
             )
         drawn.append((name, color))
         label_bits.append(
-            name
+            _CONTROL_CHARS.sub("", name)
             + ": "
-            + str(steps[0][1])
-            + " passing at budget 1"
+            + str(first_count)
+            + " passing at budget "
+            + str(first_budget)
             + (", full pass at budget " + str(full) if full is not None else ", never fully passes")
         )
 
@@ -667,7 +712,7 @@ def _frontier_chart_svg(frontier: dict[str, Any]) -> str:
     ]
     legend_items.extend(drawn)
     for name, color in legend_items:
-        item_w = 14 + 7 * len(name) + 12
+        item_w = 14 + 7 * len(_CONTROL_CHARS.sub("", name)) + 12
         if lx > 0 and lx + item_w > width:
             lx, ly = 0, ly + row_h
         legend_elems.append(
@@ -685,7 +730,7 @@ def _frontier_chart_svg(frontier: dict[str, Any]) -> str:
             + '" y="'
             + str(ly + 5)
             + '" dominant-baseline="central" font-size="11" fill="#f8fafc">'
-            + escape(name)
+            + _escape_text(name)
             + "</text>"
         )
         lx += item_w
@@ -724,7 +769,7 @@ def _frontier_chart_svg(frontier: dict[str, Any]) -> str:
     outer_h = margin_top + height + 58 + legend_h
     decision_bits = [
         "decision "
-        + _DECISION_RIBBON_LABELS.get(decision, decision)
+        + _CONTROL_CHARS.sub("", _DECISION_RIBBON_LABELS.get(decision, decision))
         + " at budgets "
         + str(lo)
         + "\u2013"
@@ -785,12 +830,20 @@ def _frontier_chart_svg_block(frontier: dict[str, Any]) -> str:
 
 
 def _frontier_spark_table(frontier: dict[str, Any]) -> str:
-    """One sparkline per candidate: pass count over token budgets 1..max."""
+    """One sparkline per candidate: pass count over token budgets 1..max.
+
+    Only producer-shaped minima count -- one entry per distinct
+    fixture, each null or a budget inside the sweep -- so a count
+    can never exceed the fixture total (BH17-2); a candidate with
+    malformed minima or fixture ids degrades to a zeroed row
+    instead of vanishing or crashing. Counts come from a bisect
+    over the sorted minima, not a per-budget scan (BH17-9).
+    """
     candidates = frontier.get("candidates")
     if type(candidates) is not dict or not candidates:
         return ""
     max_tokens = frontier.get("max_new_tokens")
-    if type(max_tokens) is not int or max_tokens <= 0:
+    if not _valid_max_tokens(max_tokens):
         return ""
     # Sample at most 48 budgets; the curve is a step function derived from
     # the recorded per-fixture minimal passing budgets (exact, post-hoc).
@@ -804,24 +857,35 @@ def _frontier_spark_table(frontier: dict[str, Any]) -> str:
             continue
         total = _fixture_total(data)
         mins_raw = data.get("min_budget_per_fixture")
-        mins = mins_raw if type(mins_raw) is list else []
-        counts = [sum(1 for mb in mins if type(mb) is int and mb <= budget) for budget in budgets]
+        mins_valid = (
+            total > 0
+            and type(mins_raw) is list
+            and len(mins_raw) == total
+            and all(
+                item is None or (type(item) is int and 1 <= item <= max_tokens) for item in mins_raw
+            )
+        )
+        valid_mins: list[int] = []
+        if mins_valid and type(mins_raw) is list:
+            valid_mins = sorted(item for item in mins_raw if type(item) is int)
+        counts = [bisect_right(valid_mins, budget) for budget in budgets]
         label = f"pass count {counts[0]} to {counts[-1]} of {total} over budgets 1 to {max_tokens}"
         spark = _spark_svg(counts, total, label)
         full = data.get("full_pass_budget")
+        full_valid = type(full) is int and 1 <= full <= max_tokens
         rows.append(
             '<tr><th scope="row" data-sort="'
-            + escape(name)
+            + _escape_text(name)
             + '">'
-            + escape(name)
+            + _escape_text(name)
             + '</th><td data-sort="'
             + str(counts[-1])
             + '">'
             + spark
             + '</td><td data-sort="'
-            + (str(full) if type(full) is int else "")
+            + (str(full) if full_valid else "")
             + '">'
-            + escape(str(full) if full is not None else "\u2014")
+            + (escape(str(full)) if full_valid else "\u2014")
             + "</td></tr>"
         )
     if not rows:
@@ -842,12 +906,18 @@ def _frontier_section(result: dict[str, Any]) -> str:
 
     Shows the winner's pass curve over token budgets and the budget ranges
     where the selection decision or winner would have differed from native.
-    Renders nothing when the frontier was unavailable.
+    Renders nothing when the frontier was unavailable: no candidate with a
+    producer-valid pass step means there is no measured frontier to
+    describe (BH17-1). Robustness and the safe floor are derived from the
+    recorded flip spans, never read from stored flags (BH17-4).
     """
     frontier: Any = result.get("budget_frontier")
-    if type(frontier) is not dict or type(frontier.get("candidates")) is not dict:
+    if type(frontier) is not dict:
         return ""
-    max_tokens = frontier.get("max_new_tokens", "?")
+    validated = _frontier_series(frontier)
+    if validated is None:
+        return ""
+    _, max_tokens = validated
     parts = [
         '<section id="token-budget-frontier"><h2>Token-budget frontier</h2>',
         "<p>Post-hoc recomputation of the search-stage decision at every "
@@ -856,61 +926,76 @@ def _frontier_section(result: dict[str, Any]) -> str:
         "means the observation passed natively with its boundary completing "
         "within <i>b</i> tokens.</p>",
     ]
-    if frontier.get("budget_robust"):
+    robust = frontier_robust(frontier)
+    if robust is True:
         parts.append(
             '<p><span class="badge pass">stable</span> The selection decision is '
             "identical at every token budget 1&ndash;" + escape(str(max_tokens)) + ".</p>"
         )
+    elif robust is None:
+        parts.append(
+            '<p><span class="badge neutral">robustness unavailable</span> The '
+            "recorded flip spans cannot support a robustness derivation, so "
+            "no stability claim is made for this frontier.</p>"
+        )
     else:
+        # Valid decision points once, sorted, first occurrence wins on a
+        # duplicated budget; each span's decision is a bisect lookup
+        # rather than a per-span scan of every point (BH17-9).
+        points: list[tuple[int, str, str | None]] = []
+        seen_budgets: set[int] = set()
         raw_steps = frontier.get("decision_steps")
-        steps = raw_steps if type(raw_steps) is list else []
+        for point in raw_steps if type(raw_steps) is list else ():
+            if (
+                type(point) is list
+                and len(point) == 3
+                and type(point[0]) is int
+                and 1 <= point[0] <= max_tokens
+                and type(point[1]) is str
+                and (point[2] is None or type(point[2]) is str)
+                and point[0] not in seen_budgets
+            ):
+                seen_budgets.add(point[0])
+                points.append((point[0], point[1], point[2]))
+        points.sort(key=lambda item: item[0])
+        point_budgets = [budget for budget, _, _ in points]
         # Flip-span attribution, keyed defensively by span: foreign or older
         # payloads may carry no attribution, or one that does not line up
         # with the rendered spans -- rendering never raises.
-        attribution: dict[tuple[Any, Any], list[Any]] = {}
+        attribution: dict[tuple[int, int], list[Any]] = {}
         raw_attribution = frontier.get("flip_attribution")
         if type(raw_attribution) is list:
             for entry in raw_attribution:
+                if type(entry) is not dict:
+                    continue
+                span = entry.get("span")
+                crossings = entry.get("crossings")
                 if (
-                    type(entry) is dict
-                    and type(entry.get("span")) is list
-                    and len(entry["span"]) == 2
-                    and type(entry["span"][0]) is int
-                    and type(entry["span"][1]) is int
-                    and type(entry.get("crossings")) is list
+                    type(span) is list
+                    and len(span) == 2
+                    and type(span[0]) is int
+                    and type(span[1]) is int
+                    and 1 <= span[0] <= span[1] <= max_tokens
+                    and type(crossings) is list
                 ):
-                    attribution[(entry["span"][0], entry["span"][1])] = entry["crossings"]
+                    attribution[(span[0], span[1])] = crossings
         items = []
-        flip_ranges = frontier.get("flip_ranges")
-        for span in flip_ranges if type(flip_ranges) is list else ():
-            if (
-                type(span) is not list
-                or len(span) != 2
-                or type(span[0]) is not int
-                or type(span[1]) is not int
-            ):
-                continue
-            lo = span[0]
-            flip_decision, flip_winner = "?", None
-            for point in steps:
-                if (
-                    type(point) is list
-                    and len(point) == 3
-                    and type(point[0]) is int
-                    and point[0] <= lo
-                ):
-                    flip_decision, flip_winner = point[1], point[2]
+        for lo, hi in _evaluable_spans(frontier) or []:
+            index = bisect_right(point_budgets, lo) - 1
+            flip_decision, flip_winner = (
+                (points[index][1], points[index][2]) if index >= 0 else ("?", None)
+            )
             label = (
                 "budgets "
                 + escape(str(lo))
                 + "&ndash;"
-                + escape(str(span[1]))
+                + escape(str(hi))
                 + ": "
-                + escape(str(flip_decision))
+                + _escape_text(flip_decision)
             )
             if flip_winner:
-                label += " (winner: " + escape(str(flip_winner)) + ")"
-            crossings = attribution.get((lo, span[1]))
+                label += " (winner: " + _escape_text(flip_winner) + ")"
+            crossings = attribution.get((lo, hi))
             if crossings is None:
                 items.append("<li>" + label + "</li>")
                 continue
@@ -918,13 +1003,23 @@ def _frontier_section(result: dict[str, Any]) -> str:
             for crossing in crossings:
                 if type(crossing) is not dict:
                     continue
+                candidate = crossing.get("candidate")
+                fixture = crossing.get("fixture")
+                min_budget = crossing.get("min_budget")
+                if not (
+                    type(candidate) is str
+                    and type(fixture) is str
+                    and type(min_budget) is int
+                    and 1 <= min_budget <= max_tokens
+                ):
+                    continue
                 detail_bits.append(
                     "<code>"
-                    + escape(str(crossing.get("candidate")))
+                    + _escape_text(candidate)
                     + "</code>/<code>"
-                    + escape(str(crossing.get("fixture")))
+                    + _escape_text(fixture)
                     + "</code> passes at budget "
-                    + escape(str(crossing.get("min_budget")))
+                    + escape(str(min_budget))
                 )
             if detail_bits:
                 noun = "pass-status change" if len(detail_bits) == 1 else "pass-status changes"
@@ -948,14 +1043,20 @@ def _frontier_section(result: dict[str, Any]) -> str:
             + "".join(items)
             + "</ul>"
         )
-    floor = safe_budget_floor(frontier)
-    if floor is None:
+    floor_state, floor = budget_floor_state(frontier)
+    if floor_state == "no_floor":
         parts.append(
             '<p><span class="badge fail">no safe floor</span> No safe budget '
             "floor within the sweep: the decision still differs from native "
             "at the maximum budget " + escape(str(max_tokens)) + ".</p>"
         )
-    elif floor <= 1:
+    elif floor_state == "unavailable":
+        parts.append(
+            '<p><span class="badge neutral">floor unavailable</span> Safe '
+            "budget floor unavailable: the recorded flip spans cannot "
+            "support a floor derivation.</p>"
+        )
+    elif floor is not None and floor <= 1:
         parts.append(
             '<p><span class="badge pass">safe floor</span> Safe budget floor: '
             "<strong>1 token</strong> &mdash; the native decision holds "
@@ -974,44 +1075,41 @@ def _frontier_section(result: dict[str, Any]) -> str:
     data = candidates.get(winner) if type(winner) is str else None
     if type(data) is dict:
         total = _fixture_total(data)
-        rows = []
-        for point in data.get("pass_steps") or []:
-            if type(point) is not list or len(point) != 2:
-                continue
-            budget, count = point
-            if type(budget) is not int or type(count) is not int:
-                continue
-            if not _float_convertible(count):
-                # The percent below divides count by the fixture
-                # total; a count beyond float range is a malformed
-                # point and is skipped like any other (wave-8 F5).
-                continue
-            percent = f"{(count / total):.0%}" if total else "?"
-            bar = (
-                '<span class="bar" role="img" aria-label="'
-                + escape(f"{percent} pass rate at budget {budget}")
-                + '"><span class="bar-fill '
-                + ("pass" if count == total else "fail")
-                + '" style="width:'
-                + escape(percent)
-                + '"></span></span>'
+        steps = data.get("pass_steps")
+        valid_points = [
+            (point[0], point[1])
+            for point in (steps if type(steps) is list else ())
+            if _valid_point(point, max_tokens, total)
+        ]
+        if total > 0 and valid_points:
+            rows = []
+            for budget, count in valid_points:
+                percent = f"{(count / total):.0%}"
+                bar = (
+                    '<span class="bar" role="img" aria-label="'
+                    + escape(f"{percent} pass rate at budget {budget}")
+                    + '"><span class="bar-fill '
+                    + ("pass" if count == total else "fail")
+                    + '" style="width:'
+                    + escape(percent)
+                    + '"></span></span>'
+                )
+                rows.append(
+                    "<tr><td>&ge; "
+                    + escape(str(budget))
+                    + " tokens</td><td>"
+                    + bar
+                    + '<span class="rate-text">'
+                    + escape(f"{count}/{total}")
+                    + "</span></td></tr>"
+                )
+            parts.append(
+                "<h3>Winner pass curve: " + _escape_text(winner) + "</h3>"
+                '<div class="table-wrap"><table><caption>Search fixtures passing '
+                "at or below each token budget.</caption><tbody>"
+                + "".join(rows)
+                + "</tbody></table></div>"
             )
-            rows.append(
-                "<tr><td>&ge; "
-                + escape(str(budget))
-                + " tokens</td><td>"
-                + bar
-                + '<span class="rate-text">'
-                + escape(f"{count}/{total}")
-                + "</span></td></tr>"
-            )
-        parts.append(
-            "<h3>Winner pass curve: " + escape(str(winner)) + "</h3>"
-            '<div class="table-wrap"><table><caption>Search fixtures passing '
-            "at or below each token budget.</caption><tbody>"
-            + "".join(rows)
-            + "</tbody></table></div>"
-        )
     parts.append(_frontier_chart_svg_block(frontier))
     parts.append(_margin_chart_svg_block(frontier))
     parts.append(_frontier_spark_table(frontier))
@@ -1025,29 +1123,54 @@ def _boundary_audit_section(result: dict[str, Any]) -> str:
     For every stored rendered prompt x greedy completion, re-encoding the
     concatenated text must reproduce prompt_ids + completion_ids. The table
     reports the fraction of observations where it does not, per template
-    family. A zero rate is a certificate of boundary-canonicality for the
-    run's templates; a nonzero rate names the families whose prompts the
-    tokenizer re-segments. Renders nothing when the audit is unavailable.
+    family. Rates are recomputed from the recorded counts, never read
+    from the stored rate fields (BH17-6): a recomputed zero over a
+    nonzero usable denominator is a certificate of
+    boundary-canonicality for the run's templates; a nonzero rate names
+    the families whose prompts the tokenizer re-segments. Renders
+    nothing when the audit is unavailable.
     """
     audit: Any = result.get("boundary_audit")
     if type(audit) is not dict or not audit.get("available"):
         return ""
-    n_usable = audit.get("n_usable", 0)
-    n_problem = audit.get("n_problem", 0)
-    overall = audit.get("overall_rate")
+
+    def recomputed_rate(problem: Any, usable: Any) -> float | None:
+        """Return problem/usable when the counts support a rate."""
+        if type(problem) is int and type(usable) is int and 0 <= problem <= usable and usable > 0:
+            return problem / usable
+        return None
+
+    def count_text(value: Any) -> str:
+        """Render a recorded count, bounded so str() cannot raise."""
+        if type(value) is int and 0 <= value.bit_length() <= 63:
+            return str(value)
+        return "?"
+
+    n_usable = audit.get("n_usable")
+    n_problem = audit.get("n_problem")
+    overall = recomputed_rate(n_problem, n_usable)
     rows = []
+    certifiable = overall == 0.0
     per_family = audit.get("per_family")
-    if type(per_family) is dict:
+    if type(per_family) is not dict:
+        certifiable = False
+    else:
         for family in sorted(per_family):
             entry = per_family[family]
-            if type(entry) is not dict:
+            if type(family) is not str or type(entry) is not dict:
+                certifiable = False
                 continue
-            rate = entry.get("rate")
-            rate_text = (
-                "n/a"
-                if type(rate) not in (int, float) or not _float_convertible(rate)
-                else f"{rate:.1%}"
-            )
+            fam_problem = entry.get("n_problem")
+            fam_usable = entry.get("n_usable")
+            rate = recomputed_rate(fam_problem, fam_usable)
+            if not (
+                type(fam_problem) is int
+                and type(fam_usable) is int
+                and fam_problem == 0
+                and fam_usable >= 0
+            ):
+                certifiable = False
+            rate_text = "n/a" if rate is None else f"{rate:.1%}"
             badge = (
                 '<span class="badge pass">canonical</span>'
                 if rate == 0
@@ -1056,17 +1179,13 @@ def _boundary_audit_section(result: dict[str, Any]) -> str:
                 else '<span class="badge">n/a</span>'
             )
             rows.append(
-                '<tr><th scope="row">' + escape(str(family)) + "</th>"
+                '<tr><th scope="row">' + _escape_text(family) + "</th>"
                 '<td data-sort="' + escape(rate_text) + '">' + badge + "</td>"
                 "<td>" + escape(rate_text) + "</td>"
-                "<td>" + escape(str(entry.get("n_problem", "?"))) + "</td>"
-                "<td>" + escape(str(entry.get("n_usable", "?"))) + "</td></tr>"
+                "<td>" + escape(count_text(fam_problem)) + "</td>"
+                "<td>" + escape(count_text(fam_usable)) + "</td></tr>"
             )
-    overall_text = (
-        "n/a"
-        if type(overall) not in (int, float) or not _float_convertible(overall)
-        else f"{overall:.1%}"
-    )
+    overall_text = "n/a" if overall is None else f"{overall:.1%}"
     parts = [
         '<section id="boundary-canonicality"><h2>Prompt-boundary canonicality</h2>',
         "<p>For every stored rendered prompt &times; greedy completion, the "
@@ -1075,14 +1194,14 @@ def _boundary_audit_section(result: dict[str, Any]) -> str:
         "mismatch is the Prompt Boundary Problem: the tokenizer re-segments "
         "the text at the prompt/completion seam, so the ids the model saw "
         "are not what the stored text would reproduce. "
-        + escape(str(n_problem))
+        + escape(count_text(n_problem))
         + " of "
-        + escape(str(n_usable))
+        + escape(count_text(n_usable))
         + " usable observations diverge (overall rate "
         + escape(overall_text)
         + ").</p>",
     ]
-    if overall == 0:
+    if certifiable:
         parts.append(
             '<p><span class="badge pass">certificate</span> Every usable '
             "observation re-encodes exactly: the run's templates are "
@@ -1621,9 +1740,6 @@ def _token_healing_section(result: dict[str, Any]) -> str:
         )
         + "</section>"
     )
-
-
-_STOPCAUSE_CAUSES = ("eos_id", "stop_string", "max_length", "stop_unknown")
 
 
 def _stopcause_section(result: dict[str, Any]) -> str:

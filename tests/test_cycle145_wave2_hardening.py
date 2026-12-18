@@ -70,7 +70,9 @@ def _quadratic_reference(frontier: dict[str, Any]) -> list[tuple[int, Any, int]]
                 and 1 <= point[0] <= max_tokens
                 and 0 <= point[1] <= _fixture_total(data)
             ):
-                by_budget[point[0]] = point[1]
+                # First recorded point wins on a duplicated budget
+                # (BH17-5 point rule, matching the event sweep).
+                by_budget.setdefault(point[0], point[1])
         steps_of[name] = sorted(by_budget.items())
         keys_of[name] = [b for b, _ in steps_of[name]]
 

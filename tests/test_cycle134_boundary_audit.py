@@ -369,18 +369,28 @@ class TestHtmlSection(unittest.TestCase):
 
     @staticmethod
     def _result(per_family):
-        """Result."""
+        """Result: producer-consistent (BH17-6 counts conserve)."""
+        n_usable = sum(entry["n_usable"] for entry in per_family.values())
+        n_problem = sum(entry["n_problem"] for entry in per_family.values())
         return {
             "decision": "select_best",
             "selected_candidate": "chatml",
             "boundary_audit": {
                 "available": True,
-                "n_observations": 4,
-                "n_usable": 4,
+                "n_observations": n_usable,
+                "n_usable": n_usable,
                 "n_unusable": 0,
-                "n_problem": 0,
-                "overall_rate": 0.0,
-                "per_candidate": {},
+                "n_problem": n_problem,
+                "overall_rate": n_problem / n_usable,
+                "per_candidate": {
+                    family: {
+                        "n_observations": entry["n_usable"],
+                        "n_usable": entry["n_usable"],
+                        "n_problem": entry["n_problem"],
+                        "rate": entry["rate"],
+                    }
+                    for family, entry in per_family.items()
+                },
                 "per_family": per_family,
             },
         }
@@ -410,17 +420,28 @@ class TestDiffBoundaryAudit(unittest.TestCase):
 
     @staticmethod
     def _audit(rate, families=None):
-        """Audit."""
+        """Audit: producer-consistent (BH17-6 counts conserve)."""
         chatml_entry = {"n_usable": 4, "n_problem": int(rate * 4), "rate": rate}
+        per_family = families if families is not None else {"chatml": chatml_entry}
+        n_usable = sum(entry["n_usable"] for entry in per_family.values())
+        n_problem = sum(entry["n_problem"] for entry in per_family.values())
         return {
             "available": True,
-            "n_observations": 4,
-            "n_usable": 4,
+            "n_observations": n_usable,
+            "n_usable": n_usable,
             "n_unusable": 0,
-            "n_problem": int(rate * 4),
-            "overall_rate": rate,
-            "per_candidate": {},
-            "per_family": families if families is not None else {"chatml": chatml_entry},
+            "n_problem": n_problem,
+            "overall_rate": n_problem / n_usable if n_usable else None,
+            "per_candidate": {
+                family: {
+                    "n_observations": entry["n_usable"],
+                    "n_usable": entry["n_usable"],
+                    "n_problem": entry["n_problem"],
+                    "rate": entry["rate"],
+                }
+                for family, entry in per_family.items()
+            },
+            "per_family": per_family,
         }
 
     def test_identical_audits(self) -> None:
@@ -519,7 +540,14 @@ class TestDiffReportsWiring(unittest.TestCase):
                 "n_unusable": 0,
                 "n_problem": int(rate * 2),
                 "overall_rate": rate,
-                "per_candidate": {},
+                "per_candidate": {
+                    "chatml": {
+                        "n_observations": 2,
+                        "n_usable": 2,
+                        "n_problem": int(rate * 2),
+                        "rate": rate,
+                    }
+                },
                 "per_family": {"chatml": {"n_usable": 2, "n_problem": int(rate * 2), "rate": rate}},
             },
         }

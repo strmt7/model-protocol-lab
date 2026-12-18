@@ -28,6 +28,11 @@ from .report_schema import (
     supports_report_schema,
     valid_attempted_count,
 )
+from .wscanonical import MUTATIONS
+
+# Canonical whitespace-mutation vocabulary (wscanonical.MUTATIONS),
+# bound under the diff family's historical name for the facade.
+_WSCAN_MUTATIONS = MUTATIONS
 
 _CONTROL_CHARS = re.compile(
     r"[\x00-\x1f\x7f-\x9f\ud800-\udfff\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]"
@@ -1250,18 +1255,6 @@ def _stability_triplet(stability: Any) -> tuple[Any, Any, Any]:
     )
 
 
-_WSCAN_MUTATIONS = (
-    "trailing_space",
-    "double_trailing_space",
-    "trailing_newline",
-    "trailing_tab",
-    "leading_space",
-    "leading_newline",
-    "strip_trailing_space",
-    "collapse_double_space",
-)
-
-
 def _is_hex_digest(value: Any) -> bool:
     """Return whether hex digest."""
     return type(value) is str and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
@@ -1343,12 +1336,12 @@ def _diff_labeled_block(old: Any, new: Any) -> dict[str, Any]:
         new_gap = new_entry.get("gap") if type(new_entry) is dict else None
         if old_gap != new_gap:
             labeled_block_gap_drift.append({"candidate": name, "old": old_gap, "new": new_gap})
-    labeled_block_positive_added = sorted(
-        set(new.get("positive_candidates") or []) - set(old.get("positive_candidates") or [])
-    )
-    labeled_block_positive_removed = sorted(
-        set(old.get("positive_candidates") or []) - set(new.get("positive_candidates") or [])
-    )
+    old_positive_raw = old.get("positive_candidates")
+    new_positive_raw = new.get("positive_candidates")
+    old_positive = old_positive_raw if type(old_positive_raw) is list else []
+    new_positive = new_positive_raw if type(new_positive_raw) is list else []
+    labeled_block_positive_added = sorted(set(new_positive) - set(old_positive))
+    labeled_block_positive_removed = sorted(set(old_positive) - set(new_positive))
     labeled_block_uniform_changed = old.get("uniform_nonpositive") != new.get("uniform_nonpositive")
     result["protocol_drift"] = protocol_drift
     result["gap_drift"] = labeled_block_gap_drift
@@ -1552,7 +1545,8 @@ def _render_labeled_block_summary(
             else "(none)"
         )
 
-    drift = section.get("gap_drift") or []
+    drift_raw = section.get("gap_drift")
+    drift = drift_raw if type(drift_raw) is list else []
     for entry in drift[:3]:
         if type(entry) is not dict:
             continue
@@ -1562,8 +1556,10 @@ def _render_labeled_block_summary(
         )
     if len(drift) > 3:
         lines.append(f"  ... and {len(drift) - 3} more gap drifts")
-    added = section.get("positive_added") or []
-    removed = section.get("positive_removed") or []
+    added_raw = section.get("positive_added")
+    removed_raw = section.get("positive_removed")
+    added = added_raw if type(added_raw) is list else []
+    removed = removed_raw if type(removed_raw) is list else []
     if added:
         lines.append(f"Confidentiality newly positive: {', '.join(_display_id(c) for c in added)}")
     if removed:
@@ -1572,8 +1568,10 @@ def _render_labeled_block_summary(
         )
     if section.get("uniform_changed"):
         lines.append("Confidentiality uniform-nonpositive (null) flag changed.")
-    cand_added = section.get("candidates_added") or []
-    cand_removed = section.get("candidates_removed") or []
+    cand_added_raw = section.get("candidates_added")
+    cand_removed_raw = section.get("candidates_removed")
+    cand_added = cand_added_raw if type(cand_added_raw) is list else []
+    cand_removed = cand_removed_raw if type(cand_removed_raw) is list else []
     if cand_added:
         lines.append(
             f"Confidentiality candidates added: {', '.join(_display_id(c) for c in cand_added)}"
@@ -1586,8 +1584,35 @@ def _render_labeled_block_summary(
 
 
 def _compact(value: Any) -> str:
-    """One-line JSON for a drift value in the stderr summary."""
-    return json.dumps(value, ensure_ascii=True, sort_keys=True)
+    """One-line JSON for a drift value in the stderr summary.
+
+    A value json cannot render -- an integer beyond the interpreter's
+    decimal-conversion limit, an unserializable in-memory drift value,
+    or a structure nested past the recursion budget -- degrades to a
+    placeholder instead of raising (BH17-10). Oversized integers are
+    replaced by their bit length so the summary still names the
+    magnitude it cannot print.
+    """
+    try:
+        return json.dumps(value, ensure_ascii=True, sort_keys=True)
+    except (ValueError, TypeError, RecursionError):
+        pass
+
+    def sanitize(item: Any, depth: int) -> Any:
+        if type(item) is int and item.bit_length() > 4096:
+            return f"<integer with {item.bit_length()} bits>"
+        if depth <= 0:
+            return "<unrenderable value>"
+        if type(item) is dict:
+            return {key: sanitize(entry, depth - 1) for key, entry in item.items()}
+        if type(item) in (list, tuple):
+            return [sanitize(entry, depth - 1) for entry in item]
+        return item
+
+    try:
+        return json.dumps(sanitize(value, 32), ensure_ascii=True, sort_keys=True)
+    except (ValueError, TypeError, RecursionError):
+        return '"<unrenderable value>"'
 
 
 GATE_ENV_VAR = "MODEL_PROTOCOL_LAB_DIFF_MAX_REGRESSIONS"

@@ -110,8 +110,10 @@ def diff_position(old: Any, new: Any) -> dict[str, Any]:
     result: dict[str, Any] = {"available": available, "changed": False}
     if available != "both":
         return result
-    old_conditions = old.get("conditions") or []
-    new_conditions = new.get("conditions") or []
+    old_conditions_raw = old.get("conditions")
+    new_conditions_raw = new.get("conditions")
+    old_conditions = old_conditions_raw if type(old_conditions_raw) is list else []
+    new_conditions = new_conditions_raw if type(new_conditions_raw) is list else []
     conditions_added = [c for c in new_conditions if c not in old_conditions]
     conditions_removed = [c for c in old_conditions if c not in new_conditions]
     condition_changed: dict[str, dict[str, Any]] = {}
@@ -4762,7 +4764,9 @@ def _density_aggregate(
     rest = [r for r in rest if r.get("detail") == ""]
     n_no_boundary = sum(1 for r in rest if not r.get("boundary_found"))
     live = [r for r in rest if r.get("boundary_found")]
-    n_zero_word = sum(1 for r in live if len(r.get("word_hashes") or []) == 0)
+    n_zero_word = sum(
+        1 for r in live if not (type(r.get("word_hashes")) is list and r.get("word_hashes"))
+    )
     block: dict[str, Any] = {
         "available": bool(live),
         "detail": "" if live else "density_unavailable",
@@ -4776,7 +4780,8 @@ def _density_aggregate(
 
     def hashes_of(record: dict[str, Any]) -> list[str]:
         """Return the word hashes recorded on a density record."""
-        return list(record.get("word_hashes") or [])
+        hashes = record.get("word_hashes")
+        return list(hashes) if type(hashes) is list else []
 
     def case_of(record: dict[str, Any]) -> dict[str, Any]:
         """Return the case a density record indexes."""
@@ -8424,17 +8429,20 @@ def _render_position_summary(position_diff: dict[str, Any] | None) -> list[str]:
         """Return the verdict."""
         return f"{_display_id(decision)}/{_display_id('(none)' if winner is None else winner)}"
 
-    conditions = position_diff.get("condition_changed") or {}
+    conditions_raw = position_diff.get("condition_changed")
+    conditions = conditions_raw if type(conditions_raw) is dict else {}
     for condition in sorted(conditions):
         entry = conditions[condition]
-        if entry.get("changed"):
+        if type(entry) is dict and entry.get("changed"):
             lines.append(
                 f"Position ({_display_id(condition)}): "
                 f"{_verdict(entry.get('old_decision'), entry.get('old_winner'))} -> "
                 f"{_verdict(entry.get('new_decision'), entry.get('new_winner'))}"
             )
-    added = position_diff.get("conditions_added") or []
-    removed = position_diff.get("conditions_removed") or []
+    added_raw = position_diff.get("conditions_added")
+    removed_raw = position_diff.get("conditions_removed")
+    added = added_raw if type(added_raw) is list else []
+    removed = removed_raw if type(removed_raw) is list else []
     if added:
         lines.append(f"Position conditions added: {', '.join(_display_id(c) for c in added)}")
     if removed:
@@ -8450,24 +8458,28 @@ def _render_position_summary(position_diff: dict[str, Any] | None) -> list[str]:
             else "(none)"
         )
 
-    drift = position_diff.get("index_drift") or []
+    drift_raw = position_diff.get("index_drift")
+    drift = [entry for entry in drift_raw if type(entry) is dict] if type(drift_raw) is list else []
     if drift:
         lines.append(f"Primacy-index drift ({len(drift)}):")
         for entry in drift[:5]:
             lines.append(
-                f"  {_display_id(entry['candidate'])}: "
+                f"  {_display_id(entry.get('candidate'))}: "
                 f"{_fmt_index(entry.get('old_primacy_index'))} -> "
                 f"{_fmt_index(entry.get('new_primacy_index'))}"
             )
         if len(drift) > 5:
             lines.append(f"  ... and {len(drift) - 5} more")
-    mean = position_diff.get("mean_index") or {}
+    mean_raw = position_diff.get("mean_index")
+    mean = mean_raw if type(mean_raw) is dict else {}
     if mean.get("changed"):
         lines.append(
             f"Mean primacy index: {_fmt_index(mean.get('old'))} -> {_fmt_index(mean.get('new'))}"
         )
-    added_c = position_diff.get("candidates_added") or []
-    removed_c = position_diff.get("candidates_removed") or []
+    added_c_raw = position_diff.get("candidates_added")
+    removed_c_raw = position_diff.get("candidates_removed")
+    added_c = added_c_raw if type(added_c_raw) is list else []
+    removed_c = removed_c_raw if type(removed_c_raw) is list else []
     if added_c:
         lines.append(f"Position candidates added: {', '.join(_display_id(c) for c in added_c)}")
     if removed_c:

@@ -571,41 +571,152 @@ def oracle_diff_reports(
     # and its own mutation gate; the report pairs exercised here never
     # carry budget_frontier payloads, so the comparison below agrees with
     # the implementation on every input this oracle sees.
+    def _or_spans(value: Any) -> list[list[int]] | None:
+        """Or spans (BH17-3 mirror)."""
+        if type(value) is not dict:
+            return None
+        max_tokens = value.get("max_new_tokens")
+        if type(max_tokens) is not int or max_tokens < 1 or max_tokens.bit_length() > 63:
+            return None
+        flip_ranges = value.get("flip_ranges")
+        if type(flip_ranges) is not list or len(flip_ranges) > 100_000:
+            return None
+        spans: list[list[int]] = []
+        for span in flip_ranges:
+            if type(span) is not list or len(span) != 2:
+                return None
+            lo, hi = span
+            if type(lo) is not int or type(hi) is not int or not 1 <= lo <= hi <= max_tokens:
+                return None
+            spans.append([lo, hi])
+        spans.sort()
+        merged: list[list[int]] = []
+        for lo, hi in spans:
+            if merged and merged[-1][1] >= lo - 1:
+                merged[-1][1] = max(merged[-1][1], hi)
+            else:
+                merged.append([lo, hi])
+        return merged
+
     def _or_frontier_valid(value: Any) -> bool:
-        """Or frontier valid."""
+        """Or frontier valid (BH17-1..5 mirror)."""
         if type(value) is not dict:
             return False
         candidates = value.get("candidates")
         if type(candidates) is not dict or not candidates:
             return False
         max_tokens = value.get("max_new_tokens")
-        if type(max_tokens) is not int or max_tokens <= 0:
+        if type(max_tokens) is not int or max_tokens < 1 or max_tokens.bit_length() > 63:
             return False
-
-        # Wave-8 F4 mirror: fixture_ids / pass_steps are shape-gated
-        # to list before len()/iteration, exactly like the
-        # implementation (the `or []` form raised TypeError on
-        # truthy scalars).
-        def _candidate_has_point(data: Any) -> bool:
-            """Or frontier candidate has point."""
+        spans = _or_spans(value)
+        if spans is None:
+            return False
+        if not spans:
+            derived_floor: int | None = 1
+        elif spans[-1][1] < max_tokens:
+            derived_floor = spans[-1][1] + 1
+        else:
+            derived_floor = None
+        if "safe_budget_floor" in value and value["safe_budget_floor"] != derived_floor:
+            return False
+        if "budget_robust" in value and (
+            type(value["budget_robust"]) is not bool or value["budget_robust"] != (not spans)
+        ):
+            return False
+        for field in ("native_decision", "native_search_decision"):
+            if field in value and type(value[field]) is not str:
+                return False
+        if "native_winner" in value and not (
+            value["native_winner"] is None or type(value["native_winner"]) is str
+        ):
+            return False
+        total_points = 0
+        for data in candidates.values():
             if type(data) is not dict:
                 return False
             fixture_ids = data.get("fixture_ids")
-            if type(fixture_ids) is not list or len(fixture_ids) <= 0:
+            if type(fixture_ids) is not list or not all(type(item) is str for item in fixture_ids):
+                return False
+            total = len(set(fixture_ids))
+            if total < 1:
                 return False
             pass_steps = data.get("pass_steps")
-            if type(pass_steps) is not list:
+            if type(pass_steps) is not list or not pass_steps:
                 return False
-            return any(
-                type(point) is list
-                and len(point) == 2
-                and type(point[0]) is int
-                and type(point[1]) is int
-                and 1 <= point[0] <= max_tokens
-                for point in pass_steps
-            )
-
-        return any(_candidate_has_point(data) for data in candidates.values())
+            budgets: set[int] = set()
+            for point in pass_steps:
+                if not (
+                    type(point) is list
+                    and len(point) == 2
+                    and type(point[0]) is int
+                    and type(point[1]) is int
+                    and 1 <= point[0] <= max_tokens
+                    and 0 <= point[1] <= total
+                ):
+                    return False
+                if point[0] in budgets:
+                    return False
+                budgets.add(point[0])
+                total_points += 1
+                if total_points > 100_000:
+                    return False
+            if "full_pass_budget" in data:
+                full = data["full_pass_budget"]
+                if full is not None and not (type(full) is int and 1 <= full <= max_tokens):
+                    return False
+            if "min_budget_per_fixture" in data:
+                mins = data["min_budget_per_fixture"]
+                if type(mins) is not list or len(mins) != len(fixture_ids):
+                    return False
+                if not all(
+                    item is None or (type(item) is int and 1 <= item <= max_tokens) for item in mins
+                ):
+                    return False
+        if "decision_steps" in value:
+            steps = value["decision_steps"]
+            if type(steps) is not list:
+                return False
+            for entry in steps:
+                if not (
+                    type(entry) is list
+                    and len(entry) == 3
+                    and type(entry[0]) is int
+                    and 1 <= entry[0] <= max_tokens
+                    and type(entry[1]) is str
+                    and (entry[2] is None or type(entry[2]) is str)
+                ):
+                    return False
+        if "flip_attribution" in value:
+            attribution = value["flip_attribution"]
+            if type(attribution) is not list:
+                return False
+            for entry in attribution:
+                if type(entry) is not dict:
+                    return False
+                span = entry.get("span")
+                if not (
+                    type(span) is list
+                    and len(span) == 2
+                    and type(span[0]) is int
+                    and type(span[1]) is int
+                    and 1 <= span[0] <= span[1] <= max_tokens
+                ):
+                    return False
+                crossings = entry.get("crossings")
+                if type(crossings) is not list:
+                    return False
+                for crossing in crossings:
+                    if type(crossing) is not dict:
+                        return False
+                    min_budget = crossing.get("min_budget")
+                    if not (
+                        type(crossing.get("candidate")) is str
+                        and type(crossing.get("fixture")) is str
+                        and type(min_budget) is int
+                        and 1 <= min_budget <= max_tokens
+                    ):
+                        return False
+        return True
 
     _old_ok = _or_frontier_valid(old.get("budget_frontier"))
     _new_ok = _or_frontier_valid(new.get("budget_frontier"))
@@ -624,19 +735,41 @@ def oracle_diff_reports(
     # held_out_budget_floor payloads, so the comparison below agrees with
     # the implementation on every input this oracle sees.
     def _or_hof_valid(value: Any) -> bool:
-        """Or hof valid."""
+        """Or hof valid (BH17-7 mirror)."""
         if type(value) is not dict or value.get("available", True) is False:
             return False
-        if value.get("native_verdict") not in (
-            "compatible_on_fixture_set",
-            "held_out_failed",
-        ):
+        verdict = value.get("native_verdict")
+        if verdict not in ("compatible_on_fixture_set", "held_out_failed"):
             return False
         max_tokens = value.get("max_new_tokens")
-        if type(max_tokens) is not int or max_tokens <= 0:
+        if type(max_tokens) is not int or max_tokens < 1 or max_tokens.bit_length() > 63:
             return False
-        floor = value.get("safe_budget_floor")
-        return not (floor is not None and type(floor) is not int)
+        fixture_ids = value.get("fixture_ids")
+        if (
+            type(fixture_ids) is not list
+            or not fixture_ids
+            or not all(type(item) is str for item in fixture_ids)
+        ):
+            return False
+        mins = value.get("min_budget_per_fixture")
+        if type(mins) is not list or len(mins) != len(fixture_ids):
+            return False
+        if not all(
+            item is None or (type(item) is int and 1 <= item <= max_tokens) for item in mins
+        ):
+            return False
+        if "safe_budget_floor" not in value:
+            return False
+        floor = value["safe_budget_floor"]
+        robust = value.get("budget_robust")
+        if type(robust) is not bool:
+            return False
+        if verdict == "compatible_on_fixture_set":
+            if any(item is None for item in mins):
+                return False
+            expected = max(mins)
+            return floor == expected and robust == (expected == 1)
+        return any(item is None for item in mins) and floor is None and robust is True
 
     _hof_old_ok = _or_hof_valid(old.get("held_out_budget_floor"))
     _hof_new_ok = _or_hof_valid(new.get("held_out_budget_floor"))
@@ -720,18 +853,78 @@ def oracle_diff_reports(
     _o_bg_asymmetric = _o_bg_available not in ("both", "neither")
 
     def _or_ba_valid(value: Any) -> bool:
-        """Or ba valid."""
-        if type(value) is not dict or value.get("available", True) is False:
+        """Or ba valid (BH17-6 mirror)."""
+        if type(value) is not dict or value.get("available") is not True:
+            return False
+        counts: dict[str, int] = {}
+        for field in ("n_observations", "n_usable", "n_unusable", "n_problem"):
+            count = value.get(field)
+            if type(count) is not int or count < 0:
+                return False
+            counts[field] = count
+        if counts["n_usable"] <= 0:
+            return False
+        if not counts["n_problem"] <= counts["n_usable"] <= counts["n_observations"]:
+            return False
+        if counts["n_unusable"] != counts["n_observations"] - counts["n_usable"]:
+            return False
+        if value.get("overall_rate") != counts["n_problem"] / counts["n_usable"]:
+            return False
+        per_candidate = value.get("per_candidate")
+        if type(per_candidate) is not dict:
+            return False
+        totals = {"n_observations": 0, "n_usable": 0, "n_problem": 0}
+        family_sums: dict[str, list[int]] = {}
+        for name, entry in per_candidate.items():
+            if type(name) is not str or type(entry) is not dict:
+                return False
+            entry_counts: dict[str, int] = {}
+            for field in ("n_observations", "n_usable", "n_problem"):
+                count = entry.get(field)
+                if type(count) is not int or count < 0:
+                    return False
+                entry_counts[field] = count
+                totals[field] += count
+            if not (
+                entry_counts["n_problem"]
+                <= entry_counts["n_usable"]
+                <= entry_counts["n_observations"]
+            ):
+                return False
+            expected = (
+                entry_counts["n_problem"] / entry_counts["n_usable"]
+                if entry_counts["n_usable"] > 0
+                else None
+            )
+            if entry.get("rate") != expected:
+                return False
+            sums = family_sums.setdefault(name.split("/", 1)[0] or "unknown", [0, 0])
+            sums[0] += entry_counts["n_usable"]
+            sums[1] += entry_counts["n_problem"]
+        if (
+            totals["n_observations"] != counts["n_observations"]
+            or totals["n_usable"] != counts["n_usable"]
+            or totals["n_problem"] != counts["n_problem"]
+        ):
             return False
         per_family = value.get("per_family")
-        if type(per_family) is not dict:
+        if type(per_family) is not dict or set(per_family) != set(family_sums):
             return False
-        # Wave-8 F1 mirror: entry values dict-gated, like the
-        # implementation.
-        if not all(type(entry) is dict for entry in per_family.values()):
-            return False
-        rate = value.get("overall_rate")
-        return rate is None or type(rate) in (int, float)
+        for family, entry in per_family.items():
+            if type(entry) is not dict:
+                return False
+            fam_usable = entry.get("n_usable")
+            fam_problem = entry.get("n_problem")
+            if type(fam_usable) is not int or type(fam_problem) is not int:
+                return False
+            if fam_usable < 0 or fam_problem < 0 or fam_problem > fam_usable:
+                return False
+            expected = fam_problem / fam_usable if fam_usable > 0 else None
+            if entry.get("rate") != expected:
+                return False
+            if [fam_usable, fam_problem] != family_sums[family]:
+                return False
+        return True
 
     _ba_old_ok = _or_ba_valid(old.get("boundary_audit"))
     _ba_new_ok = _or_ba_valid(new.get("boundary_audit"))

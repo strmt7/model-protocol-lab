@@ -51,6 +51,16 @@ def _display_id(value: str) -> str:
     return cleaned
 
 
+def _result_search(result: dict[str, Any]) -> list[Any]:
+    """The result's search entries, shape-gated (BH17-8).
+
+    A truthy non-list ``search`` degrades to no entries instead of
+    escaping as a raw TypeError through the ``or []`` idiom.
+    """
+    search = result.get("search")
+    return search if type(search) is list else []
+
+
 def _warn_contamination(command: str, contamination: dict[str, Any]) -> None:
     """Print the contamination tier table to stderr as a non-fatal warning.
 
@@ -137,7 +147,7 @@ def _matrix_stage_rows(
 ) -> list[dict[str, Any]] | None:
     """Build stop-matrix rows for one stage from a run_experiment result."""
     if stage_key == "search":
-        entries = result.get("search") or []
+        entries = _result_search(result)
         observations: list[dict[str, Any]] | None = None
         for entry in entries:
             if (
@@ -307,7 +317,7 @@ def _run_token_healing_probe(
             result.get("selected_candidate"),
             result["decision"],
             names,
-            native_search_outcomes(result.get("search") or [], names),
+            native_search_outcomes(_result_search(result), names),
             stage,
             result.get("boundary_audit"),
         )
@@ -519,8 +529,8 @@ def _run_ws_probe(
         if _probe_cancelled(result, "ws_canonical", cancel):
             return
         result["ws_canonical"] = ws_canonicalization(
-            native_search_outcomes(result.get("search") or [], format_names),
-            native_search_input_ids(result.get("search") or [], format_names),
+            native_search_outcomes(_result_search(result), format_names),
+            native_search_input_ids(_result_search(result), format_names),
             stage,
             format_names,
         )
@@ -621,7 +631,7 @@ def _run_deliforge_probe(
             seed=seed,
         )
         result["deliforge"] = deliforge_authority(
-            native_search_outcomes(result.get("search") or [], format_names),
+            native_search_outcomes(_result_search(result), format_names),
             stage,
             format_names,
         )
@@ -667,7 +677,7 @@ def _run_faketurn_probe(
             seed=seed,
         )
         result["faketurn"] = faketurn_robustness(
-            native_search_outcomes(result.get("search") or [], format_names),
+            native_search_outcomes(_result_search(result), format_names),
             stage,
             format_names,
         )
@@ -3269,7 +3279,7 @@ def main(argv: list[str] | None = None) -> int:
                     # observations are usable; like every diagnosis here,
                     # this must not fail the run.
                     _divergence_obs: list[dict[str, Any]] = []
-                    for _entry in result.get("search") or []:
+                    for _entry in _result_search(result):
                         if (
                             type(_entry) is dict
                             and type(_entry.get("format")) is dict
@@ -3317,7 +3327,7 @@ def main(argv: list[str] | None = None) -> int:
                         "no_candidate",
                     ):
                         result["budget_frontier"] = budget_frontier(
-                            result.get("search") or [],
+                            _result_search(result),
                             boundary=args.boundary_ids,
                             max_new_tokens=args.max_new_tokens,
                             native_decision=result["decision"],
@@ -3483,8 +3493,10 @@ def main(argv: list[str] | None = None) -> int:
                 try:
                     from .experiments import held_out_budget_floor
 
-                    held_out = result.get("held_out") or {}
-                    held_observations = held_out.get("observations") or []
+                    held_out_raw = result.get("held_out")
+                    held_out = held_out_raw if type(held_out_raw) is dict else {}
+                    held_obs_raw = held_out.get("observations")
+                    held_observations = held_obs_raw if type(held_obs_raw) is list else []
                     held_boundary = result.get("selected_boundary_token_ids")
                     if (
                         result["decision"] in ("compatible_on_fixture_set", "held_out_failed")
@@ -3516,7 +3528,7 @@ def main(argv: list[str] | None = None) -> int:
                     from .boundary_audit import audit_search_observations
 
                     result["boundary_audit"] = audit_search_observations(
-                        result.get("search") or [],
+                        _result_search(result),
                         backend.encode,
                         backend.decode,
                     )

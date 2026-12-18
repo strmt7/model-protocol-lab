@@ -9,8 +9,9 @@ callout in the HTML frontier section with a dashed marker on both charts,
 and compared by ``diffreports.diff_frontiers`` (output dict + stderr
 summary + ``identical`` flag).
 
-Tests pin: the exact derivation table, span re-validation (sort/merge/
-clip), recorded-field precedence, recorded-vs-derived agreement on fresh
+Tests pin: the exact derivation table, span re-validation (sort/merge;
+malformed spans void the derivation, BH17-3), derivation-over-recorded
+precedence (BH17-1), recorded-vs-derived agreement on fresh
 payloads, the HTML callout wording, chart markers + legend + determinism,
 and the diff-reports wiring. A mutation gate (see bottom of file) proves
 the tests are not vacuous.
@@ -70,11 +71,11 @@ class TestSafeBudgetFloorDerivation(unittest.TestCase):
         """Test robust frontier floor is one."""
         self.assertEqual(safe_budget_floor(_payload([])), 1)
 
-    def test_absent_flip_ranges_floor_is_one(self) -> None:
-        """Test absent flip ranges floor is one."""
+    def test_absent_flip_ranges_floor_unavailable(self) -> None:
+        """Test absent flip ranges floor unavailable (BH17-3)."""
         frontier = _payload([])
         del frontier["flip_ranges"]
-        self.assertEqual(safe_budget_floor(frontier), 1)
+        self.assertIsNone(safe_budget_floor(frontier))
 
     def test_flip_ending_before_max(self) -> None:
         """Test flip ending before max."""
@@ -101,16 +102,16 @@ class TestSafeBudgetFloorDerivation(unittest.TestCase):
         """Test adjacent spans merged."""
         self.assertEqual(safe_budget_floor(_payload([[2, 4], [5, 6]], max_tokens=10)), 7)
 
-    def test_invalid_spans_skipped(self) -> None:
-        """Test invalid spans skipped."""
+    def test_invalid_spans_floor_unavailable(self) -> None:
+        """Test invalid spans floor unavailable (BH17-3)."""
         frontier = _payload([[2, "x"], ["a"], [5], [8, 3], None, "nope"], max_tokens=10)
-        self.assertEqual(safe_budget_floor(frontier), 1)
+        self.assertIsNone(safe_budget_floor(frontier))
 
-    def test_spans_clipped_to_sweep(self) -> None:
-        """Test spans clipped to sweep."""
-        # [-5, 3] clips to [1, 3] -> floor 4.
-        self.assertEqual(safe_budget_floor(_payload([[-5, 3]], max_tokens=10)), 4)
-        # [0, 15] clips to [1, 10] -> reaches max -> None.
+    def test_spans_not_clipped_to_sweep(self) -> None:
+        """Test spans not clipped to sweep (BH17-3)."""
+        # Out-of-sweep spans are malformed, never clipped into a
+        # measurement: both void the derivation.
+        self.assertIsNone(safe_budget_floor(_payload([[-5, 3]], max_tokens=10)))
         self.assertIsNone(safe_budget_floor(_payload([[0, 15]], max_tokens=10)))
 
     def test_invalid_payload_is_none(self) -> None:
@@ -120,12 +121,19 @@ class TestSafeBudgetFloorDerivation(unittest.TestCase):
         self.assertIsNone(safe_budget_floor({"max_new_tokens": 0}))
         self.assertIsNone(safe_budget_floor({"max_new_tokens": "x"}))
 
-    def test_recorded_field_wins(self) -> None:
-        """Test recorded field wins."""
-        # Recorded int wins over derivation (even when derivation says 1).
-        self.assertEqual(safe_budget_floor(_payload([], recorded=7)), 7)
-        # Recorded None wins (explicit "no floor in sweep").
-        self.assertIsNone(safe_budget_floor(_payload([], recorded=None)))
+    def test_derivation_wins_over_recorded(self) -> None:
+        """Test derivation wins over recorded (BH17-1)."""
+        # The spans derive floor 1; a stored 7 or a stored null
+        # cannot override an available derivation.
+        self.assertEqual(safe_budget_floor(_payload([], recorded=7)), 1)
+        self.assertEqual(safe_budget_floor(_payload([], recorded=None)), 1)
+
+    def test_bounded_recorded_fallback(self) -> None:
+        """Test bounded recorded fallback (BH17-1)."""
+        # With the derivation unavailable, an in-sweep stored floor
+        # is the legacy fallback; an out-of-sweep one is not.
+        self.assertEqual(safe_budget_floor(_payload([[2, "x"]], recorded=7)), 7)
+        self.assertIsNone(safe_budget_floor(_payload([[2, "x"]], recorded=10**9)))
 
     def test_malformed_recorded_field_falls_back(self) -> None:
         """Test malformed recorded field falls back."""

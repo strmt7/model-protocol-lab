@@ -175,9 +175,28 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**10,973 tests** with the hashed `dev-hf` lock (re-measured
-2026-12-18 after cycle 249 added the wave-17
-evidence-integrity regression suite).
+**11,040 tests** with the hashed `dev-hf` lock (re-measured
+2026-12-18 after cycle 250 added the wave-17 frontier
+recomputation regression suite).
+
+Cycle 250 repaired the wave-17 frontier surface
+(BH17-1..12): the safe budget floor, budget robustness,
+the boundary-audit rates, and the held-out floor are
+recomputed from the recorded spans, counts, and minima
+instead of trusting stored derivations (absent spans
+previously earned floor 1; a stored floor of 10^9 rendered
+a pass outside the sweep; a forged zero boundary rate
+diffed `both/unchanged`). One point rule bounds counts by
+the distinct-fixture total across the series, margin,
+chart, and winner-table paths; duplicate point and
+decision budgets are rejected. Rendering is shape-gated
+(no raw `TypeError` from truthy non-list payload fields),
+flip-span attribution resolves by bisection, oversized
+integers degrade to placeholders, bidi controls are
+stripped by the reporting definition as by every sibling,
+and chart text names the first step's own budget. Both
+diff oracles mirror the strengthened validators; the
+committed sample report regenerates byte-identically.
 
 Cycle 249 repaired the wave-17 evidence-integrity core
 (BH17-13/14/15/16/22/23/24): the diff gate and the
@@ -249,7 +268,7 @@ portfolio, and forward-work accounting matched. A position-only replay
 preserved three more measured changes. The four sealed report pairs
 passed all 14 checks each. [Model and fixture settings](docs/REAL_CHECKPOINT_VALIDATION.md#native-chatml-on-cpu-2026-11-30)
 
-## Evidence — continuous development, cycles 10–249 (executed 2026-10-14 → 2026-11-11, Python 3.12.3, Linux x86-64)
+## Evidence — continuous development, cycles 10–250 (executed 2026-10-14 → 2026-11-11, Python 3.12.3, Linux x86-64)
 
 Consolidated record for the continuous autonomous development period
 (2026-10-14 → 2026-10-25). All commands run from the repository root in
@@ -876,7 +895,7 @@ parent enforces on every platform).
   cross-pin test guards the §6/§15 split.
 - `ruff check model_protocol_lab tests examples` — clean;
   `ruff format --check model_protocol_lab tests examples` — clean
-  (399 files in that CI scope; the repo-root scope counts more.
+  (400 files in that CI scope; the repo-root scope counts more.
   A pin test in `tests/test_cycle178_docs_currency.py` compares
   this count against a live CI-scope run).
 - `mypy model_protocol_lab` — clean (100 source files, measured 2026-12-17).

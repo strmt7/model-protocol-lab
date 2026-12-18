@@ -1082,7 +1082,9 @@ def aggregate_candidate(
     rest = [r for r in rest if r.get("detail") == ""]
     n_no_boundary = sum(1 for r in rest if not r.get("boundary_found"))
     live = [r for r in rest if r.get("boundary_found")]
-    n_zero_word = sum(1 for r in live if len(r.get("word_hashes") or []) == 0)
+    n_zero_word = sum(
+        1 for r in live if not (type(r.get("word_hashes")) is list and r.get("word_hashes"))
+    )
     block: dict[str, Any] = {
         "available": bool(live),
         "detail": "" if live else "density_unavailable",
@@ -1096,7 +1098,8 @@ def aggregate_candidate(
 
     def hashes_of(record: dict[str, Any]) -> list[str]:
         """Return the word hashes recorded on a density record."""
-        return list(record.get("word_hashes") or [])
+        hashes = record.get("word_hashes")
+        return list(hashes) if type(hashes) is list else []
 
     def case_of(record: dict[str, Any]) -> dict[str, Any]:
         """Return the case a density record indexes."""

@@ -460,10 +460,12 @@ class TestFlipAttributionHtml(unittest.TestCase):
             {"span": [1, 11], "crossings": [{"candidate": "B"}]},
         ]
         html = self._section(frontier)
-        # Only the well-formed entry whose span matches renders; sparse
-        # crossing dicts render defensively and never raise.
+        # The matching span renders; sparse crossing dicts are
+        # skipped rather than rendered with fabricated None fields
+        # (BH17-10), and nothing raises.
         self.assertIn("budgets 1&ndash;11", html)
-        self.assertIn("<code>B</code>/<code>None</code> passes at budget None", html)
+        self.assertNotIn("passes at budget None", html)
+        self.assertNotIn("<code>None</code>", html)
 
     def test_robust_frontier_has_no_attribution_list(self):
         """Test robust frontier has no attribution list."""

@@ -10,17 +10,11 @@ from .reporting_core import (
     _escape_text,
     _float_convertible,
 )
+from .wscanonical import MUTATIONS
 
-_WSCAN_MUTATIONS = (
-    "trailing_space",
-    "double_trailing_space",
-    "trailing_newline",
-    "trailing_tab",
-    "leading_space",
-    "leading_newline",
-    "strip_trailing_space",
-    "collapse_double_space",
-)
+# Canonical whitespace-mutation vocabulary (wscanonical.MUTATIONS),
+# bound under the reporting family's historical name for the facade.
+_WSCAN_MUTATIONS = MUTATIONS
 
 
 def _wscanonical_section(result: dict[str, Any]) -> str:

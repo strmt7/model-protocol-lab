@@ -763,17 +763,26 @@ def _check_frontier(rep):
     assert 'aria-label="pass count 1 to 2 of 2 over budgets 1 to 4"' in html
     # Exact spark geometry: counts [1,1,2,2] of 2 -> levels 4,4,8,8.
     assert '<rect x="3" y="0" width="0.9" height="8"/>' in html
+    stable = dict(
+        frontier,
+        budget_robust=True,
+        flip_ranges=[],
+        safe_budget_floor=1,
+        decision_steps=[[1, "selected", "chatml"]],
+    )
+    html = rep._frontier_section({"budget_frontier": stable, "search": []})
+    assert '<span class="badge pass">stable</span>' in html
+    assert "1&ndash;4" in html
+    # BH17-4: a stored robust flag contradicted by the spans does
+    # not earn the stable badge.
     html = rep._frontier_section(
         {"budget_frontier": dict(frontier, budget_robust=True), "search": []}
     )
-    assert '<span class="badge pass">stable</span>' in html
-    assert "1&ndash;4" in html
+    assert '<span class="badge pass">stable</span>' not in html
     assert rep._frontier_section({"search": []}) == ""
     assert rep._frontier_section({"budget_frontier": {"candidates": []}, "search": []}) == ""
-    # An empty (but dict) candidates map still renders the section shell.
-    assert '<section id="token-budget-frontier">' in rep._frontier_section(
-        {"budget_frontier": {"candidates": {}}, "search": []}
-    )
+    # BH17-1: an empty candidates map measured nothing; no shell.
+    assert rep._frontier_section({"budget_frontier": {"candidates": {}}, "search": []}) == ""
 
 
 def _check_spark_helpers(rep):
@@ -1573,6 +1582,9 @@ class TestMutantSensitivity(unittest.TestCase):
                 "frontiermath.py",
                 "reporting_dispatch.py",
                 "cacheprofile.py",
+                "stopcause.py",
+                "wscanonical.py",
+                "core.py",
             )
         }
         # Sanity: every anchor below must match the real source exactly,

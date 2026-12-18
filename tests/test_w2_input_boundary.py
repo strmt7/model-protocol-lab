@@ -38,7 +38,7 @@ from model_protocol_lab.core import Generation
 
 _FRONTIER = {
     "max_new_tokens": 64,
-    "budget_robust": True,
+    "budget_robust": False,
     "candidates": {
         "alpha": {"fixture_ids": ["f1", "f2"], "pass_steps": [[1, 0], [32, 1], [64, 2]]}
     },
@@ -51,8 +51,10 @@ _FLOOR = {
     "available": True,
     "native_verdict": "compatible_on_fixture_set",
     "max_new_tokens": 64,
+    "fixture_ids": ["h1", "h2"],
+    "min_budget_per_fixture": [1, 32],
     "safe_budget_floor": 32,
-    "budget_robust": True,
+    "budget_robust": False,
 }
 
 
@@ -83,19 +85,22 @@ def _wrap(key: str, payload: Any) -> dict[str, Any]:
 class FrontierTotalityTests(unittest.TestCase):
     """RR-02 frontier shapes: scalar fields must not raise."""
 
-    def test_scalar_decision_steps_skips_decision_axes(self) -> None:
-        """decision_steps=1: the decision/winner axes skip (the
-        differ's documented reading of malformed steps); the rest of
-        the frontier still compares and nothing raises."""
+    def test_scalar_decision_steps_degrades(self) -> None:
+        """decision_steps=1: the side is unavailable (BH17-5).
+
+        A present-but-malformed decision_steps is not a producer
+        payload; the frontier degrades one-sided instead of
+        comparing with the decision axis silently skipped, and
+        nothing raises.
+        """
         bad = copy.deepcopy(_FRONTIER)
         bad["decision_steps"] = 1
         diff = diffreports.diff_reports(
             _wrap("budget_frontier", _FRONTIER), _wrap("budget_frontier", bad)
         )
         section = diff["frontier"]
-        self.assertEqual(section["available"], "both")
-        self.assertEqual(section["decision_flips"], [])
-        self.assertEqual(section["winner_flips"], [])
+        self.assertEqual(section["available"], "old")
+        self.assertFalse(section["changed"])
 
     def test_scalar_flip_ranges_without_recorded_floor_degrades(self) -> None:
         """flip_ranges=5 on a pre-field payload (no recorded floor):
@@ -159,9 +164,11 @@ class HeldOutFloorTotalityTests(unittest.TestCase):
         self.assertTrue(diffreports.render_summary(diff))
 
     def test_valid_bool_change_still_compared(self) -> None:
-        """Control: budget_robust True -> False is a real change."""
+        """Control: a derived robustness change still compares (BH17-7)."""
         good = copy.deepcopy(_FLOOR)
-        good["budget_robust"] = False
+        good["min_budget_per_fixture"] = [1, 1]
+        good["safe_budget_floor"] = 1
+        good["budget_robust"] = True
         diff = diffreports.diff_reports(
             _wrap("held_out_budget_floor", _FLOOR), _wrap("held_out_budget_floor", good)
         )

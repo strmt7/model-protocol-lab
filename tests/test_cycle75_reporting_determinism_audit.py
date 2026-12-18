@@ -287,10 +287,10 @@ def _result_full():
             "native_winner": "alpha",
             "decision_steps": [
                 [1, "no_candidate", None],
-                [8, "no_candidate", None],
-                [32, "compatible_on_fixture_set", "alpha"],
+                [32, "selected", "alpha"],
             ],
-            "flip_ranges": [[1, 7], [8, 31]],
+            "flip_ranges": [[1, 31]],
+            "safe_budget_floor": 32,
             "candidates": {
                 "alpha": {
                     "fixture_ids": ["f1", "f2", "f3", "f4"],
@@ -464,6 +464,9 @@ def _result_frontier_stable():
         "budget_frontier": {
             "max_new_tokens": 4,
             "budget_robust": True,
+            "flip_ranges": [],
+            "safe_budget_floor": 1,
+            "decision_steps": [[1, "selected", "c"]],
             "native_winner": "c",
             "candidates": {
                 "c": {
@@ -902,8 +905,7 @@ def check_frontier_section(mod, tc):
     """Check frontier section."""
     html = mod.render_html(_result_full())
     tc.assertIn('<span class="badge fail">budget-sensitive</span>', html)
-    tc.assertIn("<li>budgets 1&ndash;7: no_candidate</li>", html)
-    tc.assertIn("<li>budgets 8&ndash;31: no_candidate</li>", html)
+    tc.assertIn("<li>budgets 1&ndash;31: no_candidate</li>", html)
     tc.assertIn("<h3>Winner pass curve: alpha</h3>", html)
     tc.assertIn("<td>&ge; 8 tokens</td>", html)
     tc.assertIn('<span class="rate-text">1/4</span>', html)
@@ -1508,6 +1510,9 @@ class TestMutantGate(unittest.TestCase):
                 "frontiermath.py",
                 "reporting_dispatch.py",
                 "cacheprofile.py",
+                "stopcause.py",
+                "wscanonical.py",
+                "core.py",
             )
         }
         jobs = [("control", [], list(_CHECKS), "")]

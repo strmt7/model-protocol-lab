@@ -145,10 +145,24 @@ class BoundaryAuditPerFamilyGateTests(unittest.TestCase):
                 self.assertFalse(diffreports._valid_boundary_audit(self._mutated(falsy)))
 
     def test_dict_entry_with_none_rate_stays_valid(self):
-        """Control (both trees): a dict entry is in-grammar at any rate."""
+        """A zero-usable family entry (rate None) stays valid (BH17-6).
+
+        The entry must still carry its counts and conserve against
+        the per-candidate view: a bare {"rate": None} no longer
+        validates, because the rate recomputes from counts.
+        """
         payload = _section("boundary_audit")
-        payload["per_family"]["chatml"] = {"rate": None}
+        payload["per_candidate"]["chatml/x"] = {
+            "n_observations": 0,
+            "n_usable": 0,
+            "n_problem": 0,
+            "rate": None,
+        }
+        payload["per_family"]["chatml"] = {"n_usable": 0, "n_problem": 0, "rate": None}
         self.assertTrue(diffreports._valid_boundary_audit(payload))
+        bare = _section("boundary_audit")
+        bare["per_family"]["chatml"] = {"rate": None}
+        self.assertFalse(diffreports._valid_boundary_audit(bare))
 
 
 class SelectionRobustnessPerSemanticGateTests(unittest.TestCase):
@@ -340,14 +354,15 @@ class FrontierScalarShapeGateTests(unittest.TestCase):
         """Control (both trees): falsy/empty shapes never qualified.
 
         As the only candidate they leave the payload invalid; as
-        one candidate among genuine siblings they change nothing --
-        identical verdicts before and after the fix.
+        one candidate among genuine siblings they now invalidate
+        the payload too (BH17-5: a phantom candidate cannot ride
+        along inside a comparable frontier).
         """
         for value in (None, 0, "", []):
             with self.subTest(value=repr(value)):
                 self.assertFalse(diffreports._valid_frontier(self._mutated("fixture_ids", value)))
                 self.assertFalse(diffreports._valid_frontier(self._mutated("pass_steps", value)))
-                self.assertTrue(
+                self.assertFalse(
                     diffreports._valid_frontier(self._one_candidate_mutated("fixture_ids", value))
                 )
 
@@ -893,13 +908,19 @@ class RendererOverflowSiteTests(unittest.TestCase):
                 self.assertIsInstance(self._render_with(section, key), str)
 
     def test_boundary_family_rate_text_degrades(self):
-        """A per-family rate stored as an oversized int renders n/a."""
+        """An oversized stored rate is ignored; the rate recomputes.
+
+        BH17-6: the section derives the rate from the recorded
+        counts (0 of 10), so the forged stored value never renders
+        and never raises.
+        """
         payload = _sample_results()
         payload["boundary_audit"]["per_family"]["llama3"]["rate"] = BIG
         out = reporting.render_html(payload)
         start = out.index('id="boundary-canonicality"')
         section = out[start : out.index("</section>", start)]
-        self.assertIn("n/a", section)
+        self.assertIn("0.0%", section)
+        self.assertNotIn("1000000000000000000000000000000", section)
 
     def test_faketurn_top_level_max_flip_rate_line_omitted(self):
         """The optional largest-flip-rate line is omitted, not a crash."""
@@ -1003,12 +1024,19 @@ class SummaryOverflowSiteTests(unittest.TestCase):
     """
 
     def test_boundary_overall_rate_summary_degrades(self):
-        """An oversized overall_rate renders as (none), never raises."""
+        """An oversized overall_rate invalidates its side (BH17-6).
+
+        The stored rate no longer recomputes from the counts, so
+        the comparison degrades to unavailable instead of rendering
+        the forged value; nothing raises.
+        """
         old = _sample_results()
         new = _sample_results()
         new["boundary_audit"]["overall_rate"] = BIG
-        text = diffreports.render_summary(diffreports.diff_reports(old, new))
-        self.assertIn("(none)", text)
+        diff = diffreports.diff_reports(old, new)
+        self.assertEqual(diff["boundary_audit"]["available"], "old")
+        text = diffreports.render_summary(diff)
+        self.assertIn("comparison unavailable", text)
 
     def test_stopcause_oversized_cause_rate_summary_degrades(self):
         """An oversized stored cause rate renders as (none).

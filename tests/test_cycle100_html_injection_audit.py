@@ -162,11 +162,18 @@ class HtmlInjectionAuditTests(unittest.TestCase):
         """
         html = render_html(_hostile_result())
         for payload in PAYLOADS:
+            # BH17-11: the reporting control strip removes the
+            # line/paragraph separators (and other bidi controls)
+            # before escaping; the payload's visible text must
+            # still render, inert.
+            visible = payload.replace("\u2028", "").replace("\u2029", "")
             self.assertIn(
-                escape(payload),
+                escape(visible),
                 html,
                 f"escaped payload missing: {payload!r}",
             )
+            self.assertNotIn("\u2028", html)
+            self.assertNotIn("\u2029", html)
 
     def test_no_raw_angle_brackets_in_text(self):
         """The rendered text content contains no raw angle brackets."""

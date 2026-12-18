@@ -8,4 +8,4 @@ Held-out verification budget-robust: no -> no
 Held-out verification floor: 6 -> 6
 Prompt Boundary Problem rate: 0.0% -> 0.0%
 Per-fixture comparison unavailable: old run has no --include-evidence observations, new run has no --include-evidence observations
-No differences: the two runs are identical on every compared axis (decision, winner, candidate verdicts, configuration, token-budget frontier, held-out budget floor, fixture-perturbation robustness, instruction-hierarchy adherence, assistant-prefill sensitivity, protocol-portfolio gap).
+No differences: the two runs are identical on every compared axis (decision, winner, candidate verdicts, configuration, token-budget frontier, held-out budget floor, fixture-perturbation robustness, instruction-hierarchy adherence, assistant-prefill sensitivity, protocol-portfolio gap, prompt-boundary canonicality, selection robustness, transfer, contamination, synthhistory, batch invariance, position, stop cause, whitespace canonicalization, structured, deliforge, fewshot, faketurn, toolcall, verbosity, refusals, cache profile, confidentiality, answer collision).

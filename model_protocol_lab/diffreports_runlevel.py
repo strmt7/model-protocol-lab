@@ -11,7 +11,7 @@ import hashlib
 import json
 from typing import Any
 
-from .cacheprofile import _cache_profile_cell_valid
+from .cacheprofile import _valid_cache_profile as _valid_cache_profile
 from .collision import _answer_collision_cell_valid
 from .diffreports_core import (
     _diff_labeled_block,
@@ -27,18 +27,36 @@ from .diffreports_core import (
     _stability_triplet,
     _step_function,
 )
-from .frontiermath import MAX_FRONTIER_STEP_POINTS, margin_trajectory, safe_budget_floor
+from .frontiermath import (
+    MAX_FRONTIER_STEP_POINTS,
+    _evaluable_spans,
+    _fixture_total,
+    _valid_max_tokens,
+    _valid_point,
+    frontier_robust,
+    margin_trajectory,
+    safe_budget_floor,
+)
+from .stopcause import CAUSES
+
+# Canonical stop-cause vocabulary (stopcause.CAUSES), bound under
+# the diff family's historical name for the facade.
+_STOPCAUSE_CAUSES = CAUSES
 
 
 def _valid_frontier(value: Any) -> bool:
-    """Light validation: is this a comparable ``budget_frontier`` payload?
+    """Whether a ``budget_frontier`` payload is producer-comparable.
 
-    Also bounds the total validated step-point count at
-    ``frontiermath.MAX_FRONTIER_STEP_POINTS``: a foreign payload can carry
-    millions of ``pass_steps`` points inside the 32 MiB ``results.json``
-    cap, and the span/leader derivations are superlinear in that count --
-    an unbounded hang (perf finding 1A). Beyond the bound the frontier
-    degrades to one-sided instead of hanging the comparison.
+    The producer (``experiments.budget_frontier``) writes a bounded
+    sweep maximum, distinct budgets per candidate, counts inside the
+    fixture total, and derived fields that agree with the recorded
+    spans. Every recorded value is checked against those invariants
+    (BH17-1..5): a stored floor or robustness flag that disagrees
+    with its own spans makes the side unavailable instead of
+    comparable, and a candidate whose points are all invalid cannot
+    inflate the series names. The total validated step-point count
+    stays bounded at ``frontiermath.MAX_FRONTIER_STEP_POINTS`` (perf
+    finding 1A).
     """
     if type(value) is not dict:
         return False
@@ -46,48 +64,110 @@ def _valid_frontier(value: Any) -> bool:
     if type(candidates) is not dict or not candidates:
         return False
     max_tokens = value.get("max_new_tokens")
-    if type(max_tokens) is not int or max_tokens <= 0:
+    if not _valid_max_tokens(max_tokens):
         return False
-    # Shape before consumption (RR-02): the summary renderer maps
-    # budget_robust through a {True/False/None} lookup, so a list
-    # raised TypeError there after the diff itself had succeeded; a
-    # scalar flip_ranges likewise raised inside the floor derivation.
-    # A present, non-None field must carry its recorded type.
+    # The derivation must be available and every stored derived
+    # field must agree with it. An absent flip_ranges is not a
+    # producer payload, and an absent stored field (older reports)
+    # is tolerated because the diff compares derived values.
+    spans = _evaluable_spans(value)
+    if spans is None:
+        return False
+    derived_floor = safe_budget_floor(value)
+    if "safe_budget_floor" in value and value["safe_budget_floor"] != derived_floor:
+        return False
     robust = value.get("budget_robust")
-    if robust is not None and type(robust) is not bool:
+    if "budget_robust" in value and (type(robust) is not bool or robust != frontier_robust(value)):
         return False
-    flip_ranges = value.get("flip_ranges")
-    if flip_ranges is not None and type(flip_ranges) is not list:
+    # Native decision fields, when present, carry their recorded
+    # types; the diff's decision derivation reads them.
+    for field in ("native_decision", "native_search_decision"):
+        if field in value and type(value[field]) is not str:
+            return False
+    if "native_winner" in value and not (
+        value["native_winner"] is None or type(value["native_winner"]) is str
+    ):
         return False
-    found = False
     total_points = 0
     for data in candidates.values():
         if type(data) is not dict:
-            continue
-        # Shape before consumption (wave-8 F4): the `or []` idiom
-        # rescues only falsy values, so a truthy scalar fixture_ids /
-        # pass_steps raised TypeError inside this validator. A
-        # non-list contributes no points -- the same reading
-        # reporting._fixture_total gives a non-list fixture_ids.
+            return False
         fixture_ids = data.get("fixture_ids")
-        if type(fixture_ids) is not list or len(fixture_ids) <= 0:
-            continue
+        if type(fixture_ids) is not list or not all(type(item) is str for item in fixture_ids):
+            return False
+        total = _fixture_total(data)
+        if total < 1:
+            return False
         pass_steps = data.get("pass_steps")
-        if type(pass_steps) is not list:
-            continue
+        if type(pass_steps) is not list or not pass_steps:
+            return False
+        budgets: set[int] = set()
         for point in pass_steps:
-            if (
-                type(point) is list
-                and len(point) == 2
-                and type(point[0]) is int
-                and type(point[1]) is int
-                and 1 <= point[0] <= max_tokens
+            if not _valid_point(point, max_tokens, total):
+                return False
+            if point[0] in budgets:
+                return False
+            budgets.add(point[0])
+            total_points += 1
+            if total_points > MAX_FRONTIER_STEP_POINTS:
+                return False
+        if "full_pass_budget" in data:
+            full = data["full_pass_budget"]
+            if full is not None and not (type(full) is int and 1 <= full <= max_tokens):
+                return False
+        if "min_budget_per_fixture" in data:
+            mins = data["min_budget_per_fixture"]
+            if type(mins) is not list or len(mins) != len(fixture_ids):
+                return False
+            if not all(
+                item is None or (type(item) is int and 1 <= item <= max_tokens) for item in mins
             ):
-                found = True
-                total_points += 1
-                if total_points > MAX_FRONTIER_STEP_POINTS:
+                return False
+    if "decision_steps" in value:
+        steps = value["decision_steps"]
+        if type(steps) is not list:
+            return False
+        for entry in steps:
+            if not (
+                type(entry) is list
+                and len(entry) == 3
+                and type(entry[0]) is int
+                and 1 <= entry[0] <= max_tokens
+                and type(entry[1]) is str
+                and (entry[2] is None or type(entry[2]) is str)
+            ):
+                return False
+    if "flip_attribution" in value:
+        attribution = value["flip_attribution"]
+        if type(attribution) is not list:
+            return False
+        for entry in attribution:
+            if type(entry) is not dict:
+                return False
+            span = entry.get("span")
+            if not (
+                type(span) is list
+                and len(span) == 2
+                and type(span[0]) is int
+                and type(span[1]) is int
+                and 1 <= span[0] <= span[1] <= max_tokens
+            ):
+                return False
+            crossings = entry.get("crossings")
+            if type(crossings) is not list:
+                return False
+            for crossing in crossings:
+                if type(crossing) is not dict:
                     return False
-    return found
+                min_budget = crossing.get("min_budget")
+                if not (
+                    type(crossing.get("candidate")) is str
+                    and type(crossing.get("fixture")) is str
+                    and type(min_budget) is int
+                    and 1 <= min_budget <= max_tokens
+                ):
+                    return False
+    return True
 
 
 def _budget_side(payload: Any, result: Any) -> dict[str, Any] | None:
@@ -255,8 +335,10 @@ def diff_frontiers(old: Any, new: Any) -> dict[str, Any]:
         "new": new_max,
         "changed": old_max != new_max,
     }
-    old_robust = old.get("budget_robust")
-    new_robust = new.get("budget_robust")
+    # Derived robustness (BH17-4): the stored flags are validated
+    # against the spans, and the comparison reports the derivation.
+    old_robust = frontier_robust(old)
+    new_robust = frontier_robust(new)
     result["budget_robust"] = {
         "old": old_robust,
         "new": new_robust,
@@ -342,43 +424,140 @@ def diff_frontiers(old: Any, new: Any) -> dict[str, Any]:
 
 
 def _valid_held_out_floor(value: Any) -> bool:
-    """Light validation: is this a comparable ``held_out_budget_floor`` payload?"""
+    """Whether a ``held_out_budget_floor`` payload recomputes (BH17-7).
+
+    The producer (``experiments.held_out_budget_floor``) derives the
+    floor from the per-fixture minima: a compatible verdict means
+    every minimum is recorded, the floor is their maximum, and
+    robustness is exactly floor 1; a failed verdict means at least
+    one minimum is missing, the floor is null, and the verdict is
+    robust. A payload whose stored floor or flag disagrees with its
+    own minima is unavailable, never comparable.
+    """
     if type(value) is not dict or value.get("available", True) is False:
         return False
-    if value.get("native_verdict") not in (
-        "compatible_on_fixture_set",
-        "held_out_failed",
-    ):
+    verdict = value.get("native_verdict")
+    if verdict not in ("compatible_on_fixture_set", "held_out_failed"):
         return False
     max_tokens = value.get("max_new_tokens")
-    if type(max_tokens) is not int or max_tokens <= 0:
+    if not _valid_max_tokens(max_tokens):
         return False
-    # Shape before consumption (RR-02): the summary renderer maps
-    # budget_robust through a {True/False/None} lookup, so a list
-    # raised TypeError after a valid diff had already been produced.
+    fixture_ids = value.get("fixture_ids")
+    if (
+        type(fixture_ids) is not list
+        or not fixture_ids
+        or not all(type(item) is str for item in fixture_ids)
+    ):
+        return False
+    mins = value.get("min_budget_per_fixture")
+    if type(mins) is not list or len(mins) != len(fixture_ids):
+        return False
+    if not all(item is None or (type(item) is int and 1 <= item <= max_tokens) for item in mins):
+        return False
+    if "safe_budget_floor" not in value:
+        return False
+    floor = value["safe_budget_floor"]
     robust = value.get("budget_robust")
-    if robust is not None and type(robust) is not bool:
+    if type(robust) is not bool:
         return False
-    floor = value.get("safe_budget_floor")
-    return not (floor is not None and type(floor) is not int)
+    if verdict == "compatible_on_fixture_set":
+        if any(item is None for item in mins):
+            return False
+        expected_floor = max(mins)
+        return bool(floor == expected_floor and robust == (expected_floor == 1))
+    return any(item is None for item in mins) and floor is None and robust is True
+
+
+def _boundary_family_of(name: str) -> str:
+    """Family key for a boundary-audit candidate name (producer mirror)."""
+    return name.split("/", 1)[0] or "unknown"
 
 
 def _valid_boundary_audit(value: Any) -> bool:
-    """Light validation: is this a comparable ``boundary_audit`` payload?"""
-    if type(value) is not dict or value.get("available", True) is False:
+    """Whether a ``boundary_audit`` payload recomputes (BH17-6).
+
+    The producer (``boundary_audit.audit_search_observations``)
+    divides problems by usable checks and conserves counts across
+    the overall, per-candidate, and per-family views. Every stored
+    rate must equal its recomputation and every count must conserve;
+    zero usable checks is an unavailable audit, never an unchanged
+    comparison. Float equality is exact because the producer's
+    division and the JSON round trip are both exact, and a NaN rate
+    fails equality by construction.
+    """
+    if type(value) is not dict or value.get("available") is not True:
+        return False
+    counts: dict[str, int] = {}
+    for field in ("n_observations", "n_usable", "n_unusable", "n_problem"):
+        count = value.get(field)
+        if type(count) is not int or count < 0:
+            return False
+        counts[field] = count
+    n_usable = counts["n_usable"]
+    n_problem = counts["n_problem"]
+    if n_usable <= 0:
+        return False
+    if not n_problem <= n_usable <= counts["n_observations"]:
+        return False
+    if counts["n_unusable"] != counts["n_observations"] - n_usable:
+        return False
+    if value.get("overall_rate") != n_problem / n_usable:
+        return False
+    per_candidate = value.get("per_candidate")
+    if type(per_candidate) is not dict:
+        return False
+    candidate_totals = {"n_observations": 0, "n_usable": 0, "n_problem": 0}
+    family_sums: dict[str, list[int]] = {}
+    for name, entry in per_candidate.items():
+        if type(name) is not str or type(entry) is not dict:
+            return False
+        entry_counts: dict[str, int] = {}
+        for field in ("n_observations", "n_usable", "n_problem"):
+            count = entry.get(field)
+            if type(count) is not int or count < 0:
+                return False
+            entry_counts[field] = count
+            candidate_totals[field] += count
+        if (
+            not entry_counts["n_problem"]
+            <= entry_counts["n_usable"]
+            <= entry_counts["n_observations"]
+        ):
+            return False
+        expected_rate = (
+            entry_counts["n_problem"] / entry_counts["n_usable"]
+            if entry_counts["n_usable"] > 0
+            else None
+        )
+        if entry.get("rate") != expected_rate:
+            return False
+        sums = family_sums.setdefault(_boundary_family_of(name), [0, 0])
+        sums[0] += entry_counts["n_usable"]
+        sums[1] += entry_counts["n_problem"]
+    if (
+        candidate_totals["n_observations"] != counts["n_observations"]
+        or candidate_totals["n_usable"] != n_usable
+        or candidate_totals["n_problem"] != n_problem
+    ):
         return False
     per_family = value.get("per_family")
-    if type(per_family) is not dict:
+    if type(per_family) is not dict or set(per_family) != set(family_sums):
         return False
-    # Entry values are gated too (wave-8 F1): the differ reads
-    # entry.get("rate"), and the `or {}` idiom there rescues only
-    # falsy entries, so a truthy non-dict entry raised AttributeError.
-    # The sibling validators gate their per-X values the same way
-    # (_valid_perturbation, _valid_transfer's matrix).
-    if not all(type(entry) is dict for entry in per_family.values()):
-        return False
-    rate = value.get("overall_rate")
-    return rate is None or type(rate) in (int, float)
+    for family, entry in per_family.items():
+        if type(entry) is not dict:
+            return False
+        fam_usable = entry.get("n_usable")
+        fam_problem = entry.get("n_problem")
+        if type(fam_usable) is not int or type(fam_problem) is not int:
+            return False
+        if fam_usable < 0 or fam_problem < 0 or fam_problem > fam_usable:
+            return False
+        expected_rate = fam_problem / fam_usable if fam_usable > 0 else None
+        if entry.get("rate") != expected_rate:
+            return False
+        if [fam_usable, fam_problem] != family_sums[family]:
+            return False
+    return True
 
 
 def diff_boundary_audit(old: Any, new: Any) -> dict[str, Any]:
@@ -806,9 +985,6 @@ def _valid_token_healing(payload: Any) -> bool:
             if value is not None and type(value) is not bool:
                 return False
     return True
-
-
-_STOPCAUSE_CAUSES = ("eos_id", "stop_string", "max_length", "stop_unknown")
 
 
 def _valid_stop_cause(payload: Any) -> bool:
@@ -3485,107 +3661,6 @@ def diff_negation(old: Any, new: Any) -> dict[str, Any]:
         }
     )
     return result
-
-
-def _valid_cache_profile(payload: Any) -> bool:
-    """Validate the cache-profile rows and recompute their summary."""
-    if type(payload) is not dict or payload.get("available") is not True:
-        return False
-    # Closed shape (wave 16, BH16-35): the producer emits exactly
-    # these keys; extra top-level keys previously validated.
-    if set(payload) != {
-        "available",
-        "block_size",
-        "n_observations",
-        "per_candidate",
-        "most_sharable",
-        "least_sharable",
-        "sharability_gap",
-        "uniform",
-        "excluded_candidates",
-        "evaluable_mismatch",
-    }:
-        return False
-    block_size = payload.get("block_size")
-    if type(block_size) is not int or block_size < 1 or not _float_convertible(block_size):
-        return False
-    n_observations = payload.get("n_observations")
-    if (
-        type(n_observations) is not int
-        or n_observations < 0
-        or not _float_convertible(n_observations)
-    ):
-        return False
-    per_candidate = payload.get("per_candidate")
-    if type(per_candidate) is not dict or not all(type(k) is str for k in per_candidate):
-        return False
-    if any(
-        entry is not None and not _cache_profile_cell_valid(entry, block_size)
-        for entry in per_candidate.values()
-    ):
-        return False
-    # Observation recount (movement review 2026-12-16): the stage
-    # count covers every stage candidate, including rows outside
-    # the requested comparison, so it is at least the sum of the
-    # carried cells' n -- a smaller count contradicts the cells.
-    if sum(entry["n"] for entry in per_candidate.values() if entry is not None) > n_observations:
-        return False
-    for key in ("most_sharable", "least_sharable", "excluded_candidates"):
-        value = payload.get(key)
-        if type(value) is not list or not all(type(c) is str for c in value):
-            return False
-    gap = payload.get("sharability_gap")
-    if gap is not None and not (type(gap) in (int, float) and gap >= 0):
-        return False
-    if payload.get("uniform") is not None and type(payload.get("uniform")) is not bool:
-        return False
-    if type(payload.get("evaluable_mismatch")) is not bool:
-        return False
-    # Profile-level recomputation (cycle 177, wave-7 F6b): the
-    # evaluable set, exclusions, gap, extremes, uniformity, and
-    # the mismatch flag are all functions of the cells above,
-    # recomputed with the producer's own definitions.
-    evaluable: dict[str, float] = {}
-    excluded: list[str] = []
-    evaluable_counts: list[int] = []
-    for name, entry in per_candidate.items():
-        if entry is None or entry["n_evaluable"] == 0:
-            excluded.append(name)
-            continue
-        evaluable[name] = float(entry["achievable_block_fraction"])
-        evaluable_counts.append(entry["n_evaluable"])
-    if payload.get("excluded_candidates") != sorted(excluded):
-        return False
-    if payload.get("evaluable_mismatch") != (len(set(evaluable_counts)) > 1):
-        return False
-    if not evaluable:
-        return (
-            gap is None
-            and payload.get("uniform") is None
-            and not payload["most_sharable"]
-            and not payload["least_sharable"]
-        )
-    values = list(evaluable.values())
-    if not _recomputed_equal(gap, max(values) - min(values)):
-        return False
-    top = max(values)
-    bottom = min(values)
-    if payload["most_sharable"] != sorted(n for n, v in evaluable.items() if v == top):
-        return False
-    if payload["least_sharable"] != sorted(n for n, v in evaluable.items() if v == bottom):
-        return False
-    fraction_keys = (
-        "achievable_block_fraction",
-        "achievable_token_fraction",
-        "potential_block_fraction",
-        "potential_token_fraction",
-    )
-    first = per_candidate[next(iter(evaluable))]
-    expected_uniform = all(
-        all(per_candidate[name].get(key) == first.get(key) for name in evaluable)
-        for key in fraction_keys
-    )
-    return payload.get("uniform") == expected_uniform
 
 
 def diff_cache_profile(old: Any, new: Any) -> dict[str, Any]:
