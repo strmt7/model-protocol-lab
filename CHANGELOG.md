@@ -6,6 +6,50 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 248, facade incidental-parity retirement — 2026-12-18)
+
+- The three W7 facades (`diffreports`, `reporting`, `experiments`)
+  now bind exactly their deliberate re-export sets. Thirty-seven
+  incidental monolith-parity names with zero importers on every
+  channel (AST census over package, tests, tools, and examples,
+  including attribute, patch-string, and dynamic access) are
+  retired: the stdlib/typing imports each facade carried only for
+  namespace parity (`json`, `os`, `Path`, `Any`, …), the two
+  module-level walrus leaks `diffreports.diff_key` (bound to
+  `None` by registry iteration order) and `diffreports.reason`,
+  and the parity-only `diffreports.INSTRUMENTS` re-export (its
+  canonical home stays `model_protocol_lab.registry.INSTRUMENTS`;
+  the facade never read it, and keeping it would have forced a
+  carve-out in the new relative-imports-only pin). `__all__`
+  sizes: diffreports 1130 → 1115, reporting 145 → 134,
+  experiments 326 → 315. The one in-tree consumer of a retired
+  name (`experiments.bisect_right` in a cycle-15 mutant
+  construction) now imports `bisect_right` from `bisect`
+  directly; the patched target is unchanged. No deliberate name
+  was removed: the consumed-surface pin
+  (`tests/test_w7_facade_surface.py`) is disjoint from the
+  retired set and passes unedited, and the sample report
+  regenerates byte-identically.
+- The walrus leak is removed at its source: the registry-table
+  comprehensions in `diffreports_core` are explicit-loop helpers
+  (`_section_pairs`, `_undispatched_sections`) producing
+  value-identical tables (57 pairs, 8 undispatched), so no
+  module-level binding leaks into the core namespace.
+- Three new pins in `tests/test_w7_facade_surface.py` hold the
+  narrowed contract: the retired set stays unbound and unlisted,
+  facades import only relative package modules (with no
+  module-level walrus in `diffreports_core`), and each `__all__`
+  equals the deliberate surface at its measured size. Each pin
+  was proven against a named mutant (re-bound `diff_key`,
+  re-added `import json`, restored walrus, dropped
+  `diff_reports`) before landing. Retiring covered facade
+  lines shrank the coverage denominator enough to dip precise
+  coverage marginally below the cycle-247 floor, so the cycle
+  also adds two genuine branch tests for the evidence-state
+  walk (cell-carried `answer_text` judged as-is; a non-dict
+  payload earns no exclusion cover), each spec-cited to the
+  `_evidence_excluded` contract and mutant-proven.
+
 ### Changed (torch 2.16.0 lock landing — 2026-12-17)
 
 - The torch-bearing locks (`tools/requirements/dev-hf.txt` and

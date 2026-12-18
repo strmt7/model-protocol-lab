@@ -106,21 +106,30 @@ _PRIMARY_DECISIONS = frozenset(
 _PRIMARY_WINNER_DECISIONS = frozenset({"compatible_on_fixture_set", "held_out_failed"})
 
 
-_SECTION_PAIRS: list[tuple[str, str]] = [
-    (instrument.key, diff_key)
-    for instrument in INSTRUMENTS
-    if (diff_key := instrument.diff_key) is not None
-]
+def _section_pairs() -> list[tuple[str, str]]:
+    pairs: list[tuple[str, str]] = []
+    for instrument in INSTRUMENTS:
+        diff_key = instrument.diff_key
+        if diff_key is not None:
+            pairs.append((instrument.key, diff_key))
+    return pairs
 
+
+_SECTION_PAIRS: list[tuple[str, str]] = _section_pairs()
 
 SECTION_DIFF_KEYS: dict[str, str] = dict(_SECTION_PAIRS)
 
 
-UNDISPATCHED_SECTIONS: dict[str, str] = {
-    instrument.key: reason
-    for instrument in INSTRUMENTS
-    if (reason := instrument.undispatched_reason) is not None
-}
+def _undispatched_sections() -> dict[str, str]:
+    sections: dict[str, str] = {}
+    for instrument in INSTRUMENTS:
+        reason = instrument.undispatched_reason
+        if reason is not None:
+            sections[instrument.key] = reason
+    return sections
+
+
+UNDISPATCHED_SECTIONS: dict[str, str] = _undispatched_sections()
 
 
 def _section_states(

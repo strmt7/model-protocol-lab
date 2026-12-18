@@ -5,24 +5,6 @@ this module re-exports the full original surface so existing
 imports keep working unchanged.
 """
 
-import argparse
-import hashlib
-import json
-import math
-import os
-import re
-import stat
-import sys
-from bisect import bisect_right
-from collections.abc import Callable
-from pathlib import Path
-from typing import Any
-
-# Incidental module-level walrus bindings of the registry-table
-# comprehensions in diffreports_core: they leak into the core
-# namespace exactly as they leaked into the monolith's, and are
-# re-exported here so the facade namespace is identical to the
-# monolith's (namespace parity is pinned by test).
 from .diffreports_core import (
     _CONTROL_CHARS,
     _EVIDENCE_BOUND_SECTIONS,
@@ -77,10 +59,8 @@ from .diffreports_core import (
     _valid_confidentiality,
     _valid_primary_pair,
     _verdict,
-    diff_key,
     load_results,
     parse_results_bytes,
-    reason,
     report_pair_incomplete,
 )
 from .diffreports_dispatch import diff_reports, render_summary, run_diff_reports
@@ -1148,7 +1128,6 @@ from .diffreports_text import (
     diff_typographic_emphasis,
     diff_ws_canonical,
 )
-from .registry import INSTRUMENTS
 
 __all__ = [
     "MAX_RESULTS_BYTES",
@@ -2266,19 +2245,4 @@ __all__ = [
     "SURFACE_NOISE_INSTRUMENT",
     "_valid_surface_noise",
     "diff_surface_noise",
-    "argparse",
-    "hashlib",
-    "json",
-    "math",
-    "os",
-    "re",
-    "stat",
-    "sys",
-    "bisect_right",
-    "Callable",
-    "Path",
-    "Any",
-    "INSTRUMENTS",
-    "diff_key",
-    "reason",
 ]

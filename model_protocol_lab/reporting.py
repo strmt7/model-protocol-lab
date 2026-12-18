@@ -5,18 +5,6 @@ this module re-exports the full original surface so existing
 imports keep working unchanged.
 """
 
-import base64
-import contextlib
-import hashlib
-import heapq
-import json
-import math
-import os
-import re
-from html import escape
-from pathlib import Path
-from typing import Any
-
 from .frontiermath import (
     _SAFE_FLOOR_ABSENT,
     MAX_FRONTIER_STEP_POINTS,
@@ -297,15 +285,4 @@ __all__ = [
     "_synthhistory_section",
     "_batchinv_section",
     "_portfolio_section",
-    "base64",
-    "contextlib",
-    "hashlib",
-    "heapq",
-    "json",
-    "math",
-    "os",
-    "re",
-    "escape",
-    "Path",
-    "Any",
 ]

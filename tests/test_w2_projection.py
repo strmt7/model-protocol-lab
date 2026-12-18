@@ -356,6 +356,26 @@ class DegradationMalformedShapeTests(unittest.TestCase):
         self.assertEqual(diff["numform"]["detail"], "evidence_excluded")
         self.assertEqual(diff["numform"]["available"], "neither")
 
+    def test_cell_carried_answer_text_is_not_excluded(self) -> None:
+        # Spec: _answer_text_state — the text sits on the record or
+        # on its per-arm cells; _evidence_excluded — partial
+        # carriage is not the projection's shape and is judged
+        # as-is. A stamped export whose cells still carry
+        # answer_text is therefore not evidence-excluded.
+        section = {"records": [{"cells": {"arm": {"answer_text": "kept"}}}]}
+        self.assertEqual(diffreports._answer_text_state(section), (True, True))
+        self.assertFalse(diffreports._evidence_excluded(self._stamped(section), "numform"))
+        diff = diffreports.diff_reports(self._stamped(section), self._stamped(section))
+        self.assertNotEqual(diff["numform"].get("detail"), "evidence_excluded")
+
+    def test_non_dict_payload_gets_no_exclusion_cover(self) -> None:
+        # Spec: _evidence_excluded — true only for a results dict
+        # declaring raw_evidence_included is False; anything else
+        # is judged as-is. A non-dict payload has no reachable
+        # records and earns no degradation cover.
+        self.assertFalse(diffreports._evidence_excluded("junk", "numform"))
+        self.assertEqual(diffreports._answer_text_state("junk"), (False, False))
+
 
 class SaveReportAdmissionTests(unittest.TestCase):
     """ORCH-D01: the envelope/section admission gate."""

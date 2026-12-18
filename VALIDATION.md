@@ -175,10 +175,24 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**10,940 tests** with the hashed `dev-hf` lock (re-measured
-2026-12-17 after cycle 247 added the four import-graph pin tests
-and nine branch-coverage tests for the moved validators and
-dispatchers).
+**10,945 tests** with the hashed `dev-hf` lock (re-measured
+2026-12-18 after cycle 248 added the three facade
+incidental-parity pin tests and two evidence-state branch
+tests).
+
+Cycle 248 retired the facades' incidental monolith-parity names:
+an AST census over package, tests, tools, and examples (every
+alias binding, attribute access, patch-string, and dynamic
+channel) found 37 names — stdlib/typing parity imports, the two
+walrus leaks `diff_key`/`reason`, and the parity-only
+`diffreports.INSTRUMENTS` — with exactly one importer site in
+the tree, repointed to `bisect` directly. The registry-table
+comprehensions in `diffreports_core` became explicit-loop
+helpers with value-identical output, and three new pins in
+`tests/test_w7_facade_surface.py` hold each facade's `__all__`
+to its deliberate re-export set (1115 / 134 / 315), each proven
+against a named mutant. The cycle67/cycle27 diff oracles pass
+unedited and the sample report regenerates byte-identically.
 
 Cycle 247 broke the package import graph's 17-module strongly
 connected component (and the pack↔verify 2-cycle) that lazy

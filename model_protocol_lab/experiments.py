@@ -5,16 +5,6 @@ this module re-exports the full original surface so existing
 imports keep working unchanged.
 """
 
-import json
-import math
-from bisect import bisect_right
-from collections.abc import Callable, Mapping
-from contextlib import suppress
-from dataclasses import asdict
-from hashlib import sha256
-from threading import Event
-from typing import Any, cast
-
 from .aliasing import AUDIT_ID as ALIASING_AUDIT_ID
 from .aliasing import DIGEST_VERSION as ALIASING_DIGEST_VERSION
 from .aliasing import SCOPE as ALIASING_SCOPE
@@ -554,17 +544,6 @@ __all__ = [
     "_answer_collision_arm_valid",
     "_answer_collision_cell_valid",
     "answer_collision_profile",
-    "json",
-    "math",
-    "bisect_right",
-    "Callable",
-    "Mapping",
-    "suppress",
-    "asdict",
-    "sha256",
-    "Event",
-    "Any",
-    "cast",
     "ALIASING_AUDIT_ID",
     "ALIASING_DIGEST_VERSION",
     "ALIASING_SCOPE",

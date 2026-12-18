@@ -14,8 +14,10 @@ consumers that import it fail at collection time.
 
 from __future__ import annotations
 
+import ast
 import importlib
 import unittest
+from pathlib import Path
 
 SURFACE: dict[str, tuple[str, ...]] = {
     "diffreports": (
@@ -317,6 +319,124 @@ class FacadeCheckerSelfTests(unittest.TestCase):
     def test_present_name_is_not_reported(self) -> None:
         module = importlib.import_module("model_protocol_lab.diffreports")
         self.assertEqual(missing_names(module, ("diff_reports",)), [])
+
+
+RETIRED_INCIDENTAL: dict[str, tuple[str, ...]] = {
+    # Cycle 248 (Bucket A4): monolith-parity names with zero importers
+    # on every channel, retired so each facade's surface is exactly
+    # its deliberate re-export set. Spec: the A4 census
+    # (agents_out/a4_facade_parity/brief.md §1.2, §3.3).
+    "diffreports": (
+        "diff_key",
+        "reason",
+        "argparse",
+        "hashlib",
+        "json",
+        "math",
+        "os",
+        "re",
+        "stat",
+        "sys",
+        "bisect_right",
+        "Callable",
+        "Path",
+        "Any",
+        "INSTRUMENTS",
+    ),
+    "reporting": (
+        "base64",
+        "contextlib",
+        "hashlib",
+        "heapq",
+        "json",
+        "math",
+        "os",
+        "re",
+        "escape",
+        "Path",
+        "Any",
+    ),
+    "experiments": (
+        "json",
+        "math",
+        "bisect_right",
+        "Callable",
+        "Mapping",
+        "suppress",
+        "asdict",
+        "sha256",
+        "Event",
+        "Any",
+        "cast",
+    ),
+}
+
+DELIBERATE_SURFACE_SIZES: dict[str, int] = {
+    # Measured at cycle 248 after the A4 retirement: family
+    # re-exports (diffreports 1115, reporting 127 + frontiermath 7)
+    # and family + package re-exports (experiments 205 + 110).
+    "diffreports": 1115,
+    "reporting": 134,
+    "experiments": 315,
+}
+
+
+class FacadeIncidentalParityTests(unittest.TestCase):
+    """The facade surface is the deliberate re-export set only.
+
+    Spec: Bucket A4 (cycle 248) — incidental monolith-parity names
+    (stdlib/typing imports, the two walrus leaks, the parity-only
+    registry re-export) are not API; a facade binds exactly the
+    names its family and package modules deliberately export.
+    """
+
+    def test_no_incidental_names(self) -> None:
+        for facade, retired in RETIRED_INCIDENTAL.items():
+            module = importlib.import_module(f"model_protocol_lab.{facade}")
+            namespace = vars(module)
+            present = [name for name in retired if name in namespace]
+            self.assertEqual(present, [], f"{facade} re-bound incidental names")
+            listed = [name for name in retired if name in module.__all__]
+            self.assertEqual(listed, [], f"{facade} __all__ re-lists incidental names")
+
+    def test_facades_import_only_package_modules(self) -> None:
+        package_dir = Path(__file__).resolve().parent.parent / "model_protocol_lab"
+        for facade in RETIRED_INCIDENTAL:
+            tree = ast.parse((package_dir / f"{facade}.py").read_text(encoding="utf-8"))
+            for node in tree.body:
+                if isinstance(node, ast.Import):
+                    self.fail(
+                        f"{facade}.py line {node.lineno}: absolute import "
+                        "in a facade (package re-exports are relative)"
+                    )
+                if isinstance(node, ast.ImportFrom):
+                    self.assertGreaterEqual(
+                        node.level,
+                        1,
+                        f"{facade}.py line {node.lineno}: non-relative import",
+                    )
+        core_tree = ast.parse((package_dir / "diffreports_core.py").read_text(encoding="utf-8"))
+        walrus = [
+            node
+            for node in core_tree.body
+            for node in ast.walk(node)
+            if isinstance(node, ast.NamedExpr)
+        ]
+        self.assertEqual(
+            walrus,
+            [],
+            "module-level walrus in diffreports_core leaks into the namespace",
+        )
+
+    def test_all_is_exactly_the_deliberate_surface(self) -> None:
+        for facade, expected_size in DELIBERATE_SURFACE_SIZES.items():
+            module = importlib.import_module(f"model_protocol_lab.{facade}")
+            namespace_names = {
+                name for name in vars(module) if not (name.startswith("__") and name.endswith("__"))
+            }
+            self.assertEqual(set(module.__all__), namespace_names, facade)
+            self.assertEqual(len(module.__all__), expected_size, facade)
+            self.assertLessEqual(set(SURFACE[facade]), set(module.__all__), facade)
 
 
 if __name__ == "__main__":

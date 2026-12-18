@@ -36,6 +36,7 @@ Coverage:
 
 import random
 import unittest
+from bisect import bisect_right
 from unittest import mock
 
 from model_protocol_lab import experiments, experiments_runlevel
@@ -724,7 +725,7 @@ class BudgetFrontierSensitivityTests(unittest.TestCase):
     def test_decision_count_off_by_one_is_caught(self):
         """Test decision count off by one is caught."""
         # Realistic bug: pass counts undercount by one (decision flips).
-        real_bisect_right = experiments.bisect_right
+        real_bisect_right = bisect_right
 
         def undercount(sorted_mins, budget):
             """Undercount."""
