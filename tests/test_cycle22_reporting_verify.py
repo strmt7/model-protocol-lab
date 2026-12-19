@@ -295,12 +295,33 @@ def oracle_attach_diagnostics(result):
     return enriched
 
 
+# A3 (cycle 256): the oracles specify ValueError-family behaviour, so
+# lab taxonomy subclasses normalize to "ValueError" by name (mutant
+# copies define their own class objects). Foreign ValueError
+# subclasses keep their names and still diverge.
+_LAB_FAMILY_NAMES = frozenset(
+    {
+        "LabValueError",
+        "InvalidInputError",
+        "AdmissionError",
+        "ResumeIdentityError",
+        "BudgetRefusalError",
+        "StackUnavailableError",
+        "ProtocolViolationError",
+        "InternalInvariantError",
+    }
+)
+
+
 def _call(fn, result):
     """Call fn, capturing the outcome or the exception identity for parity."""
     try:
         return ("ok", fn(result))
     except Exception as exc:  # noqa: BLE001 -- parity check needs the exception identity
-        return ("raised", type(exc).__name__, str(exc))
+        name = type(exc).__name__
+        if name in _LAB_FAMILY_NAMES and isinstance(exc, ValueError):
+            name = "ValueError"
+        return ("raised", name, str(exc))
 
 
 # ---------------------------------------------------------------------------

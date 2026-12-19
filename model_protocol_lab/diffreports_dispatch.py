@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .core import AdmissionError
 from .diffreports_core import (
     GATE_ENV_VAR,
     SECTION_DIFF_KEYS,
@@ -169,7 +170,7 @@ def diff_reports(
         A report declares an unsupported schema version.
     """
     if not supports_report_schema(old) or not supports_report_schema(new):
-        raise ValueError("results_unsupported_schema_version")
+        raise AdmissionError("results_unsupported_schema_version")
     # A missing/non-string decision is not a crash: it is an
     # unbound decision axis (BH17-13), compared raw for change
     # purposes and never trusted for a verdict.

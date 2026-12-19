@@ -9,6 +9,7 @@ import math
 import re
 from typing import Any
 
+from .core import AdmissionError, InternalInvariantError
 from .diffreports_core import (
     ZERO_AUDIT,
     _bool_or_none,
@@ -848,7 +849,7 @@ def _aliasing_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
                 None,
             )
             if cell is None:  # cohort members share one evaluable fixture set
-                raise ValueError("cohort member lacks an evaluable record for a cohort fixture")
+                raise AdmissionError("cohort member lacks an evaluable record for a cohort fixture")
             r_tuples.add(cell["input_sha256"])
             m_tuples.add((cell["input_sha256"], tuple(entry["boundary_token_ids"])))
         redundant_measurement += len(primary) - len(m_tuples)
@@ -871,7 +872,9 @@ def _aliasing_recompute(payload: dict[str, Any]) -> dict[str, Any] | None:
                     None,
                 )
                 if cell is None:  # cohort members share one evaluable fixture set
-                    raise ValueError("cohort member lacks an evaluable record for a cohort fixture")
+                    raise AdmissionError(
+                        "cohort member lacks an evaluable record for a cohort fixture"
+                    )
                 outputs.add(cell["output_sha256"])
                 outcomes.add(
                     (
@@ -6984,7 +6987,7 @@ def _prunesweep_draw_sentence(seed: int, case_id: str, slot: int, seen: set[str]
         if text not in seen:
             return text
         counter += 1
-    raise ValueError("prune-sweep sentence draw did not terminate")
+    raise InternalInvariantError("prune-sweep sentence draw did not terminate")
 
 
 def _prunesweep_generate(seed: int) -> list[dict[str, Any]]:

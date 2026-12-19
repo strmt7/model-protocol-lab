@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from . import platform_caps
-from .core import Split
+from .core import LabValueError, Split
 from .datasets import load_dataset, parse_dataset
 from .fixtures import parse_fixture_csv, read_authoring_file
 
@@ -416,7 +416,13 @@ def evaluate_case(
         )
     if observed == "reject":
         if case.message_pin is not None:
-            if exc is None or type(exc) is not ValueError or case.message_pin not in str(exc):
+            # A3: lab taxonomy subclasses are deliberate refusals, not
+            # codec leaks; foreign ValueError subclasses still fail.
+            if (
+                exc is None
+                or (type(exc) is not ValueError and not isinstance(exc, LabValueError))
+                or case.message_pin not in str(exc)
+            ):
                 return CaseResult(
                     case.name,
                     case.target,

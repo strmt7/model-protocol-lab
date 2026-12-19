@@ -84,7 +84,7 @@ import unittest
 from pathlib import Path
 
 from model_protocol_lab import datasets as datasets_mod
-from model_protocol_lab.core import Fixture, Message, Split
+from model_protocol_lab.core import AdmissionError, Fixture, Message, Split
 
 # ---------------------------------------------------------------------------
 # Independent oracle, written from the docstrings (module docstring: bounded
@@ -1035,9 +1035,12 @@ class TestPinnedBehavior(unittest.TestCase):
         with self.assertRaises(ValueError) as info:
             datasets_mod.parse_dataset(doc)
         # Cycle 172: the loader now rejects raw-surrogate text with a
-        # deliberate ValueError in its own vocabulary, not the codec's
-        # UnicodeEncodeError leak this test originally pinned.
-        assert type(info.exception) is ValueError
+        # deliberate refusal in its own vocabulary, not the codec's
+        # UnicodeEncodeError leak this test originally pinned. A3
+        # (cycle 256): that refusal type is AdmissionError — stored
+        # dataset bytes failing admission.
+        assert type(info.exception) is AdmissionError
+        assert not isinstance(info.exception, UnicodeEncodeError)
         assert "lone surrogate" in str(info.exception)
 
     def test_duplicate_id_across_splits_rejected(self):

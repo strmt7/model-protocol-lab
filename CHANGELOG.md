@@ -6,6 +6,31 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 256, A3 error taxonomy C3 — 2026-12-19)
+
+- Admission surfaces join the error taxonomy (Bucket A3,
+  cluster 3 of 6): the 139 raise sites in `pack.py`, the
+  `diffreports_*` modules, `datasets.py`, `diffbackends.py`,
+  and the reporting modules now refuse by provenance —
+  stored artifacts failing validation refuse as
+  `AdmissionError` (including `_ManifestDuplicateField`,
+  reparented onto it), caller paths refused before any bytes
+  are read refuse as `InvalidInputError`, and size caps
+  refuse as `BudgetRefusalError`. The pack reader splits by
+  provenance: scanned report-dir entries are admission,
+  caller bundle/include paths are input. The fixture-fuzz
+  conformance check now treats lab taxonomy subclasses as
+  deliberate refusals rather than codec leaks (foreign
+  `ValueError` subclasses still fail). The cycle-22
+  differential harness normalizes lab subclasses to
+  `ValueError` for parity comparisons, and the cycle-30 /
+  cycle-172 loader pins now assert `AdmissionError` — the
+  loader's own refusal type after conversion — preserving
+  their original intent of proving the refusal is the
+  loader's, not the codec's `UnicodeEncodeError`. Messages,
+  handlers, exit codes, and report bytes are unchanged; the
+  taxonomy pin now covers 418 sites.
+
 ### Changed (cycle 255, A3 error taxonomy C2 — 2026-12-19)
 
 - The serving stack joins the error taxonomy (Bucket A3,

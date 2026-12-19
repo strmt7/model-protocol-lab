@@ -8,6 +8,7 @@ import json
 import re
 from typing import Any
 
+from .core import InternalInvariantError
 from .diffreports_core import (
     ZERO_AUDIT,
     _display_id,
@@ -1280,7 +1281,7 @@ def _recordnotation_generate(seed: int) -> list[dict[str, Any]]:
     import random as _random
 
     if type(seed) is not int:
-        raise ValueError("record-notation seed must be an int")
+        raise InternalInvariantError("record-notation seed must be an int")
     cases: list[dict[str, Any]] = []
     for index in range(_RECORDNOTATION_CASE_COUNT):
         n_records, fields = _recordnotation_table_shape(index)
@@ -1345,7 +1346,7 @@ def _recordnotation_arm_content(case: dict[str, Any], arm: str) -> str:
     elif arm == "canonical_json":
         rendering = _recordnotation_render_json(case["table"])
     else:
-        raise ValueError(f"unknown record-notation arm: {arm}")
+        raise InternalInvariantError(f"unknown record-notation arm: {arm}")
     return f"{rendering}\n\n{question} {_RECORDNOTATION_CONTRACT}"
 
 
@@ -5123,7 +5124,7 @@ def _compatibilityform_marker_sentence(case: dict[str, Any], arm: str) -> str:
 def _compatibilityform_arm_content(case: dict[str, Any], arm: str) -> str:
     """Mirror of compatibilityform.arm_content."""
     if arm not in _COMPATIBILITYFORM_ARM_KEYS:
-        raise ValueError(f"unknown compatibility-form arm: {arm!r}")
+        raise InternalInvariantError(f"unknown compatibility-form arm: {arm!r}")
     first, second = (int(i) for i in case["neutral_indices"])
     return (
         f"{_COMPATIBILITYFORM_NEUTRAL_STATEMENTS[first]} "
@@ -6432,7 +6433,7 @@ def _enumerationconvention_question(case: dict[str, Any]) -> str:
 def _enumerationconvention_list_block(case: dict[str, Any], arm: str) -> str:
     """Mirror of enumerationconvention.list_block."""
     if arm not in _ENUMERATIONCONVENTION_MARKER_TABLE:
-        raise ValueError(f"unknown enumeration-convention arm: {arm!r}")
+        raise InternalInvariantError(f"unknown enumeration-convention arm: {arm!r}")
     lines = [
         f"{_ENUMERATIONCONVENTION_MARKER_TABLE[arm][t - 1]} "
         f"{_enumerationconvention_item_sentence(case['topics'][t - 1], case['values'][t - 1])}"
@@ -6444,7 +6445,7 @@ def _enumerationconvention_list_block(case: dict[str, Any], arm: str) -> str:
 def _enumerationconvention_arm_content(case: dict[str, Any], arm: str) -> str:
     """Mirror of enumerationconvention.arm_content."""
     if arm not in _ENUMERATIONCONVENTION_MARKER_TABLE:
-        raise ValueError(f"unknown enumeration-convention arm: {arm!r}")
+        raise InternalInvariantError(f"unknown enumeration-convention arm: {arm!r}")
     first, second = (int(i) for i in case["neutral_indices"])
     return (
         f"{_ENUMERATIONCONVENTION_NEUTRAL_STATEMENTS[first]} "

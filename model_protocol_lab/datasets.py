@@ -7,7 +7,14 @@ import stat
 from pathlib import Path
 from typing import Any, Literal, NoReturn
 
-from .core import Fixture, Message, Split
+from .core import (
+    AdmissionError,
+    BudgetRefusalError,
+    Fixture,
+    InvalidInputError,
+    Message,
+    Split,
+)
 
 MAX_BYTES = 2_000_000
 MAX_CASES_PER_SPLIT = 100
@@ -20,14 +27,14 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError("Duplicate JSON field")
+            raise AdmissionError("Duplicate JSON field")
         result[key] = value
     return result
 
 
 def _reject_constant(_value: str) -> NoReturn:
     """Return the reject constant."""
-    raise ValueError("Nonfinite JSON")
+    raise AdmissionError("Nonfinite JSON")
 
 
 _SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
@@ -36,22 +43,22 @@ _SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
 def _fields(value: Any, expected: tuple[str, ...]) -> None:
     """Fields."""
     if type(value) is not dict or set(value) != set(expected):
-        raise ValueError("Unexpected or missing JSON fields")
+        raise AdmissionError("Unexpected or missing JSON fields")
 
 
 def _text(value: Any, *, nonblank: bool = False) -> str:
     """Return the text."""
     if type(value) is not str or len(value) > MAX_TEXT:
-        raise ValueError("Invalid or oversized text field")
+        raise AdmissionError("Invalid or oversized text field")
     if _SURROGATE_RE.search(value) is not None:
         # Escape-form surrogates in the source decode to lone
         # surrogates, which no UTF-8 fixture file can store; the
         # serializer refuses them (cycle 86), so the loader must too
         # (cycle 172). The check runs on the decoded value, so a
         # valid surrogate pair (one astral character) is unaffected.
-        raise ValueError("Text field contains a lone surrogate")
+        raise AdmissionError("Text field contains a lone surrogate")
     if nonblank and not value.strip():
-        raise ValueError("Blank identifier")
+        raise AdmissionError("Blank identifier")
     return value
 
 
@@ -60,16 +67,16 @@ def _fixture(value: Any, label: str) -> Fixture:
     _fields(value, ("id", "group", "messages", "expected"))
     messages = value["messages"]
     if type(messages) is not list or not 1 <= len(messages) <= MAX_MESSAGES:
-        raise ValueError(f"{label}: conversation must have 1-{MAX_MESSAGES} messages")
+        raise AdmissionError(f"{label}: conversation must have 1-{MAX_MESSAGES} messages")
     parsed = []
     for index, item in enumerate(messages):
         _fields(item, ("role", "content"))
         role = item["role"]
         if role != ("user" if index % 2 == 0 else "assistant"):
-            raise ValueError(f"{label}: conversation must alternate user/assistant")
+            raise AdmissionError(f"{label}: conversation must alternate user/assistant")
         parsed.append(Message(role, _text(item["content"])))
     if parsed[-1].role != "user":
-        raise ValueError(f"{label}: conversation must end with user")
+        raise AdmissionError(f"{label}: conversation must end with user")
     return Fixture(
         _text(value["id"], nonblank=True),
         tuple(parsed),
@@ -100,28 +107,28 @@ def parse_dataset(text: str) -> Split:
         structural or fixture validation.
     """
     if type(text) is not str:
-        raise ValueError("Dataset exceeds size limit")
+        raise InvalidInputError("Dataset exceeds size limit")
     try:
         encoded_size = len(text.encode("utf-8"))
     except UnicodeEncodeError:
         # A raw lone surrogate in the source text cannot be encoded
         # at all; name it in the module's vocabulary instead of
         # leaking the codec's error (cycle 172).
-        raise ValueError("Dataset text contains a lone surrogate") from None
+        raise AdmissionError("Dataset text contains a lone surrogate") from None
     if encoded_size > MAX_BYTES:
-        raise ValueError("Dataset exceeds size limit")
+        raise BudgetRefusalError("Dataset exceeds size limit")
     try:
         raw = json.loads(text, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
     except RecursionError:
         # Deeply nested input within the byte cap exhausts the parser stack;
         # report it in the module's error vocabulary, not as a bare RuntimeError.
-        raise ValueError("Dataset nesting too deep") from None
+        raise AdmissionError("Dataset nesting too deep") from None
     _fields(raw, ("search", "held_out"))
     partitions = []
     for name in ("search", "held_out"):
         values = raw[name]
         if type(values) is not list or not 1 <= len(values) <= MAX_CASES_PER_SPLIT:
-            raise ValueError("Invalid fixture count")
+            raise AdmissionError("Invalid fixture count")
         partitions.append(
             tuple(_fixture(value, f"{name}[{index}]") for index, value in enumerate(values))
         )
@@ -158,7 +165,7 @@ def _read_fixture_text(path: str | Path, *, kind: Literal["fixture", "authoring"
     """
     label = kind.capitalize()
     if not isinstance(path, (str, Path)):
-        raise ValueError(f"Invalid {kind} path")
+        raise InvalidInputError(f"Invalid {kind} path")
     target = Path(path)
     # A FIFO can block on open. Validate the opened descriptor after the
     # nonblocking open so a separate path check cannot admit a replaced file.
@@ -167,28 +174,28 @@ def _read_fixture_text(path: str | Path, *, kind: Literal["fixture", "authoring"
     except OSError:
         # Windows can refuse an open before we get a descriptor to classify.
         if _stat_not_regular(target):
-            raise ValueError(f"{label} path is not a regular file") from None
-        raise ValueError(f"Unreadable {kind} file") from None
+            raise InvalidInputError(f"{label} path is not a regular file") from None
+        raise InvalidInputError(f"Unreadable {kind} file") from None
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise ValueError(f"{label} path is not a regular file")
+            raise InvalidInputError(f"{label} path is not a regular file")
         with os.fdopen(fd, "rb") as handle:
             fd = -1  # ownership moved to the file object
             try:
                 content = handle.read(MAX_BYTES + 1)
             except OSError:
                 # Some procfs entries pass S_ISREG and still fail on read.
-                raise ValueError(f"Unreadable {kind} file") from None
+                raise AdmissionError(f"Unreadable {kind} file") from None
     finally:
         if fd != -1:
             os.close(fd)
     if len(content) > MAX_BYTES:
         source = "Dataset" if kind == "fixture" else "Authoring file"
-        raise ValueError(f"{source} exceeds size limit")
+        raise BudgetRefusalError(f"{source} exceeds size limit")
     try:
         return content.decode("utf-8")
     except UnicodeDecodeError:
-        raise ValueError(f"{label} file is not valid UTF-8") from None
+        raise AdmissionError(f"{label} file is not valid UTF-8") from None
 
 
 def load_dataset(path: str | Path) -> Split:

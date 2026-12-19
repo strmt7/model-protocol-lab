@@ -15,6 +15,7 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
+from .core import InvalidInputError
 from .reporting_core import (
     _CSP,
     _CSS,
@@ -692,9 +693,9 @@ def save_report(
     if not isinstance(directory, (str, Path)):
         # BH17-19: prepare_report_dir(123) raises TypeError,
         # outside save_report's documented vocabulary.
-        raise ValueError("report directory must be a path")
+        raise InvalidInputError("report directory must be a path")
     if type(include_evidence) is not bool:
-        raise ValueError("include_evidence must be a boolean")
+        raise InvalidInputError("include_evidence must be a boolean")
     _check_report_admission(result)
     # Automatic diagnostics: pure functions of the recorded search
     # outcomes, attached to a copy so the caller's dict is untouched. The

@@ -30,6 +30,7 @@ from typing import Any
 
 from . import __version__
 from .catalog import CATALOG
+from .core import AdmissionError, BudgetRefusalError, InvalidInputError
 from .verify import _display_id
 
 MONDAY_MORNING_USE = (
@@ -149,7 +150,7 @@ def _valid_bundle_path(path: Any) -> bool:
     return all(_valid_segment(segment) for segment in path.split("/"))
 
 
-class _ManifestDuplicateField(ValueError):
+class _ManifestDuplicateField(AdmissionError):
     """A bundle manifest carried the same field more than once."""
 
 
@@ -169,7 +170,7 @@ def _reject_manifest_constant(_value: str) -> Any:
     ValueError is normalised to ``manifest_unparseable`` by the
     caller's widened catch.
     """
-    raise ValueError("manifest_nonfinite_constant")
+    raise AdmissionError("manifest_nonfinite_constant")
 
 
 def _reject_manifest_nonfinite_float(text: str) -> float:
@@ -190,7 +191,7 @@ def _reject_manifest_nonfinite_float(text: str) -> float:
     """
     value = float(text)
     if not math.isfinite(value):
-        raise ValueError("manifest_nonfinite_float")
+        raise AdmissionError("manifest_nonfinite_float")
     return value
 
 
@@ -321,7 +322,7 @@ def _stat_not_regular(path: Path) -> bool:
         return False
 
 
-def _refuse_symlink(path: Path, code: str) -> None:
+def _refuse_symlink(path: Path, code: str, *, entry: bool) -> None:
     """Refuse a symlinked ``path`` with the caller's fixed ``code``.
 
     The readers in this module cannot rest the refusal on
@@ -332,22 +333,29 @@ def _refuse_symlink(path: Path, code: str) -> None:
     the regularity of whatever was opened; a swap between
     this check and the open is caught on POSIX by
     ``O_NOFOLLOW`` and bounded elsewhere by the bundle's
-    digest verification downstream.
+    digest verification downstream. ``entry`` marks a scanned
+    report-dir entry (stored-artifact admission) versus a
+    caller-supplied bundle/include path (A3 provenance split).
     """
     try:
         link = stat.S_ISLNK(os.lstat(path).st_mode)
     except OSError:
-        raise ValueError(code) from None
+        if entry:
+            raise AdmissionError(code) from None
+        raise InvalidInputError(code) from None
     if link:
-        raise ValueError(code)
+        if entry:
+            raise AdmissionError(code)
+        raise InvalidInputError(code)
 
 
-def _read_regular_file(path: Path, *, too_large_code: str, cap: int) -> bytes:
+def _read_regular_file(path: Path, *, too_large_code: str, cap: int, entry: bool = True) -> bytes:
     """Open ``path`` once (O_NOFOLLOW/O_NONBLOCK), require a regular
     file, and return its bytes — at most ``cap`` of them. Mirrors the
-    single-fd discipline of ``diffreports.load_results``.
+    single-fd discipline of ``diffreports.load_results``. ``entry``
+    carries the A3 provenance split (see :func:`_refuse_symlink`).
     """
-    _refuse_symlink(path, "pack_entry_unreadable")
+    _refuse_symlink(path, "pack_entry_unreadable", entry=entry)
     try:
         fd = os.open(
             path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
@@ -358,11 +366,17 @@ def _read_regular_file(path: Path, *, too_large_code: str, cap: int) -> bytes:
         # stat so a non-regular path earns the not-regular code
         # on every platform (RR-18 follow-up).
         if _stat_not_regular(path):
-            raise ValueError("pack_entry_not_regular") from None
-        raise ValueError("pack_entry_unreadable") from None
+            if entry:
+                raise AdmissionError("pack_entry_not_regular") from None
+            raise InvalidInputError("pack_entry_not_regular") from None
+        if entry:
+            raise AdmissionError("pack_entry_unreadable") from None
+        raise InvalidInputError("pack_entry_unreadable") from None
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise ValueError("pack_entry_not_regular")
+            if entry:
+                raise AdmissionError("pack_entry_not_regular")
+            raise InvalidInputError("pack_entry_not_regular")
         with os.fdopen(fd, "rb") as handle:
             fd = -1  # ownership moved to the file object
             content = handle.read(cap + 1)
@@ -370,7 +384,7 @@ def _read_regular_file(path: Path, *, too_large_code: str, cap: int) -> bytes:
         if fd != -1:
             os.close(fd)
     if len(content) > cap:
-        raise ValueError(too_large_code)
+        raise BudgetRefusalError(too_large_code)
     return content
 
 
@@ -404,16 +418,16 @@ def collect_pack_files(
     from .diffreports import parse_results_bytes
 
     if type(report_pair_only) is not bool:
-        raise ValueError("pack_report_pair_only_invalid")
+        raise InvalidInputError("pack_report_pair_only_invalid")
     if type(includes) is not list or not all(isinstance(item, Path) for item in includes):
-        raise ValueError("pack_includes_invalid")
+        raise InvalidInputError("pack_includes_invalid")
     if not isinstance(report_dir, Path):
-        raise ValueError("pack_report_dir_invalid")
+        raise InvalidInputError("pack_report_dir_invalid")
     if not report_dir.is_dir():
-        raise ValueError("pack_report_dir_missing")
+        raise InvalidInputError("pack_report_dir_missing")
     if report_pair_only:
         if includes:
-            raise ValueError("pack_report_pair_only_with_include")
+            raise InvalidInputError("pack_report_pair_only_with_include")
         pair: list[tuple[str, bytes]] = []
         for name in sorted((RESULTS_NAME, "report.html")):
             try:
@@ -429,7 +443,7 @@ def collect_pack_files(
                         if name == RESULTS_NAME
                         else "pack_report_html_missing"
                     )
-                    raise ValueError(missing) from None
+                    raise AdmissionError(missing) from None
                 raise
             pair.append((name, data))
         return pair, parse_results_bytes(dict(pair)[RESULTS_NAME])
@@ -440,16 +454,16 @@ def collect_pack_files(
     for child in children:
         name = child.name
         if child.is_dir(follow_symlinks=False):
-            raise ValueError("pack_subdirectory_not_allowed")
+            raise AdmissionError("pack_subdirectory_not_allowed")
         if not _valid_segment(name):
-            raise ValueError("pack_entry_name_invalid")
+            raise AdmissionError("pack_entry_name_invalid")
         if name == MANIFEST_NAME:
             # The manifest name is reserved by the bundle format
             # itself (the verifier rejects it as a sealed path):
             # sealing a report file under it would build a bundle
             # with two manifest entries that pack's own verifier
             # refuses -- fail here, at collection, instead.
-            raise ValueError("pack_entry_name_reserved")
+            raise AdmissionError("pack_entry_name_reserved")
         data = _read_regular_file(
             report_dir / name,
             too_large_code="pack_entry_too_large",
@@ -458,19 +472,20 @@ def collect_pack_files(
         entries.append((name, data))
         seen.add(name)
     if RESULTS_NAME not in seen:
-        raise ValueError("pack_results_missing")
+        raise AdmissionError("pack_results_missing")
     results_data = parse_results_bytes(dict(entries)[RESULTS_NAME])
     for include in includes:
         segment = include.name
         if not _valid_segment(segment):
-            raise ValueError("pack_include_name_invalid")
+            raise InvalidInputError("pack_include_name_invalid")
         arcname = "inputs/" + segment
         if arcname in seen:
-            raise ValueError("pack_include_duplicate")
+            raise InvalidInputError("pack_include_duplicate")
         data = _read_regular_file(
             include,
             too_large_code="pack_entry_too_large",
             cap=MAX_BUNDLE_FILE_BYTES,
+            entry=False,
         )
         entries.append((arcname, data))
         seen.add(arcname)
@@ -523,7 +538,7 @@ def pack_bundle(
         # own verifier then refused. The verifier counts entries from
         # the EOCD and raises this same code; the producer counts its
         # files plus the one manifest it is about to add.
-        raise ValueError("bundle_too_many_entries")
+        raise BudgetRefusalError("bundle_too_many_entries")
     # ORCH-D02: never seal a stamped pair whose HTML sibling is
     # missing or mismatched — the bundle would certify an
     # incomplete report. Legacy pairs (no stamp) seal as before.
@@ -534,10 +549,10 @@ def pack_bundle(
         html_bytes = by_name.get("report.html")
         html_sha256 = _sha256_hex(html_bytes) if html_bytes is not None else None
         if report_pair_incomplete(results_data, html_sha256):
-            raise ValueError("report_pair_incomplete")
+            raise AdmissionError("report_pair_incomplete")
     fingerprint = results_data.get("backend_fingerprint")
     if type(fingerprint) is not str or not fingerprint:
-        raise ValueError("pack_results_missing_fingerprint")
+        raise AdmissionError("pack_results_missing_fingerprint")
     files = [
         {"path": name, "role": _role_for(name), "sha256": _sha256_hex(data), "size": len(data)}
         for name, data in entries
@@ -558,9 +573,9 @@ def pack_bundle(
     # cannot reopen the gap silently.
     total_size = len(data) + sum(len(content) for _name, content in entries)
     if total_size > MAX_BUNDLE_TOTAL_BYTES:
-        raise ValueError("pack_total_too_large")
+        raise BudgetRefusalError("pack_total_too_large")
     if _stored_bundle_size(data, entries) > MAX_BUNDLE_ZIP_BYTES:
-        raise ValueError("pack_zip_too_large")
+        raise BudgetRefusalError("pack_zip_too_large")
     return build_bundle_bytes(data, entries), manifest, bundle_digest(data)
 
 
@@ -583,8 +598,8 @@ def load_bundle_bytes(path: Path) -> bytes:
         The path is missing, inadmissible, unreadable or too large.
     """
     if not path.exists():
-        raise ValueError("bundle_path_missing")
-    _refuse_symlink(path, "bundle_unreadable")
+        raise InvalidInputError("bundle_path_missing")
+    _refuse_symlink(path, "bundle_unreadable", entry=False)
     try:
         fd = os.open(
             path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
@@ -595,14 +610,14 @@ def load_bundle_bytes(path: Path) -> bytes:
         # stat so a non-regular path earns the not-regular code
         # on every platform (RR-18 follow-up).
         if _stat_not_regular(path):
-            raise ValueError("bundle_not_regular_file") from None
-        raise ValueError("bundle_unreadable") from None
+            raise InvalidInputError("bundle_not_regular_file") from None
+        raise InvalidInputError("bundle_unreadable") from None
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
-            raise ValueError("bundle_not_regular_file")
+            raise InvalidInputError("bundle_not_regular_file")
         if info.st_size > MAX_BUNDLE_ZIP_BYTES:
-            raise ValueError("bundle_too_large")
+            raise BudgetRefusalError("bundle_too_large")
         with os.fdopen(fd, "rb") as handle:
             fd = -1  # ownership moved to the file object
             content = handle.read(MAX_BUNDLE_ZIP_BYTES + 1)
@@ -610,7 +625,7 @@ def load_bundle_bytes(path: Path) -> bytes:
         if fd != -1:
             os.close(fd)
     if len(content) > MAX_BUNDLE_ZIP_BYTES:
-        raise ValueError("bundle_too_large")
+        raise BudgetRefusalError("bundle_too_large")
     return content
 
 
@@ -639,7 +654,7 @@ def _preparse_container(data: bytes) -> tuple[bytes, int]:
                 break
         search_end = idx
     if eocd_pos == -1:
-        raise ValueError("bundle_container_invalid")
+        raise AdmissionError("bundle_container_invalid")
     record = data[eocd_pos : eocd_pos + _EOCD_MIN_BYTES]
     disk_no = int.from_bytes(record[4:6], "little")
     cd_disk = int.from_bytes(record[6:8], "little")
@@ -655,13 +670,13 @@ def _preparse_container(data: bytes) -> tuple[bytes, int]:
         or cd_size == 0xFFFFFFFF
         or cd_offset == 0xFFFFFFFF
     ):
-        raise ValueError("bundle_container_invalid")
+        raise AdmissionError("bundle_container_invalid")
     if total_entries > MAX_BUNDLE_ENTRIES:
-        raise ValueError("bundle_too_many_entries")
+        raise BudgetRefusalError("bundle_too_many_entries")
     if total_entries < 1 or cd_offset + cd_size != eocd_pos:
-        raise ValueError("bundle_container_invalid")
+        raise AdmissionError("bundle_container_invalid")
     if data[0:4] != b"PK\x03\x04":
-        raise ValueError("bundle_container_invalid")
+        raise AdmissionError("bundle_container_invalid")
     comment = data[eocd_pos + _EOCD_MIN_BYTES :]
     return comment, total_entries
 
@@ -733,7 +748,7 @@ def _read_entry(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> tuple[bytes,
                     # The stream is yielding more than the central
                     # directory declared: abort now instead of buffering
                     # an unbounded lie.
-                    raise ValueError("bundle_entry_read_failed")
+                    raise AdmissionError("bundle_entry_read_failed")
     except (
         zipfile.BadZipFile,
         RuntimeError,
@@ -748,9 +763,9 @@ def _read_entry(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> tuple[bytes,
         # STORED entries, so before cycle 202 a hostile compressed
         # entry reached verify --bundle as a raw traceback. Every read
         # failure at this boundary is the same fixed code.
-        raise ValueError("bundle_entry_read_failed") from None
+        raise AdmissionError("bundle_entry_read_failed") from None
     if total != info.file_size:
-        raise ValueError("bundle_entry_read_failed")
+        raise AdmissionError("bundle_entry_read_failed")
     return b"".join(chunks), digest.hexdigest()
 
 
@@ -792,7 +807,7 @@ def verify_bundle_bytes(data: bytes, expect_digest: str | None = None) -> dict[s
         # from the same construction (cycle 226, B-06): both are
         # container defects, in the fixed vocabulary — never a raw
         # codec or version traceback.
-        raise ValueError("bundle_container_invalid") from None
+        raise AdmissionError("bundle_container_invalid") from None
     checks: list[dict[str, str]] = []
     names = [info.filename for info in infos]
 

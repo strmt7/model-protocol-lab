@@ -11,6 +11,7 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
+from .core import InvalidInputError
 from .report_schema import (
     MAX_DIVERGENCE_OBSERVATIONS,
     MAX_REPORT_DEPTH,
@@ -305,20 +306,20 @@ def _failure_diagnosis(result: dict[str, Any]) -> str:
 def _public_view(result: dict[str, Any], include_evidence: bool) -> dict[str, Any]:
     """Return the public view."""
     if exceeds_depth(result, MAX_REPORT_DEPTH):
-        raise ValueError("report payload nesting too deep")
+        raise InvalidInputError("report payload nesting too deep")
     try:
         clean: dict[str, Any] = json.loads(json.dumps(result, ensure_ascii=True, allow_nan=False))
     except RecursionError:
         # BH17-17: over-deep payloads exhaust the serializer stack;
         # refuse in the documented vocabulary, without echoing the
         # interpreter's message.
-        raise ValueError("report payload nesting too deep") from None
+        raise InvalidInputError("report payload nesting too deep") from None
     except (TypeError, ValueError) as exc:
         # A core value JSON cannot serialize (or a nonfinite float
         # under allow_nan=False) is not a writable report envelope:
         # refuse it in save_report's documented vocabulary
         # (wave-10 L1), before anything is written.
-        raise ValueError(f"report payload is not JSON-serializable: {exc}") from exc
+        raise InvalidInputError(f"report payload is not JSON-serializable: {exc}") from exc
     if not include_evidence:
         # Shape-guarded like every other consumer of these core
         # values (wave-10 L1): a malformed ``search``/``held_out``
@@ -1470,7 +1471,7 @@ def selection_margin(result: dict[str, Any]) -> dict[str, Any] | None:
         The input is outside the result dictionary contract.
     """
     if type(result) is not dict:
-        raise ValueError("result must be a dict")
+        raise InvalidInputError("result must be a dict")
     if str(result.get("decision", "")) in ("failed", "cancelled"):
         return None
     names, order, per_candidate = _search_outcomes(result)
@@ -1612,7 +1613,7 @@ def token_overhead(result: dict[str, Any]) -> dict[str, Any]:
         The input is outside the result dictionary contract.
     """
     if type(result) is not dict:
-        raise ValueError("result must be a dict")
+        raise InvalidInputError("result must be a dict")
     per_candidate: dict[str, dict[str, float | int | None]] = {}
     search = result.get("search")
     for run in search if type(search) is list else ():
@@ -1691,7 +1692,7 @@ def attach_diagnostics(result: dict[str, Any]) -> dict[str, Any]:
         The input is outside the result dictionary contract.
     """
     if type(result) is not dict:
-        raise ValueError("result must be a dict")
+        raise InvalidInputError("result must be a dict")
     enriched = dict(result)
     enriched["selection_margin"] = selection_margin(result)
     enriched["token_overhead"] = token_overhead(result)
@@ -2381,9 +2382,9 @@ def _check_report_admission(result: dict[str, Any]) -> None:
     registered section.
     """
     if type(result) is not dict:
-        raise ValueError("report payload must be a dict")
+        raise InvalidInputError("report payload must be a dict")
     if not supports_report_schema(result):
-        raise ValueError(f"unsupported report schema_version: {result['schema_version']!r}")
+        raise InvalidInputError(f"unsupported report schema_version: {result['schema_version']!r}")
     admitted = _REPORT_CORE_KEYS | _REPORT_SECTION_KEYS
     # The refusal is total over key types (wave-10 F1): a payload
     # keyed by non-strings is refused with the same ValueError, so
@@ -2392,28 +2393,28 @@ def _check_report_admission(result: dict[str, Any]) -> None:
     unknown = sorted((key for key in result if key not in admitted), key=repr)
     if unknown:
         names = ", ".join(key if type(key) is str else repr(key) for key in unknown)
-        raise ValueError(f"unknown report section keys: {names}")
+        raise InvalidInputError(f"unknown report section keys: {names}")
     invalid_field = invalid_forward_budget_field(result.get("budget"))
     if invalid_field == "forward_work":
-        raise ValueError("invalid forward_work section")
+        raise InvalidInputError("invalid forward_work section")
     if invalid_field == "forward_position_caps":
-        raise ValueError("invalid forward_position_caps receipt")
+        raise InvalidInputError("invalid forward_position_caps receipt")
     # BH17-18: admission mirrors the reader's core-shape contract
     # (diffreports._require_shape), so every admitted payload
     # round-trips through load_results by construction. A payload
     # the reader would refuse is refused here, before any write.
     if type(result.get("decision")) is not str:
-        raise ValueError("report decision must be a string")
+        raise InvalidInputError("report decision must be a string")
     if type(result.get("search")) is not list:
-        raise ValueError("report search must be a list")
+        raise InvalidInputError("report search must be a list")
     selected = result.get("selected_candidate")
     if selected is not None and type(selected) is not str:
-        raise ValueError("report selected_candidate must be a string or null")
+        raise InvalidInputError("report selected_candidate must be a string or null")
     held = result.get("held_out")
     if held is not None and type(held) is not dict:
-        raise ValueError("report held_out must be an object or null")
+        raise InvalidInputError("report held_out must be an object or null")
     if exceeds_depth(result, MAX_REPORT_DEPTH):
-        raise ValueError("report payload nesting too deep")
+        raise InvalidInputError("report payload nesting too deep")
     # Nested non-string keys are silently coerced by json.dumps
     # ({"x": {1: "a", True: "b"}} writes {"x": {"1": "b"}} — data
     # loss with no error). Refuse them anywhere in the tree.
@@ -2423,7 +2424,7 @@ def _check_report_admission(result: dict[str, Any]) -> None:
         if type(node) is dict:
             for key, item in node.items():
                 if type(key) is not str:
-                    raise ValueError("report payload keys must be strings")
+                    raise InvalidInputError("report payload keys must be strings")
                 stack.append(item)
         elif type(node) in (list, tuple):
             stack.extend(node)

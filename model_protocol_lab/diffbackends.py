@@ -114,6 +114,7 @@ from .backends import (
     emulate_sglang_stop,
     emulate_vllm_holdback,
 )
+from .core import BudgetRefusalError, InvalidInputError, StackUnavailableError
 from .report_schema import MAX_DIVERGENCE_OBSERVATIONS as MAX_DIVERGENCE_OBSERVATIONS
 
 DivergenceClass = Literal[
@@ -263,9 +264,9 @@ def _checked_ids(value: object, name: str, *, cap: int) -> tuple[int, ...]:
     if type(value) is not tuple or any(
         type(token) is not int or not 0 <= token < 2**31 for token in value
     ):
-        raise ValueError(f"invalid_{name}")
+        raise InvalidInputError(f"invalid_{name}")
     if len(value) > cap:
-        raise ValueError(f"{name}_too_long")
+        raise BudgetRefusalError(f"{name}_too_long")
     return value
 
 
@@ -284,13 +285,13 @@ def _checked_stop_texts(value: object) -> tuple[str, ...]:
     elif type(value) is list:
         items = tuple(value)
     else:
-        raise ValueError("invalid_stop_texts")
+        raise InvalidInputError("invalid_stop_texts")
     strings: list[str] = []
     for stop in items:
         if type(stop) is not str or not stop:
-            raise ValueError("invalid_stop_texts")
+            raise InvalidInputError("invalid_stop_texts")
         if len(stop) > MAX_STOP_TEXT_LEN:
-            raise ValueError("stop_text_too_long")
+            raise BudgetRefusalError("stop_text_too_long")
         strings.append(stop)
     deduped: list[str] = []
     seen: set[str] = set()
@@ -299,9 +300,9 @@ def _checked_stop_texts(value: object) -> tuple[str, ...]:
             seen.add(stop)
             deduped.append(stop)
     if not deduped:
-        raise ValueError("empty_stop_texts")
+        raise InvalidInputError("empty_stop_texts")
     if len(deduped) > MAX_STOP_TEXTS:
-        raise ValueError("too_many_stop_texts")
+        raise BudgetRefusalError("too_many_stop_texts")
     return tuple(deduped)
 
 
@@ -402,11 +403,11 @@ def diff_backends(
         type(item) is not int or item < 0
         for item in ((eos_id,) if isinstance(eos_id, int) else tuple(eos_id))
     ):
-        raise ValueError("invalid_eos_id")
+        raise InvalidInputError("invalid_eos_id")
     if type(min_tokens) is not int or min_tokens < 0:
-        raise ValueError("invalid_min_tokens")
+        raise InvalidInputError("invalid_min_tokens")
     if not callable(getattr(backend, "decode", None)):
-        raise ValueError("invalid_backend")
+        raise InvalidInputError("invalid_backend")
     token_bytes = getattr(backend, "hf_stop_token_bytes", None)
 
     records: list[dict[str, Any]] = []
@@ -806,7 +807,7 @@ def divergence_section_data(
     elif type(observations) is list:
         candidates = list(observations)
     else:
-        raise ValueError("invalid_observations")
+        raise InvalidInputError("invalid_observations")
     observations_total = len(candidates)
     truncated = observations_total > MAX_DIVERGENCE_OBSERVATIONS
     if truncated:
@@ -816,11 +817,11 @@ def divergence_section_data(
         type(item) is not int or item < 0
         for item in ((eos_id,) if isinstance(eos_id, int) else tuple(eos_id))
     ):
-        raise ValueError("invalid_eos_id")
+        raise InvalidInputError("invalid_eos_id")
     if type(min_tokens) is not int or min_tokens < 0:
-        raise ValueError("invalid_min_tokens")
+        raise InvalidInputError("invalid_min_tokens")
     if not callable(getattr(backend, "decode", None)):
-        raise ValueError("invalid_backend")
+        raise InvalidInputError("invalid_backend")
 
     per_fixture: list[dict[str, Any]] = []
     matrix: dict[DivergenceClass, dict[str, int]] = {}
@@ -893,9 +894,9 @@ class _TokenizerBackend:
     def __init__(self, tokenizer: Any, vocab_size: int) -> None:
         """Initialise the tokenizer-only diff backend."""
         if type(vocab_size) is not int or vocab_size <= 0:
-            raise ValueError("invalid_vocab_size")
+            raise InvalidInputError("invalid_vocab_size")
         if not callable(getattr(tokenizer, "decode", None)):
-            raise ValueError("tokenizer_missing_decode")
+            raise StackUnavailableError("tokenizer_missing_decode")
         self._tokenizer = tokenizer
         self._vocab_size = vocab_size
         self.fingerprint = "diff-backends-tokenizer-only"
@@ -908,7 +909,7 @@ class _TokenizerBackend:
         if type(token_ids) is not tuple or any(
             type(token) is not int or not 0 <= token < self._vocab_size for token in token_ids
         ):
-            raise ValueError("invalid_decode_ids")
+            raise InvalidInputError("invalid_decode_ids")
         text: str = self._tokenizer.decode(
             list(token_ids),
             skip_special_tokens=False,

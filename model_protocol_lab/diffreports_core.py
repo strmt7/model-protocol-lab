@@ -20,6 +20,7 @@ from typing import Any, Literal
 
 from .confidentiality import _confidentiality_cell_valid
 from .confidentiality import protocol_dict as _confidentiality_protocol
+from .core import AdmissionError, BudgetRefusalError, InvalidInputError
 from .registry import INSTRUMENTS
 from .report_schema import MAX_REPORT_DEPTH as MAX_REPORT_DEPTH
 from .report_schema import MAX_RESULTS_BYTES as MAX_RESULTS_BYTES
@@ -94,7 +95,7 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError("results_duplicate_field")
+            raise AdmissionError("results_duplicate_field")
         result[key] = value
     return result
 
@@ -404,7 +405,7 @@ ZERO_AUDIT: dict[str, Any] = {
 
 def _reject_constant(_value: Any) -> Any:
     """Return the reject constant."""
-    raise ValueError("results_nonfinite_number")
+    raise AdmissionError("results_nonfinite_number")
 
 
 def _reject_nonfinite_float(text: str) -> float:
@@ -419,7 +420,7 @@ def _reject_nonfinite_float(text: str) -> float:
     """
     value = float(text)
     if not math.isfinite(value):
-        raise ValueError("results_nonfinite_number")
+        raise AdmissionError("results_nonfinite_number")
     return value
 
 
@@ -443,11 +444,11 @@ def parse_results_bytes(content: bytes) -> dict[str, Any]:
         admission. The error carries a fixed results-reader code.
     """
     if len(content) > MAX_RESULTS_BYTES:
-        raise ValueError("results_too_large")
+        raise BudgetRefusalError("results_too_large")
     try:
         text = content.decode("utf-8")
     except UnicodeDecodeError:
-        raise ValueError("results_not_utf8") from None
+        raise AdmissionError("results_not_utf8") from None
     try:
         value = json.loads(
             text,
@@ -457,9 +458,9 @@ def parse_results_bytes(content: bytes) -> dict[str, Any]:
         )
     except RecursionError:
         # Deeply nested input within the byte cap exhausts the parser stack.
-        raise ValueError("results_nesting_too_deep") from None
+        raise AdmissionError("results_nesting_too_deep") from None
     except json.JSONDecodeError:
-        raise ValueError("results_invalid_json") from None
+        raise AdmissionError("results_invalid_json") from None
     except ValueError as exc:
         # The hooks above raise this module's own fixed codes
         # (results_duplicate_field, results_nonfinite_number); those
@@ -471,14 +472,14 @@ def parse_results_bytes(content: bytes) -> dict[str, Any]:
         # already converted this class).
         if str(exc) in ("results_duplicate_field", "results_nonfinite_number"):
             raise
-        raise ValueError("results_invalid_json") from None
+        raise AdmissionError("results_invalid_json") from None
     if type(value) is not dict:
-        raise ValueError("results_not_an_object")
+        raise AdmissionError("results_not_an_object")
     if exceeds_depth(value, MAX_REPORT_DEPTH):
         # BH17-17: the parser admits ~5000 nesting levels; the
         # consumers behind this loader do not. The depth budget is
         # calibrated to them, not to the parser.
-        raise ValueError("results_nesting_too_deep")
+        raise AdmissionError("results_nesting_too_deep")
     _require_shape(value)
     return value
 
@@ -586,10 +587,10 @@ def load_results(path: str | Path) -> dict[str, Any]:
     if not isinstance(path, (str, Path)):
         # BH17-19: Path(123) raises TypeError, outside this
         # reader's fixed ValueError vocabulary.
-        raise ValueError("results_unreadable")
+        raise InvalidInputError("results_unreadable")
     target = Path(path)
     if not target.exists():
-        raise ValueError("results_path_missing")
+        raise InvalidInputError("results_path_missing")
     resolved = target / "results.json" if target.is_dir() else target
     # O_NONBLOCK so that a named FIFO (checked below anyway) with no writer
     # cannot block; the fstat then refuses anything that is not a regular
@@ -605,11 +606,11 @@ def load_results(path: str | Path) -> dict[str, Any]:
         # code is classified — every path here still raises
         # (RR-18 follow-up; mirrors datasets.load_dataset).
         if _stat_not_regular(resolved):
-            raise ValueError("results_not_regular_file") from None
-        raise ValueError("results_unreadable") from None
+            raise InvalidInputError("results_not_regular_file") from None
+        raise InvalidInputError("results_unreadable") from None
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise ValueError("results_not_regular_file")
+            raise InvalidInputError("results_not_regular_file")
         with os.fdopen(fd, "rb") as handle:
             fd = -1  # ownership moved to the file object
             content = handle.read(MAX_RESULTS_BYTES + 1)
@@ -627,7 +628,7 @@ def load_results(path: str | Path) -> dict[str, Any]:
         # describes a pair it is no longer part of).
         html_sha256 = _sha256_regular_file(resolved.parent / "report.html")
         if report_pair_incomplete(data, html_sha256):
-            raise ValueError("report_pair_incomplete")
+            raise AdmissionError("report_pair_incomplete")
     return data
 
 
@@ -638,21 +639,21 @@ def _require_shape(value: dict[str, Any]) -> None:
     missing optional evidence can still compare as unknown.
     """
     if not supports_report_schema(value):
-        raise ValueError("results_unsupported_schema_version")
+        raise AdmissionError("results_unsupported_schema_version")
     if type(value.get("decision")) is not str:
-        raise ValueError("results_wrong_shape")
+        raise AdmissionError("results_wrong_shape")
     search = value.get("search")
     if type(search) is not list:
-        raise ValueError("results_wrong_shape")
+        raise AdmissionError("results_wrong_shape")
     selected = value.get("selected_candidate")
     if selected is not None and type(selected) is not str:
-        raise ValueError("results_wrong_shape")
+        raise AdmissionError("results_wrong_shape")
     held = value.get("held_out")
     if held is not None and type(held) is not dict:
-        raise ValueError("results_wrong_shape")
+        raise AdmissionError("results_wrong_shape")
     invalid_field = invalid_forward_budget_field(value.get("budget"))
     if invalid_field is not None:
-        raise ValueError(f"results_invalid_{invalid_field}")
+        raise AdmissionError(f"results_invalid_{invalid_field}")
 
 
 def _candidate_name(entry: Any) -> str | None:

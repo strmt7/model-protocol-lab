@@ -9,6 +9,7 @@ import math
 import re
 from typing import Any
 
+from .core import InternalInvariantError
 from .diffreports_core import (
     _bool_or_none,
     _display_id,
@@ -1283,7 +1284,7 @@ def _numform_band_of(value: int) -> int:
     for index, (lo, hi) in enumerate(_NUMFORM_BANDS):
         if lo <= length <= hi:
             return index
-    raise ValueError("value outside the frozen bands")
+    raise InternalInvariantError("value outside the frozen bands")
 
 
 def _numform_compare_partner(a: int, target: str, derived: int) -> int:
@@ -1428,7 +1429,7 @@ def _numform_gen_pairs(seed: int, task: str) -> list[dict[str, Any]]:
                     pair = (a, b)
                     break
             if pair is None:  # pragma: no cover - construction is verified below
-                raise ValueError(f"numform generation failed for {task} slot {slot}")
+                raise InternalInvariantError(f"numform generation failed for {task} slot {slot}")
             a, b = pair
             entry: dict[str, Any] = {
                 "value_id": f"nf-{task}-{index:02d}",
@@ -4599,7 +4600,7 @@ def _density_arm_block(case: dict[str, Any], arm: str) -> str:
             words += len(_density_normalize_words(statement))
             index += 1
         return "\n".join(lines)
-    raise ValueError(f"unknown density arm: {arm!r}")
+    raise InternalInvariantError(f"unknown density arm: {arm!r}")
 
 
 def _density_arm_block_words(case: dict[str, Any], arm: str) -> int:
@@ -4703,7 +4704,7 @@ def _density_satisfied(constraint: dict[str, Any], hashes: list[str]) -> bool:
         return bool(hashes) and hashes[0] == target
     if kind == "end":
         return bool(hashes) and hashes[-1] == target
-    raise ValueError(f"unknown constraint kind: {kind!r}")
+    raise InternalInvariantError(f"unknown constraint kind: {kind!r}")
 
 
 def _density_task_present(case: dict[str, Any], hashes: list[str]) -> bool:
@@ -5750,7 +5751,7 @@ def _fo_arm_order(spec: dict[str, Any], arm: str) -> list[str]:
         return [field, *rest]
     if arm == "answer_last":
         return [*rest, field]
-    raise ValueError(f"unknown field-order arm: {arm!r}")
+    raise InternalInvariantError(f"unknown field-order arm: {arm!r}")
 
 
 def _fo_describe_ordered(schema: dict[str, Any], order: list[str]) -> str:
@@ -5795,7 +5796,7 @@ def _fo_spec_by_id(spec_id: str) -> dict[str, Any]:
     for spec in _FIELD_ORDER_SPECS:
         if spec["id"] == spec_id:
             return spec
-    raise ValueError(f"unknown field-order spec: {spec_id!r}")
+    raise InternalInvariantError(f"unknown field-order spec: {spec_id!r}")
 
 
 def _fo_expected_value_digest(spec: dict[str, Any], field: str) -> str:

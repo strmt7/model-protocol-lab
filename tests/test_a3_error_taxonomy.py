@@ -1756,6 +1756,860 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "StackUnavailableError",
         ),
     ),
+    "pack.py": (
+        (
+            "_reject_manifest_constant",
+            "literal",
+            "manifest_nonfinite_constant",
+            "AdmissionError",
+        ),
+        (
+            "_reject_manifest_nonfinite_float",
+            "literal",
+            "manifest_nonfinite_float",
+            "AdmissionError",
+        ),
+        (
+            "_refuse_symlink",
+            "name",
+            "code",
+            "AdmissionError",
+        ),
+        (
+            "_refuse_symlink",
+            "name",
+            "code",
+            "InvalidInputError",
+        ),
+        (
+            "_refuse_symlink",
+            "name",
+            "code",
+            "AdmissionError",
+        ),
+        (
+            "_refuse_symlink",
+            "name",
+            "code",
+            "InvalidInputError",
+        ),
+        (
+            "_read_regular_file",
+            "literal",
+            "pack_entry_not_regular",
+            "AdmissionError",
+        ),
+        (
+            "_read_regular_file",
+            "literal",
+            "pack_entry_not_regular",
+            "InvalidInputError",
+        ),
+        (
+            "_read_regular_file",
+            "literal",
+            "pack_entry_unreadable",
+            "AdmissionError",
+        ),
+        (
+            "_read_regular_file",
+            "literal",
+            "pack_entry_unreadable",
+            "InvalidInputError",
+        ),
+        (
+            "_read_regular_file",
+            "literal",
+            "pack_entry_not_regular",
+            "AdmissionError",
+        ),
+        (
+            "_read_regular_file",
+            "literal",
+            "pack_entry_not_regular",
+            "InvalidInputError",
+        ),
+        (
+            "_read_regular_file",
+            "name",
+            "too_large_code",
+            "BudgetRefusalError",
+        ),
+        (
+            "collect_pack_files",
+            "literal",
+            "pack_report_pair_only_invalid",
+            "InvalidInputError",
+        ),
+        (
+            "collect_pack_files",
+            "literal",
+            "pack_includes_invalid",
+            "InvalidInputError",
+        ),
+        (
+            "collect_pack_files",
+            "literal",
+            "pack_report_dir_invalid",
+            "InvalidInputError",
+        ),
+        (
+            "collect_pack_files",
+            "literal",
+            "pack_report_dir_missing",
+            "InvalidInputError",
+        ),
+        (
+            "collect_pack_files",
+            "literal",
+            "pack_report_pair_only_with_include",
+            "InvalidInputError",
+        ),
+        (
+            "collect_pack_files",
+            "name",
+            "missing",
+            "AdmissionError",
+        ),
+        (
+            "collect_pack_files",
+            "literal",
+            "pack_subdirectory_not_allowed",
+            "AdmissionError",
+        ),
+        (
+            "collect_pack_files",
+            "literal",
+            "pack_entry_name_invalid",
+            "AdmissionError",
+        ),
+        (
+            "collect_pack_files",
+            "literal",
+            "pack_entry_name_reserved",
+            "AdmissionError",
+        ),
+        (
+            "collect_pack_files",
+            "literal",
+            "pack_results_missing",
+            "AdmissionError",
+        ),
+        (
+            "collect_pack_files",
+            "literal",
+            "pack_include_name_invalid",
+            "InvalidInputError",
+        ),
+        (
+            "collect_pack_files",
+            "literal",
+            "pack_include_duplicate",
+            "InvalidInputError",
+        ),
+        (
+            "pack_bundle",
+            "literal",
+            "bundle_too_many_entries",
+            "BudgetRefusalError",
+        ),
+        (
+            "pack_bundle",
+            "literal",
+            "report_pair_incomplete",
+            "AdmissionError",
+        ),
+        (
+            "pack_bundle",
+            "literal",
+            "pack_results_missing_fingerprint",
+            "AdmissionError",
+        ),
+        (
+            "pack_bundle",
+            "literal",
+            "pack_total_too_large",
+            "BudgetRefusalError",
+        ),
+        (
+            "pack_bundle",
+            "literal",
+            "pack_zip_too_large",
+            "BudgetRefusalError",
+        ),
+        (
+            "load_bundle_bytes",
+            "literal",
+            "bundle_path_missing",
+            "InvalidInputError",
+        ),
+        (
+            "load_bundle_bytes",
+            "literal",
+            "bundle_not_regular_file",
+            "InvalidInputError",
+        ),
+        (
+            "load_bundle_bytes",
+            "literal",
+            "bundle_unreadable",
+            "InvalidInputError",
+        ),
+        (
+            "load_bundle_bytes",
+            "literal",
+            "bundle_not_regular_file",
+            "InvalidInputError",
+        ),
+        (
+            "load_bundle_bytes",
+            "literal",
+            "bundle_too_large",
+            "BudgetRefusalError",
+        ),
+        (
+            "load_bundle_bytes",
+            "literal",
+            "bundle_too_large",
+            "BudgetRefusalError",
+        ),
+        (
+            "_preparse_container",
+            "literal",
+            "bundle_container_invalid",
+            "AdmissionError",
+        ),
+        (
+            "_preparse_container",
+            "literal",
+            "bundle_container_invalid",
+            "AdmissionError",
+        ),
+        (
+            "_preparse_container",
+            "literal",
+            "bundle_too_many_entries",
+            "BudgetRefusalError",
+        ),
+        (
+            "_preparse_container",
+            "literal",
+            "bundle_container_invalid",
+            "AdmissionError",
+        ),
+        (
+            "_preparse_container",
+            "literal",
+            "bundle_container_invalid",
+            "AdmissionError",
+        ),
+        (
+            "_read_entry",
+            "literal",
+            "bundle_entry_read_failed",
+            "AdmissionError",
+        ),
+        (
+            "_read_entry",
+            "literal",
+            "bundle_entry_read_failed",
+            "AdmissionError",
+        ),
+        (
+            "_read_entry",
+            "literal",
+            "bundle_entry_read_failed",
+            "AdmissionError",
+        ),
+        (
+            "verify_bundle_bytes",
+            "literal",
+            "bundle_container_invalid",
+            "AdmissionError",
+        ),
+    ),
+    "diffreports_core.py": (
+        (
+            "_unique_object",
+            "literal",
+            "results_duplicate_field",
+            "AdmissionError",
+        ),
+        (
+            "_reject_constant",
+            "literal",
+            "results_nonfinite_number",
+            "AdmissionError",
+        ),
+        (
+            "_reject_nonfinite_float",
+            "literal",
+            "results_nonfinite_number",
+            "AdmissionError",
+        ),
+        (
+            "parse_results_bytes",
+            "literal",
+            "results_too_large",
+            "BudgetRefusalError",
+        ),
+        (
+            "parse_results_bytes",
+            "literal",
+            "results_not_utf8",
+            "AdmissionError",
+        ),
+        (
+            "parse_results_bytes",
+            "literal",
+            "results_nesting_too_deep",
+            "AdmissionError",
+        ),
+        (
+            "parse_results_bytes",
+            "literal",
+            "results_invalid_json",
+            "AdmissionError",
+        ),
+        (
+            "parse_results_bytes",
+            "literal",
+            "results_invalid_json",
+            "AdmissionError",
+        ),
+        (
+            "parse_results_bytes",
+            "literal",
+            "results_not_an_object",
+            "AdmissionError",
+        ),
+        (
+            "parse_results_bytes",
+            "literal",
+            "results_nesting_too_deep",
+            "AdmissionError",
+        ),
+        (
+            "load_results",
+            "literal",
+            "results_unreadable",
+            "InvalidInputError",
+        ),
+        (
+            "load_results",
+            "literal",
+            "results_path_missing",
+            "InvalidInputError",
+        ),
+        (
+            "load_results",
+            "literal",
+            "results_not_regular_file",
+            "InvalidInputError",
+        ),
+        (
+            "load_results",
+            "literal",
+            "results_unreadable",
+            "InvalidInputError",
+        ),
+        (
+            "load_results",
+            "literal",
+            "results_not_regular_file",
+            "InvalidInputError",
+        ),
+        (
+            "load_results",
+            "literal",
+            "report_pair_incomplete",
+            "AdmissionError",
+        ),
+        (
+            "_require_shape",
+            "literal",
+            "results_unsupported_schema_version",
+            "AdmissionError",
+        ),
+        (
+            "_require_shape",
+            "literal",
+            "results_wrong_shape",
+            "AdmissionError",
+        ),
+        (
+            "_require_shape",
+            "literal",
+            "results_wrong_shape",
+            "AdmissionError",
+        ),
+        (
+            "_require_shape",
+            "literal",
+            "results_wrong_shape",
+            "AdmissionError",
+        ),
+        (
+            "_require_shape",
+            "literal",
+            "results_wrong_shape",
+            "AdmissionError",
+        ),
+        (
+            "_require_shape",
+            "fstring",
+            "results_invalid_{}",
+            "AdmissionError",
+        ),
+    ),
+    "diffreports_dispatch.py": (
+        (
+            "diff_reports",
+            "literal",
+            "results_unsupported_schema_version",
+            "AdmissionError",
+        ),
+    ),
+    "diffreports_forms.py": (
+        (
+            "_numform_band_of",
+            "literal",
+            "value outside the frozen bands",
+            "InternalInvariantError",
+        ),
+        (
+            "_numform_gen_pairs",
+            "fstring",
+            "numform generation failed for {} slot {}",
+            "InternalInvariantError",
+        ),
+        (
+            "_density_arm_block",
+            "fstring",
+            "unknown density arm: {}",
+            "InternalInvariantError",
+        ),
+        (
+            "_density_satisfied",
+            "fstring",
+            "unknown constraint kind: {}",
+            "InternalInvariantError",
+        ),
+        (
+            "_fo_arm_order",
+            "fstring",
+            "unknown field-order arm: {}",
+            "InternalInvariantError",
+        ),
+        (
+            "_fo_spec_by_id",
+            "fstring",
+            "unknown field-order spec: {}",
+            "InternalInvariantError",
+        ),
+    ),
+    "diffreports_probes.py": (
+        (
+            "_aliasing_recompute",
+            "literal",
+            "cohort member lacks an evaluable record for a cohort fixture",
+            "AdmissionError",
+        ),
+        (
+            "_aliasing_recompute",
+            "literal",
+            "cohort member lacks an evaluable record for a cohort fixture",
+            "AdmissionError",
+        ),
+        (
+            "_prunesweep_draw_sentence",
+            "literal",
+            "prune-sweep sentence draw did not terminate",
+            "InternalInvariantError",
+        ),
+    ),
+    "diffreports_text.py": (
+        (
+            "_recordnotation_generate",
+            "literal",
+            "record-notation seed must be an int",
+            "InternalInvariantError",
+        ),
+        (
+            "_recordnotation_arm_content",
+            "fstring",
+            "unknown record-notation arm: {}",
+            "InternalInvariantError",
+        ),
+        (
+            "_compatibilityform_arm_content",
+            "fstring",
+            "unknown compatibility-form arm: {}",
+            "InternalInvariantError",
+        ),
+        (
+            "_enumerationconvention_list_block",
+            "fstring",
+            "unknown enumeration-convention arm: {}",
+            "InternalInvariantError",
+        ),
+        (
+            "_enumerationconvention_arm_content",
+            "fstring",
+            "unknown enumeration-convention arm: {}",
+            "InternalInvariantError",
+        ),
+    ),
+    "datasets.py": (
+        (
+            "_unique_object",
+            "literal",
+            "Duplicate JSON field",
+            "AdmissionError",
+        ),
+        (
+            "_reject_constant",
+            "literal",
+            "Nonfinite JSON",
+            "AdmissionError",
+        ),
+        (
+            "_fields",
+            "literal",
+            "Unexpected or missing JSON fields",
+            "AdmissionError",
+        ),
+        (
+            "_text",
+            "literal",
+            "Invalid or oversized text field",
+            "AdmissionError",
+        ),
+        (
+            "_text",
+            "literal",
+            "Text field contains a lone surrogate",
+            "AdmissionError",
+        ),
+        (
+            "_text",
+            "literal",
+            "Blank identifier",
+            "AdmissionError",
+        ),
+        (
+            "_fixture",
+            "fstring",
+            "{}: conversation must have 1-{} messages",
+            "AdmissionError",
+        ),
+        (
+            "_fixture",
+            "fstring",
+            "{}: conversation must alternate user/assistant",
+            "AdmissionError",
+        ),
+        (
+            "_fixture",
+            "fstring",
+            "{}: conversation must end with user",
+            "AdmissionError",
+        ),
+        (
+            "parse_dataset",
+            "literal",
+            "Dataset exceeds size limit",
+            "InvalidInputError",
+        ),
+        (
+            "parse_dataset",
+            "literal",
+            "Dataset text contains a lone surrogate",
+            "AdmissionError",
+        ),
+        (
+            "parse_dataset",
+            "literal",
+            "Dataset exceeds size limit",
+            "BudgetRefusalError",
+        ),
+        (
+            "parse_dataset",
+            "literal",
+            "Dataset nesting too deep",
+            "AdmissionError",
+        ),
+        (
+            "parse_dataset",
+            "literal",
+            "Invalid fixture count",
+            "AdmissionError",
+        ),
+        (
+            "_read_fixture_text",
+            "fstring",
+            "Invalid {} path",
+            "InvalidInputError",
+        ),
+        (
+            "_read_fixture_text",
+            "fstring",
+            "{} path is not a regular file",
+            "InvalidInputError",
+        ),
+        (
+            "_read_fixture_text",
+            "fstring",
+            "Unreadable {} file",
+            "InvalidInputError",
+        ),
+        (
+            "_read_fixture_text",
+            "fstring",
+            "{} path is not a regular file",
+            "InvalidInputError",
+        ),
+        (
+            "_read_fixture_text",
+            "fstring",
+            "Unreadable {} file",
+            "AdmissionError",
+        ),
+        (
+            "_read_fixture_text",
+            "fstring",
+            "{} exceeds size limit",
+            "BudgetRefusalError",
+        ),
+        (
+            "_read_fixture_text",
+            "fstring",
+            "{} file is not valid UTF-8",
+            "AdmissionError",
+        ),
+    ),
+    "diffbackends.py": (
+        (
+            "_checked_ids",
+            "fstring",
+            "invalid_{}",
+            "InvalidInputError",
+        ),
+        (
+            "_checked_ids",
+            "fstring",
+            "{}_too_long",
+            "BudgetRefusalError",
+        ),
+        (
+            "_checked_stop_texts",
+            "literal",
+            "invalid_stop_texts",
+            "InvalidInputError",
+        ),
+        (
+            "_checked_stop_texts",
+            "literal",
+            "invalid_stop_texts",
+            "InvalidInputError",
+        ),
+        (
+            "_checked_stop_texts",
+            "literal",
+            "stop_text_too_long",
+            "BudgetRefusalError",
+        ),
+        (
+            "_checked_stop_texts",
+            "literal",
+            "empty_stop_texts",
+            "InvalidInputError",
+        ),
+        (
+            "_checked_stop_texts",
+            "literal",
+            "too_many_stop_texts",
+            "BudgetRefusalError",
+        ),
+        (
+            "diff_backends",
+            "literal",
+            "invalid_eos_id",
+            "InvalidInputError",
+        ),
+        (
+            "diff_backends",
+            "literal",
+            "invalid_min_tokens",
+            "InvalidInputError",
+        ),
+        (
+            "diff_backends",
+            "literal",
+            "invalid_backend",
+            "InvalidInputError",
+        ),
+        (
+            "divergence_section_data",
+            "literal",
+            "invalid_observations",
+            "InvalidInputError",
+        ),
+        (
+            "divergence_section_data",
+            "literal",
+            "invalid_eos_id",
+            "InvalidInputError",
+        ),
+        (
+            "divergence_section_data",
+            "literal",
+            "invalid_min_tokens",
+            "InvalidInputError",
+        ),
+        (
+            "divergence_section_data",
+            "literal",
+            "invalid_backend",
+            "InvalidInputError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "invalid_vocab_size",
+            "InvalidInputError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "tokenizer_missing_decode",
+            "StackUnavailableError",
+        ),
+        (
+            "decode",
+            "literal",
+            "invalid_decode_ids",
+            "InvalidInputError",
+        ),
+    ),
+    "reporting_core.py": (
+        (
+            "_public_view",
+            "literal",
+            "report payload nesting too deep",
+            "InvalidInputError",
+        ),
+        (
+            "_public_view",
+            "literal",
+            "report payload nesting too deep",
+            "InvalidInputError",
+        ),
+        (
+            "_public_view",
+            "fstring",
+            "report payload is not JSON-serializable: {}",
+            "InvalidInputError",
+        ),
+        (
+            "selection_margin",
+            "literal",
+            "result must be a dict",
+            "InvalidInputError",
+        ),
+        (
+            "token_overhead",
+            "literal",
+            "result must be a dict",
+            "InvalidInputError",
+        ),
+        (
+            "attach_diagnostics",
+            "literal",
+            "result must be a dict",
+            "InvalidInputError",
+        ),
+        (
+            "_check_report_admission",
+            "literal",
+            "report payload must be a dict",
+            "InvalidInputError",
+        ),
+        (
+            "_check_report_admission",
+            "fstring",
+            "unsupported report schema_version: {}",
+            "InvalidInputError",
+        ),
+        (
+            "_check_report_admission",
+            "fstring",
+            "unknown report section keys: {}",
+            "InvalidInputError",
+        ),
+        (
+            "_check_report_admission",
+            "literal",
+            "invalid forward_work section",
+            "InvalidInputError",
+        ),
+        (
+            "_check_report_admission",
+            "literal",
+            "invalid forward_position_caps receipt",
+            "InvalidInputError",
+        ),
+        (
+            "_check_report_admission",
+            "literal",
+            "report decision must be a string",
+            "InvalidInputError",
+        ),
+        (
+            "_check_report_admission",
+            "literal",
+            "report search must be a list",
+            "InvalidInputError",
+        ),
+        (
+            "_check_report_admission",
+            "literal",
+            "report selected_candidate must be a string or null",
+            "InvalidInputError",
+        ),
+        (
+            "_check_report_admission",
+            "literal",
+            "report held_out must be an object or null",
+            "InvalidInputError",
+        ),
+        (
+            "_check_report_admission",
+            "literal",
+            "report payload nesting too deep",
+            "InvalidInputError",
+        ),
+        (
+            "_check_report_admission",
+            "literal",
+            "report payload keys must be strings",
+            "InvalidInputError",
+        ),
+    ),
+    "reporting_dispatch.py": (
+        (
+            "save_report",
+            "literal",
+            "report directory must be a path",
+            "InvalidInputError",
+        ),
+        (
+            "save_report",
+            "literal",
+            "include_evidence must be a boolean",
+            "InvalidInputError",
+        ),
+    ),
 }
 # END EXPECTED
 
@@ -2090,6 +2944,95 @@ def _spot_artifact_admission() -> None:
         load_records_artifact(path)
 
 
+def _spot_pack_entry_admission() -> None:
+    import os
+
+    from model_protocol_lab.pack import _read_regular_file
+
+    with TemporaryDirectory() as tmp:
+        target = Path(tmp) / "real.txt"
+        target.write_text("x", encoding="utf-8")
+        link = Path(tmp) / "link.txt"
+        os.symlink(target, link)
+        _read_regular_file(link, too_large_code="pack_entry_too_large", cap=1024)
+
+
+def _spot_pack_include_invalid() -> None:
+    import os
+
+    from model_protocol_lab.pack import _read_regular_file
+
+    with TemporaryDirectory() as tmp:
+        target = Path(tmp) / "real.txt"
+        target.write_text("x", encoding="utf-8")
+        link = Path(tmp) / "link.txt"
+        os.symlink(target, link)
+        _read_regular_file(link, too_large_code="pack_entry_too_large", cap=1024, entry=False)
+
+
+def _spot_pack_dir_invalid() -> None:
+    from model_protocol_lab.pack import _read_regular_file
+
+    with TemporaryDirectory() as tmp:
+        _read_regular_file(Path(tmp), too_large_code="pack_entry_too_large", cap=1024, entry=False)
+
+
+def _spot_pack_open_not_regular(entry: bool) -> None:
+    from unittest import mock
+
+    from model_protocol_lab import pack as pack_mod
+
+    with (
+        TemporaryDirectory() as tmp,
+        mock.patch.object(pack_mod.os, "open", side_effect=OSError("denied")),
+    ):
+        pack_mod._read_regular_file(
+            Path(tmp),
+            too_large_code="pack_entry_too_large",
+            cap=1024,
+            entry=entry,
+        )
+
+
+def _spot_pack_open_unreadable(entry: bool) -> None:
+    from unittest import mock
+
+    from model_protocol_lab import pack as pack_mod
+
+    with TemporaryDirectory() as tmp:
+        target = Path(tmp) / "real.txt"
+        target.write_text("x", encoding="utf-8")
+        with mock.patch.object(pack_mod.os, "open", side_effect=OSError("denied")):
+            pack_mod._read_regular_file(
+                target,
+                too_large_code="pack_entry_too_large",
+                cap=1024,
+                entry=entry,
+            )
+
+
+def _spot_pack_missing_dir() -> None:
+    from model_protocol_lab.pack import _stat_not_regular, collect_pack_files
+
+    with TemporaryDirectory() as tmp:
+        missing = Path(tmp) / "absent"
+        assert _stat_not_regular(missing) is False
+        collect_pack_files(missing, [])
+
+
+def _spot_pack_pair_missing() -> None:
+    from model_protocol_lab.pack import collect_pack_files
+
+    with TemporaryDirectory() as tmp:
+        collect_pack_files(Path(tmp), [], report_pair_only=True)
+
+
+def _spot_dataset_surrogate() -> None:
+    from model_protocol_lab.datasets import parse_dataset
+
+    parse_dataset('{"search": [], "held_out": [], "x": "a\ud800"}')
+
+
 # (family, exact message, trigger) — extended per cluster; every
 # family present in EXPECTED must appear here (denominator proof).
 SPOTS = (
@@ -2120,6 +3063,36 @@ SPOTS = (
     ),
     ("BudgetRefusalError", "stack_request_invalid", _spot_stack_budget),
     ("AdmissionError", "serving_backends_artifact_invalid", _spot_artifact_admission),
+    ("AdmissionError", "pack_entry_unreadable", _spot_pack_entry_admission),
+    ("InvalidInputError", "pack_entry_unreadable", _spot_pack_include_invalid),
+    ("InvalidInputError", "pack_entry_not_regular", _spot_pack_dir_invalid),
+    (
+        "AdmissionError",
+        "pack_entry_not_regular",
+        lambda: _spot_pack_open_not_regular(True),
+    ),
+    (
+        "InvalidInputError",
+        "pack_entry_not_regular",
+        lambda: _spot_pack_open_not_regular(False),
+    ),
+    (
+        "AdmissionError",
+        "pack_entry_unreadable",
+        lambda: _spot_pack_open_unreadable(True),
+    ),
+    (
+        "InvalidInputError",
+        "pack_entry_unreadable",
+        lambda: _spot_pack_open_unreadable(False),
+    ),
+    ("InvalidInputError", "pack_report_dir_missing", _spot_pack_missing_dir),
+    ("AdmissionError", "pack_report_html_missing", _spot_pack_pair_missing),
+    (
+        "AdmissionError",
+        "Dataset text contains a lone surrogate",
+        _spot_dataset_surrogate,
+    ),
     (
         "InternalInvariantError",
         "progress_journal_initialized",
@@ -2139,6 +3112,10 @@ class TaxonomyShapeTests(unittest.TestCase):
                 self.assertTrue(issubclass(cls, ValueError))
                 self.assertNotIn(cls, seen)
                 seen.add(cls)
+        # Reparented private refusal types join their family (A3 C3).
+        from model_protocol_lab.pack import _ManifestDuplicateField
+
+        self.assertTrue(issubclass(_ManifestDuplicateField, AdmissionError))
         # The base itself is never raised directly anywhere in the package.
         offenders = []
         for path in sorted(PKG.glob("*.py")):

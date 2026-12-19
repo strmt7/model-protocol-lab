@@ -24,6 +24,7 @@ import unittest
 from pathlib import Path
 
 import model_protocol_lab.fixturefuzz as ff
+from model_protocol_lab.core import AdmissionError
 from model_protocol_lab.datasets import parse_dataset
 from model_protocol_lab.fixtures import parse_fixture_csv, split_to_json_text
 
@@ -314,7 +315,7 @@ class LoaderFixRegressionTests(unittest.TestCase):
             with self.subTest(field=field):
                 with self.assertRaises(ValueError) as info:
                     parse_dataset(text)
-                self.assertIs(type(info.exception), ValueError)
+                self.assertIs(type(info.exception), AdmissionError)  # A3: loader refusal type
                 self.assertIn("lone surrogate", str(info.exception))
 
     def test_surrogate_pair_escape_still_accepted(self):
@@ -327,7 +328,7 @@ class LoaderFixRegressionTests(unittest.TestCase):
         doc["search"][0]["messages"][0]["content"] = "q\ud800one"
         with self.assertRaises(ValueError) as info:
             parse_dataset(ff._json_text(doc))
-        self.assertIs(type(info.exception), ValueError)
+        self.assertIs(type(info.exception), AdmissionError)  # A3: loader refusal type
         self.assertIn("Dataset text contains a lone surrogate", str(info.exception))
 
     def test_non_str_still_size_message(self):
