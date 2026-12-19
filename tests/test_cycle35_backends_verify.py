@@ -2186,8 +2186,12 @@ class TestEmulateEosStop(unittest.TestCase):
         )
 
     def test_invalid_eos_id(self):
-        """Test invalid eos id."""
-        for bad in (-1, "5", 2.0, True, (5,)):
+        """Test invalid eos id.
+
+        A tuple of ids is a valid multi-EOS declaration since
+        BH17-28; invalid shapes are negative/non-int elements.
+        """
+        for bad in (-1, "5", 2.0, True, (5, -1), ("5",), (True,)):
             outcome = emulate_eos_stop((1, 2), bad)
             self.assertEqual(
                 (outcome.available, outcome.fired, outcome.detail),

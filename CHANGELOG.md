@@ -6,6 +6,43 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 251, wave-17 specials plumbing — 2026-12-19)
+
+- Declared specials are plumbed from every declaration surface
+  (BH17-21/25/26/30). `special_tokens_map.json` is read beside
+  `tokenizer_config.json` (the map wins conflicts, as the
+  serving load resolves them), all seven roles plus
+  `extra_special_tokens` are registered in serving order with
+  the post-condition verified, empty-string declarations define
+  their Jinja variable, and config-only specials receive the
+  same fresh ids the serving load assigns (BH17-29). The
+  portability surfaces build the plumbed tokenizer instead of a
+  bare load. Present-but-invalid declarations fail closed with
+  fixed codes (BH17-27): broken JSON, duplicate keys, symlinked
+  configs, and mapping-form specials in `tokenizer_config.json`
+  (which serving rejects) no longer degrade to unplumbed
+  renders. Regression templates assert substitution in
+  conditional, `default()`, `is defined`, loop, and
+  concatenation forms (BH17-32).
+- A standalone `chat_template.jinja` is a template declaration
+  (BH17-31): it wins over the config string exactly as the
+  serving load resolves it, is read through the member
+  discipline with a bounded strict-UTF-8 read, and is scanned
+  by the firewall, rendered by conformance and the probe, and
+  covered by the serving tokenizer fingerprint. The absent-
+  template detail is now `no_chat_template_declared`.
+- EOS resolution unions every declaration (BH17-28): the
+  tokenizer role, `config.json` and `generation_config.json`
+  id declarations (scalar or list), and the declared eos
+  string mapped through vocabulary membership. Reports record
+  `eos_token_ids` beside the primary `eos_token_id`, the
+  configuration digest binds the full set, stop emulation and
+  the failure taxonomy fire on any declared id, `verify`
+  rejects a stored set that disagrees with the primary, and
+  the backend tokenizer identity covers the declaration
+  assets. Oversize worker renders keep their own
+  `render_oversize` code.
+
 ### Fixed (cycle 250, wave-17 frontier recomputation — 2026-12-18)
 
 - Stored frontier derivations are recomputed, never trusted

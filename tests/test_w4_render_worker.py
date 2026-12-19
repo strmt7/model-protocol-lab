@@ -114,7 +114,7 @@ PAD_UNK_TEMPLATE = (
 PRE_W4_DETAILS = {
     "",
     "tokenizer_config_unreadable",
-    "no_chat_template_in_config",
+    "no_chat_template_declared",
     "chat_template_too_large",
     "template_firewall_denied",
     "transformers_not_installed",
@@ -1406,8 +1406,12 @@ class WorkerSideUnitTests(unittest.TestCase):
         self.assertIn("transformers", reply["versions"])
         self.assertIn("jinja2", reply["versions"])
 
-    def test_init_worker_bos_setter_failure_suppressed(self):
-        """Test init worker bos setter failure suppressed."""
+    def test_init_worker_bos_setter_failure_fails_init(self):
+        """A special that cannot be plumbed fails the init (BH17-21).
+
+        The pre-fix worker suppressed setter failures and rendered
+        with the role unset -- a checkpoint serving never produces.
+        """
         import transformers
 
         from model_protocol_lab import render_worker as rw
@@ -1437,9 +1441,9 @@ class WorkerSideUnitTests(unittest.TestCase):
             tokenizer, reply = rw._init_worker(
                 {"tokenizer_file": "x", "template": "t", "bos_token": "[BOS]"}
             )
-        self.assertIsNotNone(tokenizer)
-        self.assertEqual(reply["status"], "ok")
-        self.assertEqual(reply["tokenizer_vocab_size"], 7)
+        self.assertIsNone(tokenizer)
+        self.assertEqual(reply["status"], "init_error")
+        self.assertEqual(reply["code"], "tokenizer_load_failed")
 
     def test_init_worker_versions_unavailable_when_metadata_missing(self):
         """Test init worker versions unavailable when metadata missing."""

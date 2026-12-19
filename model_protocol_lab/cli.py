@@ -107,6 +107,25 @@ def _backend_eos_id(backend: Any) -> int | None:
     return eos if type(eos) is int and eos >= 0 else None
 
 
+def _backend_eos_ids(backend: Any) -> tuple[int, ...]:
+    """Every EOS id a backend declares, primary first (BH17-28).
+
+    Backends exposing only ``eos_token_id`` keep the legacy
+    single-id behavior; ``eos_token_ids`` carries the full union
+    when the checkpoint declares several.
+    """
+    primary = _backend_eos_id(backend)
+    raw = getattr(backend, "eos_token_ids", None)
+    ids = (
+        sorted({item for item in raw if type(item) is int and item >= 0})
+        if isinstance(raw, (list, tuple))
+        else []
+    )
+    if primary is None:
+        return tuple(ids)
+    return (primary, *(item for item in ids if item != primary))
+
+
 def _resolve_boundary_map(
     entries: list[tuple[str, tuple[int, ...]]] | None,
     candidate_names: set[str] | None,
@@ -142,7 +161,7 @@ def _matrix_stage_rows(
     cases: tuple[Any, ...],
     backend: Any,
     boundary: tuple[int, ...],
-    eos_id: int | None,
+    eos_id: int | tuple[int, ...] | None,
     token_bytes: Any = None,
 ) -> list[dict[str, Any]] | None:
     """Build stop-matrix rows for one stage from a run_experiment result."""
@@ -3072,7 +3091,7 @@ def main(argv: list[str] | None = None) -> int:
             backend = LocalHFBackend(
                 args.model, device=args.device, max_context=args.max_context, **cache_options
             )
-            eos_id = _backend_eos_id(backend)
+            eos_id = _backend_eos_ids(backend) or None
             # Progress journal (W4-3, RR-14b): every run journals each
             # completed cell to progress.jsonl in its output directory,
             # so an interrupted run (host replacement, kill -9, OOM)
@@ -3086,7 +3105,7 @@ def main(argv: list[str] | None = None) -> int:
 
             from .experiments import configuration_digest
 
-            def _digest_for(eos: int | None) -> str:
+            def _digest_for(eos: int | tuple[int, ...] | None) -> str:
                 return configuration_digest(
                     backend,
                     formats,

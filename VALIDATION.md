@@ -175,9 +175,9 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**11,040 tests** with the hashed `dev-hf` lock (re-measured
-2026-12-18 after cycle 250 added the wave-17 frontier
-recomputation regression suite).
+**11,079 tests** with the hashed `dev-hf` lock (re-measured
+2026-12-19 after cycle 251 added the wave-17 specials
+plumbing regression suite).
 
 Cycle 250 repaired the wave-17 frontier surface
 (BH17-1..12): the safe budget floor, budget robustness,
@@ -197,6 +197,23 @@ stripped by the reporting definition as by every sibling,
 and chart text names the first step's own budget. Both
 diff oracles mirror the strengthened validators; the
 committed sample report regenerates byte-identically.
+
+Cycle 251 repaired the wave-17 specials surface
+(BH17-21/25..32): declared specials resolve from
+`tokenizer_config.json` and `special_tokens_map.json` (map
+wins conflicts, execute-verified against the serving load),
+all seven roles plus `extra_special_tokens` are registered
+in serving order with the post-condition verified, and
+present-but-invalid declarations fail closed instead of
+rendering unplumbed. A standalone `chat_template.jinja`
+wins over the config string and is scanned, rendered, and
+fingerprinted. EOS resolution unions the tokenizer role,
+config and generation-config id declarations, and the
+declared eos string; reports record `eos_token_ids`, the
+configuration digest binds the set, and `verify` rejects a
+stored set that disagrees with the primary. The sample
+report's delta is exactly the new `eos_token_ids` field and
+the digest that binds it.
 
 Cycle 249 repaired the wave-17 evidence-integrity core
 (BH17-13/14/15/16/22/23/24): the diff gate and the
@@ -268,7 +285,7 @@ portfolio, and forward-work accounting matched. A position-only replay
 preserved three more measured changes. The four sealed report pairs
 passed all 14 checks each. [Model and fixture settings](docs/REAL_CHECKPOINT_VALIDATION.md#native-chatml-on-cpu-2026-11-30)
 
-## Evidence — continuous development, cycles 10–250 (executed 2026-10-14 → 2026-11-11, Python 3.12.3, Linux x86-64)
+## Evidence — continuous development, cycles 10–251 (executed 2026-10-14 → 2026-11-11, Python 3.12.3, Linux x86-64)
 
 Consolidated record for the continuous autonomous development period
 (2026-10-14 → 2026-10-25). All commands run from the repository root in
@@ -895,7 +912,7 @@ parent enforces on every platform).
   cross-pin test guards the §6/§15 split.
 - `ruff check model_protocol_lab tests examples` — clean;
   `ruff format --check model_protocol_lab tests examples` — clean
-  (400 files in that CI scope; the repo-root scope counts more.
+  (401 files in that CI scope; the repo-root scope counts more.
   A pin test in `tests/test_cycle178_docs_currency.py` compares
   this count against a live CI-scope run).
 - `mypy model_protocol_lab` — clean (100 source files, measured 2026-12-17).

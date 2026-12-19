@@ -9,7 +9,7 @@ import math
 import os
 import re
 import stat
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 from importlib.metadata import version
@@ -788,15 +788,38 @@ def emulate_sglang_stop(
     return StopOutcome(True, False, tuple(output_ids), "no_stop_within_cap")
 
 
-def emulate_eos_stop(output_ids: tuple[int, ...], eos_id: int | None) -> StopOutcome:
+def _eos_id_set(eos_id: int | Iterable[int] | None) -> frozenset[int] | None:
+    """Normalize an EOS declaration to an id set; None when invalid.
+
+    ``None`` (no declaration) yields the empty set. A single int is
+    the legacy shape; a checkpoint may declare several EOS ids
+    (config lists, BH17-28), and termination fires on any of them.
+    """
+    if eos_id is None:
+        return frozenset()
+    if isinstance(eos_id, int):
+        return frozenset((eos_id,)) if type(eos_id) is int and eos_id >= 0 else None
+    try:
+        items = tuple(eos_id)
+    except TypeError:
+        return None
+    if any(type(item) is not int or item < 0 for item in items):
+        return None
+    return frozenset(items)
+
+
+def emulate_eos_stop(
+    output_ids: tuple[int, ...], eos_id: int | Iterable[int] | None
+) -> StopOutcome:
     """Replay termination at the first configured EOS token.
 
     Parameters
     ----------
     output_ids : tuple[int, ...]
         Recorded continuation IDs in generation order.
-    eos_id : int or None
-        Nonnegative configured EOS token ID. ``None`` marks missing evidence.
+    eos_id : int, iterable of int, or None
+        Nonnegative configured EOS token ID(s); termination fires
+        on any declared id. ``None`` marks missing evidence.
 
     Returns
     -------
@@ -812,10 +835,13 @@ def emulate_eos_stop(output_ids: tuple[int, ...], eos_id: int | None) -> StopOut
     ids = output_ids
     if eos_id is None:
         return StopOutcome(False, False, ids, "eos_id_unavailable")
-    if type(eos_id) is not int or eos_id < 0:
+    eos_ids = _eos_id_set(eos_id)
+    if eos_ids is None:
         return StopOutcome(False, False, ids, "invalid_eos_id")
+    if not eos_ids:
+        return StopOutcome(False, False, ids, "eos_id_unavailable")
     for index, token in enumerate(ids):
-        if token == eos_id:
+        if token in eos_ids:
             return StopOutcome(True, True, ids[:index], f"fired_at_step_{index + 1}")
     return StopOutcome(True, False, ids, "no_stop_within_cap")
 
@@ -1405,7 +1431,22 @@ class LocalHFBackend:
             # unchanged after transformers reads them, without hashing
             # multi-gigabyte files a second time.
             model_records, model_prints = _manifest_with_fingerprints(root, model_names)
-            tok_records, tok_prints = _manifest_with_fingerprints(root, ("tokenizer.json",))
+            # The tokenizer identity covers every declaration asset
+            # that changes measurement (BH17-28/31): two checkpoints
+            # differing only in declared specials or in a standalone
+            # chat template must not share a fingerprint. A
+            # symlinked declaration asset fails closed via _member.
+            declaration_names = tuple(
+                name
+                for name in (
+                    "tokenizer_config.json",
+                    "special_tokens_map.json",
+                    "chat_template.jinja",
+                )
+                if (root / name).exists() or (root / name).is_symlink()
+            )
+            tok_names = ("tokenizer.json", *declaration_names)
+            tok_records, tok_prints = _manifest_with_fingerprints(root, tok_names)
             before = {
                 "model": model_records,
                 "tokenizer": tok_records,
@@ -1517,7 +1558,7 @@ class LocalHFBackend:
             ):
                 raise ValueError("tokenizer_model_vocabulary_mismatch")
             _verify_manifest_fingerprints(root, model_names, model_prints)
-            _verify_manifest_fingerprints(root, ("tokenizer.json",), tok_prints)
+            _verify_manifest_fingerprints(root, tok_names, tok_prints)
             identity = {
                 "adapter": "local-hf-greedy-v1",
                 "assets": before,
@@ -1541,15 +1582,65 @@ class LocalHFBackend:
             self.dtype = dtype
             self.declared_dtype = declared_dtype
             self.seed_used_for_selection = False
-            raw_eos = tokenizer.eos_token_id
-            eos_from_config = raw_eos is None
-            if eos_from_config:
-                # The raw tokenizer vocabulary can carry the token without its EOS role.
-                raw_eos = raw_config.get("eos_token_id")
-            self.eos_token_id: int | None = (
-                raw_eos if type(raw_eos) is int and 0 <= raw_eos < vocab_size else None
+            # EOS resolution unions every declaration surface
+            # (BH17-28): the tokenizer role, config.json and
+            # generation_config.json id declarations (scalar or
+            # list), and the declared eos string mapped through
+            # vocabulary membership. The pre-fix scalar-config-only
+            # fallback read a multi-EOS checkpoint as having no EOS
+            # at all, so eos-without-boundary failures classified
+            # as no-boundary. Ids are bounded to the model vocab:
+            # an id the model cannot emit is inert for taxonomy.
+            vocab = tokenizer.get_vocab()
+            eos_found: set[int] = set()
+
+            def _collect_eos(raw: Any) -> None:
+                values = raw if type(raw) is list else [raw]
+                for value in values:
+                    if type(value) is int and 0 <= value < vocab_size:
+                        eos_found.add(value)
+
+            tokenizer_eos = tokenizer.eos_token_id
+            _collect_eos(tokenizer_eos)
+            _collect_eos(raw_config.get("eos_token_id"))
+            generation_path = root / "generation_config.json"
+            if generation_path.exists() or generation_path.is_symlink():
+                # Present-but-invalid fails init closed (the outer
+                # handler maps it to the fixed initialization code).
+                generation_doc = _read_json(_member(root, "generation_config.json"))
+                _collect_eos(generation_doc.get("eos_token_id"))
+            from .render_worker import declared_specials_from_docs
+
+            def _declaration_doc(name: str) -> dict[str, Any] | None:
+                candidate = root / name
+                if not candidate.exists() and not candidate.is_symlink():
+                    return None
+                return _read_json(_member(root, name))
+
+            declared_roles, _declared_extra = declared_specials_from_docs(
+                _declaration_doc("tokenizer_config.json"),
+                _declaration_doc("special_tokens_map.json"),
             )
-            self.eos_from_model_config = eos_from_config and self.eos_token_id is not None
+            declared_eos = declared_roles.get("eos_token")
+            if type(declared_eos) is str and declared_eos:
+                # Vocabulary membership, not convert_tokens_to_ids:
+                # the latter reports the unk id for absent tokens.
+                # No registration: this backend's policy is
+                # raw-tokenizer-json-no-added-specials, and an
+                # absent-from-vocab EOS cannot be emitted anyway.
+                mapped = vocab.get(declared_eos) if type(vocab) is dict else None
+                if type(mapped) is int and 0 <= mapped < vocab_size:
+                    eos_found.add(mapped)
+            self.eos_token_ids: tuple[int, ...] = tuple(sorted(eos_found))
+            self.eos_token_id: int | None = (
+                tokenizer_eos
+                if type(tokenizer_eos) is int and 0 <= tokenizer_eos < vocab_size
+                else (self.eos_token_ids[0] if self.eos_token_ids else None)
+            )
+            self.eos_from_model_config = (
+                not (type(tokenizer_eos) is int and 0 <= tokenizer_eos < vocab_size)
+                and self.eos_token_id is not None
+            )
             self._context_limit, self._vocab_size = max_context, vocab_size
             self._tokenizer_ids, self._tokenizer, self._model = tokenizer_ids, tokenizer, model
             self._forward_cache_keyword = _forward_cache_keyword(model)

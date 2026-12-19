@@ -2336,6 +2336,7 @@ _REPORT_CORE_KEYS = frozenset(
         "seed",
         "max_new_tokens",
         "eos_token_id",
+        "eos_token_ids",
         "statistical_confidence",
         "compute_comparison",
         "decision",

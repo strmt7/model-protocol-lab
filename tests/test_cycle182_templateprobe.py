@@ -719,15 +719,23 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(section["status"], "unavailable")
         self.assertEqual(section["detail"], "transformers_not_installed")
 
-    def test_bos_token_dict_form_is_transplanted(self):
-        """Test bos token dict form is transplanted."""
+    def test_bos_token_dict_form_fails_closed(self):
+        """Dict-form specials in tokenizer_config fail closed (BH17-27).
+
+        Serving rejects the mapping form in tokenizer_config.json
+        (execute-verified: TypeError from the serving load), so the
+        probe must not certify renders built on a transplanted
+        reading serving never produces. The mapping form remains
+        valid in special_tokens_map.json.
+        """
         with TemporaryDirectory() as tmp:
             root = _write_checkpoint(Path(tmp) / "ckpt", CLEAN_TEMPLATE)
             config = json.loads((root / "tokenizer_config.json").read_text())
             config["bos_token"] = {"content": "[BOS]"}
             (root / "tokenizer_config.json").write_text(json.dumps(config))
             section = template_probe_section(root)
-        self.assertEqual(section["status"], "ok")
+        self.assertEqual(section["status"], "unavailable")
+        self.assertEqual(section["detail"], "special_tokens_unplumbable")
 
     def test_pair_render_error_degrades_that_pair_only(self):
         """Test pair render error degrades that pair only."""

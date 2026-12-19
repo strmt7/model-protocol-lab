@@ -93,8 +93,13 @@ class TinyGPT2AdapterTests(unittest.TestCase):
         ids = self.backend.encode("w1")
         self.assertNotIn(62, ids)
 
-    def test_raw_tokenizer_exposes_only_a_valid_single_checkpoint_eos(self):
-        """The checkpoint may declare an EOS role absent from the raw tokenizer."""
+    def test_raw_tokenizer_exposes_the_declared_eos_union(self):
+        """EOS resolution unions every declaration (BH17-28).
+
+        A list declaration is a multi-EOS checkpoint, not an absent
+        EOS: the pre-fix scalar-only fallback read ``[62, 63]`` as
+        no EOS at all. Out-of-vocab ids stay inert.
+        """
         from model_protocol_lab.backends import LocalHFBackend
 
         with TemporaryDirectory() as tmp:
@@ -102,12 +107,12 @@ class TinyGPT2AdapterTests(unittest.TestCase):
             build_tiny_gpt2(root)
             path = root / "config.json"
             config = json.loads(path.read_text(encoding="utf-8"))
-            for declared, expected in (
-                (62, 62),
-                (0, 0),
-                ([62, 63], None),
-                (None, None),
-                (64, None),
+            for declared, expected, expected_ids in (
+                (62, 62, (62,)),
+                (0, 0, (0,)),
+                ([62, 63], 62, (62, 63)),
+                (None, None, ()),
+                (64, None, ()),
             ):
                 with self.subTest(declared=declared):
                     config["eos_token_id"] = declared
@@ -115,6 +120,7 @@ class TinyGPT2AdapterTests(unittest.TestCase):
                     adapter = LocalHFBackend(root, device="cpu", max_context=64)
                     try:
                         self.assertEqual(adapter.eos_token_id, expected)
+                        self.assertEqual(adapter.eos_token_ids, expected_ids)
                         self.assertEqual(adapter.encode("w1"), (1,))
                     finally:
                         adapter.close()

@@ -44,6 +44,8 @@ need no model and no tokenizer.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 #: Termination-cause vocabulary for one generation.
 CAUSES = ("eos_id", "stop_string", "max_length", "stop_unknown")
 
@@ -51,7 +53,7 @@ CAUSES = ("eos_id", "stop_string", "max_length", "stop_unknown")
 STOP_UNKNOWN = "stop_unknown"
 
 
-def first_position(output_ids: object, token_id: int) -> int | None:
+def first_position(output_ids: object, token_id: int | Iterable[int]) -> int | None:
     """Find the first occurrence of a token in a recorded continuation.
 
     Parameters
@@ -59,7 +61,8 @@ def first_position(output_ids: object, token_id: int) -> int | None:
     output_ids
         Tuple of exact nonnegative integer token IDs.
     token_id
-        Exact nonnegative integer ID to locate.
+        Exact nonnegative integer ID to locate, or an iterable of
+        declared EOS ids (BH17-28): the first position of any.
 
     Returns
     -------
@@ -71,14 +74,24 @@ def first_position(output_ids: object, token_id: int) -> int | None:
     ValueError
         The sequence or token ID has the wrong type or a negative value.
     """
-    if type(token_id) is not int or token_id < 0:
-        raise ValueError("token_id must be a nonnegative int")
+    if isinstance(token_id, int):
+        if type(token_id) is not int or token_id < 0:
+            raise ValueError("token_id must be a nonnegative int")
+        wanted = frozenset((token_id,))
+    else:
+        try:
+            items = tuple(token_id)
+        except TypeError:
+            raise ValueError("token_id must be a nonnegative int") from None
+        if any(type(item) is not int or item < 0 for item in items):
+            raise ValueError("token_id must be a nonnegative int")
+        wanted = frozenset(items)
     if type(output_ids) is not tuple or any(
         type(token) is not int or token < 0 for token in output_ids
     ):
         raise ValueError("output_ids must be a tuple of nonnegative ints")
     for index, token in enumerate(output_ids):
-        if token == token_id:
+        if token in wanted:
             return index
     return None
 

@@ -740,16 +740,20 @@ def _build_mutant(package_name, replacements):
     return importlib.import_module(f"{package_name}.experiments")
 
 
+_EOS_PREDICATE = (
+    "        eos_ids = _eos_id_set(eos_id)\n"
+    "        if eos_ids and any(token in eos_ids "
+    'for token in tuple(obs.get("output_ids") or ())):\n'
+    '            return "eos-without-boundary"\n'
+)
+_BOUNDARY_PREDICATE = (
+    '        if obs.get("boundary_text_match") is True:\n'
+    '            return "boundary-text-mismatch"\n'
+)
 _SWAP_PREDICATES = [
     (
-        '        if obs.get("boundary_text_match") is True:\n'
-        '            return "boundary-text-mismatch"\n'
-        '        if eos_id is not None and eos_id in tuple(obs.get("output_ids") or ()):\n'
-        '            return "eos-without-boundary"\n',
-        '        if eos_id is not None and eos_id in tuple(obs.get("output_ids") or ()):\n'
-        '            return "eos-without-boundary"\n'
-        '        if obs.get("boundary_text_match") is True:\n'
-        '            return "boundary-text-mismatch"\n',
+        _BOUNDARY_PREDICATE + _EOS_PREDICATE,
+        _EOS_PREDICATE + _BOUNDARY_PREDICATE,
         1,
     )
 ]

@@ -177,6 +177,7 @@
       "test_cycle249_diff_decision_binding.py",
       "test_cycle24_leak_sweep.py",
       "test_cycle250_frontier_recompute.py",
+      "test_cycle251_specials_plumbing.py",
       "test_cycle25_doctor_assets_verify.py",
       "test_cycle27_diffreports_verify.py",
       "test_cycle28_docstring_contract.py",
@@ -362,6 +363,9 @@
     "test_cycle24_leak_sweep.py": [
       "tokenizers"
     ],
+    "test_cycle251_specials_plumbing.py": [
+      "transformers"
+    ],
     "test_cycle25_doctor_assets_verify.py": [
       "tokenizers",
       "transformers"
@@ -485,8 +489,8 @@
     ]
   },
   "module_counts": {
-    "total": 295,
-    "base": 282,
+    "total": 296,
+    "base": 283,
     "hf": 12,
     "posix": 1
   }

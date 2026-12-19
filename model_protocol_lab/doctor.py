@@ -38,7 +38,12 @@ from .core import (
 )
 from .datasets import load_dataset
 from .fixtures import _extract_special_tokens, audit_special_token_literals
-from .render_worker import RenderSession, WorkerUnavailable
+from .render_worker import (
+    RenderSession,
+    WorkerUnavailable,
+    declared_specials_from_docs,
+    plumb_declared_specials,
+)
 
 _SUPPORTED_TYPES = ("gpt2", "llama")
 _REJECTED_CONFIG_KEYS = (
@@ -85,17 +90,84 @@ def _tokenizer_file(root: Path) -> Path:
 def _declared_special(config_doc: dict[str, Any], name: str) -> str | None:
     """One special token declared in tokenizer_config.json, or None.
 
-    Accepts the plain-string form and the ``{"content": ...}`` mapping
-    form. The render worker loads a bare tokenizer.json, which carries
-    no special-token roles, so every special a chat template may
-    reference (bos/eos/pad/unk) must be plumbed from this document --
-    an unplumbed eos_token leaves the Jinja variable undefined and
-    every render raises (TinyLlama, BH16-1).
+    Plain-string form only: serving rejects the ``{"content": ...}``
+    mapping form in this document (execute-verified, BH17-27), and
+    the empty string is a declaration, not an absence (BH17-30).
+    Full resolution across both declaration documents lives in
+    :func:`_resolve_declared_specials`; this accessor remains for
+    single-document callers.
     """
     value = config_doc.get(name)
-    if type(value) is dict:
-        value = value.get("content")
-    return value if type(value) is str and value else None
+    return value if type(value) is str else None
+
+
+def _optional_json_doc(root: Path, name: str) -> dict[str, Any] | None:
+    """One optional declaration document, or None when absent.
+
+    Absent means no directory entry at all. A present document --
+    symlinked, unreadable, malformed, duplicate-keyed -- fails
+    closed with ``tokenizer_config_unreadable``: serving either
+    rejects such checkpoints or reads them differently, and a lab
+    render built on a guessed reading certifies text serving never
+    produces (BH17-27). The pre-fix loader swallowed every read
+    failure into ``{}`` and rendered unplumbed.
+    """
+    candidate = root / name
+    if not candidate.exists() and not candidate.is_symlink():
+        return None
+    try:
+        return _read_json(_member(root, name))
+    except Exception:  # noqa: BLE001 -- any read failure is the fixed code
+        raise ValueError("tokenizer_config_unreadable") from None
+
+
+def _resolve_declared_specials(root: Path) -> tuple[dict[str, str | None], list[str]]:
+    """Declared specials from tokenizer_config + special_tokens_map.
+
+    Raises ``ValueError`` with a fixed code
+    (``tokenizer_config_unreadable`` / ``special_tokens_unplumbable``)
+    on any present-but-invalid declaration surface.
+    """
+    config_doc = _optional_json_doc(root, "tokenizer_config.json")
+    map_doc = _optional_json_doc(root, "special_tokens_map.json")
+    return declared_specials_from_docs(config_doc, map_doc)
+
+
+def _resolve_chat_template(root: Path) -> tuple[str | None, str]:
+    """The checkpoint's chat template and its declaration detail.
+
+    A standalone ``chat_template.jinja`` wins over the
+    ``tokenizer_config.json`` string (execute-verified against the
+    serving load, BH17-31); the file is read through the member
+    discipline with a bounded strict-UTF-8 read. Returns
+    ``(template, "")`` or ``(None, detail)`` where detail is
+    ``no_chat_template_declared``, ``chat_template_too_large`` or
+    ``chat_template_unreadable``. A present-but-invalid
+    tokenizer_config raises ``tokenizer_config_unreadable``.
+    """
+    config_doc = _optional_json_doc(root, "tokenizer_config.json")
+    jinja = root / "chat_template.jinja"
+    if jinja.exists() or jinja.is_symlink():
+        try:
+            path = _member(root, "chat_template.jinja")
+            with os.fdopen(_open_regular_read(path), "rb") as stream:
+                raw = stream.read(_CHAT_TEMPLATE_MAX_CHARS * 4 + 1)
+        except Exception:  # noqa: BLE001 -- any read failure is the fixed code
+            return None, "chat_template_unreadable"
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return None, "chat_template_unreadable"
+        if len(text) > _CHAT_TEMPLATE_MAX_CHARS:
+            return None, "chat_template_too_large"
+        if text.strip():
+            return text, ""
+    template = config_doc.get("chat_template") if config_doc is not None else None
+    if type(template) is str and template.strip():
+        if len(template) > _CHAT_TEMPLATE_MAX_CHARS:
+            return None, "chat_template_too_large"
+        return template, ""
+    return None, "no_chat_template_declared"
 
 
 #: Fixed-vocabulary codes ``_build_primary_tokenizer`` may raise as
@@ -103,7 +175,15 @@ def _declared_special(config_doc: dict[str, Any], name: str) -> str | None:
 #: raises -- notably ``PreTrainedTokenizerFast`` parse failures, which echo
 #: hostile checkpoint bytes into the exception text -- must never reach the
 #: terminal and collapses to ``tokenizer_load_failed``.
-_LOADER_FIXED_CODES = frozenset({"oversized_tokenizer_file"})
+_LOADER_FIXED_CODES = frozenset(
+    {
+        "oversized_tokenizer_file",
+        "tokenizer_config_unreadable",
+        "special_tokens_unplumbable",
+        "chat_template_unreadable",
+        "chat_template_too_large",
+    }
+)
 
 
 def _loader_failure_code(exc: BaseException) -> str:
@@ -297,15 +377,11 @@ def _portability_check(
         return _check("skipped", "boundary_decode_failed")
     try:
         ref_root = _directory(reference_model_path)
-        from transformers import PreTrainedTokenizerFast
-
-        # Untyped transformers boundary: bind through a typed Callable so
-        # strict mode stays clean with or without transformers installed.
-        _factory: Callable[..., Any] = PreTrainedTokenizerFast
-        ref_tokenizer: Any = _factory(
-            tokenizer_file=str(_tokenizer_file(ref_root)),
-            clean_up_tokenization_spaces=False,
-        )
+        # The reference tokenizer carries its declared specials
+        # (BH17-26): a bare load leaves config-declared specials
+        # unregistered, so boundary text containing one re-encoded
+        # as pieces where serving encodes it atomically.
+        ref_tokenizer: Any = _build_primary_tokenizer(ref_root)
 
         def encode(text: str) -> tuple[int, ...]:
             """Return the encode."""
@@ -426,15 +502,10 @@ def portability_matrix(second_checkpoint: str | Path) -> dict[str, Any]:
         # vocabulary, per this function's "never raises" contract.
         return unavailable("missing_or_unsafe_asset")
     try:
-        from transformers import PreTrainedTokenizerFast
-
-        # Untyped transformers boundary: bind through a typed Callable so
-        # strict mode stays clean with or without transformers installed.
-        _factory: Callable[..., Any] = PreTrainedTokenizerFast
-        tokenizer: Any = _factory(
-            tokenizer_file=str(_tokenizer_file(root)),
-            clean_up_tokenization_spaces=False,
-        )
+        # Declared specials plumbed and registered (BH17-26): the
+        # bare load left _secondary_registered's attribute supplement
+        # dead and config-only specials read as unregistered.
+        tokenizer: Any = _build_primary_tokenizer(root)
     except ImportError:
         return unavailable("transformers_not_installed")
     except Exception as exc:  # noqa: BLE001 -- sanitized fixed vocabulary only
@@ -672,7 +743,10 @@ def examine_model(
             "mask_token",
         ):
             token = getattr(tokenizer, attr, None)
-            if token is not None:
+            # An empty-string declaration has no id surface:
+            # convert_tokens_to_ids("") would report the unk id and
+            # record a special the checkpoint does not carry.
+            if type(token) is str and token:
                 token_id = tokenizer.convert_tokens_to_ids(token)
                 if type(token_id) is int:
                     specials[attr] = token_id
@@ -833,26 +907,17 @@ def template_firewall(model_path: str | Path, *, cancel: Event | None = None) ->
     try:
         root = _directory(model_path)
         try:
-            config_doc = _read_json(_member(root, "tokenizer_config.json"))
+            template, detail = _resolve_chat_template(root)
         except ValueError:
             return {
                 "status": "unavailable",
                 "detail": "tokenizer_config_unreadable",
                 "findings": [],
             }
-        template = config_doc.get("chat_template")
-        if type(template) is not str or not template.strip():
-            return {
-                "status": "no_template",
-                "detail": "no_chat_template_in_config",
-                "findings": [],
-            }
-        if len(template) > _CHAT_TEMPLATE_MAX_CHARS:
-            return {
-                "status": "unavailable",
-                "detail": "chat_template_too_large",
-                "findings": [],
-            }
+        if template is None:
+            if detail == "no_chat_template_declared":
+                return {"status": "no_template", "detail": detail, "findings": []}
+            return {"status": "unavailable", "detail": detail, "findings": []}
     except Exception:  # noqa: BLE001 -- firewall must not fail the run
         return {"status": "unavailable", "detail": "firewall_check_failed", "findings": []}
     findings = scan_template_ast(template)
@@ -914,26 +979,20 @@ def template_conformance(
     try:
         root = _directory(model_path)
         try:
-            config_doc = _read_json(_member(root, "tokenizer_config.json"))
-        except ValueError:
-            return {
-                "status": "no_template_declared",
-                "detail": "tokenizer_config_unreadable",
-                "diffs": [],
-            }
-        template = config_doc.get("chat_template")
-        if type(template) is not str or not template.strip():
-            return {
-                "status": "no_template_declared",
-                "detail": "no_chat_template_in_config",
-                "diffs": [],
-            }
-        if len(template) > _CHAT_TEMPLATE_MAX_CHARS:
+            template, detail = _resolve_chat_template(root)
+            roles, extra = _resolve_declared_specials(root)
+        except ValueError as exc:
+            # A present-but-invalid declaration surface fails closed
+            # (BH17-27); it is not "no template declared".
             return {
                 "status": "unavailable",
-                "detail": "chat_template_too_large",
+                "detail": _loader_failure_code(exc),
                 "diffs": [],
             }
+        if template is None:
+            if detail == "no_chat_template_declared":
+                return {"status": "no_template_declared", "detail": detail, "diffs": []}
+            return {"status": "unavailable", "detail": detail, "diffs": []}
         # Firewall: static AST scan before the template reaches any Jinja
         # compiler. A denied template is never rendered (fail closed).
         from .template_audit import scan_template_ast
@@ -946,18 +1005,23 @@ def template_conformance(
                 "findings": [{"rule": f.rule, "detail": f.detail} for f in firewall_findings],
                 "diffs": [],
             }
-        # The template may reference any declared special token; take
-        # them from the same config document (see _declared_special).
-        # Rendering happens in the owned worker (RR-10): the tokenizer is
-        # constructed there, never here, and the session's init handshake
-        # reports the same fixed details this block used to produce.
+        # The template may reference any declared special token; all
+        # seven roles plus the additional specials are plumbed from
+        # both declaration documents (BH17-21/25). Rendering happens
+        # in the owned worker (RR-10): the tokenizer is constructed
+        # there, never here, and the session's init handshake reports
+        # the same fixed details this block used to produce.
         session = RenderSession(
             str(_tokenizer_file(root)),
             template,
-            _declared_special(config_doc, "bos_token"),
-            eos_token=_declared_special(config_doc, "eos_token"),
-            pad_token=_declared_special(config_doc, "pad_token"),
-            unk_token=_declared_special(config_doc, "unk_token"),
+            roles["bos_token"],
+            eos_token=roles["eos_token"],
+            pad_token=roles["pad_token"],
+            unk_token=roles["unk_token"],
+            sep_token=roles["sep_token"],
+            cls_token=roles["cls_token"],
+            mask_token=roles["mask_token"],
+            extra_special_tokens=tuple(extra),
             budget_s=_RENDER_CPU_BUDGET_S,
         )
         try:
@@ -1099,10 +1163,14 @@ def template_probe_section(
     session: RenderSession | None = None
     try:
         root = _directory(model_path)
-        config_doc = _read_json(_member(root, "tokenizer_config.json"))
-        # The firewall's "allowed" guarantees a str template; anything
-        # else raises below and lands in the outer fail-closed handler.
-        template = config_doc["chat_template"]
+        # The firewall's "allowed" guarantees a resolved template;
+        # resolve again here so the probe renders the same text the
+        # firewall scanned (config string or standalone .jinja).
+        template, _detail = _resolve_chat_template(root)
+        if template is None:
+            section["detail"] = "tokenizer_load_failed"
+            return section
+        roles, extra = _resolve_declared_specials(root)
         section["template_sha256"] = hashlib.sha256(template.encode("utf-8")).hexdigest()
         section["sentinel_in_template_source"] = any(
             sentinel in template for sentinel in tp.all_sentinels()
@@ -1110,15 +1178,19 @@ def template_probe_section(
         # Rendering happens in the owned worker (RR-10), as in
         # template_conformance: the session's init handshake reports the
         # same fixed details the in-process load used to produce. All
-        # config-declared specials are plumbed (see _declared_special).
+        # declared specials are plumbed (BH17-21/25).
         try:
             session = RenderSession(
                 str(_tokenizer_file(root)),
                 template,
-                _declared_special(config_doc, "bos_token"),
-                eos_token=_declared_special(config_doc, "eos_token"),
-                pad_token=_declared_special(config_doc, "pad_token"),
-                unk_token=_declared_special(config_doc, "unk_token"),
+                roles["bos_token"],
+                eos_token=roles["eos_token"],
+                pad_token=roles["pad_token"],
+                unk_token=roles["unk_token"],
+                sep_token=roles["sep_token"],
+                cls_token=roles["cls_token"],
+                mask_token=roles["mask_token"],
+                extra_special_tokens=tuple(extra),
                 budget_s=_RENDER_CPU_BUDGET_S,
             )
             session.start()
@@ -1228,6 +1300,12 @@ def template_probe_section(
             return section
         section["status"] = "ok"
         section["detail"] = ""
+        return section
+    except ValueError as exc:
+        # Fixed-code loader failures (unreadable/unplumbable
+        # declarations, BH17-27) keep their code; anything else
+        # collapses to tokenizer_load_failed via the allowlist.
+        section["detail"] = _loader_failure_code(exc)
         return section
     except Exception:  # noqa: BLE001 -- the probe must never fail the report
         section["detail"] = "template_probe_failed"
@@ -1401,22 +1479,30 @@ def _build_primary_tokenizer(root: Path) -> Any:
         tokenizer_file=str(_tokenizer_file(root)),
         clean_up_tokenization_spaces=False,
     )
-    # Serving-stack parity for the special-token roles (BH16-1):
-    # the bare tokenizer.json load leaves them unset, so any
-    # template rendered through this tokenizer that references
-    # eos_token/pad_token/unk_token would raise where a normal
-    # load renders. Measurement encodes use
-    # add_special_tokens=False and are unaffected by the roles.
-    try:
-        config_doc = _read_json(_member(root, "tokenizer_config.json"))
-    except Exception:  # noqa: BLE001 -- a missing config keeps today's load
-        config_doc = {}
-    if type(config_doc) is dict:
-        for name in ("bos_token", "eos_token", "pad_token", "unk_token"):
-            value = _declared_special(config_doc, name)
-            if value is not None:
-                with contextlib.suppress(Exception):
-                    setattr(result, name, value)
+    # Serving-stack parity for the special-token roles (BH16-1,
+    # BH17-21/25/29): the bare tokenizer.json load leaves them
+    # unset, so templates rendered through this tokenizer diverge
+    # from the serving load -- loudly on concatenation, silently in
+    # conditional/default forms. Resolve every declared special
+    # from both declaration documents and plumb with the
+    # post-condition verified. A present-but-invalid declaration
+    # surface raises a fixed code (BH17-27) instead of degrading
+    # to an unplumbed tokenizer. Measurement encodes use
+    # add_special_tokens=False; registered specials match
+    # atomically there exactly as they do under serving.
+    roles, extra = _resolve_declared_specials(root)
+    plumb_declared_specials(result, roles, extra)
+    # Serving parity for the template itself: the serving load
+    # attaches the declared chat template (config string or
+    # standalone .jinja, BH17-31); a bare load leaves it unset, so
+    # apply_chat_template through this tokenizer would refuse
+    # where serving renders. An unreadable or oversized declared
+    # template fails closed.
+    template, detail = _resolve_chat_template(root)
+    if template is None and detail != "no_chat_template_declared":
+        raise ValueError(detail)
+    if template is not None:
+        result.chat_template = template
     return result
 
 

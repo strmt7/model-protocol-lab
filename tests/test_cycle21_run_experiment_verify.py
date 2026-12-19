@@ -373,6 +373,7 @@ def oracle_configuration_digest(
         "max_new_tokens": max_new_tokens,
         "seed": seed,
         "eos_id": eos_id,
+        "eos_token_ids": [eos_id] if type(eos_id) is int else [],
     }
     text = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return "sha256:" + sha256(text.encode("utf-8")).hexdigest()
@@ -516,6 +517,7 @@ def oracle_run_experiment(
         "max_new_tokens": max_new_tokens,
         "boundary_token_ids": list(boundary),
         "eos_token_id": eos_id,
+        "eos_token_ids": [eos_id] if type(eos_id) is int else [],
         "backend_fingerprint": backend.fingerprint,
         "configuration_digest": oracle_configuration_digest(
             backend,

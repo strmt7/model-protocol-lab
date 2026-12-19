@@ -53,6 +53,9 @@ EXPECTED_TOP_LEVEL_KEYS = [
     "max_new_tokens",
     "boundary_token_ids",
     "eos_token_id",
+    # Cycle 251: the full declared EOS set rides beside the
+    # primary id (BH17-28); regenerated in the same push.
+    "eos_token_ids",
     "backend_fingerprint",
     # Cycle 207: run_experiment stamps configuration_digest (B10-2),
     # inserted here because the sample report's key order follows the

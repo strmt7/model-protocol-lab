@@ -1230,21 +1230,26 @@ class TemplateConformanceTests(_TmpTestCase, unittest.TestCase):
                 )
 
     def test_missing_tokenizer_config(self) -> None:
-        """Test missing tokenizer config."""
+        """Test missing tokenizer config.
+
+        An absent tokenizer_config is an absent declaration, not an
+        unreadable one (BH17-31): serving loads the checkpoint and
+        finds no template.
+        """
         root = self.ckpt()
         result = doctor_mod.template_conformance(root, *self._formats_cases())
         self.assertEqual(result["status"], "no_template_declared")
-        self.assertEqual(result["detail"], "tokenizer_config_unreadable")
+        self.assertEqual(result["detail"], "no_chat_template_declared")
         self.assertEqual(result["diffs"], [])
 
-    def test_no_chat_template_in_config(self) -> None:
+    def test_no_chat_template_declared(self) -> None:
         """Test no chat template in config."""
         for config in ({}, {"chat_template": ""}, {"chat_template": "   "}, {"chat_template": 42}):
             with self.subTest(config=config):
                 root = self.ckpt(raw_files={"tokenizer_config.json": json.dumps(config).encode()})
                 result = doctor_mod.template_conformance(root, *self._formats_cases())
                 self.assertEqual(result["status"], "no_template_declared")
-                self.assertEqual(result["detail"], "no_chat_template_in_config")
+                self.assertEqual(result["detail"], "no_chat_template_declared")
 
     def test_oversized_template_unavailable(self) -> None:
         """Test oversized template unavailable."""

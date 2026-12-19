@@ -4,7 +4,7 @@ Facades keep the public surface: import from model_protocol_lab.experiments, not
 """
 
 from bisect import bisect_right
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from hashlib import sha256
 from threading import Event
@@ -84,7 +84,7 @@ def selection_robustness(
     *,
     boundary: tuple[int, ...],
     boundary_map: dict[str, tuple[int, ...]] | None = None,
-    eos_id: int | None = None,
+    eos_id: int | Sequence[int] | None = None,
     token_bytes: Callable[[int], bytes | None] | None = None,
     vllm_include_stop_str_in_output: bool = False,
     vllm_min_tokens: int = 0,

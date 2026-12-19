@@ -375,16 +375,22 @@ def oracle_template_conformance_status(model_path: str | Path) -> tuple[str, str
 
     Per the docstring: a missing template reports "no_template_declared"; any
     other problem reports "unavailable" with a fixed-vocabulary detail.
+    A missing tokenizer_config is an absent declaration (BH17-31:
+    serving loads such checkpoints and finds no template); a
+    present-but-invalid one fails closed as unavailable (BH17-27).
     """
     try:
         root = _o_directory(model_path)
+        config_path = root / "tokenizer_config.json"
+        if not config_path.exists() and not config_path.is_symlink():
+            return ("no_template_declared", "no_chat_template_declared")
         try:
             config_doc = _o_read_json(_o_member(root, "tokenizer_config.json"))
         except ValueError:
-            return ("no_template_declared", "tokenizer_config_unreadable")
+            return ("unavailable", "tokenizer_config_unreadable")
         template = config_doc.get("chat_template")
         if type(template) is not str or not template.strip():
-            return ("no_template_declared", "no_chat_template_in_config")
+            return ("no_template_declared", "no_chat_template_declared")
         if len(template) > _TEMPLATE_CAP:
             return ("unavailable", "chat_template_too_large")
         from transformers import PreTrainedTokenizerFast  # noqa: F401 -- presence probe
@@ -1322,32 +1328,32 @@ class TemplateConformanceDifferentialTests(unittest.TestCase):
     def test_tokenizer_config_variants(self):
         """Test tokenizer config variants."""
         cases: list[tuple[str, object, tuple[str, str]]] = [
-            ("missing", "absent", ("no_template_declared", "tokenizer_config_unreadable")),
+            ("missing", "absent", ("no_template_declared", "no_chat_template_declared")),
             (
                 "invalid-json",
                 b"not json",
-                ("no_template_declared", "tokenizer_config_unreadable"),
+                ("unavailable", "tokenizer_config_unreadable"),
             ),
             (
                 "non-dict",
                 [1, 2],
-                ("no_template_declared", "tokenizer_config_unreadable"),
+                ("unavailable", "tokenizer_config_unreadable"),
             ),
-            ("no-key", {}, ("no_template_declared", "no_chat_template_in_config")),
+            ("no-key", {}, ("no_template_declared", "no_chat_template_declared")),
             (
                 "null-template",
                 {"chat_template": None},
-                ("no_template_declared", "no_chat_template_in_config"),
+                ("no_template_declared", "no_chat_template_declared"),
             ),
             (
                 "blank-template",
                 {"chat_template": "   "},
-                ("no_template_declared", "no_chat_template_in_config"),
+                ("no_template_declared", "no_chat_template_declared"),
             ),
             (
                 "non-string-template",
                 {"chat_template": 123},
-                ("no_template_declared", "no_chat_template_in_config"),
+                ("no_template_declared", "no_chat_template_declared"),
             ),
             (
                 "oversized-template",

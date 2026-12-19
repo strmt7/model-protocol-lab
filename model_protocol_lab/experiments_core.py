@@ -1,6 +1,6 @@
 import json
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict
 from hashlib import sha256
 from threading import Event
@@ -46,7 +46,35 @@ FAILURE_MODES = (
 STOP_SEMANTICS = ("native", "hf_stop_string", "vllm_holdback", "eos_appended")
 
 
-def classify_observation(obs: dict[str, Any], eos_id: int | None) -> str | None:
+def _eos_id_set(eos_id: int | Iterable[int] | None) -> frozenset[int]:
+    """Normalize an EOS declaration to an id set (BH17-28).
+
+    ``None`` yields the empty set; an int is the legacy shape; an
+    iterable carries every declared EOS id, and any of them marks
+    self-termination. Non-int elements are ignored here -- entry
+    points that accept operator input validate strictly.
+    """
+    if eos_id is None:
+        return frozenset()
+    if isinstance(eos_id, int):
+        return frozenset((eos_id,)) if type(eos_id) is int else frozenset()
+    return frozenset(item for item in eos_id if type(item) is int)
+
+
+def _eos_primary(eos_id: int | Iterable[int] | None) -> int | None:
+    """The primary EOS id of a declaration: an int itself, else the
+    first declared id in sequence order, else None."""
+    if eos_id is None:
+        return None
+    if isinstance(eos_id, int):
+        return eos_id if type(eos_id) is int else None
+    for item in eos_id:
+        if type(item) is int:
+            return item
+    return None
+
+
+def classify_observation(obs: dict[str, Any], eos_id: int | Iterable[int] | None) -> str | None:
     """Classify one non-passing observation; None when it passed.
 
     Closed taxonomy, deterministic from the stored record. Priority: backend
@@ -91,13 +119,14 @@ def classify_observation(obs: dict[str, Any], eos_id: int | None) -> str | None:
     if not obs.get("boundary_found"):
         if obs.get("boundary_text_match") is True:
             return "boundary-text-mismatch"
-        if eos_id is not None and eos_id in tuple(obs.get("output_ids") or ()):
+        eos_ids = _eos_id_set(eos_id)
+        if eos_ids and any(token in eos_ids for token in tuple(obs.get("output_ids") or ())):
             return "eos-without-boundary"
         return "no-boundary-in-N"
     return "no-boundary-in-N"
 
 
-def failure_taxonomy(result: dict[str, Any], eos_id: int | None) -> dict[str, Any]:
+def failure_taxonomy(result: dict[str, Any], eos_id: int | Iterable[int] | None) -> dict[str, Any]:
     """Per-candidate failure-mode counts for a ``run_experiment`` result.
 
     Every search candidate is classified (all-pass candidates, e.g. tied
@@ -157,7 +186,7 @@ def failure_taxonomy(result: dict[str, Any], eos_id: int | None) -> dict[str, An
         "modes": list(FAILURE_MODES),
         "per_candidate": per_candidate,
         "held_out": held_out_counts,
-        "eos_id_considered": eos_id is not None,
+        "eos_id_considered": bool(_eos_id_set(eos_id)),
     }
 
 
@@ -206,7 +235,7 @@ def stop_matrix(
     observations: tuple[dict[str, Any], ...],
     *,
     boundary: tuple[int, ...],
-    eos_id: int | None = None,
+    eos_id: int | Sequence[int] | None = None,
     token_bytes: Callable[[int], bytes | None] | None = None,
     vllm_include_stop_str_in_output: bool = False,
     vllm_min_tokens: int = 0,
@@ -260,7 +289,10 @@ def stop_matrix(
         raise ValueError("fixtures and observations must be aligned tuples")
     if not _valid_token_ids(boundary, nonempty=True):
         raise ValueError("Boundary must be a nonempty tuple of token IDs")
-    if eos_id is not None and (type(eos_id) is not int or eos_id < 0):
+    if eos_id is not None and any(
+        type(item) is not int or item < 0
+        for item in ((eos_id,) if isinstance(eos_id, int) else tuple(eos_id))
+    ):
         raise ValueError("eos_id must be a nonnegative integer or None")
     if token_bytes is not None and not callable(token_bytes):
         raise ValueError("token_bytes must be callable or None")
@@ -839,7 +871,7 @@ def prompt_sensitivity_sweep(
     max_new_tokens: int = 64,
     seed: int = 0,
     cancel: Event | None = None,
-    eos_id: int | None = None,
+    eos_id: int | Sequence[int] | None = None,
     native: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Re-run search after removing a different number of UTF-8 bytes.
@@ -1033,7 +1065,7 @@ def prompt_token_depth_sweep(
     max_new_tokens: int = 64,
     seed: int = 0,
     cancel: Event | None = None,
-    eos_id: int | None = None,
+    eos_id: int | Sequence[int] | None = None,
     native: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Re-run search with the prompt truncated by whole trailing tokens.
@@ -1353,7 +1385,7 @@ def _configuration_digest(
     boundary_map: dict[str, tuple[int, ...]] | None,
     max_new_tokens: int,
     seed: int,
-    eos_id: int | None,
+    eos_id: int | Sequence[int] | None,
 ) -> str:
     """Stable identity of one ``run_experiment`` configuration.
 
@@ -1388,6 +1420,7 @@ def _configuration_digest(
     # hashing the raw spelling falsely rejected sweep baselines
     # computed under a semantically identical map.
     resolved = _resolve_boundaries(formats, boundary, boundary_map)
+    eos_ids = _eos_id_set(eos_id)
     payload = {
         "backend_fingerprint": _backend_fingerprint(backend),
         "candidate_fingerprints": [candidate_fingerprint(fmt) for fmt in formats],
@@ -1397,7 +1430,11 @@ def _configuration_digest(
         "boundary_map": {name: list(ids) for name, ids in sorted(resolved.items())},
         "max_new_tokens": max_new_tokens,
         "seed": seed,
-        "eos_id": eos_id,
+        # The full declared EOS set binds the configuration
+        # (BH17-28): a multi-EOS checkpoint's taxonomy differs
+        # from a single-EOS run with the same primary id.
+        "eos_id": _eos_primary(eos_id),
+        "eos_token_ids": sorted(eos_ids),
     }
     text = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return "sha256:" + sha256(text.encode("utf-8")).hexdigest()
@@ -1413,7 +1450,7 @@ def _require_native_match(
     boundary_map: dict[str, tuple[int, ...]] | None,
     max_new_tokens: int,
     seed: int,
-    eos_id: int | None = None,
+    eos_id: int | Sequence[int] | None = None,
 ) -> None:
     """Reject a supplied sweep baseline that is not this run's native.
 
@@ -1499,7 +1536,7 @@ def configuration_digest(
     boundary_map: dict[str, tuple[int, ...]] | None = None,
     max_new_tokens: int = 64,
     seed: int = 0,
-    eos_id: int | None = None,
+    eos_id: int | Sequence[int] | None = None,
 ) -> str:
     """Compute the measurement identity used by the progress journal.
 
@@ -1551,7 +1588,7 @@ def run_experiment(
     max_new_tokens: int = 64,
     seed: int = 0,
     cancel: Event | None = None,
-    eos_id: int | None = None,
+    eos_id: int | Sequence[int] | None = None,
     max_total_tokens: int | None = None,
     on_observation: Callable[[str, str, Observation], None] | None = None,
     resume_observations: Mapping[tuple[str, str, str], Observation] | None = None,
@@ -1618,8 +1655,10 @@ def run_experiment(
         raise ValueError("A validated split is required")
     if cancel is not None and not isinstance(cancel, Event):
         raise ValueError("cancel must be a threading.Event")
-    if eos_id is not None and (type(eos_id) is not int or eos_id < 0):
-        raise ValueError("eos_id must be a nonnegative integer or None")
+    if eos_id is not None:
+        eos_items = (eos_id,) if isinstance(eos_id, int) else tuple(eos_id)
+        if any(type(item) is not int or item < 0 for item in eos_items):
+            raise ValueError("eos_id must be a nonnegative integer or None")
     if type(max_new_tokens) is not int or not 1 <= max_new_tokens <= 4096:
         raise ValueError("Output cap must be an integer between 1 and 4096")
     if max_total_tokens is not None and (type(max_total_tokens) is not int or max_total_tokens < 1):
@@ -1712,7 +1751,8 @@ def run_experiment(
         "seed": seed,
         "max_new_tokens": max_new_tokens,
         "boundary_token_ids": list(boundary),
-        "eos_token_id": eos_id,
+        "eos_token_id": _eos_primary(eos_id),
+        "eos_token_ids": sorted(_eos_id_set(eos_id)),
         "backend_fingerprint": backend.fingerprint,
         "configuration_digest": digest,
         "statistical_confidence": "not_estimated",
@@ -2007,7 +2047,7 @@ def stop_stage(
     *,
     boundary: tuple[int, ...],
     boundary_map: dict[str, tuple[int, ...]] | None = None,
-    eos_id: int | None = None,
+    eos_id: int | Sequence[int] | None = None,
     backend: Any = None,
     token_bytes: Any = None,
 ) -> dict[str, Any]:
@@ -2058,7 +2098,10 @@ def stop_stage(
         raise ValueError("cases must be a nonempty tuple of Fixture")
     if not _valid_token_ids(boundary, nonempty=True):
         raise ValueError("boundary must be a nonempty tuple of token IDs")
-    if eos_id is not None and (type(eos_id) is not int or eos_id < 0):
+    if eos_id is not None and any(
+        type(item) is not int or item < 0
+        for item in ((eos_id,) if isinstance(eos_id, int) else tuple(eos_id))
+    ):
         raise ValueError("eos_id must be a nonnegative integer or None")
     if boundary_map is not None and (
         type(boundary_map) is not dict or not all(type(k) is str for k in boundary_map)

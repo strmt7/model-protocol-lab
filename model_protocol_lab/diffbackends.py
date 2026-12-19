@@ -103,7 +103,7 @@ import argparse
 import json
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -346,7 +346,7 @@ def diff_backends(
     prompt_ids: tuple[int, ...],
     output_ids: tuple[int, ...],
     stop_texts: tuple[str, ...] | list[str],
-    eos_id: int | None = None,
+    eos_id: int | Sequence[int] | None = None,
     min_tokens: int = 0,
     backend: Any,
 ) -> dict[str, Any]:
@@ -398,7 +398,10 @@ def diff_backends(
     prompt_ids = _checked_ids(prompt_ids, "prompt_ids", cap=MAX_PROMPT_IDS)
     output_ids = _checked_ids(output_ids, "output_ids", cap=MAX_OUTPUT_IDS)
     stops = _checked_stop_texts(stop_texts)
-    if eos_id is not None and (type(eos_id) is not int or eos_id < 0):
+    if eos_id is not None and any(
+        type(item) is not int or item < 0
+        for item in ((eos_id,) if isinstance(eos_id, int) else tuple(eos_id))
+    ):
         raise ValueError("invalid_eos_id")
     if type(min_tokens) is not int or min_tokens < 0:
         raise ValueError("invalid_min_tokens")
@@ -735,7 +738,7 @@ def divergence_section_data(
     *,
     observations: list[dict[str, Any]] | tuple[dict[str, Any], ...],
     stop_texts: tuple[str, ...] | list[str],
-    eos_id: int | None,
+    eos_id: int | Sequence[int] | None,
     min_tokens: int,
     backend: Any,
 ) -> dict[str, Any] | None:
@@ -809,7 +812,10 @@ def divergence_section_data(
     if truncated:
         candidates = candidates[:MAX_DIVERGENCE_OBSERVATIONS]
     stops = _checked_stop_texts(stop_texts)
-    if eos_id is not None and (type(eos_id) is not int or eos_id < 0):
+    if eos_id is not None and any(
+        type(item) is not int or item < 0
+        for item in ((eos_id,) if isinstance(eos_id, int) else tuple(eos_id))
+    ):
         raise ValueError("invalid_eos_id")
     if type(min_tokens) is not int or min_tokens < 0:
         raise ValueError("invalid_min_tokens")

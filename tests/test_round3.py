@@ -301,7 +301,7 @@ class TemplateConformanceTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             outcome = template_conformance(tmp, (CATALOG["llama3"],), (llama_case("hi"),))
         self.assertEqual(outcome["status"], "no_template_declared")
-        self.assertEqual(outcome["detail"], "tokenizer_config_unreadable")
+        self.assertEqual(outcome["detail"], "no_chat_template_declared")
         self.assertEqual(outcome["diffs"], [])
 
     def test_config_without_template_reports_no_template_declared(self):
@@ -310,7 +310,7 @@ class TemplateConformanceTests(unittest.TestCase):
             write_template_model_dir(Path(tmp), template=None)
             outcome = template_conformance(tmp, (CATALOG["llama3"],), (llama_case("hi"),))
         self.assertEqual(outcome["status"], "no_template_declared")
-        self.assertEqual(outcome["detail"], "no_chat_template_in_config")
+        self.assertEqual(outcome["detail"], "no_chat_template_declared")
 
     def test_blank_template_reports_no_template_declared(self):
         """Test blank template reports no template declared."""
@@ -1479,7 +1479,7 @@ class ConformanceReportTests(unittest.TestCase):
                 "decision": "no_candidate",
                 "template_conformance": {
                     "status": "no_template_declared",
-                    "detail": "no_chat_template_in_config",
+                    "detail": "no_chat_template_declared",
                     "diffs": [],
                 },
             }
@@ -1951,16 +1951,21 @@ class DoctorBranchTests(unittest.TestCase):
         self.assertEqual(check["status"], "skipped")
         self.assertEqual(check["detail"], "boundary_decode_failed")
 
-    def test_conformance_accepts_dict_bos_token(self):
-        """Test conformance accepts dict bos token."""
+    def test_conformance_rejects_dict_bos_token(self):
+        """Dict-form specials in tokenizer_config fail closed (BH17-27).
+
+        Serving rejects the mapping form in this document; the
+        pre-fix transplant certified renders serving never produces.
+        """
         with TemporaryDirectory() as tmp:
             root = write_template_model_dir(Path(tmp), template=LLAMA3_TEMPLATE)
             config = json.loads((root / "tokenizer_config.json").read_text(encoding="utf-8"))
             config["bos_token"] = {"content": "<|begin_of_text|>"}
             (root / "tokenizer_config.json").write_text(json.dumps(config), encoding="utf-8")
             outcome = template_conformance(tmp, (CATALOG["llama3"],), (llama_case("hi"),))
-        self.assertEqual(outcome["status"], "ok")
-        self.assertEqual(outcome["diffs"][0]["diff"], [])
+        self.assertEqual(outcome["status"], "unavailable")
+        self.assertEqual(outcome["detail"], "special_tokens_unplumbable")
+        self.assertEqual(outcome["diffs"], [])
 
     def test_conformance_without_bos_token_config(self):
         """Test conformance without bos token config."""

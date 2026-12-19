@@ -8,8 +8,9 @@
     124
   ],
   "eos_token_id": null,
+  "eos_token_ids": [],
   "backend_fingerprint": "synthetic-demo-backend-v1-not-a-model",
-  "configuration_digest": "sha256:fdbd9458265f259925146f47cec3a71eddbfd5de019905723bd76427fb81966f",
+  "configuration_digest": "sha256:83a5f6b67075a3074643fa21230030428fe11b8e94a408837b0783177183cbdb",
   "statistical_confidence": "not_estimated",
   "compute_comparison": "not_equal_compute_certified",
   "decision": "compatible_on_fixture_set",

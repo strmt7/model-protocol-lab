@@ -100,6 +100,141 @@ WORKER_ARGV: tuple[str, ...] = (
 )
 
 
+#: Special-token roles a checkpoint may declare, in the order
+#: transformers registers them (``SPECIAL_TOKENS_ATTRIBUTES`` minus the
+#: additional list). Registration order decides which fresh ids
+#: previously-unregistered specials receive, so plumbing must follow
+#: it exactly to reproduce the serving load's id surface (BH17-29).
+SPECIAL_ROLE_ORDER: tuple[str, ...] = (
+    "bos_token",
+    "eos_token",
+    "unk_token",
+    "sep_token",
+    "pad_token",
+    "cls_token",
+    "mask_token",
+)
+
+
+def _special_value(value: Any, *, mapping_form: bool) -> str | None:
+    """One declared special value, or None when the key is absent/null.
+
+    A present value must be a string (the empty string is a real
+    declaration: serving defines the Jinja variable as ``""``, BH17-30).
+    The ``{"content": ...}`` mapping form is accepted only where
+    ``mapping_form`` holds (``special_tokens_map.json``); serving
+    rejects it in ``tokenizer_config.json`` with a TypeError, so the
+    lab fails closed there too (BH17-27, execute-verified).
+    """
+    if value is None:
+        return None
+    if type(value) is dict and mapping_form:
+        value = value.get("content")
+    if type(value) is not str:
+        raise ValueError("special_tokens_unplumbable")
+    return value
+
+
+def _extra_values(value: Any, *, mapping_form: bool) -> list[str]:
+    """The additional-specials list of one declaration document."""
+    if value is None:
+        return []
+    if type(value) is not list:
+        raise ValueError("special_tokens_unplumbable")
+    out: list[str] = []
+    for entry in value:
+        item = _special_value(entry, mapping_form=mapping_form)
+        if not item:
+            # An empty additional special cannot be registered; a
+            # checkpoint declaring one is serving-unloadable.
+            raise ValueError("special_tokens_unplumbable")
+        out.append(item)
+    return out
+
+
+def declared_specials_from_docs(
+    config_doc: dict[str, Any] | None,
+    map_doc: dict[str, Any] | None,
+) -> tuple[dict[str, str | None], list[str]]:
+    """Resolve declared specials from the two declaration documents.
+
+    ``tokenizer_config.json`` and ``special_tokens_map.json`` are both
+    declaration surfaces a serving load reads; specials declared only
+    in the map were invisible to every lab render path (BH17-21). On
+    conflict the map wins (execute-verified against
+    ``AutoTokenizer.from_pretrained``). Returns every role in
+    :data:`SPECIAL_ROLE_ORDER` (``None`` when undeclared) plus the
+    deduplicated additional-specials union. Any present-but-invalid
+    shape raises ``ValueError("special_tokens_unplumbable")`` so
+    callers fail closed instead of rendering unplumbed.
+    """
+    roles: dict[str, str | None] = dict.fromkeys(SPECIAL_ROLE_ORDER)
+    extra: list[str] = []
+    if config_doc is not None:
+        if type(config_doc) is not dict:
+            raise ValueError("special_tokens_unplumbable")
+        for name in SPECIAL_ROLE_ORDER:
+            if name in config_doc:
+                roles[name] = _special_value(config_doc[name], mapping_form=False)
+        extra.extend(_extra_values(config_doc.get("extra_special_tokens"), mapping_form=False))
+    if map_doc is not None:
+        if type(map_doc) is not dict:
+            raise ValueError("special_tokens_unplumbable")
+        for name in SPECIAL_ROLE_ORDER:
+            if name in map_doc:
+                value = _special_value(map_doc[name], mapping_form=True)
+                if value is not None:
+                    roles[name] = value
+        extra.extend(_extra_values(map_doc.get("additional_special_tokens"), mapping_form=True))
+    deduped = list(dict.fromkeys(extra))
+    return roles, deduped
+
+
+def plumb_declared_specials(
+    tokenizer: Any,
+    roles: dict[str, str | None],
+    extra: list[str],
+) -> None:
+    """Make a bare-loaded tokenizer carry the declared specials.
+
+    Registers every non-empty declared special through
+    ``add_special_tokens`` in serving registration order — a special
+    absent from ``tokenizer.json`` receives a fresh id exactly as the
+    serving load assigns one (BH17-29), and a regular-vocab token is
+    promoted. Empty-string declarations are set as attributes only
+    (they define the Jinja variable; there is nothing to register).
+    The post-condition is verified, never assumed: every declared
+    role must read back equal and every additional special must be
+    registered, else ``ValueError("special_tokens_unplumbable")`` —
+    the pre-fix suppress-and-proceed is what let divergent renders
+    certify as clean (BH17-21/25).
+    """
+    registration: dict[str, Any] = {}
+    for name in SPECIAL_ROLE_ORDER:
+        value = roles.get(name)
+        if type(value) is str and value:
+            registration[name] = value
+    if extra:
+        registration["additional_special_tokens"] = list(extra)
+    try:
+        if registration:
+            tokenizer.add_special_tokens(registration)
+        for name in SPECIAL_ROLE_ORDER:
+            value = roles.get(name)
+            if type(value) is str:
+                setattr(tokenizer, name, value)
+    except Exception:  # noqa: BLE001 -- any plumb failure is the fixed code
+        raise ValueError("special_tokens_unplumbable") from None
+    for name in SPECIAL_ROLE_ORDER:
+        value = roles.get(name)
+        if type(value) is str and getattr(tokenizer, name, None) != value:
+            raise ValueError("special_tokens_unplumbable")
+    if extra:
+        registered = getattr(tokenizer, "all_special_tokens", None)
+        if not isinstance(registered, (list, tuple)) or not set(extra) <= set(registered):
+            raise ValueError("special_tokens_unplumbable")
+
+
 class RenderWorkerError(Exception):
     """Base class for render-worker failures."""
 
@@ -301,6 +436,10 @@ class RenderSession:
         eos_token: str | None = None,
         pad_token: str | None = None,
         unk_token: str | None = None,
+        sep_token: str | None = None,
+        cls_token: str | None = None,
+        mask_token: str | None = None,
+        extra_special_tokens: tuple[str, ...] = (),
         budget_s: float = _DEFAULT_BUDGET_S,
         argv: tuple[str, ...] | None = None,
     ) -> None:
@@ -319,6 +458,10 @@ class RenderSession:
         self._eos_token = eos_token
         self._pad_token = pad_token
         self._unk_token = unk_token
+        self._sep_token = sep_token
+        self._cls_token = cls_token
+        self._mask_token = mask_token
+        self._extra_special_tokens = extra_special_tokens
         self._budget_s = budget_s
         self._argv = argv if argv is not None else WORKER_ARGV
         self._proc: subprocess.Popen[bytes] | None = None
@@ -372,6 +515,11 @@ class RenderSession:
             text = reply.get("text")
             if type(text) is str:
                 return text
+        if reply.get("status") == "oversize":
+            # Keep the oversize outcome distinguishable from a render
+            # error: the template rendered, its output exceeded the
+            # cap (wave-17 lead; the two outcomes were collapsed).
+            raise RenderFailed("render_oversize")
         raise RenderFailed(str(reply.get("code", "render_failed")))
 
     def encode(self, text: str) -> tuple[int, ...]:
@@ -459,6 +607,10 @@ class RenderSession:
                     "eos_token": self._eos_token,
                     "pad_token": self._pad_token,
                     "unk_token": self._unk_token,
+                    "sep_token": self._sep_token,
+                    "cls_token": self._cls_token,
+                    "mask_token": self._mask_token,
+                    "extra_special_tokens": list(self._extra_special_tokens),
                 }
             )
             if len(frame) > _MAX_FRAME_BYTES:
@@ -622,14 +774,24 @@ def _init_worker(frame: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
         # A bare tokenizer.json load leaves every special-token role
         # unset, and transformers then omits the corresponding Jinja
         # variable entirely: a template referencing eos_token raises
-        # UndefinedError on every render (TinyLlama, BH16-1). Restore
-        # each config-declared special the parent plumbed through. A
-        # setter failure must not fail the init.
-        for name in ("bos_token", "eos_token", "pad_token", "unk_token"):
+        # UndefinedError on every render (TinyLlama, BH16-1) -- and
+        # unplumbed specials diverge silently in conditional/default
+        # forms (BH17-21). Plumb every declared special the parent
+        # resolved, with the post-condition verified: a tokenizer
+        # that cannot carry its declarations fails the init instead
+        # of rendering a checkpoint serving never produces.
+        roles: dict[str, str | None] = {}
+        for name in SPECIAL_ROLE_ORDER:
             value = frame.get(name)
-            if type(value) is str and value:
-                with contextlib.suppress(Exception):
-                    setattr(tokenizer, name, value)
+            if value is not None and type(value) is not str:
+                return None, {"status": "init_error", "code": "tokenizer_load_failed"}
+            roles[name] = value
+        extra_raw = frame.get("extra_special_tokens")
+        if extra_raw is None:
+            extra_raw = []
+        if type(extra_raw) is not list or any(type(item) is not str for item in extra_raw):
+            return None, {"status": "init_error", "code": "tokenizer_load_failed"}
+        plumb_declared_specials(tokenizer, roles, list(extra_raw))
         versions: dict[str, str] = {"python": platform.python_version()}
         for package in ("transformers", "jinja2"):
             try:

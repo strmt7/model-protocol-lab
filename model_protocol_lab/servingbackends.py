@@ -3926,6 +3926,9 @@ def run_stage(
 
 _TOKENIZER_ASSETS = (
     "added_tokens.json",
+    # A standalone chat template changes what serving renders, so
+    # the tokenizer fingerprint must cover it (BH17-31).
+    "chat_template.jinja",
     "merges.txt",
     "special_tokens_map.json",
     "tokenizer.json",

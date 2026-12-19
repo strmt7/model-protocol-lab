@@ -190,6 +190,21 @@ def _check_schema(data: Any, checks: list[dict[str, str]]) -> dict[str, Any] | N
         problems.append("boundary_token_ids is not a nonempty ID list")
     if type(data.get("failure_taxonomy")) is not dict:
         problems.append("failure_taxonomy missing")
+    if "eos_token_ids" in data:
+        # The producer records the full declared EOS set sorted and
+        # unique, with eos_token_id as its primary (BH17-28); a
+        # stored set that disagrees with the primary is forged or
+        # corrupt, never a second opinion.
+        eos_ids = data.get("eos_token_ids")
+        eos_primary = data.get("eos_token_id")
+        if (
+            type(eos_ids) is not list
+            or any(type(item) is not int or item < 0 for item in eos_ids)
+            or eos_ids != sorted(set(eos_ids))
+            or (eos_primary is None) != (eos_ids == [])
+            or (type(eos_primary) is int and eos_primary not in eos_ids)
+        ):
+            problems.append("eos_token_ids is not the sorted declared EOS set")
     if "budget" in data and type(data["budget"]) is not dict:
         # A non-object budget previously passed schema silently
         # (invalid_forward_budget_field returns None off-shape);
