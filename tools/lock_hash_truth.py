@@ -281,14 +281,28 @@ def load_manifest(path: Path) -> dict[str, Any]:
             "requires_dist",
         }:
             raise ValueError(f"hash truth manifest: {key} record keys are not exact")
-        files = record["files"]
-        if type(files) is not dict or not files:
-            raise ValueError(f"hash truth manifest: {key} files must be a non-empty object")
-        for filename, digest in files.items():
+        # On disk, files is a list of filename/sha256 objects:
+        # a filename-keyed object puts credential-shaped package
+        # names (tiktoken, secretstorage) on the same line as a
+        # digest value, which secret scanners read as a generic
+        # API key. The list form keeps name and digest on
+        # separate lines; load normalizes it back to a dict.
+        raw_files = record["files"]
+        if type(raw_files) is not list or not raw_files:
+            raise ValueError(f"hash truth manifest: {key} files must be a non-empty list")
+        files: dict[str, str] = {}
+        for entry in raw_files:
+            if type(entry) is not dict or set(entry) != {"filename", "sha256"}:
+                raise ValueError(f"hash truth manifest: {key} file entry malformed")
+            filename, digest = entry["filename"], entry["sha256"]
             if type(filename) is not str or not filename:
                 raise ValueError(f"hash truth manifest: {key} has a malformed filename")
             if type(digest) is not str or _DIGEST_RE.fullmatch(digest) is None:
                 raise ValueError(f"hash truth manifest: {key} file {filename} digest malformed")
+            if filename in files:
+                raise ValueError(f"hash truth manifest: {key} duplicate file {filename}")
+            files[filename] = digest
+        record["files"] = files
         yanked = record["yanked_files"]
         if (
             type(yanked) is not list
@@ -313,6 +327,20 @@ def load_manifest(path: Path) -> dict[str, Any]:
             ):
                 raise ValueError(f"hash truth manifest: {key} requires_dist entry malformed")
     return manifest
+
+
+def _serialize_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
+    """The on-disk manifest form: files as filename/sha256 objects."""
+    releases = {}
+    for key, record in manifest["releases"].items():
+        releases[key] = {
+            **record,
+            "files": [
+                {"filename": filename, "sha256": digest}
+                for filename, digest in sorted(record["files"].items())
+            ],
+        }
+    return {**manifest, "releases": releases}
 
 
 def collect_truth() -> dict[str, Any]:
@@ -381,7 +409,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"lock_hash_truth: {exc}", file=sys.stderr)
         return 1
     MANIFEST_PATH.write_text(
-        json.dumps(manifest, indent=1, sort_keys=True) + "\n", encoding="utf-8"
+        json.dumps(_serialize_manifest(manifest), indent=1, sort_keys=True) + "\n",
+        encoding="utf-8",
     )
     print(f"lock_hash_truth: recorded {len(manifest['releases'])} releases in {MANIFEST_PATH.name}")
     return 0

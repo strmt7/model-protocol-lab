@@ -110,7 +110,7 @@ def _manifest_doc() -> dict:
         "source": "https://pypi.org/pypi/<name>/<version>/json",
         "releases": {
             "name==1.0": {
-                "files": {"name-1.0-py3-none-any.whl": HASH},
+                "files": [{"filename": "name-1.0-py3-none-any.whl", "sha256": HASH}],
                 "yanked_files": [],
                 "requires_python": ">=3.11",
                 "requires_dist": [],
@@ -141,7 +141,9 @@ class ManifestReaderTests(unittest.TestCase):
     def test_duplicate_nested_key_rejected(self) -> None:
         doc = json.dumps(_manifest_doc())
         doc = doc.replace(
-            '"files": {', '"files": {"name-1.0-py3-none-any.whl": "' + HASH2 + '", ', 1
+            '"sha256": "' + HASH + '"',
+            '"sha256": "' + HASH2 + '", "sha256": "' + HASH + '"',
+            1,
         )
         with tempfile.TemporaryDirectory() as tmp, self.assertRaises(ValueError):
             load_manifest(self._write(tmp, doc))
@@ -158,9 +160,15 @@ class ManifestReaderTests(unittest.TestCase):
             lambda d: d.update(schema="lock-hash-truth-1"),
             lambda d: d.update(extra=1),
             lambda d: d["releases"]["name==1.0"].update(hashes=[HASH]),
-            lambda d: d["releases"]["name==1.0"].update(files={}),
+            lambda d: d["releases"]["name==1.0"].update(files=[]),
             lambda d: d["releases"]["name==1.0"].update(
-                files={"name-1.0-py3-none-any.whl": "not-a-digest"}
+                files=[{"filename": "name-1.0-py3-none-any.whl", "sha256": "not-a-digest"}]
+            ),
+            lambda d: d["releases"]["name==1.0"].update(
+                files=[
+                    {"filename": "name-1.0-py3-none-any.whl", "sha256": HASH},
+                    {"filename": "name-1.0-py3-none-any.whl", "sha256": HASH2},
+                ]
             ),
             lambda d: d["releases"]["name==1.0"].update(yanked_files=["absent.whl"]),
         ):
@@ -173,6 +181,10 @@ class ManifestReaderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             loaded = load_manifest(self._write(tmp, json.dumps(_manifest_doc())))
             self.assertEqual(loaded["schema"], "lock-hash-truth-2")
+            self.assertEqual(
+                loaded["releases"]["name==1.0"]["files"],
+                {"name-1.0-py3-none-any.whl": HASH},
+            )
 
 
 class RosterAndCoverageTests(unittest.TestCase):

@@ -50,7 +50,6 @@ allowlist.
 
 from __future__ import annotations
 
-import json
 import re
 import unittest
 from pathlib import Path
@@ -286,9 +285,9 @@ class WorkflowPinningTests(unittest.TestCase):
 
 def _truth() -> dict:
     """Load the recorded PyPI hash truth manifest."""
-    return json.loads(
-        (REPO_ROOT / "tools" / "requirements" / "hash_truth.json").read_text(encoding="utf-8")
-    )
+    from tools.lock_hash_truth import load_manifest
+
+    return load_manifest(REPO_ROOT / "tools" / "requirements" / "hash_truth.json")
 
 
 def _marker_env(sys_platform: str, platform_system: str, os_name: str) -> dict:
