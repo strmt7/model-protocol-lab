@@ -6,6 +6,32 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 254, A3 error taxonomy C1 — 2026-12-19)
+
+- Lab refusals now carry a typed taxonomy (Bucket A3, cluster
+  1 of 6): `LabValueError` and seven subclasses
+  (`InvalidInputError`, `AdmissionError`, `ResumeIdentityError`,
+  `BudgetRefusalError`, `StackUnavailableError`,
+  `ProtocolViolationError`, `InternalInvariantError`) are defined
+  in `core.py`, classified by what failed rather than by message
+  shape (provenance governs: progress-journal corruption refuses
+  as `AdmissionError`, while version and digest identity
+  comparisons refuse as `ResumeIdentityError`). This cluster
+  converts the 85 raise sites in `core.py` and `runprogress.py`;
+  the remaining clusters follow family by family. Every converted raise keeps its exact message, is
+  caught by the same handlers, and maps to the same CLI exit
+  codes — the classes all derive from `ValueError`, so existing
+  `except ValueError` consumers are unaffected. The taxonomy is
+  deliberately not re-exported through the facades; that rides
+  the public-API decision. `tests/test_a3_error_taxonomy.py`
+  pins the classification per site (a reverted or misclassified
+  site fails by name) and the cycle-32 mutation anchor tracks
+  the converted renderer raise. The cycle-42 differential
+  harness now normalizes lab taxonomy subclasses to
+  `ValueError` when comparing outcomes: its oracles specify
+  ValueError-family behaviour, and foreign subclasses (the
+  codec-leak class) still diverge by name.
+
 ### Fixed (cycle 253, wave-17 report robustness — 2026-12-19)
 
 - Report depth is budgeted for its consumers (BH17-17): a

@@ -45,7 +45,15 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, BinaryIO, Literal, cast
 
-from .core import Format, Observation, RunStatus, Split
+from .core import (
+    AdmissionError,
+    Format,
+    InternalInvariantError,
+    Observation,
+    ResumeIdentityError,
+    RunStatus,
+    Split,
+)
 
 PROGRESS_SCHEMA = "mpl-progress-1"
 PROGRESS_FILENAME = "progress.jsonl"
@@ -120,9 +128,9 @@ def _claim_windows_output(directory: Path) -> Iterator[None]:
         raise ctypes.WinError(error)
     try:
         if error == 183:  # ERROR_ALREADY_EXISTS
-            raise ValueError("resume_in_progress")
+            raise ResumeIdentityError("resume_in_progress")
         if not os.path.samestat(directory.stat(), identity):
-            raise ValueError("resume_progress_corrupt")
+            raise ResumeIdentityError("resume_progress_corrupt")
         yield
     finally:
         kernel.CloseHandle(mutex)
@@ -144,10 +152,10 @@ def _claim_output(directory: Path) -> Iterator[None]:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as error:
             if error.errno in {errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK}:
-                raise ValueError("resume_in_progress") from None
+                raise ResumeIdentityError("resume_in_progress") from None
             raise
         if not os.path.samestat(directory.stat(), os.fstat(descriptor)):
-            raise ValueError("resume_progress_corrupt")
+            raise ResumeIdentityError("resume_progress_corrupt")
         yield
     finally:
         os.close(descriptor)
@@ -190,14 +198,14 @@ class ProgressSink:
         self._last_hash: str | None = None
         self._records = 0
         if path.parent.is_symlink():
-            raise ValueError("resume_progress_corrupt")
+            raise AdmissionError("resume_progress_corrupt")
         with contextlib.ExitStack() as resources:
             resources.enter_context(_claim_output(path.parent))
             if mode == "r+b":
                 if (path.parent / "results.json").exists():
-                    raise ValueError("resume_already_complete")
+                    raise ResumeIdentityError("resume_already_complete")
                 if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
-                    raise ValueError("resume_progress_corrupt")
+                    raise AdmissionError("resume_progress_corrupt")
             self._handle = resources.enter_context(path.open(mode))
             self._resources = resources.pop_all()
 
@@ -289,7 +297,7 @@ class ProgressSink:
             The journal is already initialized, complete, corrupt, or mismatched.
         """
         if self._last_hash is not None:
-            raise ValueError("progress_journal_initialized")
+            raise InternalInvariantError("progress_journal_initialized")
         self._handle.seek(0)
         loaded = _read_progress(
             self._handle,
@@ -300,7 +308,7 @@ class ProgressSink:
             legacy_digest=legacy_digest,
         )
         if loaded.footer is not None:
-            raise ValueError("resume_already_complete")
+            raise ResumeIdentityError("resume_already_complete")
         self._handle.seek(loaded.valid_bytes)
         if loaded.torn_lines:
             self._handle.truncate()
@@ -343,9 +351,9 @@ class ProgressSink:
             The writer is closed or its chain is uninitialized.
         """
         if self._handle.closed:
-            raise ValueError("progress_journal_closed")
+            raise InternalInvariantError("progress_journal_closed")
         if self._last_hash is None:
-            raise ValueError("progress_journal_uninitialized")
+            raise InternalInvariantError("progress_journal_uninitialized")
         body = {
             "stage": stage,
             "candidate": candidate,
@@ -360,7 +368,7 @@ class ProgressSink:
         """Sync ``summary`` in the completion footer and close the open writer."""
         if not self._handle.closed:
             if self._last_hash is None:
-                raise ValueError("progress_journal_uninitialized")
+                raise InternalInvariantError("progress_journal_uninitialized")
             self._write_raw(_canonical({"footer": {"complete": True, **summary}}))
             self.close()
 
@@ -381,11 +389,11 @@ class ProgressSink:
 def _reconstruct_observation(payload: Any) -> Observation:
     """Rebuild one Observation from its journal dict, strictly."""
     if type(payload) is not dict or frozenset(payload) != _RECORD_FIELDS:
-        raise ValueError("resume_progress_corrupt")
+        raise AdmissionError("resume_progress_corrupt")
     for field in ("input_ids", "output_ids"):
         ids = payload[field]
         if type(ids) is not list or any(type(t) is not int or t < 0 for t in ids):
-            raise ValueError("resume_progress_corrupt")
+            raise AdmissionError("resume_progress_corrupt")
     if (
         type(payload["candidate"]) is not str
         or type(payload["fixture"]) is not str
@@ -401,7 +409,7 @@ def _reconstruct_observation(payload: Any) -> Observation:
         or payload["status"] not in _STATUSES
         or type(payload["input_text"]) is not str
     ):
-        raise ValueError("resume_progress_corrupt")
+        raise AdmissionError("resume_progress_corrupt")
     return Observation(
         candidate=payload["candidate"],
         fixture=payload["fixture"],
@@ -441,18 +449,18 @@ def _read_progress(
     """
     header_line = handle.readline(_MAX_PROGRESS_LINE_BYTES + 1)
     if len(header_line) > _MAX_PROGRESS_LINE_BYTES or not header_line.endswith(b"\n"):
-        raise ValueError("resume_progress_corrupt")
+        raise AdmissionError("resume_progress_corrupt")
     try:
         first = json.loads(header_line)
     except (ValueError, UnicodeDecodeError):
-        raise ValueError("resume_progress_corrupt") from None
+        raise AdmissionError("resume_progress_corrupt") from None
     if type(first) is not dict or frozenset(first) != {"header"}:
-        raise ValueError("resume_progress_corrupt")
+        raise AdmissionError("resume_progress_corrupt")
     header = first["header"]
     if type(header) is not dict or header.get("schema") != PROGRESS_SCHEMA:
-        raise ValueError("resume_configuration_mismatch")
+        raise AdmissionError("resume_configuration_mismatch")
     if header.get("package_version") != expected_package_version:
-        raise ValueError("resume_configuration_mismatch")
+        raise ResumeIdentityError("resume_configuration_mismatch")
     actual_digest = header.get("configuration_digest")
     used_legacy_digest = (
         actual_digest != expected_digest
@@ -460,7 +468,7 @@ def _read_progress(
         and actual_digest == legacy_digest
     )
     if actual_digest != expected_digest and not used_legacy_digest:
-        raise ValueError("resume_configuration_mismatch")
+        raise ResumeIdentityError("resume_configuration_mismatch")
 
     search_plan = [(fmt.name, case.id) for fmt in formats for case in split.search]
     held_out_ids = [case.id for case in split.held_out]
@@ -480,21 +488,21 @@ def _read_progress(
         if not raw_line:
             break
         if len(raw_line) > _MAX_PROGRESS_LINE_BYTES:
-            raise ValueError("resume_progress_corrupt")
+            raise AdmissionError("resume_progress_corrupt")
         if footer is not None:
-            raise ValueError("resume_progress_corrupt")
+            raise AdmissionError("resume_progress_corrupt")
         if not raw_line.endswith(b"\n"):
             torn_lines = 1
             break
         try:
             entry = json.loads(raw_line)
         except (ValueError, UnicodeDecodeError):
-            raise ValueError("resume_progress_corrupt") from None
+            raise AdmissionError("resume_progress_corrupt") from None
         if type(entry) is dict and frozenset(entry) == {"footer"}:
             if type(entry["footer"]) is not dict:
-                raise ValueError("resume_progress_corrupt")
+                raise AdmissionError("resume_progress_corrupt")
             if entry["footer"].get("complete") is not True:
-                raise ValueError("resume_progress_corrupt")
+                raise AdmissionError("resume_progress_corrupt")
             footer = entry["footer"]
             valid_bytes += len(raw_line)
             continue
@@ -511,42 +519,42 @@ def _read_progress(
                 },
             )
         ):
-            raise ValueError("resume_progress_corrupt")
+            raise AdmissionError("resume_progress_corrupt")
         stage = entry["stage"]
         candidate = entry["candidate"]
         observation = _reconstruct_observation(entry["observation"])
         if observation.candidate != candidate:
-            raise ValueError("resume_progress_corrupt")
+            raise AdmissionError("resume_progress_corrupt")
         if search_terminal:
-            raise ValueError("resume_progress_corrupt")
+            raise AdmissionError("resume_progress_corrupt")
         if stage == "search":
             if search_index >= len(search_plan) or search_plan[search_index] != (
                 candidate,
                 observation.fixture,
             ):
-                raise ValueError("resume_progress_corrupt")
+                raise AdmissionError("resume_progress_corrupt")
             search_index += 1
             if observation.status != "completed":
                 search_terminal = True
         elif stage == "held_out":
             if search_index != len(search_plan):
-                raise ValueError("resume_stage_order_violation")
+                raise AdmissionError("resume_stage_order_violation")
             if candidate not in candidate_names:
-                raise ValueError("resume_progress_corrupt")
+                raise AdmissionError("resume_progress_corrupt")
             if held_candidate is None:
                 held_candidate = candidate
             if candidate != held_candidate:
-                raise ValueError("resume_progress_corrupt")
+                raise AdmissionError("resume_progress_corrupt")
             if held_index >= len(held_out_ids) or held_out_ids[held_index] != (observation.fixture):
-                raise ValueError("resume_progress_corrupt")
+                raise AdmissionError("resume_progress_corrupt")
             held_index += 1
             if observation.status != "completed":
                 search_terminal = True
         else:
-            raise ValueError("resume_progress_corrupt")
+            raise AdmissionError("resume_progress_corrupt")
         key = (stage, candidate, observation.fixture)
         if key in observations:
-            raise ValueError("resume_progress_corrupt")
+            raise AdmissionError("resume_progress_corrupt")
         observations[key] = observation
         last_hash = entry["cell_sha256"]
         valid_bytes += len(raw_line)

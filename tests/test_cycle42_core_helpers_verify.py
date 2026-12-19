@@ -425,12 +425,35 @@ def _rand_format(rng: random.Random) -> Format:
     )
 
 
+# A3 (cycle 254): the oracles specify ValueError-family behaviour, so
+# lab taxonomy subclasses normalize to "ValueError" by name (mutant
+# copies of core.py define their own class objects, so identity-based
+# isinstance against this module's import would miss them). Foreign
+# ValueError subclasses (e.g. UnicodeEncodeError) keep their names
+# and still diverge from the oracles.
+_LAB_FAMILY_NAMES = frozenset(
+    {
+        "LabValueError",
+        "InvalidInputError",
+        "AdmissionError",
+        "ResumeIdentityError",
+        "BudgetRefusalError",
+        "StackUnavailableError",
+        "ProtocolViolationError",
+        "InternalInvariantError",
+    }
+)
+
+
 def _outcome_of(func, *args, **kwargs):
     """Canonical outcome: ('ok', repr) or ('raise', exception type name)."""
     try:
         return ("ok", repr(func(*args, **kwargs)))
     except Exception as exc:  # noqa: BLE001 -- outcome comparison needs the type
-        return ("raise", type(exc).__name__)
+        name = type(exc).__name__
+        if name in _LAB_FAMILY_NAMES and isinstance(exc, ValueError):
+            name = "ValueError"
+        return ("raise", name)
 
 
 class TestTruncateTextTailDifferential(unittest.TestCase):

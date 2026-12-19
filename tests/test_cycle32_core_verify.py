@@ -1102,7 +1102,7 @@ MUTANTS: list[tuple[str, str, str, int]] = [
     (
         "M6_drop_final_user_turn_check",
         '        if messages[-1].role != "user":\n'
-        '            raise ValueError("This initial renderer requires a final user turn")\n',
+        '            raise InvalidInputError("This initial renderer requires a final user turn")\n',
         "",
         1,
     ),

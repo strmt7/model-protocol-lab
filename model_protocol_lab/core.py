@@ -12,6 +12,85 @@ from threading import Event
 from typing import Any, Literal, Protocol
 
 
+class LabValueError(ValueError):
+    """Base for the lab's refusal taxonomy; never raised directly.
+
+    Every lab refusal that historically escaped as a bare ``ValueError``
+    now escapes as one of the subclasses below, with the same message,
+    caught by the same handlers, and mapped to the same exit codes.
+    The split exists so an embedding consumer can distinguish failure
+    classes without matching message strings. Classification is by
+    what failed, not by message shape.
+    """
+
+
+class InvalidInputError(LabValueError):
+    """A caller-supplied value violates its stated contract.
+
+    Arguments, specifications, fixture authoring input, CLI-derived
+    request fields, and dataclass construction are validated here;
+    the same call with a corrected argument succeeds without touching
+    stored state or a backend.
+    """
+
+
+class AdmissionError(LabValueError):
+    """A stored lab artifact fails validation on load.
+
+    Bytes or dicts read from results files, bundles, datasets, probe
+    results, or report payloads fail schema, shape, pairing, digest,
+    or field validation. Checkpoint asset files are not admission
+    failures; they describe the stack (see ``StackUnavailableError``).
+    """
+
+
+class ResumeIdentityError(LabValueError):
+    """State offered for resumption does not match the frozen identity.
+
+    Progress journals, frozen-protocol bindings, configuration
+    digests, and asset digests recorded when work was frozen are
+    compared against what resumption offers; a mismatch refuses here.
+    """
+
+
+class BudgetRefusalError(LabValueError):
+    """A declared budget, cap, or size limit refuses valid work.
+
+    Budget preflights, context and batch limits, oversized inputs,
+    and per-request caps refuse work whose identity and inputs are
+    otherwise acceptable.
+    """
+
+
+class StackUnavailableError(LabValueError):
+    """The checkpoint or serving stack cannot serve as declared.
+
+    Unavailable or unpinned checkpoints, unreachable endpoints,
+    unsupported model types or layouts, unsafe or missing assets,
+    tokenizer and vocabulary mismatches, and unplumbable specials
+    refuse here.
+    """
+
+
+class ProtocolViolationError(LabValueError):
+    """Data produced by measurement breaks the measurement contract.
+
+    Backend returns, observations, counts, classifications, and
+    round-trips that are internally inconsistent or violate the
+    protocol they were measured under refuse here. The same-shaped
+    codes inside stored-payload validators are admission failures.
+    """
+
+
+class InternalInvariantError(LabValueError):
+    """A state the construction makes unreachable was reached.
+
+    Journal state-machine misuse, generation non-termination, and
+    values outside frozen bands are programmer errors surfaced
+    fail-closed rather than allowed to propagate silently.
+    """
+
+
 @dataclass(frozen=True)
 class Message:
     """A single conversation turn: a role ("user" or "assistant") plus text content.
@@ -25,9 +104,9 @@ class Message:
     def __post_init__(self) -> None:
         """Validate the role and content types at construction."""
         if self.role not in ("user", "assistant"):
-            raise ValueError("Only user/assistant roles are supported")
+            raise InvalidInputError("Only user/assistant roles are supported")
         if type(self.content) is not str:
-            raise ValueError("Message content must be a string")
+            raise InvalidInputError("Message content must be a string")
 
 
 @dataclass(frozen=True)
@@ -66,14 +145,14 @@ class Format:
         """Validate the format text fields at construction."""
         fields = (self.name, self.bos, self.user_prefix, self.assistant_prefix, self.turn_end)
         if any(type(value) is not str for value in fields):
-            raise ValueError("Format text fields must be strings")
+            raise InvalidInputError("Format text fields must be strings")
         if not self.name.strip():
-            raise ValueError("Format name must be nonblank")
+            raise InvalidInputError("Format name must be nonblank")
         if type(self.repeat_bos) is not bool:
-            raise ValueError("repeat_bos must be a bool")
+            raise InvalidInputError("repeat_bos must be a bool")
         for optional in (self.user_turn_end, self.assistant_turn_end, self.open_suffix):
             if optional is not None and type(optional) is not str:
-                raise ValueError("Optional Format fields must be strings or None")
+                raise InvalidInputError("Optional Format fields must be strings or None")
 
     def render(self, messages: tuple[Message, ...]) -> str:
         """Render alternate user and assistant turns with an open reply slot.
@@ -101,14 +180,14 @@ class Format:
             or not messages
             or any(type(message) is not Message for message in messages)
         ):
-            raise ValueError("Messages must be a nonempty tuple of Message")
+            raise InvalidInputError("Messages must be a nonempty tuple of Message")
         if messages[-1].role != "user":
-            raise ValueError("This initial renderer requires a final user turn")
+            raise InvalidInputError("This initial renderer requires a final user turn")
         parts = [self.bos]
         for index, message in enumerate(messages):
             expected = "user" if index % 2 == 0 else "assistant"
             if message.role != expected:
-                raise ValueError("Messages must alternate, starting with user")
+                raise InvalidInputError("Messages must alternate, starting with user")
             if index and self.repeat_bos:
                 parts.append(self.bos)
             prefix = self.user_prefix if message.role == "user" else self.assistant_prefix
@@ -181,17 +260,17 @@ class Fixture:
     def __post_init__(self) -> None:
         """Validate the fixture identity fields at construction."""
         if type(self.id) is not str or not self.id.strip():
-            raise ValueError("Fixture ID must be a nonblank string")
+            raise InvalidInputError("Fixture ID must be a nonblank string")
         if type(self.group) is not str or not self.group.strip():
-            raise ValueError("Fixture group must be a nonblank string")
+            raise InvalidInputError("Fixture group must be a nonblank string")
         if type(self.expected) is not str:
-            raise ValueError("Expected answer must be a string")
+            raise InvalidInputError("Expected answer must be a string")
         if (
             type(self.messages) is not tuple
             or not self.messages
             or any(type(message) is not Message for message in self.messages)
         ):
-            raise ValueError("Fixture messages must be a nonempty tuple")
+            raise InvalidInputError("Fixture messages must be a nonempty tuple")
 
 
 @dataclass(frozen=True)
@@ -215,10 +294,10 @@ class Split:
             or not self.search
             or not self.held_out
         ):
-            raise ValueError("Both splits must be nonempty tuples")
+            raise InvalidInputError("Both splits must be nonempty tuples")
         all_cases = self.search + self.held_out
         if any(type(case) is not Fixture for case in all_cases):
-            raise ValueError("Splits must contain Fixture values")
+            raise InvalidInputError("Splits must contain Fixture values")
 
         # Unicode canonicity: NFD/NFC variants of the same visual string must
         # not evade the uniqueness and leakage checks below (a visually
@@ -232,9 +311,9 @@ class Split:
             return unicodedata.normalize("NFC", value)
 
         if len({_nfc(case.id) for case in all_cases}) != len(all_cases):
-            raise ValueError("Fixture IDs must be globally unique")
+            raise InvalidInputError("Fixture IDs must be globally unique")
         if {_nfc(c.group) for c in self.search} & {_nfc(c.group) for c in self.held_out}:
-            raise ValueError("Related fixtures cannot cross the split")
+            raise InvalidInputError("Related fixtures cannot cross the split")
 
         def message_key(case: Fixture) -> tuple[tuple[str, str], ...]:
             """Return the message key."""
@@ -243,7 +322,7 @@ class Split:
         if {message_key(case) for case in self.search} & {
             message_key(case) for case in self.held_out
         }:
-            raise ValueError("Identical message inputs cannot cross the split")
+            raise InvalidInputError("Identical message inputs cannot cross the split")
 
 
 @dataclass(frozen=True)
@@ -382,7 +461,7 @@ class _TokenBudget:
     def charge(self, observation: Observation) -> None:
         tokens = len(observation.input_ids) + len(observation.output_ids)
         if tokens > self.remaining:
-            raise ValueError("resume_observations_exceed_accepted_budget")
+            raise BudgetRefusalError("resume_observations_exceed_accepted_budget")
         self.remaining -= tokens
 
 
@@ -402,31 +481,31 @@ class EvaluationReport:
     def __post_init__(self) -> None:
         """Validate the report counts and observations at construction."""
         if type(self.planned_count) is not int or self.planned_count < 1:
-            raise ValueError("planned_count must be a positive integer")
+            raise InvalidInputError("planned_count must be a positive integer")
         if type(self.observations) is not tuple or any(
             type(item) is not Observation for item in self.observations
         ):
-            raise ValueError("observations must be a tuple of Observation")
+            raise InvalidInputError("observations must be a tuple of Observation")
         if self.status not in ("completed", "cancelled", "failed"):
-            raise ValueError("Invalid report status")
+            raise InvalidInputError("Invalid report status")
         if len(self.observations) > self.planned_count:
-            raise ValueError("Attempts cannot exceed planned_count")
+            raise ProtocolViolationError("Attempts cannot exceed planned_count")
         for index, observation in enumerate(self.observations):
             if observation.status not in ("completed", "cancelled", "failed"):
-                raise ValueError("Invalid observation status")
+                raise InvalidInputError("Invalid observation status")
             if observation.status != "completed" and (
                 index != len(self.observations) - 1 or observation.status != self.status
             ):
-                raise ValueError("Only the final attempt may be incomplete")
+                raise ProtocolViolationError("Only the final attempt may be incomplete")
         if self.status == "completed" and (
             len(self.observations) != self.planned_count
             or any(item.status != "completed" for item in self.observations)
         ):
-            raise ValueError("A completed report must cover every fixture")
+            raise ProtocolViolationError("A completed report must cover every fixture")
         if self.status == "failed" and (
             not self.observations or self.observations[-1].status != "failed"
         ):
-            raise ValueError("A failed report needs a failed observation")
+            raise ProtocolViolationError("A failed report needs a failed observation")
 
     @property
     def attempted_count(self) -> int:
@@ -540,7 +619,7 @@ def first_boundary(tokens: tuple[int, ...], stop: tuple[int, ...]) -> int | None
         A sequence has no length or ``tokens`` cannot be sliced.
     """
     if not stop:
-        raise ValueError("A nonempty boundary is required")
+        raise InvalidInputError("A nonempty boundary is required")
     for index in range(len(tokens) - len(stop) + 1):
         if tokens[index : index + len(stop)] == stop:
             return index
@@ -553,7 +632,7 @@ _TEMPLATE_DIFF_CHECK_INTERVAL = 4096
 def _check_template_diff_deadline(deadline: float) -> None:
     """Stop the scan when its shared monotonic deadline expires."""
     if time.monotonic() > deadline:
-        raise ValueError("template_diff_too_fragmented")
+        raise BudgetRefusalError("template_diff_too_fragmented")
 
 
 def _longest_template_match(
@@ -629,7 +708,7 @@ def template_diff(
         with the code ``template_diff_too_fragmented``.
     """
     if not _valid_token_ids(hand_ids) or not _valid_token_ids(template_ids):
-        raise ValueError("template_diff needs tuples of token IDs")
+        raise InvalidInputError("template_diff needs tuples of token IDs")
     if hand_ids == template_ids:
         return ()
     deadline = time.monotonic() + _deadline_s
@@ -713,11 +792,11 @@ def check_boundary_portability(
         ``ValueError``.
     """
     if type(boundary_text) is not str or not boundary_text:
-        raise ValueError("boundary_text must be a nonempty string")
+        raise InvalidInputError("boundary_text must be a nonempty string")
     if not _valid_token_ids(primary_ids, nonempty=True):
-        raise ValueError("primary_ids must be a nonempty tuple of token IDs")
+        raise InvalidInputError("primary_ids must be a nonempty tuple of token IDs")
     if not callable(secondary_encode):
-        raise ValueError("secondary_encode must be callable")
+        raise InvalidInputError("secondary_encode must be callable")
     try:
         secondary_ids = secondary_encode(boundary_text)
     except Exception:  # noqa: BLE001 -- portability probe must not fail its caller
@@ -786,18 +865,18 @@ def template_tokenizer_compatibility(
         Per-literal observations and a verdict for the three tokenizer checks.
     """
     if type(name) is not str or not name:
-        raise ValueError("name must be a nonempty string")
+        raise InvalidInputError("name must be a nonempty string")
     if type(inventory) is not tuple or any(
         type(token) is not str or not token for token in inventory
     ):
-        raise ValueError("inventory must be a tuple of nonempty strings")
+        raise InvalidInputError("inventory must be a tuple of nonempty strings")
     if type(registered_tokens) is not dict or any(
         type(token) is not str or type(token_id) is not int or token_id < 0
         for token, token_id in registered_tokens.items()
     ):
-        raise ValueError("registered_tokens must map strings to non-negative int ids")
+        raise InvalidInputError("registered_tokens must map strings to non-negative int ids")
     if not callable(secondary_encode):
-        raise ValueError("secondary_encode must be callable")
+        raise InvalidInputError("secondary_encode must be callable")
 
     token_rows: list[dict[str, Any]] = []
     for token in inventory:
@@ -907,10 +986,10 @@ def truncate_text_tail(text: str, drop_bytes: int) -> str | None:
         The prompt contains a code point that UTF-8 cannot encode.
     """
     if type(text) is not str or type(drop_bytes) is not int:
-        raise ValueError("truncate_text_tail needs a string and an integer")
+        raise InvalidInputError("truncate_text_tail needs a string and an integer")
     raw = text.encode("utf-8")
     if not 1 <= drop_bytes < len(raw):
-        raise ValueError("drop_bytes must lie within the text's byte length")
+        raise InvalidInputError("drop_bytes must lie within the text's byte length")
     try:
         return raw[:-drop_bytes].decode("utf-8")
     except UnicodeDecodeError:
@@ -1117,25 +1196,25 @@ def evaluate(
         Arguments or replay observations violate the evaluation contract.
     """
     if type(candidate) is not Format:
-        raise ValueError("candidate must be a Format")
+        raise InvalidInputError("candidate must be a Format")
     if type(cases) is not tuple or not cases or any(type(case) is not Fixture for case in cases):
-        raise ValueError("cases must be a nonempty tuple of Fixture")
+        raise InvalidInputError("cases must be a nonempty tuple of Fixture")
     if len({unicodedata.normalize("NFC", case.id) for case in cases}) != len(cases):
         # NFC-normalized like Split's global uniqueness check, so canonically
         # equivalent IDs (NFD vs NFC) cannot evade this check either.
-        raise ValueError("Evaluation fixture IDs must be unique")
+        raise InvalidInputError("Evaluation fixture IDs must be unique")
     if type(max_new_tokens) is not int or not 1 <= max_new_tokens <= 4096:
-        raise ValueError("Output cap must be an integer between 1 and 4096")
+        raise BudgetRefusalError("Output cap must be an integer between 1 and 4096")
     if not _valid_token_ids(boundary, nonempty=True):
-        raise ValueError("Boundary must be a nonempty tuple of token IDs")
+        raise InvalidInputError("Boundary must be a nonempty tuple of token IDs")
     if type(seed) is not int or not 0 <= seed < 2**64:
-        raise ValueError("seed must be an unsigned 64-bit integer")
+        raise InvalidInputError("seed must be an unsigned 64-bit integer")
     if cancel is not None and not isinstance(cancel, Event):
-        raise ValueError("cancel must be a threading.Event")
+        raise InvalidInputError("cancel must be a threading.Event")
     if on_observation is not None and not callable(on_observation):
-        raise ValueError("on_observation must be callable")
+        raise InvalidInputError("on_observation must be callable")
     if prior_observations is not None and not isinstance(prior_observations, Mapping):
-        raise ValueError("prior_observations must be a mapping of fixture ID to Observation")
+        raise InvalidInputError("prior_observations must be a mapping of fixture ID to Observation")
     event = cancel if cancel is not None else Event()
     records: list[Observation] = []
 
@@ -1219,7 +1298,7 @@ def evaluate(
                         prior, candidate, case, backend, boundary, max_new_tokens
                     )
                 ):
-                    raise ValueError("prior observation does not match this evaluation")
+                    raise ResumeIdentityError("prior observation does not match this evaluation")
                 records.append(prior)
                 if prior.status != "completed":
                     return report(prior.status)
