@@ -21,7 +21,7 @@ from .backends import (
     _verify_manifest_fingerprints,
 )
 from .catalog import candidates
-from .core import Format, Message
+from .core import Format, Message, ProtocolViolationError
 from .datasets import load_dataset
 from .doctor import _build_primary_tokenizer, _tokenizer_file
 from .experiments_core import candidate_fingerprint
@@ -41,7 +41,7 @@ _GOLDEN: tuple[tuple[Message, ...], ...] = (
 )
 
 
-class _ContractError(ValueError):
+class _ContractError(ProtocolViolationError):
     """A fixed public diagnostic for artifact admission and verification."""
 
 

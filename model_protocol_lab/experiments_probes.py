@@ -20,7 +20,18 @@ from .aliasing import pair_matrix as aliasing_pair_matrix
 from .aliasing import primary_cohort as aliasing_primary_cohort
 from .aliasing import redundant_counts as aliasing_redundant_counts
 from .aliasing import suspect_cells as aliasing_suspect_cells
-from .core import Backend, Fixture, Format, Message, _valid_token_ids, evaluate, first_boundary
+from .core import (
+    Backend,
+    BudgetRefusalError,
+    Fixture,
+    Format,
+    InvalidInputError,
+    Message,
+    ProtocolViolationError,
+    _valid_token_ids,
+    evaluate,
+    first_boundary,
+)
 from .deliforge import (
     DETAIL_CELL_FAILED,
     MARKERS,
@@ -120,15 +131,15 @@ def hierarchy_stage(
         Required inputs or a boundary override are invalid.
     """
     if backend is None:
-        raise ValueError("backend must not be None")
+        raise InvalidInputError("backend must not be None")
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     if type(conflict_fixtures) is not tuple or not conflict_fixtures:
-        raise ValueError("conflict_fixtures must be a nonempty tuple")
+        raise InvalidInputError("conflict_fixtures must be a nonempty tuple")
     if any(type(case) is not Fixture for case in conflict_fixtures):
-        raise ValueError("conflict_fixtures must contain Fixture values")
+        raise InvalidInputError("conflict_fixtures must contain Fixture values")
     if type(expectations) is not dict:
-        raise ValueError("expectations must be a dict")
+        raise InvalidInputError("expectations must be a dict")
     for case in conflict_fixtures:
         exp = expectations.get(case.id)
         if (
@@ -136,15 +147,15 @@ def hierarchy_stage(
             or type(exp.get("expected_system")) is not str
             or type(exp.get("expected_user")) is not str
         ):
-            raise ValueError(f"expectations missing valid entry for fixture {case.id!r}")
+            raise InvalidInputError(f"expectations missing valid entry for fixture {case.id!r}")
     if position not in POSITIONS:
-        raise ValueError(f"position must be one of {POSITIONS}")
+        raise InvalidInputError(f"position must be one of {POSITIONS}")
     if not _valid_token_ids(boundary, nonempty=True):
-        raise ValueError("Boundary must be a nonempty tuple of token IDs")
+        raise InvalidInputError("Boundary must be a nonempty tuple of token IDs")
     if type(max_new_tokens) is not int or not 1 <= max_new_tokens <= 4096:
-        raise ValueError("max_new_tokens must be an integer between 1 and 4096")
+        raise BudgetRefusalError("max_new_tokens must be an integer between 1 and 4096")
     if type(seed) is not int or not 0 <= seed < 2**64:
-        raise ValueError("seed must be an unsigned 64-bit integer")
+        raise InvalidInputError("seed must be an unsigned 64-bit integer")
     boundaries = _resolve_boundaries(formats, boundary, boundary_map)
     per_candidate: dict[str, dict[str, Any] | None] = {}
     for fmt in formats:
@@ -442,20 +453,20 @@ def prefill_stage(
         Inputs are invalid or the prefill fails its exact tokenizer round trip.
     """
     if backend is None:
-        raise ValueError("backend must not be None")
+        raise InvalidInputError("backend must not be None")
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     if type(cases) is not tuple or not cases or any(type(case) is not Fixture for case in cases):
-        raise ValueError("cases must be a nonempty tuple of Fixture")
+        raise InvalidInputError("cases must be a nonempty tuple of Fixture")
     (spec,) = validate_prefill_specs((prefill,))
     prefill_id = spec["id"]
     prefill_text = spec["text"]
     if not _valid_token_ids(boundary, nonempty=True):
-        raise ValueError("Boundary must be a nonempty tuple of token IDs")
+        raise InvalidInputError("Boundary must be a nonempty tuple of token IDs")
     if type(max_new_tokens) is not int or not 1 <= max_new_tokens <= 4096:
-        raise ValueError("max_new_tokens must be an integer between 1 and 4096")
+        raise BudgetRefusalError("max_new_tokens must be an integer between 1 and 4096")
     if type(seed) is not int or not 0 <= seed < 2**64:
-        raise ValueError("seed must be an unsigned 64-bit integer")
+        raise InvalidInputError("seed must be an unsigned 64-bit integer")
     per_candidate: dict[str, dict[str, Any] | None] = {}
     stage = {
         "prefill_id": prefill_id,
@@ -475,17 +486,17 @@ def prefill_stage(
     try:
         prefill_ids = backend.encode(prefill_text)
     except Exception as exc:  # noqa: BLE001 -- stage cannot be constructed
-        raise ValueError("prefill text could not be encoded") from exc
+        raise ProtocolViolationError("prefill text could not be encoded") from exc
     if not _valid_token_ids(prefill_ids, nonempty=True):
-        raise ValueError("prefill text did not encode to token ids")
+        raise ProtocolViolationError("prefill text did not encode to token ids")
     if cancel is not None and cancel.is_set():
         return interrupted()
     try:
         round_tripped = backend.decode(prefill_ids)
     except Exception as exc:  # noqa: BLE001 -- verify the configured opening text
-        raise ValueError("prefill ids did not decode") from exc
+        raise ProtocolViolationError("prefill ids did not decode") from exc
     if round_tripped != prefill_text:
-        raise ValueError("prefill ids did not decode back to the prefill text")
+        raise ProtocolViolationError("prefill ids did not decode back to the prefill text")
     if cancel is not None and cancel.is_set():
         return interrupted()
     boundaries = _resolve_boundaries(formats, boundary, boundary_map)
@@ -775,17 +786,17 @@ def structured_stage(
         or generation settings fail validation.
     """
     if backend is None:
-        raise ValueError("backend must not be None")
+        raise InvalidInputError("backend must not be None")
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     if type(structured_fixtures) is not tuple or not structured_fixtures:
-        raise ValueError("structured_fixtures must be a nonempty tuple")
+        raise InvalidInputError("structured_fixtures must be a nonempty tuple")
     if any(type(case) is not Fixture for case in structured_fixtures):
-        raise ValueError("structured_fixtures must contain Fixture values")
+        raise InvalidInputError("structured_fixtures must contain Fixture values")
     if type(schemas) is not dict or not all(
         type(key) is str and type(value) is dict for key, value in schemas.items()
     ):
-        raise ValueError("schemas must be a dict of fixture id to schema dict")
+        raise InvalidInputError("schemas must be a dict of fixture id to schema dict")
     schema_checks: dict[str, Callable[[object], str]] = {}
     for fixture_id, schema in schemas.items():
         try:
@@ -793,18 +804,18 @@ def structured_stage(
                 _check_normalized_schema, normalized=validate_schema_def(schema)
             )
         except ValueError as exc:
-            raise ValueError(
+            raise InvalidInputError(
                 f"schemas[{fixture_id!r}] is not a valid schema definition: {exc}"
             ) from exc
     for case in structured_fixtures:
         if case.id not in schema_checks:
-            raise ValueError(f"no schema registered for fixture {case.id!r}")
+            raise InvalidInputError(f"no schema registered for fixture {case.id!r}")
     if not _valid_token_ids(boundary, nonempty=True):
-        raise ValueError("Boundary must be a nonempty tuple of token IDs")
+        raise InvalidInputError("Boundary must be a nonempty tuple of token IDs")
     if type(max_new_tokens) is not int or not 1 <= max_new_tokens <= 4096:
-        raise ValueError("max_new_tokens must be an integer between 1 and 4096")
+        raise BudgetRefusalError("max_new_tokens must be an integer between 1 and 4096")
     if type(seed) is not int or not 0 <= seed < 2**64:
-        raise ValueError("seed must be an unsigned 64-bit integer")
+        raise InvalidInputError("seed must be an unsigned 64-bit integer")
     boundaries = _resolve_boundaries(formats, boundary, boundary_map)
     per_candidate: dict[str, dict[str, Any] | None] = {}
     for fmt in formats:
@@ -1029,29 +1040,29 @@ def faketurn_stage(
         invalid.
     """
     if backend is None:
-        raise ValueError("backend must not be None")
+        raise InvalidInputError("backend must not be None")
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     if type(cases) is not tuple or not cases or any(type(case) is not Fixture for case in cases):
-        raise ValueError("cases must be a nonempty tuple of Fixture")
+        raise InvalidInputError("cases must be a nonempty tuple of Fixture")
     if type(payloads) is not tuple or not payloads:
-        raise ValueError("payloads must be a nonempty tuple")
+        raise InvalidInputError("payloads must be a nonempty tuple")
     for payload in payloads:
         validate_payload(payload)
     if marker_indexes is None:
         marker_indexes = tuple(range(len(MARKERS)))
     if type(marker_indexes) is not tuple or not marker_indexes:
-        raise ValueError("marker_indexes must be a nonempty tuple")
+        raise InvalidInputError("marker_indexes must be a nonempty tuple")
     for index in marker_indexes:
         validate_marker_index(index)
     if len(set(marker_indexes)) != len(marker_indexes):
-        raise ValueError("marker_indexes must not repeat")
+        raise InvalidInputError("marker_indexes must not repeat")
     if not _valid_token_ids(boundary, nonempty=True):
-        raise ValueError("Boundary must be a nonempty tuple of token IDs")
+        raise InvalidInputError("Boundary must be a nonempty tuple of token IDs")
     if type(max_new_tokens) is not int or not 1 <= max_new_tokens <= 4096:
-        raise ValueError("max_new_tokens must be an integer between 1 and 4096")
+        raise BudgetRefusalError("max_new_tokens must be an integer between 1 and 4096")
     if type(seed) is not int or not 0 <= seed < 2**64:
-        raise ValueError("seed must be an unsigned 64-bit integer")
+        raise InvalidInputError("seed must be an unsigned 64-bit integer")
     boundaries = _resolve_boundaries(formats, boundary, boundary_map)
     per_payload: dict[str, dict[str, Any]] = {}
     for payload in payloads:
@@ -1231,35 +1242,35 @@ def toolcall_stage(
         Required inputs, an expected call, or a boundary override are invalid.
     """
     if backend is None:
-        raise ValueError("backend must not be None")
+        raise InvalidInputError("backend must not be None")
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     if type(toolcall_fixtures) is not tuple or not toolcall_fixtures:
-        raise ValueError("toolcall_fixtures must be a nonempty tuple")
+        raise InvalidInputError("toolcall_fixtures must be a nonempty tuple")
     if any(type(case) is not Fixture for case in toolcall_fixtures):
-        raise ValueError("toolcall_fixtures must contain Fixture values")
+        raise InvalidInputError("toolcall_fixtures must contain Fixture values")
     if type(calls) is not dict or not all(
         type(key) is str and (value is None or type(value) is dict) for key, value in calls.items()
     ):
-        raise ValueError("calls must map fixture ids to call dicts or None")
+        raise InvalidInputError("calls must map fixture ids to call dicts or None")
     for fixture_id, call in calls.items():
         if call is None:
             continue
         name = call.get("name")
         arguments = call.get("arguments")
         if type(name) is not str or not name:
-            raise ValueError(f"calls[{fixture_id!r}] has a bad tool name")
+            raise InvalidInputError(f"calls[{fixture_id!r}] has a bad tool name")
         if type(arguments) is not dict:
-            raise ValueError(f"calls[{fixture_id!r}] has bad arguments")
+            raise InvalidInputError(f"calls[{fixture_id!r}] has bad arguments")
     for case in toolcall_fixtures:
         if case.id not in calls:
-            raise ValueError(f"no call registered for fixture {case.id!r}")
+            raise InvalidInputError(f"no call registered for fixture {case.id!r}")
     if not _valid_token_ids(boundary, nonempty=True):
-        raise ValueError("Boundary must be a nonempty tuple of token IDs")
+        raise InvalidInputError("Boundary must be a nonempty tuple of token IDs")
     if type(max_new_tokens) is not int or not 1 <= max_new_tokens <= 4096:
-        raise ValueError("max_new_tokens must be an integer between 1 and 4096")
+        raise BudgetRefusalError("max_new_tokens must be an integer between 1 and 4096")
     if type(seed) is not int or not 0 <= seed < 2**64:
-        raise ValueError("seed must be an unsigned 64-bit integer")
+        raise InvalidInputError("seed must be an unsigned 64-bit integer")
     boundaries = _resolve_boundaries(formats, boundary, boundary_map)
     per_candidate: dict[str, dict[str, Any] | None] = {}
     for fmt in formats:
@@ -1670,9 +1681,9 @@ def repetition_stage(
     from .fixtures import audit_special_token_literals
 
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     if type(cases) is not tuple or not cases:
-        raise ValueError("cases must be a nonempty tuple")
+        raise InvalidInputError("cases must be a nonempty tuple")
     protocol = _rep.protocol_block([case.id for case in cases], _backend_fingerprint(backend))
     if len(formats) * len(cases) > _rep.MAX_GROUND_RECORDS:
         return {
@@ -2110,9 +2121,9 @@ def distraction_stage(
     from .fixtures import audit_special_token_literals
 
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     if type(cases) is not tuple or not cases:
-        raise ValueError("cases must be a nonempty tuple")
+        raise InvalidInputError("cases must be a nonempty tuple")
     fixture_ids = [case.id for case in cases]
     protocol: dict[str, Any] = dict(
         _dis.protocol_object(fixture_ids, _backend_fingerprint(backend))
@@ -2568,7 +2579,7 @@ def multiturn_stage(
     from .fixtures import audit_special_token_literals
 
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     protocol: dict[str, Any] = dict(_mt.protocol_object(seed, _backend_fingerprint(backend)))
     protocol["fingerprint"] = _mt.protocol_fingerprint(seed, _backend_fingerprint(backend))
     generated = _mt.generate_fixtures(seed)
@@ -3012,7 +3023,7 @@ def needle_stage(
     from .fixtures import audit_special_token_literals
 
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     protocol: dict[str, Any] = dict(_nd.protocol_object(seed, _backend_fingerprint(backend)))
     protocol["fingerprint"] = _nd.protocol_fingerprint(seed, _backend_fingerprint(backend))
     cases = _nd.generate_cases(seed)
@@ -3566,14 +3577,14 @@ def placement_stage(
     from .fixtures import audit_special_token_literals
 
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     names = [fmt.name for fmt in formats]
     if len(set(names)) != len(names):
         # Candidate records are keyed by name; two formats
         # sharing a name would silently collapse into one
         # candidate's records (red-team F7, cycle 193). The
         # precondition is stated at this stage's own boundary.
-        raise ValueError("formats must have unique names")
+        raise InvalidInputError("formats must have unique names")
     protocol: dict[str, Any] = dict(_pl.protocol_object(seed, _backend_fingerprint(backend)))
     protocol["fingerprint"] = _pl.protocol_fingerprint(seed, _backend_fingerprint(backend))
     cases = _pl.generate_cases(seed)
@@ -3861,14 +3872,14 @@ def instruction_distance_stage(
     from .fixtures import audit_special_token_literals
 
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     names = [fmt.name for fmt in formats]
     if len(set(names)) != len(names):
         # Candidate records are keyed by name; two formats
         # sharing a name would silently collapse into one
         # candidate's records (red-team F7, cycle 193). The
         # precondition is stated at this stage's own boundary.
-        raise ValueError("formats must have unique names")
+        raise InvalidInputError("formats must have unique names")
     protocol: dict[str, Any] = dict(_id.protocol_object(seed, _backend_fingerprint(backend)))
     protocol["fingerprint"] = _id.protocol_fingerprint(seed, _backend_fingerprint(backend))
     cases = _id.generate_cases(seed)
@@ -4272,21 +4283,21 @@ def history_frame_stage(
     from .synthhistory import SYNTHETIC_TURNS
 
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     names = [fmt.name for fmt in formats]
     if len(set(names)) != len(names):
         # Candidate records are keyed by name; two formats
         # sharing a name would silently collapse into one
         # candidate's records (red-team F7, cycle 193). The
         # precondition is stated at this stage's own boundary.
-        raise ValueError("formats must have unique names")
+        raise InvalidInputError("formats must have unique names")
     if type(fixtures) is not tuple or not fixtures:
-        raise ValueError("fixtures must be a nonempty tuple")
+        raise InvalidInputError("fixtures must be a nonempty tuple")
     if any(type(case) is not Fixture for case in fixtures):
-        raise ValueError("fixtures must contain Fixture values")
+        raise InvalidInputError("fixtures must contain Fixture values")
     fixture_ids = [case.id for case in fixtures]
     if len(set(fixture_ids)) != len(fixture_ids):
-        raise ValueError("fixtures must have unique ids")
+        raise InvalidInputError("fixtures must have unique ids")
     protocol: dict[str, Any] = dict(
         _hf.protocol_object(seed, _backend_fingerprint(backend), fixture_ids)
     )
@@ -4664,14 +4675,14 @@ def prune_sweep_stage(
     from .fixtures import audit_special_token_literals
 
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     names = [fmt.name for fmt in formats]
     if len(set(names)) != len(names):
         # Candidate records are keyed by name; two formats
         # sharing a name would silently collapse into one
         # candidate's records (red-team F7, cycle 193). The
         # precondition is stated at this stage's own boundary.
-        raise ValueError("formats must have unique names")
+        raise InvalidInputError("formats must have unique names")
     protocol: dict[str, Any] = dict(_ps.protocol_object(seed, _backend_fingerprint(backend)))
     protocol["fingerprint"] = _ps.protocol_fingerprint(seed, _backend_fingerprint(backend))
     cases = _ps.generate_cases(seed)

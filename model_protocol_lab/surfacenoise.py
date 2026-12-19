@@ -38,7 +38,18 @@ from html import escape
 from pathlib import Path
 from typing import Any, Literal
 
-from .core import Backend, Fixture, Generation, Message, _valid_generation, first_boundary
+from .core import (
+    AdmissionError,
+    Backend,
+    BudgetRefusalError,
+    Fixture,
+    Generation,
+    InvalidInputError,
+    Message,
+    ResumeIdentityError,
+    _valid_generation,
+    first_boundary,
+)
 from .perturbation import PERTURBATION_OPERATORS, perturb_text
 
 PROBE_NAME = "surface-noise-probe"
@@ -89,26 +100,26 @@ _BIDI_CONTROLS = frozenset(
 def _check_prompt(prompt_text: Any) -> str:
     """Check prompt."""
     if type(prompt_text) is not str:
-        raise ValueError("prompt_text must be a string")
+        raise InvalidInputError("prompt_text must be a string")
     if len(prompt_text) > MAX_PROMPT_CHARS:
-        raise ValueError(f"prompt_text exceeds {MAX_PROMPT_CHARS} characters")
+        raise BudgetRefusalError(f"prompt_text exceeds {MAX_PROMPT_CHARS} characters")
     return prompt_text
 
 
 def _check_fixtures(fixtures: Any) -> tuple[Fixture, ...]:
     """Check fixtures."""
     if type(fixtures) is not tuple or not fixtures:
-        raise ValueError("fixtures must be a nonempty tuple of Fixture")
+        raise InvalidInputError("fixtures must be a nonempty tuple of Fixture")
     if any(type(case) is not Fixture for case in fixtures):
-        raise ValueError("fixtures must be a nonempty tuple of Fixture")
+        raise InvalidInputError("fixtures must be a nonempty tuple of Fixture")
     if len(fixtures) > MAX_FIXTURES:
-        raise ValueError(f"at most {MAX_FIXTURES} fixtures per probe run")
+        raise BudgetRefusalError(f"at most {MAX_FIXTURES} fixtures per probe run")
     if len({case.id for case in fixtures}) != len(fixtures):
-        raise ValueError("fixture ids must be unique")
+        raise InvalidInputError("fixture ids must be unique")
     for case in fixtures:
         for message in case.messages:
             if len(message.content) > MAX_FIXTURE_MESSAGE_CHARS:
-                raise ValueError(
+                raise BudgetRefusalError(
                     f"fixture {case.id!r} message exceeds {MAX_FIXTURE_MESSAGE_CHARS} characters"
                 )
     return fixtures
@@ -121,21 +132,21 @@ def _check_boundary(boundary: Any) -> tuple[int, ...]:
         or not boundary
         or any(type(t) is not int or t < 0 for t in boundary)
     ):
-        raise ValueError("boundary must be a nonempty tuple of token ids")
+        raise InvalidInputError("boundary must be a nonempty tuple of token ids")
     return boundary
 
 
 def _check_max_new_tokens(value: Any) -> int:
     """Check max new tokens."""
     if type(value) is not int or isinstance(value, bool) or not 1 <= value <= 4096:
-        raise ValueError("max_new_tokens must be an integer between 1 and 4096")
+        raise BudgetRefusalError("max_new_tokens must be an integer between 1 and 4096")
     return value
 
 
 def _check_seed(seed: Any) -> int:
     """Check seed."""
     if type(seed) is not int or isinstance(seed, bool) or not 0 <= seed < 2**64:
-        raise ValueError("seed must be an unsigned 64-bit integer")
+        raise InvalidInputError("seed must be an unsigned 64-bit integer")
     return seed
 
 
@@ -219,7 +230,7 @@ def freeze_surface_noise_protocol(
         The frozen measurement protocol record.
     """
     if type(backend_fingerprint) is not str or not backend_fingerprint:
-        raise ValueError("backend_fingerprint must be a nonempty string")
+        raise InvalidInputError("backend_fingerprint must be a nonempty string")
     fixtures = _check_fixtures(fixtures)
     return {
         "instrument": PROBE_NAME,
@@ -278,25 +289,25 @@ def verify_protocol(
         The protocol, on success (fail-closed).
     """
     if type(protocol) is not dict:
-        raise ValueError("protocol must be the dict from freeze_surface_noise_protocol")
+        raise InvalidInputError("protocol must be the dict from freeze_surface_noise_protocol")
     if type(backend_fingerprint) is not str or not backend_fingerprint:
-        raise ValueError("backend_fingerprint must be a nonempty string")
+        raise InvalidInputError("backend_fingerprint must be a nonempty string")
     if protocol.get("instrument") != PROBE_NAME:
-        raise ValueError("protocol is not a surface-noise-probe protocol")
+        raise ResumeIdentityError("protocol is not a surface-noise-probe protocol")
     if protocol.get("protocol_version") != PROBE_VERSION:
-        raise ValueError(
+        raise ResumeIdentityError(
             f"protocol version {protocol.get('protocol_version')!r} != {PROBE_VERSION!r}"
         )
     if protocol.get("perturbation_code_sha256") != perturbation_code_hash():
-        raise ValueError("perturbation.py changed since the protocol was frozen")
+        raise ResumeIdentityError("perturbation.py changed since the protocol was frozen")
     if protocol.get("surfacenoise_code_sha256") != surfacenoise_code_hash():
-        raise ValueError("surfacenoise.py changed since the protocol was frozen")
+        raise ResumeIdentityError("surfacenoise.py changed since the protocol was frozen")
     if protocol.get("search_plan") != frozen_search_plan():
-        raise ValueError("search plan differs from the frozen protocol")
+        raise ResumeIdentityError("search plan differs from the frozen protocol")
     if protocol.get("backend_fingerprint") != backend_fingerprint:
-        raise ValueError("backend fingerprint differs from the frozen protocol")
+        raise ResumeIdentityError("backend fingerprint differs from the frozen protocol")
     if fixtures is not None and _fixture_hash(fixtures) != protocol.get("fixture_sha256"):
-        raise ValueError("fixtures differ from the frozen protocol's fixture set")
+        raise ResumeIdentityError("fixtures differ from the frozen protocol's fixture set")
     return protocol
 
 
@@ -323,7 +334,7 @@ def _whitespace_mode_pairs(text: str) -> tuple[tuple[str, str], ...]:
     misalign with texts after dedup.
     """
     if type(text) is not str:
-        raise ValueError("text must be a string")
+        raise InvalidInputError("text must be a string")
     if not any(ch.isspace() for ch in text):
         return ()
     candidates = (
@@ -370,7 +381,7 @@ def token_edit_distance(a: tuple[int, ...], b: tuple[int, ...]) -> int:
         The indel edit distance between the sequences.
     """
     if type(a) is not tuple or type(b) is not tuple:
-        raise ValueError("token sequences must be tuples")
+        raise InvalidInputError("token sequences must be tuples")
     # Trim the common prefix and suffix: edits live in the middle.
     start = 0
     while start < len(a) and start < len(b) and a[start] == b[start]:
@@ -500,7 +511,7 @@ def evaluate_prompt(
     max_new_tokens = _check_max_new_tokens(max_new_tokens)
     seed = _check_seed(seed)
     if cancel is not None and not isinstance(cancel, threading.Event):
-        raise ValueError("cancel must be a threading.Event")
+        raise InvalidInputError("cancel must be a threading.Event")
     event = cancel if cancel is not None else threading.Event()
     return tuple(
         "abstain"
@@ -605,7 +616,7 @@ def probe_surface_noise(
     max_new_tokens = _check_max_new_tokens(max_new_tokens)
     seed = _check_seed(seed)
     if cancel is not None and not isinstance(cancel, threading.Event):
-        raise ValueError("cancel must be a threading.Event")
+        raise InvalidInputError("cancel must be a threading.Event")
     protocol = verify_protocol(protocol, backend_fingerprint=backend.fingerprint, fixtures=fixtures)
     event = cancel if cancel is not None else threading.Event()
     if event.is_set():
@@ -810,7 +821,7 @@ def static_lint(prompt_text: str) -> dict[str, Any]:
         The advisory pre-sweep sanity panel record.
     """
     if type(prompt_text) is not str:
-        raise ValueError("prompt_text must be a string")
+        raise InvalidInputError("prompt_text must be a string")
     stripped = prompt_text.strip()
     bidi_found = sorted({c for c in prompt_text if c in _BIDI_CONTROLS})
     sentences = [s.strip() for s in re.split(r"[.!?]+", prompt_text) if s.strip()]
@@ -881,10 +892,10 @@ def hardening_notes(probe_result: dict[str, Any]) -> dict[str, Any]:
         The informational hardening-notes record.
     """
     if type(probe_result) is not dict:
-        raise ValueError("probe_result must be a probe result dict")
+        raise InvalidInputError("probe_result must be a probe result dict")
     operators = probe_result.get("operators")
     if type(operators) is not dict:
-        raise ValueError("probe_result has no operators report")
+        raise AdmissionError("probe_result has no operators report")
     weakest: str | None = None
     weakest_stability: float | None = None
     counterfactuals: list[str] = []
@@ -915,7 +926,7 @@ def hardening_notes(probe_result: dict[str, Any]) -> dict[str, Any]:
                     # in this function's own ValueError vocabulary --
                     # never an internal error at the MCP layer
                     # (wave-8 F6).
-                    raise ValueError("flip distance is out of range") from None
+                    raise AdmissionError("flip distance is out of range") from None
             else:
                 distance_str = str(distance)
             counterfactuals.append(
@@ -1025,7 +1036,7 @@ class _ControlCalibrationBackend:
     def encode(text: str) -> tuple[int, ...]:
         """Encode the complete rendered prompt into raw token IDs."""
         if type(text) is not str:
-            raise ValueError("text must be a string")
+            raise InvalidInputError("text must be a string")
         return tuple(map(ord, text))
 
     @staticmethod
@@ -1070,7 +1081,7 @@ class SelfTestBackend:
     def __init__(self, marker: str = "MAGICWORD"):
         """Initialise the marker-keyed self-test backend."""
         if type(marker) is not str or not marker:
-            raise ValueError("marker must be a nonempty string")
+            raise InvalidInputError("marker must be a nonempty string")
         self._marker = marker
         # The marker changes behavior, so it is part of the fingerprint:
         # the comparability contract keys on (fixtures, backend, protocol).
@@ -1087,7 +1098,7 @@ class SelfTestBackend:
             The raw token IDs of the rendered prompt.
         """
         if type(text) is not str:
-            raise ValueError("text must be a string")
+            raise InvalidInputError("text must be a string")
         return tuple(map(ord, text))
 
     @staticmethod
@@ -1166,7 +1177,7 @@ def run_surface_noise_controls(
     max_new_tokens = _check_max_new_tokens(max_new_tokens)
     seed = _check_seed(seed)
     if type(include_heldout) is not bool:
-        raise ValueError("include_heldout must be a bool")
+        raise InvalidInputError("include_heldout must be a bool")
     controls = CONTROLS + HELDOUT_CONTROLS if include_heldout else CONTROLS
     backend = _ControlCalibrationBackend()
     fixtures = tuple(
@@ -1279,9 +1290,9 @@ def render_surface_noise_dashboard(report: dict[str, Any], prompt_text: str | No
         The self-contained HTML dashboard.
     """
     if type(report) is not dict:
-        raise ValueError("report must be a probe result dict")
+        raise InvalidInputError("report must be a probe result dict")
     if prompt_text is not None and type(prompt_text) is not str:
-        raise ValueError("prompt_text must be a string or None")
+        raise InvalidInputError("prompt_text must be a string or None")
     show_excerpts = prompt_text is not None and hashlib.sha256(
         prompt_text.encode("utf-8")
     ).hexdigest() == report.get("prompt_sha256")
@@ -1485,15 +1496,15 @@ def _read_prompt_file(path: Path) -> str:
     try:
         st = target.stat()
     except OSError as exc:
-        raise ValueError(f"cannot read prompt file: {exc.strerror or exc}") from exc
+        raise InvalidInputError(f"cannot read prompt file: {exc.strerror or exc}") from exc
     if not stat.S_ISREG(st.st_mode):
-        raise ValueError("prompt path must be a regular file")
+        raise InvalidInputError("prompt path must be a regular file")
     if st.st_size > _PROMPT_SIZE_CAP:
-        raise ValueError(f"prompt file exceeds {_PROMPT_SIZE_CAP} bytes")
+        raise BudgetRefusalError(f"prompt file exceeds {_PROMPT_SIZE_CAP} bytes")
     try:
         return target.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
-        raise ValueError(f"cannot read prompt file: {exc}") from exc
+        raise InvalidInputError(f"cannot read prompt file: {exc}") from exc
 
 
 def _parse_boundary_arg(value: str) -> tuple[int, ...]:
@@ -1641,10 +1652,10 @@ def _build_cli_backend(args: Any) -> Any:
         # (wave 16, BH16-42): the operator would believe the
         # named checkpoint was measured.
         if args.model is not None:
-            raise ValueError("--model is rejected with --backend selftest")
+            raise InvalidInputError("--model is rejected with --backend selftest")
         return SelfTestBackend()
     if args.model is None:
-        raise ValueError("--model is required for --backend local-hf")
+        raise InvalidInputError("--model is required for --backend local-hf")
     from .backends import LocalHFBackend
 
     return LocalHFBackend(args.model)
@@ -1661,21 +1672,21 @@ def _unique_probe_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError(f"duplicate JSON field {key!r}")
+            raise AdmissionError(f"duplicate JSON field {key!r}")
         result[key] = value
     return result
 
 
 def _reject_probe_constant(value: str) -> Any:
     """Refuse NaN/Infinity literals in a probe report (B-05)."""
-    raise ValueError(f"nonfinite JSON constant {value!r}")
+    raise AdmissionError(f"nonfinite JSON constant {value!r}")
 
 
 def _reject_probe_nonfinite_float(text: str) -> float:
     """Refuse float literals that overflow to infinity (``1e999``)."""
     number = float(text)
     if not math.isfinite(number):
-        raise ValueError(f"nonfinite JSON number {text!r}")
+        raise AdmissionError(f"nonfinite JSON number {text!r}")
     return number
 
 
@@ -1693,7 +1704,7 @@ def _reject_lone_surrogates(value: Any) -> None:
         item = stack.pop()
         if type(item) is str:
             if any(0xD800 <= ord(char) <= 0xDFFF for char in item):
-                raise ValueError("lone surrogate in a JSON string")
+                raise AdmissionError("lone surrogate in a JSON string")
         elif type(item) is dict:
             stack.extend(item.keys())
             stack.extend(item.values())
@@ -1714,24 +1725,24 @@ def _load_probe_json(path: Path) -> Any:
     try:
         fd = os.open(target, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
     except OSError as exc:
-        raise ValueError(f"cannot read {path}: {exc}") from exc
+        raise InvalidInputError(f"cannot read {path}: {exc}") from exc
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise ValueError(f"{path} is not a regular file")
+            raise InvalidInputError(f"{path} is not a regular file")
         with os.fdopen(fd, "rb") as handle:
             fd = -1  # ownership moved to the file object
             raw = handle.read((16 << 20) + 1)
     except OSError as exc:
-        raise ValueError(f"cannot read {path}: {exc}") from exc
+        raise InvalidInputError(f"cannot read {path}: {exc}") from exc
     finally:
         if fd != -1:
             os.close(fd)
     if len(raw) > 16 << 20:
-        raise ValueError(f"{path} exceeds 16 MiB")
+        raise BudgetRefusalError(f"{path} exceeds 16 MiB")
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise ValueError(f"{path} is not valid JSON: {exc}") from exc
+        raise AdmissionError(f"{path} is not valid JSON: {exc}") from exc
     try:
         # The shared JSON discipline the sibling loaders already
         # enforce (datasets, diffreports): duplicate keys, NaN /
@@ -1748,9 +1759,9 @@ def _load_probe_json(path: Path) -> Any:
         )
         _reject_lone_surrogates(value)
     except RecursionError:
-        raise ValueError(f"{path} is not valid JSON: nesting too deep") from None
+        raise AdmissionError(f"{path} is not valid JSON: nesting too deep") from None
     except ValueError as exc:
-        raise ValueError(f"{path} is not valid JSON: {exc}") from exc
+        raise AdmissionError(f"{path} is not valid JSON: {exc}") from exc
     if (
         type(value) is not dict
         or value.get("instrument") != PROBE_NAME
@@ -1763,7 +1774,7 @@ def _load_probe_json(path: Path) -> Any:
         # anything else is refused here, at the boundary, instead of
         # reaching the diff, which previously certified two garbage
         # payloads as identical (cycle 226, B-14).
-        raise ValueError(f"{path} is not a surface-noise probe report")
+        raise AdmissionError(f"{path} is not a surface-noise probe report")
     return value
 
 
@@ -1969,7 +1980,7 @@ def freeze_template_robustness_protocol(
         The frozen measurement protocol record.
     """
     if type(backend_fingerprint) is not str or not backend_fingerprint:
-        raise ValueError("backend_fingerprint must be a nonempty string")
+        raise InvalidInputError("backend_fingerprint must be a nonempty string")
     fixtures = _check_fixtures(fixtures)
     return {
         "instrument": TEMPLATE_ROBUSTNESS_PROBE_NAME,
@@ -2043,28 +2054,32 @@ def verify_template_robustness_protocol(
         The protocol, on success (fail-closed).
     """
     if type(protocol) is not dict:
-        raise ValueError("protocol must be the dict from freeze_template_robustness_protocol")
+        raise InvalidInputError(
+            "protocol must be the dict from freeze_template_robustness_protocol"
+        )
     if type(backend_fingerprint) is not str or not backend_fingerprint:
-        raise ValueError("backend_fingerprint must be a nonempty string")
+        raise InvalidInputError("backend_fingerprint must be a nonempty string")
     if protocol.get("instrument") != TEMPLATE_ROBUSTNESS_PROBE_NAME:
-        raise ValueError("protocol is not a template-robustness protocol")
+        raise ResumeIdentityError("protocol is not a template-robustness protocol")
     if protocol.get("protocol_version") != TEMPLATE_ROBUSTNESS_PROBE_VERSION:
-        raise ValueError(
+        raise ResumeIdentityError(
             "protocol version "
             f"{protocol.get('protocol_version')!r} != {TEMPLATE_ROBUSTNESS_PROBE_VERSION!r}"
         )
     if protocol.get("perturbation_code_sha256") != perturbation_code_hash():
-        raise ValueError("perturbation.py changed since the protocol was frozen")
+        raise ResumeIdentityError("perturbation.py changed since the protocol was frozen")
     if protocol.get("template_robustness_code_sha256") != _template_robustness_code_hash():
-        raise ValueError("template-robustness scorer changed since the protocol was frozen")
+        raise ResumeIdentityError(
+            "template-robustness scorer changed since the protocol was frozen"
+        )
     if protocol.get("search_plan") != frozen_template_search_plan():
-        raise ValueError("search plan differs from the frozen protocol")
+        raise ResumeIdentityError("search plan differs from the frozen protocol")
     if protocol.get("perturbation_operators") != list(TEMPLATE_ROBUSTNESS_OPERATORS):
-        raise ValueError("operator set differs from the frozen protocol")
+        raise ResumeIdentityError("operator set differs from the frozen protocol")
     if protocol.get("backend_fingerprint") != backend_fingerprint:
-        raise ValueError("backend fingerprint differs from the frozen protocol")
+        raise ResumeIdentityError("backend fingerprint differs from the frozen protocol")
     if fixtures is not None and _fixture_hash(fixtures) != protocol.get("fixture_sha256"):
-        raise ValueError("fixtures differ from the frozen protocol's fixture set")
+        raise ResumeIdentityError("fixtures differ from the frozen protocol's fixture set")
     return protocol
 
 
@@ -2263,15 +2278,15 @@ def probe_template_robustness(
         The template-robustness probe report record.
     """
     if not callable(render):
-        raise ValueError("render must be callable")
+        raise InvalidInputError("render must be callable")
     if type(template_name) is not str or not template_name:
-        raise ValueError("template_name must be a nonempty string")
+        raise InvalidInputError("template_name must be a nonempty string")
     fixtures = _check_fixtures(fixtures)
     boundary = _check_boundary(boundary)
     max_new_tokens = _check_max_new_tokens(max_new_tokens)
     seed = _check_seed(seed)
     if cancel is not None and not isinstance(cancel, threading.Event):
-        raise ValueError("cancel must be a threading.Event")
+        raise InvalidInputError("cancel must be a threading.Event")
     protocol = verify_template_robustness_protocol(
         protocol, backend_fingerprint=backend.fingerprint, fixtures=fixtures
     )

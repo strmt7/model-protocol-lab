@@ -1557,7 +1557,7 @@ class TemplateRobustnessMutationGateTests(unittest.TestCase):
             "operator_check_removed",
             '    if protocol.get("perturbation_operators") '
             "!= list(TEMPLATE_ROBUSTNESS_OPERATORS):\n"
-            '        raise ValueError("operator set differs from the frozen protocol")',
+            '        raise ResumeIdentityError("operator set differs from the frozen protocol")',
             '    _ = protocol.get("perturbation_operators")  # MUTANT',
             self._operator_set_scenario,
         )

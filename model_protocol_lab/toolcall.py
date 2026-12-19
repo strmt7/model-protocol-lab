@@ -46,7 +46,12 @@ import json
 import math
 from typing import Any, cast
 
-from .core import Fixture, Message
+from .core import (
+    Fixture,
+    InvalidInputError,
+    Message,
+    ProtocolViolationError,
+)
 
 #: Fixed tool list, in canonical order. Flat typed params only; the
 #: prompt describes these in pinned prose, so the set is part of the
@@ -193,42 +198,46 @@ def validate_tool_def(tool: object) -> dict[str, Any]:
         required tuple names an undeclared parameter.
     """
     if type(tool) is not dict:
-        raise ValueError("tool definition must be a dict")
+        raise InvalidInputError("tool definition must be a dict")
     name = tool.get("name")
     if type(name) is not str or not name or not name.replace("_", "").isalnum():
-        raise ValueError(f"tool name must be a nonempty identifier, got {name!r}")
+        raise InvalidInputError(f"tool name must be a nonempty identifier, got {name!r}")
     params = tool.get("params")
     if type(params) is not dict or not params:
-        raise ValueError(f"tool {name!r} needs a nonempty params dict")
+        raise InvalidInputError(f"tool {name!r} needs a nonempty params dict")
     normalized_params: dict[str, dict[str, Any]] = {}
     for param_name, param in params.items():
         if type(param_name) is not str or not param_name:
-            raise ValueError(f"tool {name!r} has a non-string param name")
+            raise InvalidInputError(f"tool {name!r} has a non-string param name")
         if type(param) is not dict:
-            raise ValueError(f"tool {name!r} param {param_name!r} must be a dict")
+            raise InvalidInputError(f"tool {name!r} param {param_name!r} must be a dict")
         for key in param:
             if key not in ("type", "enum", "minimum", "maximum"):
-                raise ValueError(f"tool {name!r} param {param_name!r} has unknown key {key!r}")
+                raise InvalidInputError(
+                    f"tool {name!r} param {param_name!r} has unknown key {key!r}"
+                )
         ptype = param.get("type")
         if ptype not in _PARAM_TYPES:
-            raise ValueError(f"tool {name!r} param {param_name!r} has unknown type {ptype!r}")
+            raise InvalidInputError(
+                f"tool {name!r} param {param_name!r} has unknown type {ptype!r}"
+            )
         normalized: dict[str, Any] = {"type": ptype}
         enum = param.get("enum")
         if enum is not None:
             if type(enum) is not list or not enum or not all(type(v) is str for v in enum):
-                raise ValueError(f"tool {name!r} param {param_name!r} has a bad enum")
+                raise InvalidInputError(f"tool {name!r} param {param_name!r} has a bad enum")
             if len(set(enum)) != len(enum):
-                raise ValueError(f"tool {name!r} param {param_name!r} has a duplicate enum")
+                raise InvalidInputError(f"tool {name!r} param {param_name!r} has a duplicate enum")
             normalized["enum"] = list(enum)
         for bound in ("minimum", "maximum"):
             value = param.get(bound)
             if value is not None:
                 if ptype not in ("integer", "number"):
-                    raise ValueError(
+                    raise InvalidInputError(
                         f"tool {name!r} param {param_name!r} has a {bound} on a non-numeric type"
                     )
                 if type(value) is bool or not isinstance(value, (int, float)):
-                    raise ValueError(
+                    raise InvalidInputError(
                         f"tool {name!r} param {param_name!r} has a non-numeric {bound}"
                     )
                 try:
@@ -236,16 +245,18 @@ def validate_tool_def(tool: object) -> dict[str, Any]:
                 except OverflowError:
                     finite = False
                 if not finite:
-                    raise ValueError(f"tool {name!r} param {param_name!r} has a non-finite {bound}")
+                    raise InvalidInputError(
+                        f"tool {name!r} param {param_name!r} has a non-finite {bound}"
+                    )
                 if ptype == "integer" and int(value) != value:
-                    raise ValueError(
+                    raise InvalidInputError(
                         f"tool {name!r} param {param_name!r} has a non-integral {bound}"
                     )
                 normalized[bound] = value
         minimum = normalized.get("minimum")
         maximum = normalized.get("maximum")
         if minimum is not None and maximum is not None and minimum > maximum:
-            raise ValueError(f"tool {name!r} param {param_name!r} has minimum above maximum")
+            raise InvalidInputError(f"tool {name!r} param {param_name!r} has minimum above maximum")
         normalized_params[param_name] = normalized
     required = tool.get("required")
     if (
@@ -253,9 +264,9 @@ def validate_tool_def(tool: object) -> dict[str, Any]:
         or not required
         or not all(type(param) is str and param in params for param in required)
     ):
-        raise ValueError(f"tool {name!r} needs a nonempty required tuple over params")
+        raise InvalidInputError(f"tool {name!r} needs a nonempty required tuple over params")
     if type(tool.get("description")) is not str:
-        raise ValueError(f"tool {name!r} needs a string description")
+        raise InvalidInputError(f"tool {name!r} needs a string description")
     return {
         "name": name,
         "description": tool["description"],
@@ -284,20 +295,20 @@ def validate_toolcall_queries(queries: object) -> tuple[dict[str, Any], ...]:
         Normalized fixtures with IDs, questions, and expected calls or abstentions.
     """
     if type(queries) is not tuple or not queries:
-        raise ValueError("queries must be a nonempty tuple")
+        raise InvalidInputError("queries must be a nonempty tuple")
     tools = _tool_map()
     seen: set[str] = set()
     normalized: list[dict[str, Any]] = []
     for query in queries:
         if type(query) is not dict:
-            raise ValueError("each query must be a dict")
+            raise InvalidInputError("each query must be a dict")
         qid = query.get("id")
         if type(qid) is not str or not qid or qid in seen:
-            raise ValueError(f"query id must be a unique nonempty string, got {qid!r}")
+            raise InvalidInputError(f"query id must be a unique nonempty string, got {qid!r}")
         seen.add(qid)
         question = query.get("question")
         if type(question) is not str or not question:
-            raise ValueError(f"query {qid!r} needs a nonempty question")
+            raise InvalidInputError(f"query {qid!r} needs a nonempty question")
         call = query.get("call")
         if call is not None:
             call = _validate_expected_call(call, tools, where=f"query {qid!r}")
@@ -310,21 +321,21 @@ def _validate_expected_call(
 ) -> dict[str, Any]:
     """Validate an expected call against the tool contracts."""
     if type(call) is not dict:
-        raise ValueError(f"{where}: call must be a dict")
+        raise InvalidInputError(f"{where}: call must be a dict")
     name = call.get("name")
     tool = tools.get(name) if type(name) is str else None
     if tool is None:
-        raise ValueError(f"{where}: unknown tool {name!r}")
+        raise InvalidInputError(f"{where}: unknown tool {name!r}")
     arguments = call.get("arguments")
     if type(arguments) is not dict:
-        raise ValueError(f"{where}: arguments must be a dict")
+        raise InvalidInputError(f"{where}: arguments must be a dict")
     params = tool["params"]
     unknown = set(arguments) - set(params)
     if unknown:
-        raise ValueError(f"{where}: unknown params {sorted(unknown)}")
+        raise InvalidInputError(f"{where}: unknown params {sorted(unknown)}")
     missing = [p for p in tool["required"] if p not in arguments]
     if missing:
-        raise ValueError(f"{where}: missing required params {missing}")
+        raise InvalidInputError(f"{where}: missing required params {missing}")
     for param_name, value in arguments.items():
         _check_arg_value(value, params[param_name], where=f"{where} param {param_name!r}")
     return {"name": name, "arguments": dict(arguments)}
@@ -346,16 +357,16 @@ def _check_arg_value(value: object, param: dict[str, Any], *, where: str) -> Non
     else:  # boolean
         ok = type(value) is bool
     if not ok:
-        raise ValueError(f"{where}: {value!r} is not a valid {ptype}")
+        raise InvalidInputError(f"{where}: {value!r} is not a valid {ptype}")
     enum = param.get("enum")
     if enum is not None and value not in enum:
-        raise ValueError(f"{where}: {value!r} not in enum {enum}")
+        raise InvalidInputError(f"{where}: {value!r} not in enum {enum}")
     minimum = param.get("minimum")
     if minimum is not None and value < minimum:
-        raise ValueError(f"{where}: {value!r} below minimum {minimum}")
+        raise InvalidInputError(f"{where}: {value!r} below minimum {minimum}")
     maximum = param.get("maximum")
     if maximum is not None and value > maximum:
-        raise ValueError(f"{where}: {value!r} above maximum {maximum}")
+        raise InvalidInputError(f"{where}: {value!r} above maximum {maximum}")
 
 
 def _describe_tool(tool: dict[str, Any]) -> str:
@@ -493,7 +504,7 @@ def _unique_arguments_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError("duplicate JSON object member")
+            raise ProtocolViolationError("duplicate JSON object member")
         result[key] = value
     return result
 
@@ -507,13 +518,13 @@ def _reject_nonfinite_float(text: str) -> float:
     """
     value = float(text)
     if not math.isfinite(value):
-        raise ValueError(f"non-finite float literal {text!r}")
+        raise ProtocolViolationError(f"non-finite float literal {text!r}")
     return value
 
 
 def _reject_constant(value: str) -> object:
     """Reject NaN/Infinity/-Infinity JSON constants (fail-closed)."""
-    raise ValueError(f"non-finite constant {value!r}")
+    raise ProtocolViolationError(f"non-finite constant {value!r}")
 
 
 def classify_tool_call(text: object, expected: dict[str, Any] | None) -> dict[str, Any]:
@@ -644,18 +655,18 @@ def candidate_adherence(classifications: list[dict[str, Any]]) -> dict[str, Any]
     """
     for c in classifications:
         if type(c) is not dict:
-            raise ValueError("classification must be a dict")
+            raise InvalidInputError("classification must be a dict")
         for key in ("outcome", "selection_ok", "args_ok", "relevance_ok"):
             if key not in c:
-                raise ValueError(f"classification missing {key!r}")
+                raise ProtocolViolationError(f"classification missing {key!r}")
         if c["outcome"] not in OUTCOMES:
-            raise ValueError(f"unknown outcome {c['outcome']!r}")
+            raise ProtocolViolationError(f"unknown outcome {c['outcome']!r}")
         for key in ("selection_ok", "args_ok", "relevance_ok"):
             if type(c[key]) is not bool:
-                raise ValueError(f"classification flag {key!r} must be a bool")
+                raise InvalidInputError(f"classification flag {key!r} must be a bool")
         flag = c.get("not_text", False)
         if type(flag) is not bool or flag != (c["outcome"] == "not_text"):
-            raise ValueError("not_text flag disagrees with outcome")
+            raise ProtocolViolationError("not_text flag disagrees with outcome")
     n = len(classifications)
     evaluable = [c for c in classifications if c["outcome"] != "not_text"]
     n_evaluable = len(evaluable)

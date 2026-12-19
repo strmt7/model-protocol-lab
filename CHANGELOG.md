@@ -6,6 +6,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 258, A3 error taxonomy C5a — 2026-12-19)
+
+- The instrument experiment modules join the error taxonomy
+  (Bucket A3, cluster 5 of 6, first push): the 275 raise
+  sites in `experiments_probes.py`, `experiments_forms.py`,
+  `experiments_text.py`, `surfacenoise.py`, `toolcall.py`,
+  `structured.py`, and `fixtures.py` now refuse by
+  provenance, and `_ContractError` is reparented onto
+  `ProtocolViolationError`. The cycle-158 structured and
+  cycle-166 surface-noise mutation anchors track the
+  converted raises, and the cycle-172 CSV surrogate pin now
+  asserts `InvalidInputError` — the loader's own refusal
+  type — preserving its anti-codec-leak intent. The
+  taxonomy pin now also enumerates the reparented private
+  refusal sites (`_ContractError`, `_ManifestDuplicateField`)
+  under their families, covering 868 sites. Messages,
+  handlers, exit codes, and report bytes are unchanged.
+
 ### Changed (cycle 257, A3 error taxonomy C4 — 2026-12-19)
 
 - The experiment core joins the error taxonomy (Bucket A3,

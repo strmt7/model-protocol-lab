@@ -45,7 +45,12 @@ import math
 from collections.abc import Callable
 from typing import Any
 
-from .core import Fixture, Message
+from .core import (
+    Fixture,
+    InvalidInputError,
+    Message,
+    ProtocolViolationError,
+)
 
 #: Fixture shapes, in canonical order. Each shape exercises a different
 #: failure mode: extraction (wrong types), classification (wrong enum
@@ -280,23 +285,23 @@ def validate_field_def(field: object, *, where: str) -> dict[str, Any]:
         The normalized field contract.
     """
     if type(field) is not dict:
-        raise ValueError(f"{where}: field definition must be a dict")
+        raise InvalidInputError(f"{where}: field definition must be a dict")
     field_type = field.get("type")
     if field_type not in FIELD_TYPES:
-        raise ValueError(f"{where}: unknown field type {field_type!r}")
+        raise InvalidInputError(f"{where}: unknown field type {field_type!r}")
     for key in field:
         if key not in ("type", "enum", "minimum", "maximum"):
-            raise ValueError(f"{where}: unknown field key {key!r}")
+            raise InvalidInputError(f"{where}: unknown field key {key!r}")
     normalized: dict[str, Any] = {"type": field_type}
     enum = field.get("enum")
     if enum is not None:
         if type(enum) is not list or not enum:
-            raise ValueError(f"{where}: enum must be a nonempty list")
+            raise InvalidInputError(f"{where}: enum must be a nonempty list")
         for member in enum:
             if type(member) not in (str, int, float, bool) and member is not None:
-                raise ValueError(f"{where}: enum members must be JSON scalars")
+                raise InvalidInputError(f"{where}: enum members must be JSON scalars")
             if type(member) is float and not _is_finite_number(member):
-                raise ValueError(
+                raise InvalidInputError(
                     f"{where}: enum members must be finite (NaN/±Infinity are not JSON)"
                 )
         normalized["enum"] = list(enum)
@@ -304,16 +309,18 @@ def validate_field_def(field: object, *, where: str) -> dict[str, Any]:
         value = field.get(bound)
         if value is not None:
             if field_type not in ("integer", "number"):
-                raise ValueError(f"{where}: {bound} is only meaningful for integer/number fields")
+                raise InvalidInputError(
+                    f"{where}: {bound} is only meaningful for integer/number fields"
+                )
             if not _is_finite_number(value):
-                raise ValueError(f"{where}: {bound} must be a finite number")
+                raise InvalidInputError(f"{where}: {bound} must be a finite number")
             if field_type == "integer" and int(value) != value:
-                raise ValueError(f"{where}: {bound} must be integral for integer fields")
+                raise InvalidInputError(f"{where}: {bound} must be integral for integer fields")
             normalized[bound] = value
     minimum = normalized.get("minimum")
     maximum = normalized.get("maximum")
     if minimum is not None and maximum is not None and minimum > maximum:
-        raise ValueError(f"{where}: minimum exceeds maximum")
+        raise InvalidInputError(f"{where}: minimum exceeds maximum")
     return normalized
 
 
@@ -337,33 +344,33 @@ def validate_schema_def(schema: object) -> dict[str, Any]:
         The input falls outside the dialect or a required name is undeclared.
     """
     if type(schema) is not dict:
-        raise ValueError("schema must be a dict")
+        raise InvalidInputError("schema must be a dict")
     if schema.get("type") != "object":
-        raise ValueError("schema type must be 'object'")
+        raise InvalidInputError("schema type must be 'object'")
     required = schema.get("required")
     if (
         type(required) is not list
         or not required
         or not all(type(name) is str for name in required)
     ):
-        raise ValueError("schema required must be a nonempty list of strings")
+        raise InvalidInputError("schema required must be a nonempty list of strings")
     properties = schema.get("properties")
     if (
         type(properties) is not dict
         or not properties
         or not all(type(name) is str for name in properties)
     ):
-        raise ValueError("schema properties must be a nonempty dict of string names")
+        raise InvalidInputError("schema properties must be a nonempty dict of string names")
     additional = schema.get("additionalProperties")
     if type(additional) is not bool:
-        raise ValueError("schema additionalProperties must be a bool")
+        raise InvalidInputError("schema additionalProperties must be a bool")
     for key in schema:
         if key not in ("type", "required", "properties", "additionalProperties"):
-            raise ValueError(f"schema has unknown key {key!r}")
+            raise InvalidInputError(f"schema has unknown key {key!r}")
     normalized_properties: dict[str, dict[str, Any]] = {}
     for name in required:
         if name not in properties:
-            raise ValueError(f"required field {name!r} is not a declared property")
+            raise InvalidInputError(f"required field {name!r} is not a declared property")
         normalized_properties[name] = validate_field_def(
             properties[name], where=f"property {name!r}"
         )
@@ -409,39 +416,39 @@ def validate_structured_specs(specs: object) -> tuple[dict[str, object], ...]:
         fails its own schema.
     """
     if type(specs) is not tuple or not specs:
-        raise ValueError("specs must be a nonempty tuple")
+        raise InvalidInputError("specs must be a nonempty tuple")
     seen: set[str] = set()
     validated: list[dict[str, object]] = []
     for spec in specs:
         if type(spec) is not dict:
-            raise ValueError("each spec must be a dict")
+            raise InvalidInputError("each spec must be a dict")
         for key in spec:
             if key not in _SPEC_KEYS:
-                raise ValueError(f"spec has unknown key {key!r}")
+                raise InvalidInputError(f"spec has unknown key {key!r}")
         spec_id = spec.get("id")
         if type(spec_id) is not str or not spec_id.strip():
-            raise ValueError("spec id must be a nonblank string")
+            raise InvalidInputError("spec id must be a nonblank string")
         if spec_id in seen:
-            raise ValueError(f"duplicate spec id {spec_id!r}")
+            raise InvalidInputError(f"duplicate spec id {spec_id!r}")
         seen.add(spec_id)
         for key in ("question", "context"):
             value = spec.get(key)
             if type(value) is not str or not value.strip():
-                raise ValueError(f"spec {spec_id!r}: {key} must be a nonblank string")
+                raise InvalidInputError(f"spec {spec_id!r}: {key} must be a nonblank string")
         shape = spec.get("shape")
         if shape not in SHAPES:
-            raise ValueError(f"spec {spec_id!r}: unknown shape {shape!r}")
+            raise InvalidInputError(f"spec {spec_id!r}: unknown shape {shape!r}")
         schema = spec.get("schema")
         try:
             schema = validate_schema_def(schema)
         except ValueError as exc:
-            raise ValueError(f"spec {spec_id!r}: invalid schema: {exc}") from exc
+            raise InvalidInputError(f"spec {spec_id!r}: invalid schema: {exc}") from exc
         answer = spec.get("answer")
         if type(answer) is not dict:
-            raise ValueError(f"spec {spec_id!r}: answer must be a dict")
+            raise InvalidInputError(f"spec {spec_id!r}: answer must be a dict")
         verdict = _check_normalized_schema(answer, schema)
         if verdict != "schema_ok":
-            raise ValueError(f"spec {spec_id!r}: answer does not satisfy its own schema")
+            raise InvalidInputError(f"spec {spec_id!r}: answer does not satisfy its own schema")
         validated.append(
             {
                 "id": spec_id,
@@ -713,7 +720,7 @@ def _unique_response_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     obj: dict[str, Any] = {}
     for key, value in pairs:
         if key in obj:
-            raise ValueError("response_duplicate_field")
+            raise ProtocolViolationError("response_duplicate_field")
         obj[key] = value
     return obj
 
@@ -784,7 +791,7 @@ def candidate_adherence(outcomes: list[str]) -> dict[str, object]:
     """
     for outcome in outcomes:
         if outcome not in OUTCOMES:
-            raise ValueError(f"unknown outcome {outcome!r}")
+            raise ProtocolViolationError(f"unknown outcome {outcome!r}")
     evaluable = [outcome for outcome in outcomes if outcome != "not_text"]
     n_evaluable = len(evaluable)
     parse_ok = sum(1 for outcome in evaluable if outcome in ("adherent", "schema_failed"))

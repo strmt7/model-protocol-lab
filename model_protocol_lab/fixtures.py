@@ -46,7 +46,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from .core import Fixture, Format, Message, Split
+from .core import (
+    BudgetRefusalError,
+    Fixture,
+    Format,
+    InvalidInputError,
+    Message,
+    Split,
+)
 from .datasets import (
     MAX_BYTES,
     MAX_CASES_PER_SPLIT,
@@ -142,16 +149,16 @@ def parse_fixture_csv(text: str) -> tuple[Split, list[str]]:
         separation rules. Row errors identify their source line when available.
     """
     if type(text) is not str:
-        raise ValueError("CSV source must be text")
+        raise InvalidInputError("CSV source must be text")
     try:
         source_size = len(text.encode("utf-8"))
     except UnicodeEncodeError:
         # A raw lone surrogate cannot be encoded at all; name it in
         # the module's vocabulary instead of leaking the codec's
         # error (cycle 172).
-        raise ValueError("CSV source contains a lone surrogate") from None
+        raise InvalidInputError("CSV source contains a lone surrogate") from None
     if source_size > MAX_BYTES:
-        raise ValueError("CSV source exceeds size limit")
+        raise BudgetRefusalError("CSV source exceeds size limit")
     reader = csv.reader(io.StringIO(text))
     header: list[str] | None = None
     rows: list[tuple[int, list[str]]] = []
@@ -173,30 +180,30 @@ def parse_fixture_csv(text: str) -> tuple[Split, list[str]]:
         # parse errors (e.g. bare-CR line endings) raise csv.Error too and
         # must not be misreported as a size problem (cycle 172).
         if "field larger than field limit" in str(exc):
-            raise ValueError(
+            raise BudgetRefusalError(
                 f"CSV field exceeds the parser limit near row {reader.line_num}"
             ) from None
-        raise ValueError(f"CSV parse error near row {reader.line_num}") from None
+        raise InvalidInputError(f"CSV parse error near row {reader.line_num}") from None
     if header is None:
-        raise ValueError("CSV source has no header row")
+        raise InvalidInputError("CSV source has no header row")
     if tuple(header[:4]) != _FIXED_COLUMNS:
-        raise ValueError(
+        raise InvalidInputError(
             "CSV header must start with 'id,group,partition,expected', "
             f"got {','.join(_safe(cell) for cell in header[:4])!r}"
         )
     message_headers = tuple(header[4:])
     if not 1 <= len(message_headers) <= MAX_MESSAGES:
-        raise ValueError(
+        raise InvalidInputError(
             f"CSV needs 1-{MAX_MESSAGES} message columns after 'expected', "
             f"got {len(message_headers)}"
         )
     if message_headers != _expected_message_headers(len(message_headers)):
-        raise ValueError(
+        raise InvalidInputError(
             "Message columns must be 'user_1,assistant_1,user_2,...' in order, "
             f"got {','.join(_safe(cell) for cell in message_headers)!r}"
         )
     if len(rows) > 2 * MAX_CASES_PER_SPLIT:
-        raise ValueError(f"CSV holds more than {2 * MAX_CASES_PER_SPLIT} fixtures")
+        raise BudgetRefusalError(f"CSV holds more than {2 * MAX_CASES_PER_SPLIT} fixtures")
     search: list[Fixture] = []
     held_out: list[Fixture] = []
     empty_expected: list[str] = []
@@ -204,14 +211,14 @@ def parse_fixture_csv(text: str) -> tuple[Split, list[str]]:
         label = f"row {line_num}"
         cells = list(record) + [""] * (len(header) - len(record))
         if len(cells) > len(header):
-            raise ValueError(f"{label}: {len(record)} cells, header has {len(header)}")
+            raise InvalidInputError(f"{label}: {len(record)} cells, header has {len(header)}")
         fid, group, partition, expected = cells[0], cells[1], cells[2], cells[3]
         if not fid.strip():
-            raise ValueError(f"{label}: fixture id is blank")
+            raise InvalidInputError(f"{label}: fixture id is blank")
         if not group.strip():
-            raise ValueError(f"{label} (id {_safe(fid)!r}): fixture group is blank")
+            raise InvalidInputError(f"{label} (id {_safe(fid)!r}): fixture group is blank")
         if partition not in _PARTITIONS:
-            raise ValueError(
+            raise InvalidInputError(
                 f"{label} (id {_safe(fid)!r}): partition must be 'search' or "
                 f"'held_out', got {_safe(partition)!r}"
             )
@@ -227,9 +234,9 @@ def parse_fixture_csv(text: str) -> tuple[Split, list[str]]:
             or any(len(cell) > MAX_TEXT for cell in texts)
             or len(expected) > MAX_TEXT
         ):
-            raise ValueError(f"{label} (id {_safe(fid)!r}): text field exceeds size limit")
+            raise BudgetRefusalError(f"{label} (id {_safe(fid)!r}): text field exceeds size limit")
         if not texts[0]:
-            raise ValueError(f"{label} (id {_safe(fid)!r}): fixture needs a user_1 message")
+            raise InvalidInputError(f"{label} (id {_safe(fid)!r}): fixture needs a user_1 message")
         messages: list[Message] = []
         ended = False
         for position, cell in enumerate(texts):
@@ -237,14 +244,14 @@ def parse_fixture_csv(text: str) -> tuple[Split, list[str]]:
                 ended = True
                 continue
             if ended:
-                raise ValueError(
+                raise InvalidInputError(
                     f"{label} (id {_safe(fid)!r}): empty message followed by content "
                     f"at {message_headers[position]!r}"
                 )
             role: Literal["user", "assistant"] = "user" if position % 2 == 0 else "assistant"
             messages.append(Message(role, cell))
         if messages[-1].role != "user":
-            raise ValueError(
+            raise InvalidInputError(
                 f"{label} (id {_safe(fid)!r}): conversation must end with a user message"
             )
         fixture = Fixture(id=fid, messages=tuple(messages), expected=expected, group=group)
@@ -253,16 +260,16 @@ def parse_fixture_csv(text: str) -> tuple[Split, list[str]]:
         (search if partition == "search" else held_out).append(fixture)
     for name, cases in (("search", search), ("held_out", held_out)):
         if not cases:
-            raise ValueError(f"CSV has no '{name}' fixtures")
+            raise InvalidInputError(f"CSV has no '{name}' fixtures")
         if len(cases) > MAX_CASES_PER_SPLIT:
-            raise ValueError(f"CSV has more than {MAX_CASES_PER_SPLIT} '{name}' fixtures")
+            raise BudgetRefusalError(f"CSV has more than {MAX_CASES_PER_SPLIT} '{name}' fixtures")
     # The Split constructor enforces the search/held-out discipline (global
     # ID uniqueness, group non-overlap, identical-message leakage, all
     # NFC-normalized); a violation raises here, before any file is written.
     try:
         split = Split(tuple(search), tuple(held_out))
     except ValueError as exc:
-        raise ValueError(f"CSV fixtures violate the split discipline: {exc}") from None
+        raise InvalidInputError(f"CSV fixtures violate the split discipline: {exc}") from None
     return split, empty_expected
 
 
@@ -287,7 +294,7 @@ def split_to_json_text(split: Split) -> str:
         encoding, or size rules.
     """
     if type(split) is not Split:
-        raise ValueError("split_to_json_text needs a Split")
+        raise InvalidInputError("split_to_json_text needs a Split")
 
     def fixture_json(case: Fixture) -> dict[str, Any]:
         """Return the fixture json."""
@@ -312,7 +319,7 @@ def split_to_json_text(split: Split) -> str:
     try:
         text.encode("utf-8")
     except UnicodeEncodeError as exc:
-        raise ValueError(
+        raise InvalidInputError(
             "split_to_json_text: fixture text contains a lone surrogate "
             "(not valid Unicode -- cannot be written to a UTF-8 fixture file)"
         ) from exc
@@ -347,18 +354,18 @@ def write_fixture_file(text: str, path: str | Path) -> Path:
         If the text contains a lone surrogate.
     """
     if type(text) is not str:
-        raise ValueError("Fixture text must be a string")
+        raise InvalidInputError("Fixture text must be a string")
     if not isinstance(path, (str, Path)):
-        raise ValueError("Invalid fixture output path")
+        raise InvalidInputError("Invalid fixture output path")
     target = Path(path)
     if target.parent != Path(".") and not target.parent.is_dir():
-        raise ValueError("Fixture output parent directory does not exist")
+        raise InvalidInputError("Fixture output parent directory does not exist")
     try:
         fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
-        raise ValueError("Fixture output already exists; use a fresh path") from None
+        raise InvalidInputError("Fixture output already exists; use a fresh path") from None
     except OSError:
-        raise ValueError("Fixture output is not writable") from None
+        raise InvalidInputError("Fixture output is not writable") from None
     try:
         # newline="" — the text is the file's exact content (a
         # built fixture is re-read byte-faithfully); text-mode
@@ -440,11 +447,11 @@ class AuditFinding:
             or type(self.literal) is not str
             or type(self.format_name) is not str
         ):
-            raise ValueError("AuditFinding text fields must be strings")
+            raise InvalidInputError("AuditFinding text fields must be strings")
         if not self.field.strip() or not self.literal or not self.format_name.strip():
-            raise ValueError("AuditFinding field, literal and format_name must be nonblank")
+            raise InvalidInputError("AuditFinding field, literal and format_name must be nonblank")
         if type(self.offset) is not int or self.offset < 0:
-            raise ValueError("AuditFinding offset must be a nonnegative int")
+            raise InvalidInputError("AuditFinding offset must be a nonnegative int")
 
 
 # Fixed token shapes, most specific first so ``<|...|>`` is extracted as one
@@ -468,7 +475,7 @@ def _extract_special_tokens(fmt: Format) -> tuple[str, ...]:
     order is the inventory order the audit reports in.
     """
     if type(fmt) is not Format:
-        raise ValueError("_extract_special_tokens needs a Format")
+        raise InvalidInputError("_extract_special_tokens needs a Format")
     seen: list[str] = []
     fields = (
         fmt.bos,
@@ -515,9 +522,11 @@ def _audit_targets(
             elif type(item) is str:
                 targets.append(("", f"text_{position + 1}", item))
             else:
-                raise ValueError("audit input tuple must hold Fixture or str items")
+                raise InvalidInputError("audit input tuple must hold Fixture or str items")
     else:
-        raise ValueError("audit input must be a Fixture, Split, str, or tuple of Fixture/str")
+        raise InvalidInputError(
+            "audit input must be a Fixture, Split, str, or tuple of Fixture/str"
+        )
     return tuple(targets)
 
 
@@ -552,7 +561,7 @@ def audit_special_token_literals(
     See advisory GHSA-g5f9-3xfg-p9mf.
     """
     if type(formats) is not tuple or not formats or any(type(fmt) is not Format for fmt in formats):
-        raise ValueError("audit needs a nonempty tuple of Format")
+        raise InvalidInputError("audit needs a nonempty tuple of Format")
     inventories = tuple((fmt.name, _extract_special_tokens(fmt)) for fmt in formats)
     findings: list[AuditFinding] = []
     for fixture_id, field, text in _audit_targets(fixture_or_texts):
@@ -600,9 +609,9 @@ def audit_findings_json(findings: tuple[AuditFinding, ...], *, source: str) -> s
         If ``findings`` is not a tuple of findings or ``source`` is not a string.
     """
     if type(findings) is not tuple or any(type(item) is not AuditFinding for item in findings):
-        raise ValueError("audit_findings_json needs a tuple of AuditFinding")
+        raise InvalidInputError("audit_findings_json needs a tuple of AuditFinding")
     if type(source) is not str:
-        raise ValueError("audit sidecar source must be a string")
+        raise InvalidInputError("audit sidecar source must be a string")
     payload = {
         "schema": _AUDIT_SCHEMA,
         "source": source,

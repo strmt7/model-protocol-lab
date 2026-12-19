@@ -684,8 +684,9 @@ class FixupMutationGateTests(unittest.TestCase):
             "structured",
             "f4_bounds_on_string",
             '            if field_type not in ("integer", "number"):\n'
-            '                raise ValueError(f"{where}: {bound} is only '
-            'meaningful for integer/number fields")\n',
+            "                raise InvalidInputError(\n"
+            '                    f"{where}: {bound} is only meaningful for integer/number fields"\n'
+            "                )\n",
             "            pass  # MUTANT\n",
             self._f4_scenario,
         )

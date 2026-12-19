@@ -6,7 +6,12 @@ Facades keep the public surface: import from model_protocol_lab.experiments, not
 from threading import Event
 from typing import Any
 
-from .core import Fixture, Message, evaluate
+from .core import (
+    Fixture,
+    InvalidInputError,
+    Message,
+    evaluate,
+)
 from .experiments_core import (
     _answer_digest,
     _backend_fingerprint,
@@ -298,14 +303,14 @@ def canonicalform_stage(
     from .fixtures import audit_special_token_literals
 
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     names = [fmt.name for fmt in formats]
     if len(set(names)) != len(names):
         # Candidate records are keyed by name; two formats
         # sharing a name would silently collapse into one
         # candidate's records (red-team F7, cycle 193). The
         # precondition is stated at this stage's own boundary.
-        raise ValueError("formats must have unique names")
+        raise InvalidInputError("formats must have unique names")
     protocol: dict[str, Any] = dict(_cf.protocol_object(seed, _backend_fingerprint(backend)))
     protocol["fingerprint"] = _cf.protocol_fingerprint(seed, _backend_fingerprint(backend))
     cases = _cf.generate_cases(seed)
@@ -615,14 +620,14 @@ def record_notation_stage(
     from .fixtures import audit_special_token_literals
 
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     names = [fmt.name for fmt in formats]
     if len(set(names)) != len(names):
         # Candidate records are keyed by name; two formats
         # sharing a name would silently collapse into one
         # candidate's records (red-team F7, cycle 193). The
         # precondition is stated at this stage's own boundary.
-        raise ValueError("formats must have unique names")
+        raise InvalidInputError("formats must have unique names")
     protocol: dict[str, Any] = dict(_rn.protocol_object(seed, _backend_fingerprint(backend)))
     protocol["fingerprint"] = _rn.protocol_fingerprint(seed, _backend_fingerprint(backend))
     cases = _rn.generate_cases(seed)
@@ -956,14 +961,14 @@ def invisible_chars_stage(
     from .fixtures import audit_special_token_literals
 
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     names = [fmt.name for fmt in formats]
     if len(set(names)) != len(names):
         # Candidate records are keyed by name; two formats
         # sharing a name would silently collapse into one
         # candidate's records (red-team F7, cycle 193). The
         # precondition is stated at this stage's own boundary.
-        raise ValueError("formats must have unique names")
+        raise InvalidInputError("formats must have unique names")
     try:
         protocol: dict[str, Any] = dict(_ic.protocol_object(seed, _backend_fingerprint(backend)))
         protocol["fingerprint"] = _ic.protocol_fingerprint(seed, _backend_fingerprint(backend))
@@ -1331,14 +1336,14 @@ def confusable_skeleton_stage(
     from .fixtures import audit_special_token_literals
 
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     names = [fmt.name for fmt in formats]
     if len(set(names)) != len(names):
         # Candidate records are keyed by name; two formats
         # sharing a name would silently collapse into one
         # candidate's records (red-team F7, cycle 193). The
         # precondition is stated at this stage's own boundary.
-        raise ValueError("formats must have unique names")
+        raise InvalidInputError("formats must have unique names")
     try:
         protocol: dict[str, Any] = dict(_cs.protocol_object(seed, _backend_fingerprint(backend)))
         protocol["fingerprint"] = _cs.protocol_fingerprint(seed, _backend_fingerprint(backend))
@@ -1709,14 +1714,14 @@ def compatibility_form_stage(
     from .fixtures import audit_special_token_literals
 
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     names = [fmt.name for fmt in formats]
     if len(set(names)) != len(names):
         # Candidate records are keyed by name; two formats
         # sharing a name would silently collapse into one
         # candidate's records (red-team F7, cycle 193). The
         # precondition is stated at this stage's own boundary.
-        raise ValueError("formats must have unique names")
+        raise InvalidInputError("formats must have unique names")
     try:
         protocol: dict[str, Any] = dict(_cf.protocol_object(seed, _backend_fingerprint(backend)))
         protocol["fingerprint"] = _cf.protocol_fingerprint(seed, _backend_fingerprint(backend))
@@ -2091,14 +2096,14 @@ def enumeration_convention_stage(
     from .fixtures import audit_special_token_literals
 
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     names = [fmt.name for fmt in formats]
     if len(set(names)) != len(names):
         # Candidate records are keyed by name; two formats
         # sharing a name would silently collapse into one
         # candidate's records (red-team F7, cycle 193). The
         # precondition is stated at this stage's own boundary.
-        raise ValueError("formats must have unique names")
+        raise InvalidInputError("formats must have unique names")
     try:
         protocol: dict[str, Any] = dict(_ec.protocol_object(seed, _backend_fingerprint(backend)))
         protocol["fingerprint"] = _ec.protocol_fingerprint(seed, _backend_fingerprint(backend))
@@ -2470,14 +2475,14 @@ def typographic_emphasis_stage(
     from .fixtures import audit_special_token_literals
 
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     names = [fmt.name for fmt in formats]
     if len(set(names)) != len(names):
         # Candidate records are keyed by name; two formats
         # sharing a name would silently collapse into one
         # candidate's records (red-team F7, cycle 193). The
         # precondition is stated at this stage's own boundary.
-        raise ValueError("formats must have unique names")
+        raise InvalidInputError("formats must have unique names")
     try:
         protocol: dict[str, Any] = dict(_te.protocol_object(seed, _backend_fingerprint(backend)))
         protocol["fingerprint"] = _te.protocol_fingerprint(seed, _backend_fingerprint(backend))

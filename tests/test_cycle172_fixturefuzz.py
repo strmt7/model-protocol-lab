@@ -24,7 +24,7 @@ import unittest
 from pathlib import Path
 
 import model_protocol_lab.fixturefuzz as ff
-from model_protocol_lab.core import AdmissionError
+from model_protocol_lab.core import AdmissionError, InvalidInputError
 from model_protocol_lab.datasets import parse_dataset
 from model_protocol_lab.fixtures import parse_fixture_csv, split_to_json_text
 
@@ -376,7 +376,8 @@ class LoaderFixRegressionTests(unittest.TestCase):
         rows[0] = "s1,gs,search,ans one,q\ud800one,a one,q follow"
         with self.assertRaises(ValueError) as info:
             parse_fixture_csv(ff._csv_text(tuple(rows)))
-        self.assertIs(type(info.exception), ValueError)
+        self.assertIs(type(info.exception), InvalidInputError)  # A3: loader refusal type
+        self.assertNotIsInstance(info.exception, UnicodeEncodeError)
         self.assertIn("CSV source contains a lone surrogate", str(info.exception))
 
 
