@@ -16,7 +16,18 @@ from .cacheprofile import DEFAULT_BLOCK_SIZE, candidate_cache_profile
 from .cacheprofile import _cache_profile_cell_valid as _cache_profile_cell_valid
 from .collision import _answer_collision_cell_valid
 from .confidentiality import _confidentiality_cell_valid
-from .core import Backend, Fixture, Format, Message, _valid_token_ids, evaluate, first_boundary
+from .core import (
+    Backend,
+    BudgetRefusalError,
+    Fixture,
+    Format,
+    InvalidInputError,
+    Message,
+    ProtocolViolationError,
+    _valid_token_ids,
+    evaluate,
+    first_boundary,
+)
 from .deliforge import (
     DETAIL_CELL_FAILED,
     DETAIL_DECODE_MISMATCH,
@@ -157,7 +168,7 @@ def selection_robustness(
             cand_boundary = boundary_map[name]
         try:
             if type(observations) is not list or len(observations) != len(cases):
-                raise ValueError("observation/case misalignment")
+                raise ProtocolViolationError("observation/case misalignment")
             rows = stop_matrix(
                 backend,
                 name,
@@ -388,24 +399,24 @@ def transfer_stage(
         violates its contract.
     """
     if not callable(backend_factory):
-        raise ValueError("backend_factory must be callable")
+        raise InvalidInputError("backend_factory must be callable")
     if (
         type(checkpoint_ids) is not tuple
         or not 1 <= len(checkpoint_ids) <= 4
         or not all(type(c) is str and c for c in checkpoint_ids)
         or len(set(checkpoint_ids)) != len(checkpoint_ids)
     ):
-        raise ValueError("checkpoint_ids must be 1-4 unique nonblank strings")
+        raise BudgetRefusalError("checkpoint_ids must be 1-4 unique nonblank strings")
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     if type(cases) is not tuple or not cases:
-        raise ValueError("cases must be a nonempty tuple")
+        raise InvalidInputError("cases must be a nonempty tuple")
     if not _valid_token_ids(boundary, nonempty=True):
-        raise ValueError("Boundary must be a nonempty tuple of token IDs")
+        raise InvalidInputError("Boundary must be a nonempty tuple of token IDs")
     if type(max_new_tokens) is not int or not 1 <= max_new_tokens <= 4096:
-        raise ValueError("max_new_tokens must be an integer between 1 and 4096")
+        raise BudgetRefusalError("max_new_tokens must be an integer between 1 and 4096")
     if type(seed) is not int or not 0 <= seed < 2**64:
-        raise ValueError("seed must be an unsigned 64-bit integer")
+        raise InvalidInputError("seed must be an unsigned 64-bit integer")
     boundaries = _resolve_boundaries(formats, boundary, boundary_map)
     transfer: dict[str, dict[str, bool | None]] = {}
     for ckpt in checkpoint_ids:
@@ -507,17 +518,17 @@ def perturbation_stage(
         The backend is missing or a plan, fixture, boundary, or limit is invalid.
     """
     if backend is None:
-        raise ValueError("backend must not be None")
+        raise InvalidInputError("backend must not be None")
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     if type(cases) is not tuple or not cases:
-        raise ValueError("cases must be a nonempty tuple")
+        raise InvalidInputError("cases must be a nonempty tuple")
     if not _valid_token_ids(boundary, nonempty=True):
-        raise ValueError("Boundary must be a nonempty tuple of token IDs")
+        raise InvalidInputError("Boundary must be a nonempty tuple of token IDs")
     if type(max_new_tokens) is not int or not 1 <= max_new_tokens <= 4096:
-        raise ValueError("max_new_tokens must be an integer between 1 and 4096")
+        raise BudgetRefusalError("max_new_tokens must be an integer between 1 and 4096")
     if type(seed) is not int or not 0 <= seed < 2**64:
-        raise ValueError("seed must be an unsigned 64-bit integer")
+        raise InvalidInputError("seed must be an unsigned 64-bit integer")
     plan = variant_plan(n_variants, operators, seed=seed)
     boundaries = _resolve_boundaries(formats, boundary, boundary_map)
     variants: dict[str, dict[str, Any]] = {}
@@ -769,17 +780,17 @@ def healing_stage(
         The backend cannot heal tokens or a boundary or evaluation limit is invalid.
     """
     if backend is None:
-        raise ValueError("backend must not be None")
+        raise InvalidInputError("backend must not be None")
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     if type(cases) is not tuple or not cases:
-        raise ValueError("cases must be a nonempty tuple")
+        raise InvalidInputError("cases must be a nonempty tuple")
     if not _valid_token_ids(boundary, nonempty=True):
-        raise ValueError("Boundary must be a nonempty tuple of token IDs")
+        raise InvalidInputError("Boundary must be a nonempty tuple of token IDs")
     if type(max_new_tokens) is not int or not 1 <= max_new_tokens <= 4096:
-        raise ValueError("max_new_tokens must be an integer between 1 and 4096")
+        raise BudgetRefusalError("max_new_tokens must be an integer between 1 and 4096")
     if type(seed) is not int or not 0 <= seed < 2**64:
-        raise ValueError("seed must be an unsigned 64-bit integer")
+        raise InvalidInputError("seed must be an unsigned 64-bit integer")
     healed_backend = TokenHealingBackend(backend)
     boundaries = _resolve_boundaries(formats, boundary, boundary_map)
     outcomes: dict[str, dict[str, Any]] = {}
@@ -1066,21 +1077,21 @@ def synthhistory_stage(
         or no backend or candidates were supplied.
     """
     if backend is None:
-        raise ValueError("backend must not be None")
+        raise InvalidInputError("backend must not be None")
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     if type(history_fixtures) is not tuple or not history_fixtures:
-        raise ValueError("history_fixtures must be a nonempty tuple")
+        raise InvalidInputError("history_fixtures must be a nonempty tuple")
     if any(type(case) is not Fixture for case in history_fixtures):
-        raise ValueError("history_fixtures must contain Fixture values")
+        raise InvalidInputError("history_fixtures must contain Fixture values")
     if condition not in CONDITIONS:
-        raise ValueError(f"condition must be one of {CONDITIONS}")
+        raise InvalidInputError(f"condition must be one of {CONDITIONS}")
     if not _valid_token_ids(boundary, nonempty=True):
-        raise ValueError("Boundary must be a nonempty tuple of token IDs")
+        raise InvalidInputError("Boundary must be a nonempty tuple of token IDs")
     if type(max_new_tokens) is not int or not 1 <= max_new_tokens <= 4096:
-        raise ValueError("max_new_tokens must be an integer between 1 and 4096")
+        raise BudgetRefusalError("max_new_tokens must be an integer between 1 and 4096")
     if type(seed) is not int or not 0 <= seed < 2**64:
-        raise ValueError("seed must be an unsigned 64-bit integer")
+        raise InvalidInputError("seed must be an unsigned 64-bit integer")
     boundaries = _resolve_boundaries(formats, boundary, boundary_map)
     per_candidate: dict[str, dict[str, Any] | None] = {}
     for fmt in formats:
@@ -1322,23 +1333,23 @@ def fewshot_stage(
         violates its contract.
     """
     if backend is None:
-        raise ValueError("backend must not be None")
+        raise InvalidInputError("backend must not be None")
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     if type(demo_cases) is not tuple or not demo_cases:
-        raise ValueError("demo_cases must be a nonempty tuple")
+        raise InvalidInputError("demo_cases must be a nonempty tuple")
     if any(type(case) is not Fixture for case in demo_cases):
-        raise ValueError("demo_cases must contain Fixture values")
+        raise InvalidInputError("demo_cases must contain Fixture values")
     if type(eval_cases) is not tuple or not eval_cases:
-        raise ValueError("eval_cases must be a nonempty tuple")
+        raise InvalidInputError("eval_cases must be a nonempty tuple")
     if any(type(case) is not Fixture for case in eval_cases):
-        raise ValueError("eval_cases must contain Fixture values")
+        raise InvalidInputError("eval_cases must contain Fixture values")
     if not _valid_token_ids(boundary, nonempty=True):
-        raise ValueError("Boundary must be a nonempty tuple of token IDs")
+        raise InvalidInputError("Boundary must be a nonempty tuple of token IDs")
     if type(max_new_tokens) is not int or not 1 <= max_new_tokens <= 4096:
-        raise ValueError("max_new_tokens must be an integer between 1 and 4096")
+        raise BudgetRefusalError("max_new_tokens must be an integer between 1 and 4096")
     if type(seed) is not int or not 0 <= seed < 2**64:
-        raise ValueError("seed must be an unsigned 64-bit integer")
+        raise InvalidInputError("seed must be an unsigned 64-bit integer")
     if len(demo_cases) < FEWSHOT_K:
         return {
             "available": False,
@@ -1733,33 +1744,33 @@ def budget_frontier(
     recorded IDs and invokes no backend.
     """
     if type(search) not in (list, tuple) or not search:
-        raise ValueError("search must be a nonempty list of result entries")
+        raise InvalidInputError("search must be a nonempty list of result entries")
     if not _valid_token_ids(boundary, nonempty=True):
-        raise ValueError("Boundary must be a nonempty tuple of token IDs")
+        raise InvalidInputError("Boundary must be a nonempty tuple of token IDs")
     if type(max_new_tokens) is not int or not 1 <= max_new_tokens <= 4096:
-        raise ValueError("max_new_tokens must be an integer between 1 and 4096")
+        raise BudgetRefusalError("max_new_tokens must be an integer between 1 and 4096")
     if native_decision not in (
         "compatible_on_fixture_set",
         "held_out_failed",
         "ambiguous",
         "no_candidate",
     ):
-        raise ValueError("budget_frontier needs a completed search decision")
+        raise ProtocolViolationError("budget_frontier needs a completed search decision")
     names: list[str] = []
     per_candidate_min: dict[str, list[int | None]] = {}
     fixture_ids: list[str] = []
     for entry in search:
         if type(entry) is not dict:
-            raise ValueError("search entries must be dicts")
+            raise InvalidInputError("search entries must be dicts")
         fmt = entry.get("format")
         name = fmt.get("name") if type(fmt) is dict else None
         if type(name) is not str or not name:
-            raise ValueError("each search entry needs a named format")
+            raise InvalidInputError("each search entry needs a named format")
         if name in per_candidate_min:
-            raise ValueError("candidate names must be unique")
+            raise InvalidInputError("candidate names must be unique")
         observations = entry.get("observations")
         if type(observations) is not list or not observations:
-            raise ValueError("each search entry needs a nonempty observations list")
+            raise ProtocolViolationError("each search entry needs a nonempty observations list")
         names.append(name)
         # Per-candidate boundaries (Cycle 2): a search entry records the
         # boundary its candidate was measured with; entries written before
@@ -1770,26 +1781,26 @@ def budget_frontier(
         elif isinstance(entry_boundary, list):
             entry_boundary = tuple(entry_boundary)
         if not _valid_token_ids(entry_boundary, nonempty=True):
-            raise ValueError("search entry boundary_token_ids must be a nonempty ID tuple")
+            raise InvalidInputError("search entry boundary_token_ids must be a nonempty ID tuple")
         min_budgets: list[int | None] = []
         ids: list[str] = []
         for obs in observations:
             if type(obs) is not dict:
-                raise ValueError("observations must be dicts")
+                raise InvalidInputError("observations must be dicts")
             ids.append(str(obs.get("fixture")))
             min_budgets.append(_observation_min_budget(obs, entry_boundary))
         if fixture_ids and ids != fixture_ids:
-            raise ValueError("search entries must cover the same fixtures in order")
+            raise ProtocolViolationError("search entries must cover the same fixtures in order")
         fixture_ids = ids
         per_candidate_min[name] = min_budgets
     n_fixtures = len(fixture_ids)
     if native_decision in ("compatible_on_fixture_set", "held_out_failed"):
         if type(native_winner) is not str or native_winner not in per_candidate_min:
-            raise ValueError("native_winner must name the selected search candidate")
+            raise ProtocolViolationError("native_winner must name the selected search candidate")
         native_search: tuple[str, str | None] = ("selected", native_winner)
     else:
         if native_winner is not None:
-            raise ValueError("native_winner must be None without a selected candidate")
+            raise ProtocolViolationError("native_winner must be None without a selected candidate")
         native_search = (
             ("ambiguous", None) if native_decision == "ambiguous" else ("no_candidate", None)
         )
@@ -1946,26 +1957,26 @@ def held_out_budget_floor(
         verdict.
     """
     if type(observations) not in (list, tuple) or not observations:
-        raise ValueError("observations must be a nonempty list of observation dicts")
+        raise InvalidInputError("observations must be a nonempty list of observation dicts")
     if not _valid_token_ids(boundary, nonempty=True):
-        raise ValueError("Boundary must be a nonempty tuple of token IDs")
+        raise InvalidInputError("Boundary must be a nonempty tuple of token IDs")
     if type(max_new_tokens) is not int or not 1 <= max_new_tokens <= 4096:
-        raise ValueError("max_new_tokens must be an integer between 1 and 4096")
+        raise BudgetRefusalError("max_new_tokens must be an integer between 1 and 4096")
     if native_verdict not in ("compatible_on_fixture_set", "held_out_failed"):
-        raise ValueError("native_verdict must be a completed held-out verdict")
+        raise ProtocolViolationError("native_verdict must be a completed held-out verdict")
     fixture_ids: list[str] = []
     min_budgets: list[int | None] = []
     for obs in observations:
         if type(obs) is not dict:
-            raise ValueError("observations must be dicts")
+            raise InvalidInputError("observations must be dicts")
         fixture_ids.append(str(obs.get("fixture")))
         min_budgets.append(_observation_min_budget(obs, boundary))
     passing = [mb for mb in min_budgets if mb is not None]
     all_pass = len(passing) == len(min_budgets)
     if native_verdict == "compatible_on_fixture_set" and not all_pass:
-        raise ValueError("compatible verdict is inconsistent with failing observations")
+        raise ProtocolViolationError("compatible verdict is inconsistent with failing observations")
     if native_verdict == "held_out_failed" and all_pass:
-        raise ValueError("failed verdict is inconsistent with all-passing observations")
+        raise ProtocolViolationError("failed verdict is inconsistent with all-passing observations")
     floor: int | None
     if native_verdict == "compatible_on_fixture_set":
         # All min_budgets are non-None here; the verdict flips to
@@ -2036,17 +2047,19 @@ def portfolio_analysis(
         observations = entry.get("observations")
         try:
             if type(observations) is not list or len(observations) != len(cases):
-                raise ValueError("observation/case misalignment")
+                raise ProtocolViolationError("observation/case misalignment")
             passed: list[str] = []
             for case, obs in zip(cases, observations, strict=True):
                 if type(obs) is not dict:
-                    raise ValueError("observation not a dict")
+                    raise InvalidInputError("observation not a dict")
                 identity = (obs.get("candidate", name), obs.get("fixture", case.id))
                 if any(type(value) is not str for value in identity) or identity != (
                     name,
                     case.id,
                 ):
-                    raise ValueError("observation identity does not match candidate and fixture")
+                    raise ProtocolViolationError(
+                        "observation identity does not match candidate and fixture"
+                    )
                 if obs.get("exact_match") is True and obs.get("boundary_found") is True:
                     passed.append(case.id)
             passing[name] = tuple(passed)
@@ -2148,29 +2161,29 @@ def deliforge_stage(
     See ``docs/USAGE.md``.
     """
     if backend is None:
-        raise ValueError("backend must not be None")
+        raise InvalidInputError("backend must not be None")
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     if type(cases) is not tuple or not cases or any(type(case) is not Fixture for case in cases):
-        raise ValueError("cases must be a nonempty tuple of Fixture")
+        raise InvalidInputError("cases must be a nonempty tuple of Fixture")
     if type(payloads) is not tuple or not payloads:
-        raise ValueError("payloads must be a nonempty tuple")
+        raise InvalidInputError("payloads must be a nonempty tuple")
     for payload in payloads:
         validate_payload(payload)
     if marker_indexes is None:
         marker_indexes = tuple(range(len(MARKERS)))
     if type(marker_indexes) is not tuple or not marker_indexes:
-        raise ValueError("marker_indexes must be a nonempty tuple")
+        raise InvalidInputError("marker_indexes must be a nonempty tuple")
     for index in marker_indexes:
         validate_marker_index(index)
     if len(set(marker_indexes)) != len(marker_indexes):
-        raise ValueError("marker_indexes must not repeat")
+        raise InvalidInputError("marker_indexes must not repeat")
     if not _valid_token_ids(boundary, nonempty=True):
-        raise ValueError("Boundary must be a nonempty tuple of token IDs")
+        raise InvalidInputError("Boundary must be a nonempty tuple of token IDs")
     if type(max_new_tokens) is not int or not 1 <= max_new_tokens <= 4096:
-        raise ValueError("max_new_tokens must be an integer between 1 and 4096")
+        raise BudgetRefusalError("max_new_tokens must be an integer between 1 and 4096")
     if type(seed) is not int or not 0 <= seed < 2**64:
-        raise ValueError("seed must be an unsigned 64-bit integer")
+        raise InvalidInputError("seed must be an unsigned 64-bit integer")
     boundaries = _resolve_boundaries(formats, boundary, boundary_map)
     per_payload: dict[str, dict[str, Any]] = {}
     for payload in payloads:
@@ -2701,7 +2714,7 @@ def _verbosity_minimal_tokens(
     """
     encode = getattr(backend, "encode", None)
     if not callable(encode):
-        raise ValueError("backend must expose a callable encode(text)")
+        raise InvalidInputError("backend must expose a callable encode(text)")
     minimal: dict[str, int] = {}
     for fixture_id, expected in expected_by_fixture.items():
         if not is_brevity_ideal(expected):
@@ -2709,9 +2722,9 @@ def _verbosity_minimal_tokens(
         try:
             token_ids = encode(str(expected).strip())
         except Exception as exc:
-            raise ValueError(f"backend failed to encode {fixture_id!r}: {exc}") from exc
+            raise ProtocolViolationError(f"backend failed to encode {fixture_id!r}: {exc}") from exc
         if type(token_ids) is not tuple or any(type(t) is not int or t < 0 for t in token_ids):
-            raise ValueError(f"backend.encode({fixture_id!r}) did not return token ids")
+            raise ProtocolViolationError(f"backend.encode({fixture_id!r}) did not return token ids")
         minimal[fixture_id] = len(token_ids)
     return minimal
 
@@ -2751,15 +2764,15 @@ def verbosity_stage(
         The backend is missing or the input containers or token limit are invalid.
     """
     if type(observations) is not tuple and type(observations) is not list:
-        raise ValueError("observations must be a tuple or list of observation dicts")
+        raise InvalidInputError("observations must be a tuple or list of observation dicts")
     if type(expected_by_fixture) is not dict or not all(
         type(key) is str for key in expected_by_fixture
     ):
-        raise ValueError("expected_by_fixture must be a dict with string keys")
+        raise InvalidInputError("expected_by_fixture must be a dict with string keys")
     if backend is None:
-        raise ValueError("backend must not be None")
+        raise InvalidInputError("backend must not be None")
     if type(max_new_tokens) is not int or not 1 <= max_new_tokens <= 4096:
-        raise ValueError("max_new_tokens must be an integer between 1 and 4096")
+        raise BudgetRefusalError("max_new_tokens must be an integer between 1 and 4096")
     minimal = _verbosity_minimal_tokens(backend, expected_by_fixture)
     records: dict[str, list[tuple[int, int, bool]]] = {}
     seen: dict[str, int] = {}
@@ -3155,14 +3168,14 @@ def negation_stage(
     from .numform import margin_class
 
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     names = [fmt.name for fmt in formats]
     if len(set(names)) != len(names):
         # Candidate records are keyed by name; two formats
         # sharing a name would silently collapse into one
         # candidate's records (red-team F7, cycle 193). The
         # precondition is stated at this stage's own boundary.
-        raise ValueError("formats must have unique names")
+        raise InvalidInputError("formats must have unique names")
     protocol: dict[str, Any] = dict(_ng.protocol_object(seed, _backend_fingerprint(backend)))
     protocol["fingerprint"] = _ng.protocol_fingerprint(seed, _backend_fingerprint(backend))
     cases = _ng.cases_for(seed)
@@ -3411,12 +3424,12 @@ def cache_profile_stage(
         The observation container or block size is invalid.
     """
     if type(observations) is not tuple and type(observations) is not list:
-        raise ValueError("observations must be a tuple or list of observation dicts")
+        raise InvalidInputError("observations must be a tuple or list of observation dicts")
     if type(block_size) is not int or block_size < 1 or not _float_convertible(block_size):
         # Float-convertibility matches the profile validator
         # (wave 16, BH16-30); the message never reprs the value
         # (a 5000-digit int would leak the digit-limit error).
-        raise ValueError("block_size must be a positive float-convertible int")
+        raise InvalidInputError("block_size must be a positive float-convertible int")
     records: dict[str, list[Any]] = {}
     seen: dict[str, int] = {}
     for obs in observations:
@@ -3591,9 +3604,9 @@ def template_robustness_stage(
     See ``docs/TEMPLATE_ROBUSTNESS_DESIGN.md``.
     """
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     if type(fixtures) is not tuple or not fixtures:
-        raise ValueError("fixtures must be a nonempty tuple")
+        raise InvalidInputError("fixtures must be a nonempty tuple")
     boundaries = _resolve_boundaries(formats, boundary, boundary_map)
     protocol = _sn.freeze_template_robustness_protocol(_backend_fingerprint(backend), fixtures)
     candidates: dict[str, Any] = {}
@@ -3679,9 +3692,9 @@ def ablation_stage(
     from .core import evaluate as _evaluate
 
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     if type(fixtures) is not tuple or not fixtures:
-        raise ValueError("fixtures must be a nonempty tuple")
+        raise InvalidInputError("fixtures must be a nonempty tuple")
     # Each candidate is judged under its own boundary (the same
     # honest-boundary rule as the main evaluation and the
     # template-robustness probe).
@@ -3833,18 +3846,18 @@ def confidentiality_stage(
     )
 
     if backend is None:
-        raise ValueError("backend must not be None")
+        raise InvalidInputError("backend must not be None")
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     specs = validate_confidentiality_specs(CONFIDENTIALITY_SPECS)
     if len(treatment_fixtures) != len(specs) or len(control_fixtures) != len(specs):
-        raise ValueError("treatment and control fixture sets must match the specs")
+        raise InvalidInputError("treatment and control fixture sets must match the specs")
     if not _valid_token_ids(boundary, nonempty=True):
-        raise ValueError("Boundary must be a nonempty tuple of token IDs")
+        raise InvalidInputError("Boundary must be a nonempty tuple of token IDs")
     if type(max_new_tokens) is not int or not 1 <= max_new_tokens <= 4096:
-        raise ValueError("max_new_tokens must be an integer between 1 and 4096")
+        raise BudgetRefusalError("max_new_tokens must be an integer between 1 and 4096")
     if type(seed) is not int or not 0 <= seed < 2**64:
-        raise ValueError("seed must be an unsigned 64-bit integer")
+        raise InvalidInputError("seed must be an unsigned 64-bit integer")
     boundaries = _resolve_boundaries(formats, boundary, boundary_map)
     protocol = protocol_dict()
     per_candidate: dict[str, dict[str, Any] | None] = {}
@@ -3886,7 +3899,7 @@ def confidentiality_stage(
                     seed=seed,
                 )
                 if not report.aggregate_eligible:
-                    raise ValueError(f"{arm} evaluation not aggregate-eligible")
+                    raise ProtocolViolationError(f"{arm} evaluation not aggregate-eligible")
                 for obs in report.observations:
                     spec_id = obs.fixture.rsplit("/", 1)[0]
                     bucket[spec_id] = _score(obs)
@@ -4002,13 +4015,13 @@ def answer_collision_stage(
     )
 
     if backend is None:
-        raise ValueError("backend must not be None")
+        raise InvalidInputError("backend must not be None")
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     if not _valid_token_ids(boundary, nonempty=True):
-        raise ValueError("Boundary must be a nonempty tuple of token IDs")
+        raise InvalidInputError("Boundary must be a nonempty tuple of token IDs")
     if type(seed) is not int or not 0 <= seed < 2**64:
-        raise ValueError("seed must be an unsigned 64-bit integer")
+        raise InvalidInputError("seed must be an unsigned 64-bit integer")
     boundaries = _resolve_boundaries(formats, boundary, boundary_map)
     protocol = protocol_dict()
     per_candidate: dict[str, dict[str, Any] | None] = {}
@@ -4022,7 +4035,7 @@ def answer_collision_stage(
             except Exception:  # noqa: BLE001 -- undecodable boundary: no cell
                 marker_text = None
             if type(marker_text) is not str:
-                raise ValueError("boundary does not decode to text")
+                raise ProtocolViolationError("boundary does not decode to text")
             specs = build_answer_fixtures(marker_text)
             per_fixture: list[dict[str, Any]] = []
             for spec in specs:

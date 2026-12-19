@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 257, A3 error taxonomy C4 — 2026-12-19)
+
+- The experiment core joins the error taxonomy (Bucket A3,
+  cluster 4 of 6): the 151 raise sites in
+  `experiments_core.py` and `experiments_runlevel.py` now
+  refuse by provenance — measurement-produced data breaking
+  the measurement contract (misaligned observations,
+  inconsistent verdicts) refuses as
+  `ProtocolViolationError`, resumed state that does not
+  match the run's frozen identity refuses as
+  `ResumeIdentityError`, and declared run budgets refuse as
+  `BudgetRefusalError`. The cycle-19, cycle-34, and cycle-77
+  differential harnesses normalize lab subclasses to the
+  `ValueError` family their oracles specify. Messages,
+  handlers, exit codes, and report bytes are unchanged; the
+  taxonomy pin now covers 569 sites.
+
 ### Changed (cycle 256, A3 error taxonomy C3 — 2026-12-19)
 
 - Admission surfaces join the error taxonomy (Bucket A3,

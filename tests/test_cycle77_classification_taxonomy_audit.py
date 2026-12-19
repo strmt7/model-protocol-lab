@@ -135,18 +135,42 @@ def oracle_stop_cell(
     }
 
 
+# A3 (cycle 257): the oracle specifies ValueError-family behaviour,
+# so lab taxonomy subclasses normalize to "ValueError" by name.
+# Foreign ValueError subclasses keep their names and still diverge.
+_LAB_FAMILY_NAMES = frozenset(
+    {
+        "LabValueError",
+        "InvalidInputError",
+        "AdmissionError",
+        "ResumeIdentityError",
+        "BudgetRefusalError",
+        "StackUnavailableError",
+        "ProtocolViolationError",
+        "InternalInvariantError",
+    }
+)
+
+
+def _exc_name(exc: BaseException) -> str:
+    name = type(exc).__name__
+    if name in _LAB_FAMILY_NAMES and isinstance(exc, ValueError):
+        return "ValueError"
+    return name
+
+
 def _run_both(obs: dict[str, Any], eos_id: int | None) -> tuple[tuple[str, Any], tuple[str, Any]]:
     """Run oracle and implementation; normalize to ('value', v) or ('raised', T)."""
     try:
         expected = oracle_classify_observation(obs, eos_id)
         expected_outcome: tuple[str, Any] = ("value", expected)
     except Exception as exc:  # noqa: BLE001 -- differential harness records the type
-        expected_outcome = ("raised", type(exc).__name__)
+        expected_outcome = ("raised", _exc_name(exc))
     try:
         actual = classify_observation(obs, eos_id)
         actual_outcome: tuple[str, Any] = ("value", actual)
     except Exception as exc:  # noqa: BLE001 -- differential harness records the type
-        actual_outcome = ("raised", type(exc).__name__)
+        actual_outcome = ("raised", _exc_name(exc))
     return expected_outcome, actual_outcome
 
 

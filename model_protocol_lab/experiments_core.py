@@ -16,11 +16,15 @@ from .backends import (
 )
 from .core import (
     Backend,
+    BudgetRefusalError,
     EvaluationReport,
     Fixture,
     Format,
+    InvalidInputError,
     Message,
     Observation,
+    ProtocolViolationError,
+    ResumeIdentityError,
     Split,
     _TokenBudget,
     _valid_token_ids,
@@ -107,7 +111,7 @@ def classify_observation(obs: dict[str, Any], eos_id: int | Iterable[int] | None
         A failure-taxonomy code, or ``None`` for a passing observation.
     """
     if type(obs) is not dict:
-        raise ValueError("observation must be a dict")
+        raise InvalidInputError("observation must be a dict")
     if obs.get("exact_match") and obs.get("boundary_found"):
         return None
     if obs.get("status") == "failed" or obs.get("raw_reason") == "error":
@@ -156,7 +160,7 @@ def failure_taxonomy(result: dict[str, Any], eos_id: int | Iterable[int] | None)
         counts when available.
     """
     if type(result) is not dict:
-        raise ValueError("result must be a dict")
+        raise InvalidInputError("result must be a dict")
     per_candidate: dict[str, dict[str, int]] = {}
     for entry in result.get("search") or []:
         if type(entry) is not dict:
@@ -278,7 +282,7 @@ def stop_matrix(
         An observation is misaligned or a boundary or stop option is invalid.
     """
     if type(candidate_name) is not str or not candidate_name:
-        raise ValueError("candidate_name must be a nonblank string")
+        raise InvalidInputError("candidate_name must be a nonblank string")
     if (
         type(fixtures) is not tuple
         or type(observations) is not tuple
@@ -286,20 +290,20 @@ def stop_matrix(
         or any(type(item) is not Fixture for item in fixtures)
         or any(type(item) is not dict for item in observations)
     ):
-        raise ValueError("fixtures and observations must be aligned tuples")
+        raise ProtocolViolationError("fixtures and observations must be aligned tuples")
     if not _valid_token_ids(boundary, nonempty=True):
-        raise ValueError("Boundary must be a nonempty tuple of token IDs")
+        raise InvalidInputError("Boundary must be a nonempty tuple of token IDs")
     if eos_id is not None and any(
         type(item) is not int or item < 0
         for item in ((eos_id,) if isinstance(eos_id, int) else tuple(eos_id))
     ):
-        raise ValueError("eos_id must be a nonnegative integer or None")
+        raise InvalidInputError("eos_id must be a nonnegative integer or None")
     if token_bytes is not None and not callable(token_bytes):
-        raise ValueError("token_bytes must be callable or None")
+        raise InvalidInputError("token_bytes must be callable or None")
     if type(vllm_include_stop_str_in_output) is not bool:
-        raise ValueError("vllm_include_stop_str_in_output must be a bool")
+        raise InvalidInputError("vllm_include_stop_str_in_output must be a bool")
     if type(vllm_min_tokens) is not int or vllm_min_tokens < 0:
-        raise ValueError("vllm_min_tokens must be a nonnegative integer")
+        raise InvalidInputError("vllm_min_tokens must be a nonnegative integer")
     try:
         boundary_text: Any = backend.decode(boundary)
     except Exception:  # noqa: BLE001 -- string cells degrade, never fail
@@ -309,7 +313,7 @@ def stop_matrix(
     rows: list[dict[str, Any]] = []
     for fixture, obs in zip(fixtures, observations, strict=True):
         if obs.get("fixture") != fixture.id:
-            raise ValueError("Observation/fixture alignment mismatch")
+            raise ProtocolViolationError("Observation/fixture alignment mismatch")
         output_ids = tuple(obs.get("output_ids") or ())
         prompt_ids = tuple(obs.get("input_ids") or ())
         complete = obs.get("status") == "completed" and all(
@@ -783,13 +787,13 @@ def logprob_diagnostic(
         reason measurement is unavailable.
     """
     if type(result) is not dict or type(result.get("search")) is not list:
-        raise ValueError("result must be a run_experiment result dict")
+        raise InvalidInputError("result must be a run_experiment result dict")
     if isinstance(fixtures, list):
         fixtures = tuple(fixtures)
     if type(fixtures) is not tuple or any(type(item) is not Fixture for item in fixtures):
-        raise ValueError("fixtures must be a tuple of Fixture")
+        raise InvalidInputError("fixtures must be a tuple of Fixture")
     if cancel is not None and not isinstance(cancel, Event):
-        raise ValueError("cancel must be a threading.Event")
+        raise InvalidInputError("cancel must be a threading.Event")
     event = cancel if cancel is not None else Event()
     expected_by_id = {item.id: item.expected for item in fixtures}
     payload: dict[str, Any] = {
@@ -927,7 +931,7 @@ def prompt_sensitivity_sweep(
         were comparable.
     """
     if type(max_drop_bytes) is not int or not 1 <= max_drop_bytes <= 8:
-        raise ValueError("max_drop_bytes must be an integer between 1 and 8")
+        raise InvalidInputError("max_drop_bytes must be an integer between 1 and 8")
     _require_native_match(
         native,
         backend,
@@ -1143,7 +1147,7 @@ def prompt_token_depth_sweep(
         observed suffix token counts.
     """
     if type(max_drop_tokens) is not int or not 1 <= max_drop_tokens <= 8:
-        raise ValueError("max_drop_tokens must be an integer between 1 and 8")
+        raise InvalidInputError("max_drop_tokens must be an integer between 1 and 8")
     _require_native_match(
         native,
         backend,
@@ -1305,14 +1309,14 @@ def _resolve_boundaries(
     if boundary_map is None:
         return {fmt.name: boundary for fmt in formats}
     if type(boundary_map) is not dict:
-        raise ValueError("boundary_map must be a dict or None")
+        raise InvalidInputError("boundary_map must be a dict or None")
     names = {fmt.name for fmt in formats}
     resolved: dict[str, tuple[int, ...]] = {}
     for name, ids in boundary_map.items():
         if type(name) is not str or name not in names:
-            raise ValueError(f"boundary_map names an unknown candidate: {name!r}")
+            raise InvalidInputError(f"boundary_map names an unknown candidate: {name!r}")
         if not _valid_token_ids(ids, nonempty=True):
-            raise ValueError(f"boundary_map boundary for {name!r} must be a nonempty tuple")
+            raise InvalidInputError(f"boundary_map boundary for {name!r} must be a nonempty tuple")
         resolved[name] = ids
     for fmt in formats:
         resolved.setdefault(fmt.name, boundary)
@@ -1372,7 +1376,7 @@ def _backend_fingerprint(backend: Backend) -> str:
     """
     fingerprint = getattr(backend, "fingerprint", None)
     if type(fingerprint) is not str:
-        raise ValueError("Backend fingerprint must be a string")
+        raise InvalidInputError("Backend fingerprint must be a string")
     return fingerprint
 
 
@@ -1469,7 +1473,7 @@ def _require_native_match(
     if native is None:
         return
     if type(native) is not dict or "selected_candidate" not in native or "decision" not in native:
-        raise ValueError("native must be a run_experiment result dict")
+        raise InvalidInputError("native must be a run_experiment result dict")
     expected = _configuration_digest(
         backend,
         formats,
@@ -1481,9 +1485,11 @@ def _require_native_match(
         eos_id=eos_id,
     )
     if "configuration_digest" not in native:
-        raise ValueError("native is missing its configuration_digest")
+        raise ResumeIdentityError("native is missing its configuration_digest")
     if native["configuration_digest"] != expected:
-        raise ValueError("native configuration_digest does not match this sweep configuration")
+        raise ResumeIdentityError(
+            "native configuration_digest does not match this sweep configuration"
+        )
 
 
 def _preflight_estimate(
@@ -1513,9 +1519,9 @@ def _preflight_estimate(
         try:
             encoded = backend.encode(fmt.render(case.messages))
         except Exception:  # noqa: BLE001 -- sanitization boundary, see pyproject
-            raise ValueError("run_budget_preflight_failed") from None
+            raise BudgetRefusalError("run_budget_preflight_failed") from None
         if not _valid_token_ids(encoded):
-            raise ValueError("run_budget_preflight_failed")
+            raise BudgetRefusalError("run_budget_preflight_failed")
         return len(encoded)
 
     total = 0
@@ -1646,30 +1652,30 @@ def run_experiment(
         establish a full-run bound within ``max_total_tokens``.
     """
     if type(formats) is not tuple or not 1 <= len(formats) <= 24:
-        raise ValueError("Supply between 1 and 24 candidates")
+        raise BudgetRefusalError("Supply between 1 and 24 candidates")
     if any(type(fmt) is not Format for fmt in formats):
-        raise ValueError("Invalid candidate type")
+        raise InvalidInputError("Invalid candidate type")
     if len({fmt.name for fmt in formats}) != len(formats):
-        raise ValueError("Candidate names must be unique")
+        raise InvalidInputError("Candidate names must be unique")
     if type(split) is not Split:
-        raise ValueError("A validated split is required")
+        raise InvalidInputError("A validated split is required")
     if cancel is not None and not isinstance(cancel, Event):
-        raise ValueError("cancel must be a threading.Event")
+        raise InvalidInputError("cancel must be a threading.Event")
     if eos_id is not None:
         eos_items = (eos_id,) if isinstance(eos_id, int) else tuple(eos_id)
         if any(type(item) is not int or item < 0 for item in eos_items):
-            raise ValueError("eos_id must be a nonnegative integer or None")
+            raise InvalidInputError("eos_id must be a nonnegative integer or None")
     if type(max_new_tokens) is not int or not 1 <= max_new_tokens <= 4096:
-        raise ValueError("Output cap must be an integer between 1 and 4096")
+        raise BudgetRefusalError("Output cap must be an integer between 1 and 4096")
     if max_total_tokens is not None and (type(max_total_tokens) is not int or max_total_tokens < 1):
-        raise ValueError("max_total_tokens must be a positive integer or None")
+        raise InvalidInputError("max_total_tokens must be a positive integer or None")
     if on_observation is not None and not callable(on_observation):
-        raise ValueError("on_observation must be callable")
+        raise InvalidInputError("on_observation must be callable")
     if before_held_out is not None and not callable(before_held_out):
-        raise ValueError("before_held_out must be callable")
+        raise InvalidInputError("before_held_out must be callable")
     if resume_observations is not None:
         if not isinstance(resume_observations, Mapping):
-            raise ValueError("resume_observations must be a mapping")
+            raise InvalidInputError("resume_observations must be a mapping")
         search_ids = {case.id for case in split.search}
         held_out_ids = {case.id for case in split.held_out}
         candidate_names = {fmt.name for fmt in formats}
@@ -1684,18 +1690,18 @@ def run_experiment(
                 or obs.fixture != key[2]
                 or key[2] not in (search_ids if key[0] == "search" else held_out_ids)
             ):
-                raise ValueError("resume observations do not match this run's plan")
+                raise ResumeIdentityError("resume observations do not match this run's plan")
     if type(getattr(backend, "fingerprint", None)) is not str:
         # Fail fast on protocol-violating backends before any compute: a
         # non-string fingerprint would otherwise explode in json.dumps inside
         # save_report, after hours of generation, as an uncaught TypeError.
         # getattr (not attribute access) so a backend missing the attribute
         # entirely raises ValueError here instead of a raw AttributeError.
-        raise ValueError("Backend fingerprint must be a string")
+        raise InvalidInputError("Backend fingerprint must be a string")
     if not _valid_token_ids(boundary, nonempty=True):
-        raise ValueError("Boundary must be a nonempty tuple of token IDs")
+        raise InvalidInputError("Boundary must be a nonempty tuple of token IDs")
     if len(split.search) > 100 or len(split.held_out) > 100:
-        raise ValueError("Experiment fixture limit exceeded")
+        raise BudgetRefusalError("Experiment fixture limit exceeded")
     boundaries = _resolve_boundaries(formats, boundary, boundary_map)
     event = cancel if cancel is not None else Event()
     digest = _configuration_digest(
@@ -1716,7 +1722,7 @@ def run_experiment(
             backend, formats, split, max_new_tokens=max_new_tokens
         )
         if estimated_total_tokens > max_total_tokens:
-            raise ValueError("run_budget_exceeded_preflight")
+            raise BudgetRefusalError("run_budget_exceeded_preflight")
     token_budget = (
         _TokenBudget(estimated_total_tokens) if estimated_total_tokens is not None else None
     )
@@ -1842,7 +1848,7 @@ def run_experiment(
         held_out_priors = _priors_for("held_out", selected.name) if selected else None
         any_held_out = any(key[0] == "held_out" for key in resume_observations)
         if any_held_out and not held_out_priors:
-            raise ValueError("resume_stage_order_violation")
+            raise ResumeIdentityError("resume_stage_order_violation")
     if selected is None:
         output["decision"] = decision
         return finish()
@@ -1927,12 +1933,12 @@ def batch_stage(
     )
 
     if backend is None:
-        raise ValueError("backend must not be None")
+        raise InvalidInputError("backend must not be None")
     clean_prompts = validate_prompt_ids(prompts)
     if type(max_new_tokens) is not int or not 1 <= max_new_tokens <= 4096:
-        raise ValueError("max_new_tokens must be an integer between 1 and 4096")
+        raise BudgetRefusalError("max_new_tokens must be an integer between 1 and 4096")
     if type(seed) is not int or not 0 <= seed < 2**64:
-        raise ValueError("seed must be an unsigned 64-bit integer")
+        raise InvalidInputError("seed must be an unsigned 64-bit integer")
 
     event = cancel if cancel is not None else Event()
     cancelled: dict[str, Any] = {"available": False, "detail": "cancelled"}
@@ -2091,22 +2097,22 @@ def stop_stage(
     )
 
     if backend is None:
-        raise ValueError("backend must not be None")
+        raise InvalidInputError("backend must not be None")
     if type(result) is not dict:
         return {"available": False, "detail": "result_not_a_dict"}
     if type(cases) is not tuple or not cases or any(type(c) is not Fixture for c in cases):
-        raise ValueError("cases must be a nonempty tuple of Fixture")
+        raise InvalidInputError("cases must be a nonempty tuple of Fixture")
     if not _valid_token_ids(boundary, nonempty=True):
-        raise ValueError("boundary must be a nonempty tuple of token IDs")
+        raise InvalidInputError("boundary must be a nonempty tuple of token IDs")
     if eos_id is not None and any(
         type(item) is not int or item < 0
         for item in ((eos_id,) if isinstance(eos_id, int) else tuple(eos_id))
     ):
-        raise ValueError("eos_id must be a nonnegative integer or None")
+        raise InvalidInputError("eos_id must be a nonnegative integer or None")
     if boundary_map is not None and (
         type(boundary_map) is not dict or not all(type(k) is str for k in boundary_map)
     ):
-        raise ValueError("boundary_map must be a dict of str to id tuples or None")
+        raise InvalidInputError("boundary_map must be a dict of str to id tuples or None")
     entries = result.get("search")
     if type(entries) is not list or not entries:
         return {"available": False, "detail": "no_search_entries"}
@@ -2338,18 +2344,18 @@ def ws_stage(
         setting fails validation.
     """
     if backend is None:
-        raise ValueError("backend must not be None")
+        raise InvalidInputError("backend must not be None")
     if type(formats) is not tuple or not formats:
-        raise ValueError("formats must be a nonempty tuple")
+        raise InvalidInputError("formats must be a nonempty tuple")
     if type(cases) is not tuple or not cases or any(type(case) is not Fixture for case in cases):
-        raise ValueError("cases must be a nonempty tuple of Fixture")
+        raise InvalidInputError("cases must be a nonempty tuple of Fixture")
     mutation_names = validate_mutations(mutations)
     if not _valid_token_ids(boundary, nonempty=True):
-        raise ValueError("Boundary must be a nonempty tuple of token IDs")
+        raise InvalidInputError("Boundary must be a nonempty tuple of token IDs")
     if type(max_new_tokens) is not int or not 1 <= max_new_tokens <= 4096:
-        raise ValueError("max_new_tokens must be an integer between 1 and 4096")
+        raise BudgetRefusalError("max_new_tokens must be an integer between 1 and 4096")
     if type(seed) is not int or not 0 <= seed < 2**64:
-        raise ValueError("seed must be an unsigned 64-bit integer")
+        raise InvalidInputError("seed must be an unsigned 64-bit integer")
     boundaries = _resolve_boundaries(formats, boundary, boundary_map)
     per_mutation: dict[str, dict[str, Any]] = {}
     for mutation in mutation_names:

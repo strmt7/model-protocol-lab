@@ -794,6 +794,35 @@ def _rand_obs_dict(rng, fixture_id, boundary, eos_id, p_pass=0.35):
     }
 
 
+# A3 (cycle 257): the oracles specify ValueError-family behaviour,
+# so a lab taxonomy subclass matches the oracle's plain ValueError
+# (by name + ValueError derivation; mutant copies define their own
+# class objects). Foreign ValueError subclasses still mismatch.
+_LAB_FAMILY_NAMES = frozenset(
+    {
+        "LabValueError",
+        "InvalidInputError",
+        "AdmissionError",
+        "ResumeIdentityError",
+        "BudgetRefusalError",
+        "StackUnavailableError",
+        "ProtocolViolationError",
+        "InternalInvariantError",
+    }
+)
+
+
+def _exc_matches(impl_exc, oracle_exc) -> bool:
+    if impl_exc is oracle_exc:
+        return True
+    return (
+        oracle_exc is ValueError
+        and impl_exc is not None
+        and impl_exc.__name__ in _LAB_FAMILY_NAMES
+        and issubclass(impl_exc, ValueError)
+    )
+
+
 def _assert_same_outcome(test, fn_impl, fn_oracle, *args, **kwargs):
     """Both callables must return equal values or raise the same exception type."""
     try:
@@ -806,7 +835,10 @@ def _assert_same_outcome(test, fn_impl, fn_oracle, *args, **kwargs):
         oracle_exc = None
     except Exception as exc:  # noqa: BLE001 -- comparing exception behavior is the point
         want, oracle_exc = None, type(exc)
-    test.assertEqual(impl_exc, oracle_exc, f"exception mismatch: {args!r} {kwargs!r}")
+    test.assertTrue(
+        _exc_matches(impl_exc, oracle_exc),
+        f"exception mismatch: impl={impl_exc} oracle={oracle_exc} {args!r} {kwargs!r}",
+    )
     if impl_exc is None:
         test.assertEqual(got, want, f"value mismatch: {args!r} {kwargs!r}")
 

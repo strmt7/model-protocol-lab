@@ -152,12 +152,37 @@ def _oracle_failure_taxonomy(result, eos_id):
 # ---------------------------------------------------------------------------
 
 
+# A3 (cycle 257): the oracles specify ValueError-family behaviour, so
+# lab taxonomy subclasses normalize to "ValueError" by name (mutant
+# copies define their own class objects). Foreign ValueError
+# subclasses keep their names and still diverge.
+_LAB_FAMILY_NAMES = frozenset(
+    {
+        "LabValueError",
+        "InvalidInputError",
+        "AdmissionError",
+        "ResumeIdentityError",
+        "BudgetRefusalError",
+        "StackUnavailableError",
+        "ProtocolViolationError",
+        "InternalInvariantError",
+    }
+)
+
+
+def _exc_name(exc: BaseException) -> str:
+    name = type(exc).__name__
+    if name in _LAB_FAMILY_NAMES and isinstance(exc, ValueError):
+        return "ValueError"
+    return name
+
+
 def _classify_outcome(func, obs, eos_id):
     """Normalize one classification to ("ok", value) or ("raise", exc-name)."""
     try:
         return ("ok", func(obs, eos_id))
     except (ValueError, TypeError) as exc:
-        return ("raise", type(exc).__name__)
+        return ("raise", _exc_name(exc))
 
 
 def _taxonomy_outcome(func, result, eos_id):
@@ -165,7 +190,7 @@ def _taxonomy_outcome(func, result, eos_id):
     try:
         return ("ok", func(result, eos_id))
     except (ValueError, TypeError, KeyError) as exc:
-        return ("raise", type(exc).__name__)
+        return ("raise", _exc_name(exc))
 
 
 def _classify_corpus():
