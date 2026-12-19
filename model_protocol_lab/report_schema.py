@@ -19,6 +19,35 @@ _FORWARD_COUNTS = frozenset(
 #: Byte cap for stored ``results.json`` inputs read by report consumers.
 MAX_RESULTS_BYTES = 32 * 1024 * 1024
 
+#: Nesting-depth budget for stored report payloads. Producer payloads
+#: nest about ten levels; the budget sits far above that and far
+#: below every recursive consumer's stack limit (BH17-17: the JSON
+#: parser admits ~5000 levels, while the recompute validators behind
+#: it blew up near depth 499).
+MAX_REPORT_DEPTH = 100
+
+
+def exceeds_depth(value: Any, limit: int) -> bool:
+    """Whether ``value`` nests containers deeper than ``limit``.
+
+    Iterative (explicit stack), so the check itself is safe on
+    arbitrarily deep input. Depth counts container nesting: a
+    scalar has depth 0, a flat list/dict depth 1.
+    """
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    while stack:
+        node, depth = stack.pop()
+        if type(node) is dict:
+            if depth + 1 > limit:
+                return True
+            stack.extend((item, depth + 1) for item in node.values())
+        elif type(node) in (list, tuple):
+            if depth + 1 > limit:
+                return True
+            stack.extend((item, depth + 1) for item in node)
+    return False
+
+
 #: Observation bound for the differential stop-semantics entry. The bound is
 #: far below DoS territory: each observation costs one full
 #: ``diff_backends`` emulation (~2-3 s worst case per stop text at
@@ -67,27 +96,34 @@ def _recomputed_equal(stored: Any, expected: Any) -> bool:
     exactness against this package's own producers; cycle 227 pins
     a stored ``0.0`` against a recomputed int ``0`` as a rejection.)
     """
-    if type(expected) is bool:
-        return type(stored) is bool and stored == expected
-    if type(expected) is int:
-        return type(stored) is int and stored == expected
-    if type(expected) is float:
-        return type(stored) is float and stored == expected
-    if type(expected) is dict:
-        return (
-            type(stored) is dict
-            and stored.keys() == expected.keys()
-            and all(_recomputed_equal(stored[key], value) for key, value in expected.items())
-        )
-    if type(expected) is list:
-        return (
-            type(stored) is list
-            and len(stored) == len(expected)
-            and all(
-                _recomputed_equal(item, value) for item, value in zip(stored, expected, strict=True)
-            )
-        )
-    return type(stored) is type(expected) and bool(stored == expected)
+    # Iterative (BH17-17): the recursive form spent ~2 stack frames
+    # per nesting level and raised RecursionError near depth 499 on
+    # payloads the JSON parser admits; an explicit stack of
+    # (stored, expected) pairs keeps the comparison total over
+    # depth while preserving the type-strict scalar semantics.
+    stack: list[tuple[Any, Any]] = [(stored, expected)]
+    while stack:
+        got, want = stack.pop()
+        if type(want) is bool:
+            if not (type(got) is bool and got == want):
+                return False
+        elif type(want) is int:
+            if not (type(got) is int and got == want):
+                return False
+        elif type(want) is float:
+            if not (type(got) is float and got == want):
+                return False
+        elif type(want) is dict:
+            if type(got) is not dict or got.keys() != want.keys():
+                return False
+            stack.extend((got[key], value) for key, value in want.items())
+        elif type(want) is list:
+            if type(got) is not list or len(got) != len(want):
+                return False
+            stack.extend(zip(got, want, strict=True))
+        elif not (type(got) is type(want) and bool(got == want)):
+            return False
+    return True
 
 
 def valid_forward_work(work: Any) -> bool:

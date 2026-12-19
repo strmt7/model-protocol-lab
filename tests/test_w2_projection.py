@@ -437,6 +437,7 @@ class SaveReportAdmissionTests(unittest.TestCase):
                 {
                     "schema_version": 1,
                     "decision": "abstain",
+                    "search": [],
                     "numform": {"available": False},
                     "negation": {"available": False},
                 },

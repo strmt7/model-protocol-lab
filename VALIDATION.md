@@ -175,9 +175,9 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**11,101 tests** with the hashed `dev-hf` lock (re-measured
-2026-12-19 after cycle 252 added the wave-17 lock
-hash-truth enforcement suite).
+**11,158 tests** with the hashed `dev-hf` lock (re-measured
+2026-12-19 after cycle 253 added the wave-17 report
+robustness suite).
 
 Cycle 250 repaired the wave-17 frontier surface
 (BH17-1..12): the safe budget floor, budget robustness,
@@ -212,6 +212,21 @@ lock parsers share one fullmatch hash grammar (the smuggled
 `--extra-index-url` shape refuses everywhere), and the
 split-branch sweep samples patch points derived from the
 markers under sweep.
+
+Cycle 253 repaired the wave-17 report-robustness surface
+(BH17-17..20): report nesting is budgeted at
+`MAX_REPORT_DEPTH` for its recursive consumers (the loader
+and admission refuse over-deep payloads with fixed codes;
+the recompute comparison is iterative and total over
+depth). `save_report` admission mirrors the reader's
+core-shape contract and refuses nested non-string keys, so
+written pairs round-trip by construction. The diff and
+exec dispatchers map every wrong-typed argument to their
+documented exit codes, a junit path can no longer overwrite
+a compared input, the exec `--results` loader shares the
+results reader's duplicate-key/nonfinite/depth discipline,
+token ids are bounded to 2**31, and the cycle-195 mutation
+gates fail loudly on anchor drift.
 
 Cycle 251 repaired the wave-17 specials surface
 (BH17-21/25..32): declared specials resolve from
@@ -300,7 +315,7 @@ portfolio, and forward-work accounting matched. A position-only replay
 preserved three more measured changes. The four sealed report pairs
 passed all 14 checks each. [Model and fixture settings](docs/REAL_CHECKPOINT_VALIDATION.md#native-chatml-on-cpu-2026-11-30)
 
-## Evidence — continuous development, cycles 10–252 (executed 2026-10-14 → 2026-11-11, Python 3.12.3, Linux x86-64)
+## Evidence — continuous development, cycles 10–253 (executed 2026-10-14 → 2026-11-11, Python 3.12.3, Linux x86-64)
 
 Consolidated record for the continuous autonomous development period
 (2026-10-14 → 2026-10-25). All commands run from the repository root in
@@ -927,7 +942,7 @@ parent enforces on every platform).
   cross-pin test guards the §6/§15 split.
 - `ruff check model_protocol_lab tests examples` — clean;
   `ruff format --check model_protocol_lab tests examples` — clean
-  (402 files in that CI scope; the repo-root scope counts more.
+  (403 files in that CI scope; the repo-root scope counts more.
   A pin test in `tests/test_cycle178_docs_currency.py` compares
   this count against a live CI-scope run).
 - `mypy model_protocol_lab` — clean (100 source files, measured 2026-12-17).

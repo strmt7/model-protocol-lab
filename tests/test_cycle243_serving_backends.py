@@ -2139,6 +2139,7 @@ class HandlerEdgeTests(ServingBackendsTestBase):
             results.write_text(
                 json.dumps(
                     {
+                        "decision": "no_candidate",
                         "search": [
                             {
                                 "observations": [
@@ -2149,7 +2150,7 @@ class HandlerEdgeTests(ServingBackendsTestBase):
                                     }
                                 ]
                             }
-                        ]
+                        ],
                     }
                 ),
                 encoding="utf-8",
@@ -2168,7 +2169,7 @@ class HandlerEdgeTests(ServingBackendsTestBase):
             )
             out3 = Path(self._tmpdir.name) / "r3.json"
             empty = Path(self._tmpdir.name) / "empty.json"
-            empty.write_text('{"search": []}', encoding="utf-8")
+            empty.write_text('{"decision": "no_candidate", "search": []}', encoding="utf-8")
             with self.assertRaises(SystemExit):
                 self._run(server, out3, results=empty, stops="STOP")
             out4 = Path(self._tmpdir.name) / "r4.json"
@@ -5642,6 +5643,7 @@ class VllmHandlerEndToEndTests(_VllmBackendCase):
         metadata.write_text(
             json.dumps(
                 {
+                    "decision": "no_candidate",
                     "search": [
                         {
                             "observations": [
@@ -5652,7 +5654,7 @@ class VllmHandlerEndToEndTests(_VllmBackendCase):
                                 }
                             ]
                         }
-                    ]
+                    ],
                 }
             ),
             encoding="utf-8",

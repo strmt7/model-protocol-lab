@@ -689,6 +689,12 @@ def save_report(
     OSError
         Staging or publication failed. The writer attempts to remove partial output.
     """
+    if not isinstance(directory, (str, Path)):
+        # BH17-19: prepare_report_dir(123) raises TypeError,
+        # outside save_report's documented vocabulary.
+        raise ValueError("report directory must be a path")
+    if type(include_evidence) is not bool:
+        raise ValueError("include_evidence must be a boolean")
     _check_report_admission(result)
     # Automatic diagnostics: pure functions of the recorded search
     # outcomes, attached to a copy so the caller's dict is untouched. The

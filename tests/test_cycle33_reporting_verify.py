@@ -937,7 +937,7 @@ def _check_json_shape(rep):
     assert "observations" in json.dumps(payload["search"])
     # NaN is rejected (allow_nan=False).
     with tempfile.TemporaryDirectory() as tmp, unittest.TestCase().assertRaises(ValueError):
-        rep.save_report({"decision": "x", "seed": float("nan")}, Path(tmp) / "r")
+        rep.save_report({"decision": "x", "search": [], "seed": float("nan")}, Path(tmp) / "r")
     # attach_diagnostics does not mutate the caller's dict (top level).
     result = _minimal_result()
     keys_before = set(result)
@@ -1361,6 +1361,11 @@ class TestFuzzReportInternals(unittest.TestCase):
             with self.subTest(trial=trial):
                 rng = random.Random(f"cycle33-fuzzjson-{trial}")  # noqa: S311 -- deterministic seed
                 result, _ = self._random_result(rng, _HOSTILE_STRINGS)
+                # BH17-18: admission requires a string decision (the
+                # reader contract); the fuzz pool's None decision
+                # stays exercised on the render path above.
+                if type(result["decision"]) is not str:
+                    result["decision"] = "failed"
                 include_evidence = trial % 2 == 0
                 with tempfile.TemporaryDirectory() as tmp:
                     p1, _ = reporting.save_report(

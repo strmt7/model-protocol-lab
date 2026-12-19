@@ -1,13 +1,5 @@
 {
-  "schema": 1,
   "about": "Test-layer partition for W3-3 (RR-08). Re-derived from the AST import scan in tests/test_w3_test_layers.py. Base modules collect with .[dev]. Some test bodies import HF dependencies when run. The hf layer needs .[dev,hf] at collection and the posix layer needs a POSIX platform. Collection requirements follow top-level test-tree imports. The default full-suite collection uses every layer.",
-  "tracked_imports": [
-    "numpy",
-    "resource",
-    "tokenizers",
-    "torch",
-    "transformers"
-  ],
   "blocked_in_simulation": [
     "numpy",
     "resource",
@@ -15,6 +7,139 @@
     "torch",
     "transformers"
   ],
+  "func_level": {
+    "test_adapter_integration.py": [
+      "tokenizers",
+      "torch",
+      "transformers"
+    ],
+    "test_cycle1.py": [
+      "tokenizers",
+      "torch",
+      "transformers"
+    ],
+    "test_cycle105_optional_dependency_audit.py": [
+      "torch"
+    ],
+    "test_cycle116_render_cpu_budget_audit.py": [
+      "tokenizers"
+    ],
+    "test_cycle118_render_watchdog_hardening_audit.py": [
+      "tokenizers"
+    ],
+    "test_cycle12_portability.py": [
+      "tokenizers"
+    ],
+    "test_cycle135_marker_isolation.py": [
+      "tokenizers"
+    ],
+    "test_cycle14_hfstop.py": [
+      "torch",
+      "transformers"
+    ],
+    "test_cycle182_templateprobe.py": [
+      "tokenizers"
+    ],
+    "test_cycle192_batchpath.py": [
+      "tokenizers",
+      "torch",
+      "transformers"
+    ],
+    "test_cycle198_precision.py": [
+      "torch"
+    ],
+    "test_cycle24_leak_sweep.py": [
+      "tokenizers"
+    ],
+    "test_cycle251_specials_plumbing.py": [
+      "transformers"
+    ],
+    "test_cycle25_doctor_assets_verify.py": [
+      "tokenizers",
+      "transformers"
+    ],
+    "test_cycle34_experiments_verify.py": [
+      "torch"
+    ],
+    "test_cycle36_debug_repl_verify.py": [
+      "tokenizers"
+    ],
+    "test_cycle40_doctor_verify.py": [
+      "tokenizers"
+    ],
+    "test_cycle41_api_surface_verify.py": [
+      "numpy",
+      "tokenizers"
+    ],
+    "test_cycle43_leak_sweep.py": [
+      "tokenizers"
+    ],
+    "test_cycle44_validation_audit.py": [
+      "torch",
+      "transformers"
+    ],
+    "test_cycle46_docs_accuracy_audit.py": [
+      "tokenizers"
+    ],
+    "test_cycle48_evidence_leak_sweep3.py": [
+      "tokenizers",
+      "transformers"
+    ],
+    "test_cycle64_cli_surface_audit.py": [
+      "tokenizers"
+    ],
+    "test_cycle65_backend_determinism_audit.py": [
+      "torch"
+    ],
+    "test_cycle67_diffreports_audit.py": [
+      "torch"
+    ],
+    "test_cycle71_debug_repl_audit.py": [
+      "tokenizers"
+    ],
+    "test_cycle72_doctor_integration_audit.py": [
+      "tokenizers"
+    ],
+    "test_cycle81_localhf_backend_audit.py": [
+      "tokenizers",
+      "torch",
+      "transformers"
+    ],
+    "test_cycle89_signal_handling_audit.py": [
+      "tokenizers",
+      "transformers"
+    ],
+    "test_cycle96_redteam_sweep.py": [
+      "resource"
+    ],
+    "test_doctor.py": [
+      "tokenizers"
+    ],
+    "test_round3.py": [
+      "tokenizers",
+      "torch",
+      "transformers"
+    ],
+    "test_template_contract.py": [
+      "tokenizers"
+    ],
+    "test_w3_platform_caps.py": [
+      "resource"
+    ],
+    "test_w4_cancellation.py": [
+      "numpy",
+      "tokenizers"
+    ],
+    "test_w4_progress_resume.py": [
+      "numpy",
+      "tokenizers"
+    ],
+    "test_w4_render_worker.py": [
+      "resource",
+      "tokenizers",
+      "transformers"
+    ]
+  },
   "layers": {
     "base": [
       "test_adapter_integration.py",
@@ -179,6 +304,7 @@
       "test_cycle250_frontier_recompute.py",
       "test_cycle251_specials_plumbing.py",
       "test_cycle252_lock_truth_enforcement.py",
+      "test_cycle253_report_robustness.py",
       "test_cycle25_doctor_assets_verify.py",
       "test_cycle27_diffreports_verify.py",
       "test_cycle28_docstring_contract.py",
@@ -320,138 +446,11 @@
       "test_cycle132_security_findings.py"
     ]
   },
-  "func_level": {
-    "test_adapter_integration.py": [
-      "tokenizers",
-      "torch",
-      "transformers"
-    ],
-    "test_cycle1.py": [
-      "tokenizers",
-      "torch",
-      "transformers"
-    ],
-    "test_cycle105_optional_dependency_audit.py": [
-      "torch"
-    ],
-    "test_cycle116_render_cpu_budget_audit.py": [
-      "tokenizers"
-    ],
-    "test_cycle118_render_watchdog_hardening_audit.py": [
-      "tokenizers"
-    ],
-    "test_cycle12_portability.py": [
-      "tokenizers"
-    ],
-    "test_cycle135_marker_isolation.py": [
-      "tokenizers"
-    ],
-    "test_cycle14_hfstop.py": [
-      "torch",
-      "transformers"
-    ],
-    "test_cycle182_templateprobe.py": [
-      "tokenizers"
-    ],
-    "test_cycle192_batchpath.py": [
-      "tokenizers",
-      "torch",
-      "transformers"
-    ],
-    "test_cycle198_precision.py": [
-      "torch"
-    ],
-    "test_cycle24_leak_sweep.py": [
-      "tokenizers"
-    ],
-    "test_cycle251_specials_plumbing.py": [
-      "transformers"
-    ],
-    "test_cycle25_doctor_assets_verify.py": [
-      "tokenizers",
-      "transformers"
-    ],
-    "test_cycle34_experiments_verify.py": [
-      "torch"
-    ],
-    "test_cycle36_debug_repl_verify.py": [
-      "tokenizers"
-    ],
-    "test_cycle40_doctor_verify.py": [
-      "tokenizers"
-    ],
-    "test_cycle41_api_surface_verify.py": [
-      "numpy",
-      "tokenizers"
-    ],
-    "test_cycle43_leak_sweep.py": [
-      "tokenizers"
-    ],
-    "test_cycle44_validation_audit.py": [
-      "torch",
-      "transformers"
-    ],
-    "test_cycle46_docs_accuracy_audit.py": [
-      "tokenizers"
-    ],
-    "test_cycle48_evidence_leak_sweep3.py": [
-      "tokenizers",
-      "transformers"
-    ],
-    "test_cycle64_cli_surface_audit.py": [
-      "tokenizers"
-    ],
-    "test_cycle65_backend_determinism_audit.py": [
-      "torch"
-    ],
-    "test_cycle67_diffreports_audit.py": [
-      "torch"
-    ],
-    "test_cycle71_debug_repl_audit.py": [
-      "tokenizers"
-    ],
-    "test_cycle72_doctor_integration_audit.py": [
-      "tokenizers"
-    ],
-    "test_cycle81_localhf_backend_audit.py": [
-      "tokenizers",
-      "torch",
-      "transformers"
-    ],
-    "test_cycle89_signal_handling_audit.py": [
-      "tokenizers",
-      "transformers"
-    ],
-    "test_cycle96_redteam_sweep.py": [
-      "resource"
-    ],
-    "test_doctor.py": [
-      "tokenizers"
-    ],
-    "test_round3.py": [
-      "tokenizers",
-      "torch",
-      "transformers"
-    ],
-    "test_template_contract.py": [
-      "tokenizers"
-    ],
-    "test_w3_platform_caps.py": [
-      "resource"
-    ],
-    "test_w4_cancellation.py": [
-      "numpy",
-      "tokenizers"
-    ],
-    "test_w4_progress_resume.py": [
-      "numpy",
-      "tokenizers"
-    ],
-    "test_w4_render_worker.py": [
-      "resource",
-      "tokenizers",
-      "transformers"
-    ]
+  "module_counts": {
+    "base": 285,
+    "hf": 12,
+    "posix": 1,
+    "total": 298
   },
   "posix_classes": {
     "test_cycle132_security_findings.py": [
@@ -489,10 +488,12 @@
       "SecurityFixTests.test_fifo_fixture_rejected_without_hanging"
     ]
   },
-  "module_counts": {
-    "total": 297,
-    "base": 284,
-    "hf": 12,
-    "posix": 1
-  }
+  "schema": 1,
+  "tracked_imports": [
+    "numpy",
+    "resource",
+    "tokenizers",
+    "torch",
+    "transformers"
+  ]
 }

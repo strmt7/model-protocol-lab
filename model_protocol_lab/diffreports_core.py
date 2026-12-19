@@ -5,6 +5,7 @@ The public comparison API is in :mod:`model_protocol_lab.diffreports`.
 """
 
 import argparse
+import contextlib
 import hashlib
 import json
 import math
@@ -20,9 +21,11 @@ from typing import Any, Literal
 from .confidentiality import _confidentiality_cell_valid
 from .confidentiality import protocol_dict as _confidentiality_protocol
 from .registry import INSTRUMENTS
+from .report_schema import MAX_REPORT_DEPTH as MAX_REPORT_DEPTH
 from .report_schema import MAX_RESULTS_BYTES as MAX_RESULTS_BYTES
 from .report_schema import _float_convertible as _float_convertible
 from .report_schema import _recomputed_equal as _recomputed_equal
+from .report_schema import exceeds_depth as exceeds_depth
 from .report_schema import (
     invalid_forward_budget_field,
     supports_report_schema,
@@ -471,6 +474,11 @@ def parse_results_bytes(content: bytes) -> dict[str, Any]:
         raise ValueError("results_invalid_json") from None
     if type(value) is not dict:
         raise ValueError("results_not_an_object")
+    if exceeds_depth(value, MAX_REPORT_DEPTH):
+        # BH17-17: the parser admits ~5000 nesting levels; the
+        # consumers behind this loader do not. The depth budget is
+        # calibrated to them, not to the parser.
+        raise ValueError("results_nesting_too_deep")
     _require_shape(value)
     return value
 
@@ -575,6 +583,10 @@ def load_results(path: str | Path) -> dict[str, Any]:
         The path, file, report content, or report pair fails admission.
         The error carries a fixed results-reader code.
     """
+    if not isinstance(path, (str, Path)):
+        # BH17-19: Path(123) raises TypeError, outside this
+        # reader's fixed ValueError vocabulary.
+        raise ValueError("results_unreadable")
     target = Path(path)
     if not target.exists():
         raise ValueError("results_path_missing")
@@ -1768,7 +1780,7 @@ def _resolve_gate_threshold(
     """
     flag = getattr(args, "max_regressions", None)
     if flag is not None:
-        if flag < 0:
+        if type(flag) is not int or flag < 0:
             message = "--max-regressions must be a non-negative integer"
             if parser is not None:
                 parser.error(message)
@@ -1866,13 +1878,18 @@ def _render_junit(suites: list[dict[str, Any]]) -> str:
 
 def _write_junit(path: Any, xml_text: str) -> bool:
     """Write JUnit XML atomically; False (no partial file) on failure."""
-    target = Path(path)
-    tmp = target.with_name(f"{target.name}.tmp-{os.getpid()}")
+    tmp: Path | None = None
     try:
+        target = Path(path)
+        tmp = target.with_name(f"{target.name}.tmp-{os.getpid()}")
         tmp.write_text(xml_text, encoding="utf-8")
         os.replace(tmp, target)
-    except OSError:
-        tmp.unlink(missing_ok=True)
+    except (OSError, ValueError):
+        # ValueError covers NUL-bearing paths (BH17-19), which the
+        # filesystem layer rejects before any OSError can arise.
+        if tmp is not None:
+            with contextlib.suppress(OSError, ValueError):
+                tmp.unlink(missing_ok=True)
         return False
     return True
 

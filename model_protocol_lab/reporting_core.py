@@ -13,6 +13,8 @@ from typing import Any
 
 from .report_schema import (
     MAX_DIVERGENCE_OBSERVATIONS,
+    MAX_REPORT_DEPTH,
+    exceeds_depth,
     invalid_forward_budget_field,
     supports_report_schema,
 )
@@ -302,12 +304,20 @@ def _failure_diagnosis(result: dict[str, Any]) -> str:
 
 def _public_view(result: dict[str, Any], include_evidence: bool) -> dict[str, Any]:
     """Return the public view."""
+    if exceeds_depth(result, MAX_REPORT_DEPTH):
+        raise ValueError("report payload nesting too deep")
     try:
         clean: dict[str, Any] = json.loads(json.dumps(result, ensure_ascii=True, allow_nan=False))
-    except TypeError as exc:
-        # A core value JSON cannot serialize is not a writable
-        # report envelope: refuse it in save_report's documented
-        # vocabulary (wave-10 L1), before anything is written.
+    except RecursionError:
+        # BH17-17: over-deep payloads exhaust the serializer stack;
+        # refuse in the documented vocabulary, without echoing the
+        # interpreter's message.
+        raise ValueError("report payload nesting too deep") from None
+    except (TypeError, ValueError) as exc:
+        # A core value JSON cannot serialize (or a nonfinite float
+        # under allow_nan=False) is not a writable report envelope:
+        # refuse it in save_report's documented vocabulary
+        # (wave-10 L1), before anything is written.
         raise ValueError(f"report payload is not JSON-serializable: {exc}") from exc
     if not include_evidence:
         # Shape-guarded like every other consumer of these core
@@ -2388,6 +2398,35 @@ def _check_report_admission(result: dict[str, Any]) -> None:
         raise ValueError("invalid forward_work section")
     if invalid_field == "forward_position_caps":
         raise ValueError("invalid forward_position_caps receipt")
+    # BH17-18: admission mirrors the reader's core-shape contract
+    # (diffreports._require_shape), so every admitted payload
+    # round-trips through load_results by construction. A payload
+    # the reader would refuse is refused here, before any write.
+    if type(result.get("decision")) is not str:
+        raise ValueError("report decision must be a string")
+    if type(result.get("search")) is not list:
+        raise ValueError("report search must be a list")
+    selected = result.get("selected_candidate")
+    if selected is not None and type(selected) is not str:
+        raise ValueError("report selected_candidate must be a string or null")
+    held = result.get("held_out")
+    if held is not None and type(held) is not dict:
+        raise ValueError("report held_out must be an object or null")
+    if exceeds_depth(result, MAX_REPORT_DEPTH):
+        raise ValueError("report payload nesting too deep")
+    # Nested non-string keys are silently coerced by json.dumps
+    # ({"x": {1: "a", True: "b"}} writes {"x": {"1": "b"}} — data
+    # loss with no error). Refuse them anywhere in the tree.
+    stack: list[Any] = [result]
+    while stack:
+        node = stack.pop()
+        if type(node) is dict:
+            for key, item in node.items():
+                if type(key) is not str:
+                    raise ValueError("report payload keys must be strings")
+                stack.append(item)
+        elif type(node) in (list, tuple):
+            stack.extend(node)
 
 
 def _write_staged(path: Path, text: str) -> None:

@@ -1339,14 +1339,20 @@ def _load_scratch_facade(name, replacements):
 
 
 def _run_gate(mutant_name, replacements, scenario):
-    """Run gate: control passes, mutant must break the scenario."""
+    """Run gate: control passes, mutant must break the scenario.
+
+    BH17-20 (vacuous-anchor rule): the mutant is loaded FIRST, so
+    its anchor assertion fires outside any assertRaises; the
+    control scenario runs on the real module; only the mutant
+    scenario runs inside assertRaises. Anchor drift therefore
+    fails the gate test loudly instead of satisfying it.
+    """
+    mutant = _load_scratch_facade(mutant_name, replacements)
     try:
-        control = _load_scratch_facade(f"{mutant_name}_control", [])
-        scenario(control)
-        mutant = _load_scratch_facade(mutant_name, replacements)
-        scenario(mutant)
+        scenario(diffreports)
+        with unittest.TestCase().assertRaises(AssertionError):
+            scenario(mutant)
     finally:
-        shutil.rmtree(_GATE_SCRATCH / f"{mutant_name}_control", ignore_errors=True)
         shutil.rmtree(_GATE_SCRATCH / mutant_name, ignore_errors=True)
 
 
@@ -1364,12 +1370,11 @@ class TestMutationGates(unittest.TestCase):
             self.assertFalse(module._valid_choiceaudit(forged))
 
         scenario(diffreports)  # non-vacuous on the real validator
-        with self.assertRaises(AssertionError):
-            _run_gate(
-                "ca_nof32",
-                [("or _ca_f32(value) != value", "or False")],
-                scenario,
-            )
+        _run_gate(
+            "ca_nof32",
+            [("or _ca_f32(value) != value", "or False")],
+            scenario,
+        )
 
     def test_tie_verdict_gate(self):
         """Test tie verdict gate."""
@@ -1396,11 +1401,25 @@ class TestMutationGates(unittest.TestCase):
             self.assertTrue(module._valid_choiceaudit(payload))
 
         scenario(diffreports)
+        _run_gate(
+            "ca_tie",
+            [("if values[0] < top:", "if values[0] <= top:")],
+            scenario,
+        )
+
+    def test_gate_anchor_drift_fails_loudly(self):
+        """BH17-20 control: a drifted anchor must fail, not satisfy.
+
+        The bogus anchor raises AssertionError from
+        _load_scratch_facade, outside the mutant-scenario
+        assertRaises — under the pre-fix harness shape this same
+        drift satisfied the gate vacuously.
+        """
         with self.assertRaises(AssertionError):
             _run_gate(
-                "ca_tie",
-                [("if values[0] < top:", "if values[0] <= top:")],
-                scenario,
+                "ca_bogus_anchor",
+                [("anchor text that does not exist anywhere", "x")],
+                lambda module: None,
             )
 
 

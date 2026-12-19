@@ -727,6 +727,11 @@ _REPORTING_FAMILY = (
     "reporting_forms.py",
     "reporting_probes.py",
     "reporting_runlevel.py",
+    # BH17-20 companion: the dispatch module and the frontier
+    # kernel joined the family in cycle 247; anchors there must
+    # be visible to this census too.
+    "reporting_dispatch.py",
+    "frontiermath.py",
 )
 
 

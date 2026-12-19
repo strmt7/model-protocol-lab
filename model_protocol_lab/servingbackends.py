@@ -72,6 +72,7 @@ from . import diffbackends
 from .core import request_seed_for
 from .determinism import compare_token_ids
 from .diffbackends import DIVERGENCE_SEVERITY, _checked_stop_texts, _observation_ids
+from .diffreports_core import parse_results_bytes
 from .report_schema import MAX_DIVERGENCE_OBSERVATIONS, MAX_RESULTS_BYTES
 
 __all__ = [
@@ -520,12 +521,18 @@ def read_gguf_declared_tokens(path: Path) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+#: Token-id space bound: real vocabularies sit far below 2**31;
+#: the bound refuses magnitudes no tokenizer can declare (the
+#: wave-17 lead: eos_id=10**30 passed provisional validation).
+MAX_TOKEN_ID = 2**31
+
+
 def _checked_token_ids(value: Any, code: str) -> tuple[int, ...]:
     if type(value) not in (list, tuple):
         raise ValueError(code)
     out: list[int] = []
     for item in value:
-        if type(item) is not int or isinstance(item, bool) or item < 0:
+        if type(item) is not int or isinstance(item, bool) or not 0 <= item < MAX_TOKEN_ID:
             raise ValueError(code)
         out.append(item)
     return tuple(out)
@@ -586,7 +593,9 @@ class StackRequest:
             _checked_token_ids(self.stop_token_ids, "stack_request_invalid"),
         )
         if self.eos_id is not None and (
-            type(self.eos_id) is not int or isinstance(self.eos_id, bool) or self.eos_id < 0
+            type(self.eos_id) is not int
+            or isinstance(self.eos_id, bool)
+            or not 0 <= self.eos_id < MAX_TOKEN_ID
         ):
             raise ValueError("stack_request_invalid")
         for flag in (self.include_stop_str_in_output, self.ignore_eos):
@@ -4004,7 +4013,11 @@ def _validate_stack_args(args: Any, parser: argparse.ArgumentParser) -> str:
     arm and rejected, never silently ignored, on the other. Runs
     before any expensive setup (RTI-03); every refusal is
     parser.error (exit 2). Returns the stack name."""
-    stack = str(getattr(args, "stack", LLAMACPP_STACK))
+    # BH17-19: wrong-typed arguments are usage errors (exit 2),
+    # never coerced (str(stack)) or truncated (int(2.5)).
+    stack = getattr(args, "stack", LLAMACPP_STACK)
+    if type(stack) is not str:
+        parser.error("exec-backends: --stack must be a string")
     gguf = getattr(args, "gguf", None)
     base_url = getattr(args, "base_url", None)
     api_key = getattr(args, "api_key", None)
@@ -4012,6 +4025,8 @@ def _validate_stack_args(args: Any, parser: argparse.ArgumentParser) -> str:
     kv_cache_mib = getattr(args, "kv_cache_mib", None)
     max_model_len = getattr(args, "max_model_len", None)
     if stack == VLLM_STACK:
+        if type(getattr(args, "hardware_class", "cpu")) is not str:
+            parser.error("exec-backends: --hardware-class must be a string")
         if getattr(args, "hardware_class", "cpu") != "cpu":
             parser.error("exec-backends: --stack vllm requires --hardware-class cpu")
         if gguf is not None or base_url is not None or api_key is not None:
@@ -4026,11 +4041,19 @@ def _validate_stack_args(args: Any, parser: argparse.ArgumentParser) -> str:
                 "exec-backends: --kv-cache-mib is required with --stack vllm "
                 "(explicit CPU KV-cache sizing is mandatory)"
             )
-        if int(kv_cache_mib) <= 0:
+        if type(kv_cache_mib) is not int or kv_cache_mib <= 0:
             parser.error("exec-backends: --kv-cache-mib must be a positive number of mebibytes")
-        if max_model_len is not None and int(max_model_len) <= 0:
+        if max_model_len is not None and (type(max_model_len) is not int or max_model_len <= 0):
             parser.error("exec-backends: --max-model-len must be positive")
     elif stack == LLAMACPP_STACK:
+        if base_url is not None and type(base_url) is not str:
+            parser.error("exec-backends: --base-url must be a string")
+        if api_key is not None and type(api_key) is not str:
+            parser.error("exec-backends: --api-key must be a string")
+        if gguf is not None and not isinstance(gguf, (str, Path)):
+            parser.error("exec-backends: --gguf must be a path")
+        if type(getattr(args, "hardware_class", "cpu")) is not str:
+            parser.error("exec-backends: --hardware-class must be a string")
         if base_url is None or api_key is None or gguf is None:
             parser.error(
                 "exec-backends: --base-url, --api-key and --gguf are required with --stack llamacpp"
@@ -4392,7 +4415,34 @@ def run_exec_backends(args: Any, parser: argparse.ArgumentParser) -> int:
 
     from .core import request_seed_for
 
-    out = Path(args.out)
+    # BH17-19: entry types are validated before any coercion;
+    # Path(123) / int(2.5) must never escape or silently truncate.
+    raw_out = getattr(args, "out", None)
+    if not isinstance(raw_out, (str, Path)):
+        parser.error("exec-backends: --out must be a path")
+    raw_model = getattr(args, "model", None)
+    if not isinstance(raw_model, (str, Path)):
+        parser.error("exec-backends: --model must be a path")
+    raw_results = getattr(args, "results", None)
+    if raw_results is not None and not isinstance(raw_results, (str, Path)):
+        parser.error("exec-backends: --results must be a path")
+    for flag in (
+        "stops",
+        "prompt_ids",
+        "cache_cold_ids",
+        "cache_shared_ids",
+        "cache_divergent_ids",
+    ):
+        value = getattr(args, flag, None)
+        if value is not None and type(value) is not str:
+            parser.error(f"exec-backends: --{flag.replace('_', '-')} must be a string")
+    for flag in ("max_new_tokens", "min_tokens"):
+        if type(getattr(args, flag, None)) is not int:
+            parser.error(f"exec-backends: --{flag.replace('_', '-')} must be an integer")
+    raw_eos = getattr(args, "eos_id", None)
+    if raw_eos is not None and (type(raw_eos) is not int or not 0 <= raw_eos < MAX_TOKEN_ID):
+        parser.error("exec-backends: --eos-id must be a token id")
+    out = Path(raw_out)
     if out.exists():
         parser.error(f"exec-backends: output artifact already exists: {out}")
     stack = _validate_stack_args(args, parser)
@@ -4432,11 +4482,11 @@ def run_exec_backends(args: Any, parser: argparse.ArgumentParser) -> int:
         # resolves the eos default from the probed identity.
         StackRequest(
             prompt_ids=prompt_ids if prompt_ids is not None else (0,),
-            seed=request_seed_for(int(args.seed), "exec:standalone"),
-            max_new_tokens=int(args.max_new_tokens),
+            seed=request_seed_for(args.seed, "exec:standalone"),
+            max_new_tokens=args.max_new_tokens,
             stop_texts=stops,
             eos_id=args.eos_id if args.eos_id is not None else 0,
-            min_tokens=int(args.min_tokens),
+            min_tokens=args.min_tokens,
         )
     except ValueError as exc:
         print(f"exec-backends: {exc}", file=sys.stderr)
@@ -4450,7 +4500,11 @@ def run_exec_backends(args: Any, parser: argparse.ArgumentParser) -> int:
                 content = handle.read(MAX_RESULTS_BYTES + 1)
             if len(content) > MAX_RESULTS_BYTES:
                 raise ValueError("results file exceeds the size budget")
-            doc = json.loads(content.decode("utf-8"))
+            # Wave-17 lead: read through the results loader so
+            # duplicate keys, nonfinite literals, and over-deep
+            # nesting meet the same discipline as every other
+            # results consumer (plain json.loads accepted all three).
+            doc = parse_results_bytes(content)
         except (OSError, ValueError):
             print("exec-backends: cannot read the results file", file=sys.stderr)
             return 2
@@ -4471,7 +4525,7 @@ def run_exec_backends(args: Any, parser: argparse.ArgumentParser) -> int:
             cache_args,
             strict=True,
         ):
-            ids = _parse_id_list(str(raw))
+            ids = _parse_id_list(raw)
             if not ids:
                 parser.error("exec-backends: --cache-*-ids must be comma-separated token ids")
             parsed[key] = ids
@@ -4498,7 +4552,7 @@ def run_exec_backends(args: Any, parser: argparse.ArgumentParser) -> int:
                 model_dir,
                 tokenizer=tokenizer,
                 max_model_len=getattr(args, "max_model_len", None),
-                kv_cache_memory_bytes=int(args.kv_cache_mib) * 1024 * 1024,
+                kv_cache_memory_bytes=args.kv_cache_mib * 1024 * 1024,
                 hardware_class=args.hardware_class,
             )
         else:
@@ -4539,11 +4593,11 @@ def run_exec_backends(args: Any, parser: argparse.ArgumentParser) -> int:
         try:
             request = StackRequest(
                 prompt_ids=prompt_ids,
-                seed=request_seed_for(int(args.seed), "exec:standalone"),
-                max_new_tokens=int(args.max_new_tokens),
+                seed=request_seed_for(args.seed, "exec:standalone"),
+                max_new_tokens=args.max_new_tokens,
                 stop_texts=stops,
                 eos_id=args.eos_id if args.eos_id is not None else identity.declared_eos_ids[0],
-                min_tokens=int(args.min_tokens),
+                min_tokens=args.min_tokens,
             )
         except ValueError as exc:
             print(f"exec-backends: {exc}", file=sys.stderr)
@@ -4562,7 +4616,7 @@ def run_exec_backends(args: Any, parser: argparse.ArgumentParser) -> int:
             "observations": observations,
             "stop_texts": stops,
             "eos_id": args.eos_id if args.eos_id is not None else identity.declared_eos_ids[0],
-            "min_tokens": int(args.min_tokens),
+            "min_tokens": args.min_tokens,
         }
     plan_descriptors = [
         {
@@ -4611,7 +4665,7 @@ def run_exec_backends(args: Any, parser: argparse.ArgumentParser) -> int:
             plan_cells=plan_cells,
             fidelity_input=fidelity_input,
             cache_prompts=cache_prompts,
-            seed=int(args.seed),
+            seed=args.seed,
             decode=decode,
             capabilities=backend.capabilities,
             on_record=sink.append,

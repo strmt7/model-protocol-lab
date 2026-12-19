@@ -110,32 +110,49 @@ class AdmissionRefusalTotalityTests(unittest.TestCase):
 class ProjectionTotalityTests(unittest.TestCase):
     """L1: enrichment/projection are total over admitted envelopes."""
 
-    def test_malformed_core_shapes_write_a_report(self) -> None:
+    def test_malformed_core_shapes_are_refused(self) -> None:
+        # BH17-18 (wave 17): admission mirrors the reader contract.
+        # The pre-fix behaviour wrote these pairs and load_results
+        # then refused them; the fault-enforcing expectation is
+        # corrected to refusal at admission, writing nothing.
         for payload in (
-            {"schema_version": 1, "held_out": [1, 2, 3]},
-            {"schema_version": 1, "held_out": "junk"},
-            {"schema_version": 1, "search": {"a": 1}},
-            {"schema_version": 1, "search": "junk"},
-            {"schema_version": 1, "search": ["junk"]},
+            {"schema_version": 1, "decision": "x", "search": [], "held_out": [1, 2, 3]},
+            {"schema_version": 1, "decision": "x", "search": [], "held_out": "junk"},
+            {"schema_version": 1, "decision": "x", "search": {"a": 1}},
+            {"schema_version": 1, "decision": "x", "search": "junk"},
         ):
             with self.subTest(payload=repr(payload)[:48]), tempfile.TemporaryDirectory() as tmp:
                 target = Path(tmp) / "report"
-                json_path, html_path = reporting.save_report(payload, target)
-                self.assertTrue(json_path.exists())
-                self.assertTrue(html_path.exists())
-                written = json.loads(json_path.read_text(encoding="utf-8"))
-                self.assertIs(written["raw_evidence_included"], False)
+                with self.assertRaises(ValueError):
+                    reporting.save_report(payload, target)
+                self.assertFalse(target.exists())
+
+    def test_malformed_search_entries_still_write_a_report(self) -> None:
+        # Entry-level malformation stays total (L1): the envelope
+        # is reader-shaped; entries degrade downstream, never crash.
+        payload = {"schema_version": 1, "decision": "x", "search": ["junk"]}
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "report"
+            json_path, html_path = reporting.save_report(payload, target)
+            self.assertTrue(json_path.exists())
+            self.assertTrue(html_path.exists())
+            written = json.loads(json_path.read_text(encoding="utf-8"))
+            self.assertIs(written["raw_evidence_included"], False)
 
     def test_non_serializable_value_refuses_with_value_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "report"
             with self.assertRaises(ValueError):
-                reporting.save_report({"schema_version": 1, "seed": object()}, target)
+                reporting.save_report(
+                    {"schema_version": 1, "decision": "x", "search": [], "seed": object()},
+                    target,
+                )
             self.assertFalse(target.exists())
 
     def test_wellformed_core_shapes_still_strip(self) -> None:
         payload = {
             "schema_version": 1,
+            "decision": "no_candidate",
             "search": [{"format": {"name": "chatml"}, "observations": [{"x": 1}]}],
             "held_out": {"observations": [{"y": 2}], "summary": {}},
         }

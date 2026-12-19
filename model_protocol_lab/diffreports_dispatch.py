@@ -9,7 +9,9 @@ lazy-import arrangement.
 
 import argparse
 import json
+import os
 import sys
+from pathlib import Path
 from typing import Any
 
 from .diffreports_core import (
@@ -1222,6 +1224,37 @@ def render_summary(diff: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _junit_refusal(junit_path: Any, input_paths: tuple[Any, ...]) -> str | None:
+    """Why a junit path must not be written, or None when it may.
+
+    BH17-19: a wrong-typed junit path is unwritable (the outputs
+    still print first); a junit path resolving to one of the input
+    files is refused outright so the comparison can never destroy
+    its own evidence. Directory inputs resolve to their
+    ``results.json`` member.
+    """
+    if junit_path is None:
+        return None
+    if not isinstance(junit_path, (str, Path)):
+        return "junit_unwritable"
+    target = Path(junit_path)
+    for raw in input_paths:
+        if not isinstance(raw, (str, Path)):
+            continue
+        candidate = Path(raw)
+        if candidate.is_dir():
+            candidate = candidate / "results.json"
+        try:
+            same = os.path.samefile(target, candidate)
+        except (OSError, ValueError):
+            # ValueError: NUL-bearing junit path; it cannot name an
+            # input file, and _write_junit reports it unwritable.
+            same = False
+        if same:
+            return "junit_overwrites_input"
+    return None
+
+
 def run_diff_reports(args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
     """Read two reports and emit their derived comparison.
 
@@ -1247,7 +1280,23 @@ def run_diff_reports(args: argparse.Namespace, _parser: argparse.ArgumentParser)
     built from the derived comparison. JUnit uses the same comparison and
     gate result.
     """
+    # BH17-19: wrong-typed arguments stay inside the documented
+    # vocabulary. A non-bool gate/all is a usage error (never
+    # truthiness-coerced: gate="false" must not enable the gate).
     gate_mode = getattr(args, "gate", False)
+    if type(gate_mode) is not bool:
+        message = "--gate must be a boolean flag"
+        if _parser is not None:
+            _parser.error(message)
+        print(f"diff-reports: {message}", file=sys.stderr)
+        return 2
+    all_fixtures = getattr(args, "all", False)
+    if type(all_fixtures) is not bool:
+        message = "--all must be a boolean flag"
+        if _parser is not None:
+            _parser.error(message)
+        print(f"diff-reports: {message}", file=sys.stderr)
+        return 2
     junit_path = getattr(args, "junit", None)
     if getattr(args, "max_regressions", None) is not None and not gate_mode:
         # A threshold the user set must never be silently ignored.
@@ -1268,7 +1317,12 @@ def run_diff_reports(args: argparse.Namespace, _parser: argparse.ArgumentParser)
             return 1
         max_regressions, threshold_source = resolved
     loaded: dict[str, dict[str, Any]] = {}
-    for side, path in (("old", args.old_results), ("new", args.new_results)):
+    old_path = getattr(args, "old_results", None)
+    new_path = getattr(args, "new_results", None)
+    for side, path in (("old", old_path), ("new", new_path)):
+        if path is None:
+            print(f"diff-reports: results_path_missing ({side} input)", file=sys.stderr)
+            return 1
         try:
             loaded[side] = load_results(path)
         except ValueError as exc:
@@ -1279,9 +1333,9 @@ def run_diff_reports(args: argparse.Namespace, _parser: argparse.ArgumentParser)
     diff = diff_reports(
         loaded["old"],
         loaded["new"],
-        all_fixtures=args.all,
-        old_label=str(args.old_results),
-        new_label=str(args.new_results),
+        all_fixtures=all_fixtures,
+        old_label=str(old_path),
+        new_label=str(new_path),
     )
     # Both outputs are fully built before either is emitted (RR-02):
     # a pair whose summary rendering failed after the JSON had been
@@ -1292,15 +1346,20 @@ def run_diff_reports(args: argparse.Namespace, _parser: argparse.ArgumentParser)
     printed = {**diff, "gate": gate} if gate is not None else diff
     diff_text = json.dumps(printed, indent=2, ensure_ascii=True, sort_keys=True)
     summary_text = render_summary(diff)
-    if junit_path is not None and not _write_junit(
-        junit_path, _render_junit(_diff_junit_suites(diff, gate))
+    junit_refusal = _junit_refusal(junit_path, (old_path, new_path))
+    if junit_path is not None and (
+        junit_refusal is not None
+        or not _write_junit(junit_path, _render_junit(_diff_junit_suites(diff, gate)))
     ):
         # The comparison itself succeeded, so its outputs still print;
         # the unwritable JUnit path is an operational failure (exit 1)
         # and no partial XML file is left behind.
         print(diff_text)
         print(summary_text, file=sys.stderr)
-        print(f"diff-reports: junit_unwritable ({junit_path})", file=sys.stderr)
+        print(
+            f"diff-reports: {junit_refusal or 'junit_unwritable'} ({junit_path})",
+            file=sys.stderr,
+        )
         return 1
     print(diff_text)
     print(summary_text, file=sys.stderr)

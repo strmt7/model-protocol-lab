@@ -6,6 +6,41 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 253, wave-17 report robustness — 2026-12-19)
+
+- Report depth is budgeted for its consumers (BH17-17): a
+  shared `MAX_REPORT_DEPTH` (100) gates the results loader and
+  report admission, and the recompute comparison is iterative —
+  payloads the JSON parser admits at ~5000 levels previously
+  blew up recursive consumers near depth 499 with raw
+  `RecursionError` outside every documented vocabulary.
+- `save_report` admission mirrors the reader contract
+  (BH17-18): a string `decision`, a list `search`, and
+  well-typed `selected_candidate`/`held_out` are required, and
+  nested non-string keys refuse instead of being silently
+  coerced with data loss by `json.dumps`. Every admitted
+  payload now round-trips through `load_results` by
+  construction; the wave-10 test that pinned writing
+  reader-refused pairs is corrected to refusal.
+- The diff and exec dispatchers stay inside their exit-code
+  vocabularies on wrong-typed arguments (BH17-19): a non-bool
+  `--gate`/`--all`, float or bool `--max-regressions`, missing
+  or mistyped result paths, NUL or mistyped junit paths (the
+  comparison outputs still print first), and float-truncated
+  exec scalars all map to the documented codes. A junit path
+  resolving to an input file is refused
+  (`junit_overwrites_input`) instead of destroying the
+  evidence it just compared.
+- The cycle-195 mutation gates are vacuity-proof (BH17-20):
+  the mutant loads before any `assertRaises`, so anchor drift
+  fails loudly (pinned by a bogus-anchor control); the
+  cycle-22 reporting-family census covers
+  `reporting_dispatch.py` and `frontiermath.py`.
+- The exec-backends `--results` loader reads through
+  `parse_results_bytes` (duplicate keys, nonfinite literals,
+  and over-deep nesting now refuse), and token-id fields are
+  bounded to the 2**31 id space.
+
 ### Fixed (cycle 252, wave-17 lock hash-truth enforcement — 2026-12-19)
 
 - The recorded hash truth is verified against PyPI where the

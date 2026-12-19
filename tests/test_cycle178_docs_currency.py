@@ -285,7 +285,7 @@ class DocsCurrencyTests(unittest.TestCase):
         # 246 -> 247 in cycle 247).
         """Validation header covers latest cycle."""
         top = VALIDATION.split("\n## ")[1]
-        self.assertIn("cycles 10–252", top)
+        self.assertIn("cycles 10–253", top)
 
 
 class ValidationRuffCountPinTests(unittest.TestCase):

@@ -544,7 +544,9 @@ _FIXTURES = {
     "edge_sections": _result_edge_sections,
     "hostile": _result_hostile,
     "contradictory": _result_contradictory,
-    "empty": dict,
+    # BH17-18: admission mirrors the reader contract, so the
+    # empty fixture is the minimal admitted envelope.
+    "empty": lambda: {"decision": "no_candidate", "search": []},
 }
 
 # ---------------------------------------------------------------------------
@@ -1356,8 +1358,14 @@ class TestAdversarialEdges(unittest.TestCase):
             _toc_anchors(html),
             ["run-configuration", "search-candidates", "token-overhead", "held-out-stage"],
         )
+        # BH17-18: admission mirrors the reader contract, so the
+        # minimal saved envelope carries decision + search.
         payload = _read_json(
-            reporting.save_report({}, _fresh("empty"), include_evidence=False)[0].read_bytes()
+            reporting.save_report(
+                {"decision": "no_candidate", "search": []},
+                _fresh("empty"),
+                include_evidence=False,
+            )[0].read_bytes()
         )
         self.assertIsNone(payload["selection_margin"])
         self.assertEqual(payload["token_overhead"]["per_candidate"], {})
