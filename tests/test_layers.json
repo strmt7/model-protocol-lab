@@ -178,6 +178,7 @@
       "test_cycle24_leak_sweep.py",
       "test_cycle250_frontier_recompute.py",
       "test_cycle251_specials_plumbing.py",
+      "test_cycle252_lock_truth_enforcement.py",
       "test_cycle25_doctor_assets_verify.py",
       "test_cycle27_diffreports_verify.py",
       "test_cycle28_docstring_contract.py",
@@ -489,8 +490,8 @@
     ]
   },
   "module_counts": {
-    "total": 296,
-    "base": 283,
+    "total": 297,
+    "base": 284,
     "hf": 12,
     "posix": 1
   }

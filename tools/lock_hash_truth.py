@@ -8,11 +8,17 @@ passed every automated check. This tool closes that hole at
 landing time: it fetches each pinned release's PyPI metadata,
 verifies that every lock's hash set for the release equals the
 release's full distribution-file digest set, and records the
-verified truth (hashes, Requires-Python, Requires-Dist) in
-``tools/requirements/hash_truth.json``. The test suite then
-compares every lock against that recorded truth offline, so the
-playwright shape fails the suite mechanically instead of waiting
-for a human to notice.
+verified truth (per-file digests, yanked files, Requires-Python,
+Requires-Dist) in ``tools/requirements/hash_truth.json``. The
+test suite then compares every lock against that recorded truth
+offline, so the playwright shape fails the suite mechanically
+instead of waiting for a human to notice.
+
+The recorded manifest is itself only as honest as its last
+verification: a consistent lock+manifest forgery satisfies every
+offline guard (wave-17 BH17-33). ``--check`` therefore runs in
+CI's networked security job and in the local-CI security lane,
+re-verifying locks and manifest against PyPI on every push.
 
 Landing flow for a lock bump:
 
@@ -39,13 +45,44 @@ from typing import Any
 
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
+from packaging.version import InvalidVersion, Version
 
 ROOT = Path(__file__).resolve().parent.parent
 REQ_DIR = ROOT / "tools" / "requirements"
 MANIFEST_PATH = REQ_DIR / "hash_truth.json"
-LOCK_FILES = sorted(REQ_DIR.glob("*.txt")) + [ROOT / "requirements-docs.txt"]
+MANIFEST_SCHEMA = "lock-hash-truth-2"
+# The lock roster is pinned (BH17-35): a lock file added to the
+# tree without joining this roster would escape every truth
+# guard, and a roster entry whose file vanished would silently
+# shrink the verified set. Both directions refuse.
+EXPECTED_LOCK_FILES = (
+    "requirements-docs.txt",
+    "tools/requirements/audit.txt",
+    "tools/requirements/build.txt",
+    "tools/requirements/cocoindex.txt",
+    "tools/requirements/crawl4ai.txt",
+    "tools/requirements/dev-hf.txt",
+    "tools/requirements/dev.txt",
+    "tools/requirements/fuzz.txt",
+    "tools/requirements/pip-setuptools.txt",
+    "tools/requirements/pip.txt",
+    "tools/requirements/zizmor.txt",
+)
+LOCK_FILES = [ROOT / relative for relative in EXPECTED_LOCK_FILES]
 PYPI_JSON = "https://pypi.org/pypi/{name}/{version}/json"
-_HASH_RE = re.compile(r"--hash=sha256:([0-9a-f]{64})(?![0-9a-fA-F])")
+_HASH_TOKEN_RE = re.compile(r"sha256:([0-9a-f]{64})")
+_DIGEST_RE = re.compile(r"[0-9a-f]{64}")
+
+
+def _check_roster() -> None:
+    """Refuse when the on-disk lock set drifts from the roster."""
+    on_disk = {f"tools/requirements/{path.name}" for path in REQ_DIR.glob("*.txt")}
+    if (ROOT / "requirements-docs.txt").is_file():
+        on_disk.add("requirements-docs.txt")
+    if on_disk != set(EXPECTED_LOCK_FILES):
+        raise ValueError(
+            f"lock roster drift: on disk {sorted(on_disk)} != roster {sorted(EXPECTED_LOCK_FILES)}"
+        )
 
 
 def parse_lock(path: Path) -> list[dict[str, Any]]:
@@ -53,7 +90,13 @@ def parse_lock(path: Path) -> list[dict[str, Any]]:
 
     Strict by construction: every non-comment line must open an
     exact ``name[extras]==version`` pin (optionally marker-gated)
-    or continue the open pin with well-formed hash lines.
+    or continue the open pin with well-formed hash lines. Hash
+    tokens must match the full ``sha256:<64 hex>`` grammar with
+    nothing trailing (BH17-37: ``--hash=sha256:<digest>junk
+    --extra-index-url ...`` previously parsed, smuggling an
+    index option past every guard), wildcard and unparsable
+    versions refuse, and a lock with zero pins refuses rather
+    than verifying vacuously (BH17-36).
     """
     pins: list[dict[str, Any]] = []
     current: dict[str, Any] | None = None
@@ -70,32 +113,44 @@ def parse_lock(path: Path) -> list[dict[str, Any]]:
         if statement.startswith("--hash="):
             if current is None:
                 raise ValueError(f"{path.name}: hash line before any pin")
-            match = _HASH_RE.fullmatch(statement)
+            match = _HASH_TOKEN_RE.fullmatch(statement.removeprefix("--hash="))
             if match is None:
                 raise ValueError(f"{path.name}: malformed hash line: {statement!r}")
             current["hashes"].append(match.group(1))
             continue
-        requirement_text = statement.split("--hash=")[0].strip()
-        hashes = _HASH_RE.findall(statement)
-        if statement.count("--hash=") != len(hashes):
-            raise ValueError(f"{path.name}: malformed hash in: {statement!r}")
+        requirement_text, *hash_tokens = statement.split("--hash=")
+        hashes: list[str] = []
+        for token in hash_tokens:
+            match = _HASH_TOKEN_RE.fullmatch(token.strip())
+            if match is None:
+                raise ValueError(f"{path.name}: malformed hash in: {statement!r}")
+            hashes.append(match.group(1))
         try:
-            requirement = Requirement(requirement_text)
+            requirement = Requirement(requirement_text.strip())
         except Exception as exc:
             raise ValueError(f"{path.name}: unparsable requirement: {statement!r}") from exc
         specifiers = list(requirement.specifier)
         if len(specifiers) != 1 or specifiers[0].operator != "==" or requirement.url:
             raise ValueError(f"{path.name}: pin is not an exact == pin: {statement!r}")
+        version = specifiers[0].version
+        if "*" in version:
+            raise ValueError(f"{path.name}: wildcard pin is not exact: {statement!r}")
+        try:
+            Version(version)
+        except InvalidVersion as exc:
+            raise ValueError(f"{path.name}: unparsable version: {statement!r}") from exc
         current = {
             "name": canonicalize_name(requirement.name),
-            "version": specifiers[0].version,
+            "version": version,
             "extras": sorted(requirement.extras),
             "marker": str(requirement.marker) if requirement.marker else "",
-            "hashes": list(hashes),
+            "hashes": hashes,
         }
         pins.append(current)
     if logical:
         raise ValueError(f"{path.name}: unterminated continuation line")
+    if not pins:
+        raise ValueError(f"{path.name}: lock contains no pins")
     for pin in pins:
         if not pin["hashes"]:
             raise ValueError(f"{path.name}: pin without hashes: {pin['name']}=={pin['version']}")
@@ -113,7 +168,16 @@ def parse_lock(path: Path) -> list[dict[str, Any]]:
 
 
 def fetch_release(name: str, version: str) -> dict[str, Any]:
-    """Fetch one release's PyPI metadata and normalize the truth record."""
+    """Fetch one release's PyPI metadata and normalize the truth record.
+
+    The payload must name the requested release (canonical name
+    and version equality): metadata for a different release is
+    not truth for this pin, however well-formed. Per-file
+    digests are recorded by filename so wheel identity binds
+    filename-to-digest (BH17-38), and yanked files are recorded
+    for visibility (pip still accepts hash-pinned yanked files,
+    so they stay in the digest set).
+    """
     url = PYPI_JSON.format(name=name, version=version)
     # The endpoint is a fixed https PyPI URL built from a lock
     # pin's name/version; refuse anything that is not exactly
@@ -127,9 +191,28 @@ def fetch_release(name: str, version: str) -> dict[str, Any]:
     )
     with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310 # nosec B310
         payload = json.load(response)
-    digests = sorted({entry["digests"]["sha256"] for entry in payload["urls"]})
+    info = payload.get("info") or {}
+    if canonicalize_name(str(info.get("name", ""))) != canonicalize_name(name) or Version(
+        str(info.get("version", ""))
+    ) != Version(version):
+        raise ValueError(
+            f"PyPI metadata identity mismatch for {name}=={version}: "
+            f"payload names {info.get('name')!r}=={info.get('version')!r}"
+        )
+    files: dict[str, str] = {}
+    yanked_files: list[str] = []
+    for entry in payload["urls"]:
+        filename = entry["filename"]
+        digest = entry["digests"]["sha256"]
+        if filename in files:
+            raise ValueError(f"{name}=={version}: duplicate file in PyPI metadata: {filename}")
+        files[filename] = digest
+        if entry.get("yanked"):
+            yanked_files.append(filename)
+    if not files:
+        raise ValueError(f"{name}=={version}: PyPI metadata lists no distribution files")
     requires_dist = []
-    for text in payload["info"].get("requires_dist") or []:
+    for text in info.get("requires_dist") or []:
         requirement = Requirement(text)
         requires_dist.append(
             {
@@ -140,19 +223,108 @@ def fetch_release(name: str, version: str) -> dict[str, Any]:
             }
         )
     return {
-        "hashes": digests,
-        "requires_python": payload["info"].get("requires_python") or "",
+        "files": dict(sorted(files.items())),
+        "yanked_files": sorted(yanked_files),
+        "requires_python": info.get("requires_python") or "",
         "requires_dist": requires_dist,
     }
 
 
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """JSON object hook refusing duplicate keys at every level."""
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"hash truth manifest: duplicate JSON key {key!r}")
+        result[key] = value
+    return result
+
+
+def load_manifest(path: Path) -> dict[str, Any]:
+    """Load and strictly validate the recorded truth manifest.
+
+    Duplicate JSON keys refuse (BH17-34: a shadowed record
+    previously loaded last-wins, so the guards verified a
+    different manifest than the bytes suggested), the shape is
+    exact, and an empty release set refuses rather than
+    verifying vacuously (BH17-36). Every failure is a
+    ``ValueError`` with a fixed message, never a traceback
+    vocabulary leak.
+    """
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError(f"hash truth manifest unreadable: {type(exc).__name__}") from exc
+    if type(manifest) is not dict or set(manifest) != {"schema", "source", "releases"}:
+        raise ValueError("hash truth manifest: top-level keys must be schema/source/releases")
+    if manifest["schema"] != MANIFEST_SCHEMA:
+        raise ValueError(f"hash truth manifest: schema must be {MANIFEST_SCHEMA!r}")
+    if type(manifest["source"]) is not str or not manifest["source"]:
+        raise ValueError("hash truth manifest: source must be a non-empty string")
+    releases = manifest["releases"]
+    if type(releases) is not dict or not releases:
+        raise ValueError("hash truth manifest: releases must be a non-empty object")
+    for key, record in releases.items():
+        name, separator, version = key.partition("==")
+        if not separator or not name or not version or "*" in version:
+            raise ValueError(f"hash truth manifest: malformed release key {key!r}")
+        try:
+            Version(version)
+        except InvalidVersion as exc:
+            raise ValueError(f"hash truth manifest: malformed release key {key!r}") from exc
+        if type(record) is not dict or set(record) != {
+            "files",
+            "yanked_files",
+            "requires_python",
+            "requires_dist",
+        }:
+            raise ValueError(f"hash truth manifest: {key} record keys are not exact")
+        files = record["files"]
+        if type(files) is not dict or not files:
+            raise ValueError(f"hash truth manifest: {key} files must be a non-empty object")
+        for filename, digest in files.items():
+            if type(filename) is not str or not filename:
+                raise ValueError(f"hash truth manifest: {key} has a malformed filename")
+            if type(digest) is not str or _DIGEST_RE.fullmatch(digest) is None:
+                raise ValueError(f"hash truth manifest: {key} file {filename} digest malformed")
+        yanked = record["yanked_files"]
+        if (
+            type(yanked) is not list
+            or yanked != sorted(set(yanked))
+            or any(type(item) is not str or item not in files for item in yanked)
+        ):
+            raise ValueError(f"hash truth manifest: {key} yanked_files malformed")
+        if type(record["requires_python"]) is not str:
+            raise ValueError(f"hash truth manifest: {key} requires_python malformed")
+        requires_dist = record["requires_dist"]
+        if type(requires_dist) is not list:
+            raise ValueError(f"hash truth manifest: {key} requires_dist malformed")
+        for dep in requires_dist:
+            if type(dep) is not dict or set(dep) != {"name", "extras", "specifier", "marker"}:
+                raise ValueError(f"hash truth manifest: {key} requires_dist entry malformed")
+            if (
+                type(dep["name"]) is not str
+                or type(dep["specifier"]) is not str
+                or type(dep["marker"]) is not str
+                or type(dep["extras"]) is not list
+                or any(type(extra) is not str for extra in dep["extras"])
+            ):
+                raise ValueError(f"hash truth manifest: {key} requires_dist entry malformed")
+    return manifest
+
+
 def collect_truth() -> dict[str, Any]:
     """Verify every lock against PyPI and build the truth manifest."""
+    _check_roster()
     releases: dict[str, dict[str, Any]] = {}
     lock_pins: dict[str, list[dict[str, Any]]] = {}
     for path in LOCK_FILES:
         lock_pins[path.name] = parse_lock(path)
     wanted = {(pin["name"], pin["version"]) for pins in lock_pins.values() for pin in pins}
+    if not wanted:
+        raise ValueError("no lock pins to verify")
     with ThreadPoolExecutor(max_workers=8) as pool:
         fetched = dict(
             zip(
@@ -167,18 +339,18 @@ def collect_truth() -> dict[str, Any]:
             key = f"{pin['name']}=={pin['version']}"
             truth = fetched[(pin["name"], pin["version"])]
             releases[key] = truth
-            if sorted(pin["hashes"]) != truth["hashes"]:
+            if sorted(pin["hashes"]) != sorted(set(truth["files"].values())):
                 problems.append(
                     f"{filename}: {key} lock hashes do not equal the PyPI "
                     f"release digest set (lock {len(pin['hashes'])}, "
-                    f"PyPI {len(truth['hashes'])})"
+                    f"PyPI {len(set(truth['files'].values()))})"
                 )
     if problems:
         for problem in problems:
             print(f"lock_hash_truth: {problem}", file=sys.stderr)
         raise SystemExit(1)
     return {
-        "schema": "lock-hash-truth-1",
+        "schema": MANIFEST_SCHEMA,
         "source": "https://pypi.org/pypi/<name>/<version>/json",
         "releases": dict(sorted(releases.items())),
     }
@@ -193,14 +365,21 @@ def main(argv: list[str] | None = None) -> int:
         help="verify the recorded manifest against PyPI without rewriting it",
     )
     args = parser.parse_args(argv)
-    manifest = collect_truth()
-    if args.check:
-        recorded = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
-        if recorded != manifest:
-            print("lock_hash_truth: recorded manifest drifts from PyPI truth", file=sys.stderr)
-            return 1
-        print(f"lock_hash_truth: {len(manifest['releases'])} releases verified against PyPI")
-        return 0
+    try:
+        manifest = collect_truth()
+        if args.check:
+            recorded = load_manifest(MANIFEST_PATH)
+            if recorded != manifest:
+                print(
+                    "lock_hash_truth: recorded manifest drifts from PyPI truth",
+                    file=sys.stderr,
+                )
+                return 1
+            print(f"lock_hash_truth: {len(manifest['releases'])} releases verified against PyPI")
+            return 0
+    except ValueError as exc:
+        print(f"lock_hash_truth: {exc}", file=sys.stderr)
+        return 1
     MANIFEST_PATH.write_text(
         json.dumps(manifest, indent=1, sort_keys=True) + "\n", encoding="utf-8"
     )

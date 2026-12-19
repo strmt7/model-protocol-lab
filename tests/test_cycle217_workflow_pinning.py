@@ -325,7 +325,7 @@ class HashedRequirementsMultiTargetTests(unittest.TestCase):
             for pin in pins:
                 key = f"{pin['name']}=={pin['version']}"
                 self.assertIn(key, truth, f"{path.name}: {key} has no recorded PyPI truth")
-                recorded = len(truth[key]["hashes"])
+                recorded = len(set(truth[key]["files"].values()))
                 if recorded == 1:
                     self.assertEqual(
                         len(pin["hashes"]), 1, f"{path.name}: {key} single-file release drift"

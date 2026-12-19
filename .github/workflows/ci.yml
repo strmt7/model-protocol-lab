@@ -142,6 +142,11 @@ jobs:
       # torch CPU (+cpu local tag) is invisible to pip-audit's index; its
       # CVE posture is tracked manually in docs/SECURITY.md.
       - run: pip-audit --desc
+      # Re-verify every lock and the recorded manifest against PyPI
+      # (wave-17 BH17-33): the offline guards compare locks to the
+      # manifest, so only this networked leg catches a consistent
+      # lock+manifest forgery or drift.
+      - run: python tools/lock_hash_truth.py --check
       # Static scan of the package (tests excluded: they intentionally use
       # fake secrets and subprocess for CLI testing).
       - run: bandit -r model_protocol_lab/ -q

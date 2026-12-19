@@ -562,6 +562,14 @@ def _audit(runner: Runner, lane: Lane) -> None:
         lane.add("dependency manifest inventory", "missing", reason=type(error).__name__)
         return
     lane.add("dependency manifest inventory", "pass", manifests=manifests, version_pairs=len(pins))
+    # Mirror CI's networked hash-truth leg (wave-17 BH17-33): the
+    # offline guards compare locks to the recorded manifest, so a
+    # consistent lock+manifest forgery needs this PyPI check.
+    runner.command(
+        lane,
+        "lock hash truth",
+        [python, "tools/lock_hash_truth.py", "--check"],
+    )
     # pip-audit keys requirements by name. Give it one version per name in
     # each input so that overlapping locks cannot hide a version.
     groups: dict[str, list[str]] = {}

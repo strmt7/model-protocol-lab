@@ -39,17 +39,35 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 REQ_DIR = REPO_ROOT / "tools" / "requirements"
 
 
+_HASH_LINE_RE = re.compile(r"--hash=sha256:[0-9a-f]{64}( \\)?")
+
+
 def _entries(path: Path) -> list[tuple[str, list[str]]]:
-    """Parse a requirements file into (requirement line, hash lines)."""
+    """Parse a requirements file into (requirement line, hash lines).
+
+    One hash grammar across every lock parser (BH17-37): a line
+    carrying ``--hash=`` must be exactly a hash line, or a pin
+    line whose every ``--hash=`` token fullmatches
+    ``sha256:<64 hex>`` -- trailing junk (the smuggled
+    ``--extra-index-url`` shape) is an assertion error here just
+    as it is a ValueError in ``parse_lock``.
+    """
     entries: list[tuple[str, list[str]]] = []
     current: tuple[str, list[str]] | None = None
     for raw in path.read_text(encoding="utf-8").splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        if "--hash=" in line:
+        if _HASH_LINE_RE.fullmatch(line):
             assert current is not None, f"hash line before any entry in {path}"
             current[1].append(line)
+        elif "--hash=" in line:
+            requirement, *tokens = line.split("--hash=")
+            assert requirement.strip() and all(
+                re.fullmatch(r"sha256:[0-9a-f]{64}( \\)?", token.strip()) for token in tokens
+            ), f"malformed hash token in {path}: {line!r}"
+            current = (requirement.strip().rstrip(" \\"), [f"--hash={t.strip()}" for t in tokens])
+            entries.append(current)
         else:
             current = (line.rstrip(" \\"), [])
             entries.append(current)
@@ -482,32 +500,66 @@ class TestPylockEnvironmentAndMechanismText(unittest.TestCase):
 
 def _truth_releases() -> dict:
     """Load the recorded PyPI truth manifest's release records."""
-    return json.loads((REQ_DIR / "hash_truth.json").read_text(encoding="utf-8"))["releases"]
+    from tools.lock_hash_truth import load_manifest
+
+    return load_manifest(REQ_DIR / "hash_truth.json")["releases"]
 
 
-def _target_environments() -> list[dict]:
-    """Marker environments for the swept target matrix."""
+_VERSION_LITERAL_RE = re.compile(
+    r"""python_(?:full_)?version\s*(?:==|!=|>=|<=|>|<|~=)\s*["'](\d+)\.(\d+)(?:\.(\d+))?"""
+)
+
+
+def _target_environments(extra_markers: list[str] | None = None) -> list[dict]:
+    """Marker environments for the swept target matrix.
+
+    Patch points are derived from the markers under sweep
+    (BH17-39): a grid fixed at ``.0`` cannot see a patch-level
+    overlap such as ``>=3.12.1`` against ``<3.13``, which
+    collides at 3.12.1 while both branches look disjoint at
+    3.12.0. Every ``python_version``/``python_full_version``
+    literal in the lock pin markers, the recorded
+    Requires-Dist markers, and ``extra_markers`` contributes
+    its patch point and neighbours; each matrix minor also
+    samples patches 0 and 39.
+    """
     from packaging.markers import default_environment
 
+    from tools.lock_hash_truth import LOCK_FILES, parse_lock
+
+    markers = list(extra_markers or [])
+    for path in LOCK_FILES:
+        markers.extend(pin["marker"] for pin in parse_lock(path) if pin["marker"])
+    for record in _truth_releases().values():
+        markers.extend(dep["marker"] for dep in record["requires_dist"] if dep["marker"])
+    patches: dict[str, set[int]] = {minor: {0, 39} for minor in ("3.11", "3.12", "3.13")}
+    for marker in markers:
+        for major, minor, patch_text in _VERSION_LITERAL_RE.findall(marker):
+            line = f"{major}.{minor}"
+            if line not in patches:
+                continue
+            point = int(patch_text) if patch_text else 0
+            patches[line].update({max(point - 1, 0), point, point + 1})
     envs = []
     for python_version in ("3.11", "3.12", "3.13"):
-        for sys_platform, platform_system, os_name in (
-            ("linux", "Linux", "posix"),
-            ("win32", "Windows", "nt"),
-            ("darwin", "Darwin", "posix"),
-        ):
-            env = default_environment()
-            env.update(
-                {
-                    "python_version": python_version,
-                    "python_full_version": f"{python_version}.0",
-                    "sys_platform": sys_platform,
-                    "platform_system": platform_system,
-                    "os_name": os_name,
-                    "extra": "",
-                }
-            )
-            envs.append(env)
+        for patch_point in sorted(patches[python_version]):
+            for sys_platform, platform_system, os_name in (
+                ("linux", "Linux", "posix"),
+                ("win32", "Windows", "nt"),
+                ("darwin", "Darwin", "posix"),
+            ):
+                env = default_environment()
+                env.update(
+                    {
+                        "python_version": python_version,
+                        "python_full_version": f"{python_version}.{patch_point}",
+                        "sys_platform": sys_platform,
+                        "platform_system": platform_system,
+                        "os_name": os_name,
+                        "extra": "",
+                    }
+                )
+                envs.append(env)
     return envs
 
 
@@ -535,7 +587,7 @@ class TestRecordedHashTruth(unittest.TestCase):
                 self.assertIn(key, truth, f"{path.name}: {key} not in recorded truth")
                 self.assertEqual(
                     sorted(pin["hashes"]),
-                    truth[key]["hashes"],
+                    sorted(set(truth[key]["files"].values())),
                     f"{path.name}: {key} hashes != recorded PyPI digest set",
                 )
 

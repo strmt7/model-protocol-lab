@@ -6,6 +6,34 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 252, wave-17 lock hash-truth enforcement — 2026-12-19)
+
+- The recorded hash truth is verified against PyPI where the
+  network leg already exists (BH17-33): CI's security job and
+  the local-CI security lane run
+  `python tools/lock_hash_truth.py --check`, so a consistent
+  lock+manifest forgery -- which satisfied every offline
+  guard -- now fails on every push. The manifest schema is
+  `lock-hash-truth-2`: per-file digests bind wheel identity
+  filename-to-digest (BH17-38, with yanked files recorded and
+  the fetched payload's identity verified against the pin),
+  and the pylock guard checks each wheel's filename, digest,
+  and CPython 3.12/Linux x86_64 tag compatibility.
+- The manifest reader refuses duplicate JSON keys at every
+  level, inexact shapes, and empty release sets (BH17-34/36);
+  the lock roster is pinned exactly, so an added lock file
+  cannot escape the truth guards (BH17-35); a zero-pin lock
+  refuses instead of verifying vacuously (BH17-36).
+- One hash grammar across all three lock parsers (BH17-37):
+  hash tokens must fullmatch `sha256:<64 hex>` with nothing
+  trailing, so `--hash=sha256:<digest>junk
+  --extra-index-url ...` no longer smuggles an index option
+  past the guards; wildcard and unparsable versions refuse.
+- The split-branch sweep samples patch points derived from
+  the markers under sweep (BH17-39): a grid fixed at `.0`
+  could not see a `>=3.12.1` / `<3.12.2` overlap that
+  collides at exactly one patch release.
+
 ### Fixed (cycle 251, wave-17 specials plumbing — 2026-12-19)
 
 - Declared specials are plumbed from every declaration surface
