@@ -20,7 +20,13 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from .core import (
     FORWARD_POSITION_CAP_ERROR,
     Backend,
+    BudgetRefusalError,
     Generation,
+    InternalInvariantError,
+    InvalidInputError,
+    ProtocolViolationError,
+    ResumeIdentityError,
+    StackUnavailableError,
     _valid_token_ids,
     truncate_text_tail,
 )
@@ -34,25 +40,25 @@ if TYPE_CHECKING:
 def _directory(value: str | Path) -> Path:
     """Return the directory."""
     if not isinstance(value, (str, Path)) or not str(value):
-        raise ValueError("invalid_local_directory")
+        raise StackUnavailableError("invalid_local_directory")
     try:
         path = Path(value).expanduser().resolve(strict=True)
     except (OSError, RuntimeError):
         # Missing paths, permission errors and symlink loops all normalize
         # to the function's documented error vocabulary.
-        raise ValueError("invalid_local_directory") from None
+        raise StackUnavailableError("invalid_local_directory") from None
     if not path.is_dir():
-        raise ValueError("invalid_local_directory")
+        raise StackUnavailableError("invalid_local_directory")
     return path
 
 
 def _member(root: Path, name: str) -> Path:
     """Return the member."""
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
-        raise ValueError("invalid_asset_name")
+        raise StackUnavailableError("invalid_asset_name")
     path = root / name
     if path.is_symlink() or not path.is_file():
-        raise ValueError("missing_or_unsafe_asset")
+        raise StackUnavailableError("missing_or_unsafe_asset")
     return path
 
 
@@ -70,7 +76,7 @@ def _open_regular_read(path: Path) -> int:
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
     except OSError:
-        raise ValueError("missing_or_unsafe_asset") from None
+        raise StackUnavailableError("missing_or_unsafe_asset") from None
     try:
         is_regular = stat.S_ISREG(os.fstat(fd).st_mode)
     except OSError:
@@ -78,13 +84,13 @@ def _open_regular_read(path: Path) -> int:
     if not is_regular:
         with contextlib.suppress(OSError):
             os.close(fd)
-        raise ValueError("missing_or_unsafe_asset")
+        raise StackUnavailableError("missing_or_unsafe_asset")
     return fd
 
 
 def _reject_asset_constant(_value: str) -> Any:
     """``parse_constant`` hook: NaN/Infinity are not asset JSON."""
-    raise ValueError("invalid_asset_json")
+    raise StackUnavailableError("invalid_asset_json")
 
 
 def _reject_asset_nonfinite_float(text: str) -> float:
@@ -94,7 +100,7 @@ def _reject_asset_nonfinite_float(text: str) -> float:
     """
     value = float(text)
     if not math.isfinite(value):
-        raise ValueError("invalid_asset_json")
+        raise StackUnavailableError("invalid_asset_json")
     return value
 
 
@@ -106,7 +112,7 @@ def _unique_asset_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     obj: dict[str, Any] = {}
     for key, value in pairs:
         if key in obj:
-            raise ValueError("invalid_asset_json")
+            raise StackUnavailableError("invalid_asset_json")
         obj[key] = value
     return obj
 
@@ -130,7 +136,7 @@ def _reject_asset_lone_surrogates(value: Any) -> None:
             # Tokenizer JSON can contain large strings of ASCII. Its
             # representation already records whether every code point is ASCII.
             if not item.isascii() and _ASSET_SURROGATE_RE.search(item) is not None:
-                raise ValueError("invalid_asset_json")
+                raise StackUnavailableError("invalid_asset_json")
         elif type(item) is dict:
             stack.extend(item.keys())
             stack.extend(item.values())
@@ -149,7 +155,7 @@ def _read_json(path: Path, *, max_bytes: int = 128 * 1024 * 1024) -> dict[str, A
         if fd != -1:
             os.close(fd)
     if len(content) > max_bytes:
-        raise ValueError("oversized_asset_json")
+        raise StackUnavailableError("oversized_asset_json")
     try:
         value = json.loads(
             content.decode("utf-8"),
@@ -166,19 +172,19 @@ def _read_json(path: Path, *, max_bytes: int = 128 * 1024 * 1024) -> dict[str, A
         # the interpreter's integer-length limit on >4300-digit literals
         # (not a JSONDecodeError subclass case — JSONDecodeError is one,
         # named for the record): before cycle 202 it escaped raw.
-        raise ValueError("invalid_asset_json") from None
+        raise StackUnavailableError("invalid_asset_json") from None
     if type(value) is not dict:
-        raise ValueError("invalid_asset_json")
+        raise StackUnavailableError("invalid_asset_json")
     return value
 
 
 def _model_assets(root: Path) -> tuple[str, ...]:
     """Return the model assets."""
     if (root / "adapter_config.json").exists():
-        raise ValueError("adapters_not_supported")
+        raise StackUnavailableError("adapters_not_supported")
     single, index = root / "model.safetensors", root / "model.safetensors.index.json"
     if single.exists() == index.exists():
-        raise ValueError("require_one_standard_safetensors_layout")
+        raise StackUnavailableError("require_one_standard_safetensors_layout")
     names = {"config.json"}
     if (root / "generation_config.json").exists():
         names.add("generation_config.json")
@@ -188,10 +194,10 @@ def _model_assets(root: Path) -> tuple[str, ...]:
         names.add("model.safetensors.index.json")
         mapping = _read_json(_member(root, index.name)).get("weight_map")
         if type(mapping) is not dict or not mapping:
-            raise ValueError("invalid_weight_index")
+            raise StackUnavailableError("invalid_weight_index")
         for name in mapping.values():
             if type(name) is not str or not re.fullmatch(r"[A-Za-z0-9_.-]+\.safetensors", name):
-                raise ValueError("invalid_weight_index")
+                raise StackUnavailableError("invalid_weight_index")
             names.add(name)
     for name in names:
         _member(root, name)
@@ -226,7 +232,7 @@ def _manifest_entries(
         after = path.stat()
         fingerprint = (after.st_size, after.st_mtime_ns, after.st_ino)
         if (before.st_size, before.st_mtime_ns, before.st_ino) != fingerprint:
-            raise ValueError("assets_changed")
+            raise ResumeIdentityError("assets_changed")
         record = {"name": name, "bytes": after.st_size, "sha256": digest.hexdigest()}
         yield record, fingerprint
 
@@ -268,9 +274,9 @@ def _verify_manifest_fingerprints(
         try:
             info = path.stat()
         except OSError:
-            raise ValueError("assets_changed") from None
+            raise ResumeIdentityError("assets_changed") from None
         if (info.st_size, info.st_mtime_ns, info.st_ino) != fingerprints[name]:
-            raise ValueError("assets_changed")
+            raise ResumeIdentityError("assets_changed")
 
 
 def _ids_valid(value: object, vocab_size: int) -> bool:
@@ -528,7 +534,7 @@ def _hf_byte_token_mapper(tokenizer: Any) -> Callable[[int], bytes | None] | Non
     def _map(token_id: int) -> bytes | None:
         """Return the map."""
         if type(token_id) is not int or token_id < 0:
-            raise ValueError("token id must be a nonnegative integer")
+            raise InvalidInputError("token id must be a nonnegative integer")
         if token_id >= vocab_size:
             return _OOVTokenBytes()
         token = tokenizer.convert_ids_to_tokens(token_id)
@@ -874,10 +880,10 @@ class TruncatedPromptBackend:
             The byte count is invalid or the backend fingerprint is missing.
         """
         if type(drop_bytes) is not int or drop_bytes < 1:
-            raise ValueError("drop_bytes must be a positive integer")
+            raise InvalidInputError("drop_bytes must be a positive integer")
         inner_fingerprint = getattr(inner, "fingerprint", None)
         if type(inner_fingerprint) is not str:
-            raise ValueError("Backend fingerprint must be a string")
+            raise InvalidInputError("Backend fingerprint must be a string")
         self._inner = inner
         self._drop_bytes = drop_bytes
         self.fingerprint = f"{inner_fingerprint}+prompt-trunc-{drop_bytes}b"
@@ -906,7 +912,7 @@ class TruncatedPromptBackend:
         """
         mutated = truncate_text_tail(text, self._drop_bytes)
         if mutated is None:
-            raise ValueError("prompt_truncation_splits_codepoint")
+            raise InvalidInputError("prompt_truncation_splits_codepoint")
         return self._inner.encode(mutated)
 
     def decode(self, token_ids: tuple[int, ...]) -> str:
@@ -999,10 +1005,10 @@ class TokenTruncatedPromptBackend:
             appends prefill IDs.
         """
         if type(drop_tokens) is not int or drop_tokens < 1:
-            raise ValueError("drop_tokens must be a positive integer")
+            raise InvalidInputError("drop_tokens must be a positive integer")
         inner_fingerprint = getattr(inner, "fingerprint", None)
         if type(inner_fingerprint) is not str:
-            raise ValueError("Backend fingerprint must be a string")
+            raise InvalidInputError("Backend fingerprint must be a string")
         # Walk the whole wrapper chain: every shipped wrapper stores
         # its wrapped backend as ``_inner``, so a prefill backend
         # nested behind another wrapper (e.g. the byte truncator) is
@@ -1013,7 +1019,7 @@ class TokenTruncatedPromptBackend:
         while node is not None and id(node) not in seen:
             seen.add(id(node))
             if isinstance(getattr(node, "prefill_ids", None), tuple):
-                raise ValueError(
+                raise InvalidInputError(
                     "TokenTruncatedPromptBackend must wrap the base backend, "
                     "not a prefill-wrapped encoding"
                 )
@@ -1046,8 +1052,13 @@ class TokenTruncatedPromptBackend:
             entire prompt.
         """
         ids = self._inner.encode(text)
-        if type(ids) is not tuple or self._drop_tokens >= len(ids):
-            raise ValueError("prompt_token_truncation_beyond_length")
+        # A3: a non-tuple inner encoding breaks the measurement
+        # contract; truncating past a well-formed prompt's length
+        # refuses the caller's drop count.
+        if type(ids) is not tuple:
+            raise ProtocolViolationError("prompt_token_truncation_beyond_length")
+        if self._drop_tokens >= len(ids):
+            raise InvalidInputError("prompt_token_truncation_beyond_length")
         return ids[: -self._drop_tokens]
 
     def decode(self, token_ids: tuple[int, ...]) -> str:
@@ -1123,9 +1134,9 @@ class TokenHealingBackend:
         """
         inner_fingerprint = getattr(inner, "fingerprint", None)
         if type(inner_fingerprint) is not str:
-            raise ValueError("Backend fingerprint must be a string")
+            raise InvalidInputError("Backend fingerprint must be a string")
         if not callable(getattr(inner, "heal_input_ids", None)):
-            raise ValueError("Inner backend does not support token healing")
+            raise StackUnavailableError("Inner backend does not support token healing")
         self._inner = inner
         self.fingerprint = f"{inner_fingerprint}+token-healing"
         # Healing only rewrites prompts; the stop-string byte mapping is a
@@ -1190,13 +1201,13 @@ class TokenHealingBackend:
         heal = getattr(self._inner, "heal_input_ids", None)
         try:
             if not callable(heal):
-                raise ValueError("healing_unavailable")
+                raise ProtocolViolationError("healing_unavailable")
             healed = heal(input_ids)
             # Enforce the heal_input_ids contract at the boundary: a
             # misbehaving healer must degrade to the native prompt, never
             # feed malformed ids into generation.
             if type(healed) is not tuple or not all(type(t) is int and t >= 0 for t in healed):
-                raise ValueError("healing_contract_violated")
+                raise ProtocolViolationError("healing_contract_violated")
         except _ForwardPositionCapExceeded:
             return Generation((), "error", FORWARD_POSITION_CAP_ERROR)
         except Exception:  # noqa: BLE001 -- healing failure degrades, not the run
@@ -1415,13 +1426,13 @@ class LocalHFBackend:
         self._active_forward_budget: _ForwardPositionBudget | None = None
         try:
             if type(max_context) is not int or not 1 <= max_context <= 32768:
-                raise ValueError("invalid_context_limit")
+                raise InvalidInputError("invalid_context_limit")
             if device not in ("cpu", "cuda"):
-                raise ValueError("invalid_explicit_device")
+                raise InvalidInputError("invalid_explicit_device")
             if dtype not in ("float32", "bfloat16"):
-                raise ValueError("invalid_dtype")
+                raise InvalidInputError("invalid_dtype")
             if type(request_cache) is not bool or (request_cache and device != "cpu"):
-                raise ValueError("invalid_request_cache")
+                raise InvalidInputError("invalid_request_cache")
             self._request_cache = request_cache
             effective_device = "cuda:0" if device == "cuda" else "cpu"
             root = _directory(model_path)
@@ -1456,7 +1467,7 @@ class LocalHFBackend:
             if type(declared_dtype) is not str:
                 declared_dtype = None
             if raw_config.get("model_type") not in {"gpt2", "llama"}:
-                raise ValueError("unsupported_model_type")
+                raise StackUnavailableError("unsupported_model_type")
             if any(
                 raw_config.get(key)
                 for key in (
@@ -1466,12 +1477,12 @@ class LocalHFBackend:
                     "add_cross_attention",
                 )
             ):
-                raise ValueError("unsupported_model_configuration")
+                raise StackUnavailableError("unsupported_model_configuration")
             token_model = _read_json(_member(root, "tokenizer.json")).get("model")
             if type(token_model) is not dict:
-                raise ValueError("invalid_tokenizer")
+                raise StackUnavailableError("invalid_tokenizer")
             if token_model.get("dropout") not in (None, 0, 0.0):
-                raise ValueError("stochastic_tokenizer_not_supported")
+                raise StackUnavailableError("stochastic_tokenizer_not_supported")
 
             try:
                 import torch
@@ -1488,7 +1499,7 @@ class LocalHFBackend:
             self._torch = torch
             self._device = torch.device(effective_device)
             if self._device.type == "cuda" and not torch.cuda.is_available():
-                raise ValueError("requested_device_unavailable")
+                raise StackUnavailableError("requested_device_unavailable")
             # downloading; trust_remote_code=False blocks custom model code.
             config = AutoConfig.from_pretrained(  # nosec B615 -- local_files_only, no remote code
                 str(root), local_files_only=True, trust_remote_code=False, token=False
@@ -1508,7 +1519,7 @@ class LocalHFBackend:
             # swapped-in oversized tokenizer.json cannot exhaust memory.
             tokenizer_path = _member(root, "tokenizer.json")
             if tokenizer_path.stat().st_size > 128 * 1024 * 1024:
-                raise ValueError("oversized_tokenizer_file")
+                raise StackUnavailableError("oversized_tokenizer_file")
             # transformers ships without type stubs (PreTrainedTokenizerFast
             # resolves to the untyped TokenizersBackend factory). Bind it
             # through a typed Callable so strict mode stays clean whether or
@@ -1540,14 +1551,14 @@ class LocalHFBackend:
                 loading.get(key)
                 for key in ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs")
             ):
-                raise ValueError("checkpoint_loading_mismatch")
+                raise StackUnavailableError("checkpoint_loading_mismatch")
             # The identity records the verified dtype, never the requested
             # one and never the config's claim (after a bf16 load the config
             # object still reports float32). Parameters only: buffers such
             # as rotary inv_freq stay fp32 by design in HF Llama.
             wanted_dtype = torch.float32 if dtype == "float32" else torch.bfloat16
             if {p.dtype for p in model.parameters()} != {wanted_dtype}:
-                raise ValueError("dtype_verification_failed")
+                raise StackUnavailableError("dtype_verification_failed")
             model.eval()
             model.requires_grad_(False)
             model.to(self._device)
@@ -1556,7 +1567,7 @@ class LocalHFBackend:
             if not tokenizer_ids or any(
                 type(t) is not int or not 0 <= t < vocab_size for t in tokenizer_ids
             ):
-                raise ValueError("tokenizer_model_vocabulary_mismatch")
+                raise StackUnavailableError("tokenizer_model_vocabulary_mismatch")
             _verify_manifest_fingerprints(root, model_names, model_prints)
             _verify_manifest_fingerprints(root, tok_names, tok_prints)
             identity = {
@@ -1726,7 +1737,7 @@ class LocalHFBackend:
             This backend uses a device other than CPU.
         """
         if self._device.type != "cpu":
-            raise ValueError("forward_work_requires_cpu")
+            raise StackUnavailableError("forward_work_requires_cpu")
         with self._lock:
             if self._forward_work is None:
                 self._forward_work = {}
@@ -1766,11 +1777,11 @@ class LocalHFBackend:
                 for phase, limit in caps.items()
             )
         ):
-            raise ValueError("invalid_forward_position_caps")
+            raise InvalidInputError("invalid_forward_position_caps")
         self.enable_forward_work()
         with self._lock:
             if self._forward_budgets:
-                raise ValueError("forward_position_caps_already_configured")
+                raise InternalInvariantError("forward_position_caps_already_configured")
             self._forward_budgets = {
                 phase: _ForwardPositionBudget(limit) for phase, limit in caps.items()
             }
@@ -1794,7 +1805,7 @@ class LocalHFBackend:
         # unhashable phase raised TypeError outside the fixed
         # vocabulary.
         if type(phase) is not str or phase not in FORWARD_PHASES:
-            raise ValueError("invalid_forward_phase")
+            raise InvalidInputError("invalid_forward_phase")
         with self._lock:
             self._active_forward_budget = self._forward_budgets.get(phase)
 
@@ -1943,7 +1954,7 @@ class LocalHFBackend:
             The backend is closed or the tokenizer cannot produce valid IDs.
         """
         if type(text) is not str:
-            raise ValueError("invalid_text")
+            raise InvalidInputError("invalid_text")
         with self._request_lock():
             tokenizer, _ = self._ready()
             try:
@@ -1953,7 +1964,7 @@ class LocalHFBackend:
                     )
                 )
                 if not _ids_valid(values, self._vocab_size):
-                    raise ValueError("invalid_encoded_ids")
+                    raise ProtocolViolationError("invalid_encoded_ids")
                 return values
             except Exception:  # noqa: BLE001 -- sanitization boundary, see pyproject
                 raise RuntimeError("local_encode_failed") from None
@@ -1981,7 +1992,7 @@ class LocalHFBackend:
         if not _ids_valid(token_ids, self._vocab_size) or any(
             t not in self._tokenizer_ids for t in token_ids
         ):
-            raise ValueError("invalid_decode_ids")
+            raise InvalidInputError("invalid_decode_ids")
         with self._request_lock():
             tokenizer, _ = self._ready()
             try:
@@ -2035,7 +2046,7 @@ class LocalHFBackend:
         from .healing import heal_prompt_ids
 
         if not _ids_valid(input_ids, self._vocab_size) or not input_ids:
-            raise ValueError("invalid_input_ids")
+            raise InvalidInputError("invalid_input_ids")
         with self._request_lock():
             tokenizer, model = self._ready()
             torch = self._torch
@@ -2077,13 +2088,13 @@ class LocalHFBackend:
                     )
                 )
                 if not _ids_valid(values, self._vocab_size):
-                    raise ValueError("invalid_healed_ids")
+                    raise ProtocolViolationError("invalid_healed_ids")
                 return values
 
             def _biased_argmax(trimmed: tuple[int, ...], biases: dict[int, float]) -> int:
                 """Return the biased argmax."""
                 if len(trimmed) > self._context_limit:
-                    raise ValueError("heal_context_limit_exceeded")
+                    raise BudgetRefusalError("heal_context_limit_exceeded")
                 with torch.inference_mode():
                     sequence = torch.tensor([trimmed], dtype=torch.long, device=self._device)
                     result = self._forward_model(
@@ -2139,9 +2150,9 @@ class LocalHFBackend:
             model cannot return valid logits.
         """
         if not _ids_valid(input_ids, self._vocab_size) or not input_ids:
-            raise ValueError("invalid_input_ids")
+            raise InvalidInputError("invalid_input_ids")
         if len(input_ids) > self._context_limit:
-            raise ValueError("context_limit_exceeded")
+            raise BudgetRefusalError("context_limit_exceeded")
         torch = self._torch
         with self._request_lock():
             _, model = self._ready()
@@ -2305,17 +2316,17 @@ class LocalHFBackend:
         if type(prompts) is not tuple or any(
             not _ids_valid(prompt, self._vocab_size) or not prompt for prompt in prompts
         ):
-            raise ValueError("invalid_input_ids")
+            raise InvalidInputError("invalid_input_ids")
         if type(max_new_tokens) is not int or not 1 <= max_new_tokens <= 4096:
-            raise ValueError("invalid_output_cap")
+            raise BudgetRefusalError("invalid_output_cap")
         if type(seed) is not int or not 0 <= seed < 2**64:
-            raise ValueError("invalid_seed")
+            raise InvalidInputError("invalid_seed")
         if not isinstance(cancel, Event):
-            raise ValueError("invalid_cancellation_event")
+            raise InvalidInputError("invalid_cancellation_event")
         if cancel.is_set():
             raise RuntimeError("local_batch_cancelled")
         if any(len(prompt) + max_new_tokens > self._context_limit for prompt in prompts):
-            raise ValueError("context_limit_exceeded")
+            raise BudgetRefusalError("context_limit_exceeded")
         with self._generation_components(cancel) as components:
             if components is None:
                 raise RuntimeError("local_batch_cancelled")
@@ -2337,7 +2348,7 @@ class LocalHFBackend:
             if use_cache:
                 peak += _batch_cache_bytes(config, rows, length, heads)
             if peak > _BATCH_FORWARD_BYTE_BUDGET:
-                raise ValueError("batch_size_exceeded")
+                raise BudgetRefusalError("batch_size_exceeded")
             torch = self._torch
             outputs: list[list[int]] = [[] for _ in prompts]
             self._admit_generation(rows, longest, max_new_tokens, use_cache=use_cache)

@@ -32,6 +32,9 @@ from .catalog import CATALOG, candidates
 from .core import (
     Fixture,
     Format,
+    InvalidInputError,
+    LabValueError,
+    StackUnavailableError,
     check_boundary_portability,
     template_diff,
     template_tokenizer_compatibility,
@@ -83,7 +86,7 @@ def _tokenizer_file(root: Path) -> Path:
     """tokenizer.json member, with the pre-load size cap enforced."""
     path = _member(root, "tokenizer.json")
     if path.stat().st_size > _TOKENIZER_JSON_CAP:
-        raise ValueError("oversized_tokenizer_file")
+        raise StackUnavailableError("oversized_tokenizer_file")
     return path
 
 
@@ -118,7 +121,7 @@ def _optional_json_doc(root: Path, name: str) -> dict[str, Any] | None:
     try:
         return _read_json(_member(root, name))
     except Exception:  # noqa: BLE001 -- any read failure is the fixed code
-        raise ValueError("tokenizer_config_unreadable") from None
+        raise StackUnavailableError("tokenizer_config_unreadable") from None
 
 
 def _resolve_declared_specials(root: Path) -> tuple[dict[str, str | None], list[str]]:
@@ -212,7 +215,7 @@ _SAFETENSORS_HEADER_CAP = 64 * 1024 * 1024
 
 def _reject_header_constant(_value: str) -> Any:
     """``parse_constant`` hook: NaN/Infinity are not header JSON."""
-    raise ValueError("invalid_safetensors_header")
+    raise StackUnavailableError("invalid_safetensors_header")
 
 
 def _reject_header_nonfinite_float(text: str) -> float:
@@ -222,7 +225,7 @@ def _reject_header_nonfinite_float(text: str) -> float:
     """
     value = float(text)
     if not math.isfinite(value):
-        raise ValueError("invalid_safetensors_header")
+        raise StackUnavailableError("invalid_safetensors_header")
     return value
 
 
@@ -235,7 +238,7 @@ def _unique_header_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     obj: dict[str, Any] = {}
     for key, value in pairs:
         if key in obj:
-            raise ValueError("invalid_safetensors_header")
+            raise StackUnavailableError("invalid_safetensors_header")
         obj[key] = value
     return obj
 
@@ -250,7 +253,7 @@ def _reject_header_lone_surrogates(value: Any) -> None:
         item = stack.pop()
         if type(item) is str:
             if any(0xD800 <= ord(char) <= 0xDFFF for char in item):
-                raise ValueError("invalid_safetensors_header")
+                raise StackUnavailableError("invalid_safetensors_header")
         elif type(item) is dict:
             stack.extend(item.keys())
             stack.extend(item.values())
@@ -476,7 +479,7 @@ def portability_matrix(second_checkpoint: str | Path) -> dict[str, Any]:
         ``second_checkpoint`` is neither a string nor a Path.
     """
     if not isinstance(second_checkpoint, (str, Path)):
-        raise ValueError("second_checkpoint must be a path")
+        raise InvalidInputError("second_checkpoint must be a path")
 
     def unavailable(detail: str) -> dict[str, Any]:
         """Return the unavailable."""
@@ -843,9 +846,13 @@ def examine_dataset(path: str | Path) -> dict[str, Any]:
         # a bounded local JSON reader; not huggingface_hub.datasets.
         split = load_dataset(path)  # nosec B615 -- own bounded JSON reader, not HF datasets
     except (OSError, ValueError) as exc:
+        # A3: the detail is a serialized payload field; lab taxonomy
+        # subclasses normalize to the ValueError family name so the
+        # payload bytes stay stable across the taxonomy split.
+        name = "ValueError" if isinstance(exc, LabValueError) else type(exc).__name__
         return {
             "verdict": "failed",
-            "dataset": {"status": "failed", "detail": f"{type(exc).__name__}: {exc}"},
+            "dataset": {"status": "failed", "detail": f"{name}: {exc}"},
         }
     findings = audit_special_token_literals(split, tuple(CATALOG.values()))
     audit: dict[str, Any] = {
@@ -973,7 +980,7 @@ def template_conformance(
         or not cases
         or any(type(case) is not Fixture for case in cases)
     ):
-        raise ValueError("template_conformance needs nonempty tuples of Format and Fixture")
+        raise InvalidInputError("template_conformance needs nonempty tuples of Format and Fixture")
     if cancel is not None and cancel.is_set():
         return {"status": "unavailable", "detail": "cancelled", "diffs": []}
     try:
@@ -1365,7 +1372,7 @@ def marker_isolation(
         or not cases
         or any(type(case) is not Fixture for case in cases)
     ):
-        raise ValueError("marker_isolation needs nonempty tuples of Format and Fixture")
+        raise InvalidInputError("marker_isolation needs nonempty tuples of Format and Fixture")
     cancelled = {"status": "unavailable", "detail": "cancelled", "probes": []}
     if cancel is not None and cancel.is_set():
         return cancelled
@@ -1500,7 +1507,7 @@ def _build_primary_tokenizer(root: Path) -> Any:
     # template fails closed.
     template, detail = _resolve_chat_template(root)
     if template is None and detail != "no_chat_template_declared":
-        raise ValueError(detail)
+        raise StackUnavailableError(detail)
     if template is not None:
         result.chat_template = template
     return result

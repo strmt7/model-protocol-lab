@@ -29,6 +29,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from model_protocol_lab.backends import TokenTruncatedPromptBackend
 from model_protocol_lab.core import (
     AdmissionError,
     BudgetRefusalError,
@@ -47,6 +48,11 @@ from model_protocol_lab.core import (
     evaluate,
 )
 from model_protocol_lab.runprogress import PROGRESS_SCHEMA, ProgressSink, load_progress
+from model_protocol_lab.servingbackends import (
+    StackRequest,
+    _checked_token_ids,
+    load_records_artifact,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PKG = REPO_ROOT / "model_protocol_lab"
@@ -70,41 +76,96 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "Only user/assistant roles are supported",
             "InvalidInputError",
         ),
-        ("__post_init__", "literal", "Message content must be a string", "InvalidInputError"),
-        ("__post_init__", "literal", "Format text fields must be strings", "InvalidInputError"),
-        ("__post_init__", "literal", "Format name must be nonblank", "InvalidInputError"),
-        ("__post_init__", "literal", "repeat_bos must be a bool", "InvalidInputError"),
+        (
+            "__post_init__",
+            "literal",
+            "Message content must be a string",
+            "InvalidInputError",
+        ),
+        (
+            "__post_init__",
+            "literal",
+            "Format text fields must be strings",
+            "InvalidInputError",
+        ),
+        (
+            "__post_init__",
+            "literal",
+            "Format name must be nonblank",
+            "InvalidInputError",
+        ),
+        (
+            "__post_init__",
+            "literal",
+            "repeat_bos must be a bool",
+            "InvalidInputError",
+        ),
         (
             "__post_init__",
             "literal",
             "Optional Format fields must be strings or None",
             "InvalidInputError",
         ),
-        ("render", "literal", "Messages must be a nonempty tuple of Message", "InvalidInputError"),
+        (
+            "render",
+            "literal",
+            "Messages must be a nonempty tuple of Message",
+            "InvalidInputError",
+        ),
         (
             "render",
             "literal",
             "This initial renderer requires a final user turn",
             "InvalidInputError",
         ),
-        ("render", "literal", "Messages must alternate, starting with user", "InvalidInputError"),
-        ("__post_init__", "literal", "Fixture ID must be a nonblank string", "InvalidInputError"),
+        (
+            "render",
+            "literal",
+            "Messages must alternate, starting with user",
+            "InvalidInputError",
+        ),
+        (
+            "__post_init__",
+            "literal",
+            "Fixture ID must be a nonblank string",
+            "InvalidInputError",
+        ),
         (
             "__post_init__",
             "literal",
             "Fixture group must be a nonblank string",
             "InvalidInputError",
         ),
-        ("__post_init__", "literal", "Expected answer must be a string", "InvalidInputError"),
+        (
+            "__post_init__",
+            "literal",
+            "Expected answer must be a string",
+            "InvalidInputError",
+        ),
         (
             "__post_init__",
             "literal",
             "Fixture messages must be a nonempty tuple",
             "InvalidInputError",
         ),
-        ("__post_init__", "literal", "Both splits must be nonempty tuples", "InvalidInputError"),
-        ("__post_init__", "literal", "Splits must contain Fixture values", "InvalidInputError"),
-        ("__post_init__", "literal", "Fixture IDs must be globally unique", "InvalidInputError"),
+        (
+            "__post_init__",
+            "literal",
+            "Both splits must be nonempty tuples",
+            "InvalidInputError",
+        ),
+        (
+            "__post_init__",
+            "literal",
+            "Splits must contain Fixture values",
+            "InvalidInputError",
+        ),
+        (
+            "__post_init__",
+            "literal",
+            "Fixture IDs must be globally unique",
+            "InvalidInputError",
+        ),
         (
             "__post_init__",
             "literal",
@@ -117,7 +178,12 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "Identical message inputs cannot cross the split",
             "InvalidInputError",
         ),
-        ("charge", "literal", "resume_observations_exceed_accepted_budget", "BudgetRefusalError"),
+        (
+            "charge",
+            "literal",
+            "resume_observations_exceed_accepted_budget",
+            "BudgetRefusalError",
+        ),
         (
             "__post_init__",
             "literal",
@@ -130,14 +196,24 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "observations must be a tuple of Observation",
             "InvalidInputError",
         ),
-        ("__post_init__", "literal", "Invalid report status", "InvalidInputError"),
+        (
+            "__post_init__",
+            "literal",
+            "Invalid report status",
+            "InvalidInputError",
+        ),
         (
             "__post_init__",
             "literal",
             "Attempts cannot exceed planned_count",
             "ProtocolViolationError",
         ),
-        ("__post_init__", "literal", "Invalid observation status", "InvalidInputError"),
+        (
+            "__post_init__",
+            "literal",
+            "Invalid observation status",
+            "InvalidInputError",
+        ),
         (
             "__post_init__",
             "literal",
@@ -156,7 +232,12 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "A failed report needs a failed observation",
             "ProtocolViolationError",
         ),
-        ("first_boundary", "literal", "A nonempty boundary is required", "InvalidInputError"),
+        (
+            "first_boundary",
+            "literal",
+            "A nonempty boundary is required",
+            "InvalidInputError",
+        ),
         (
             "_check_template_diff_deadline",
             "literal",
@@ -223,9 +304,24 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "drop_bytes must lie within the text's byte length",
             "InvalidInputError",
         ),
-        ("evaluate", "literal", "candidate must be a Format", "InvalidInputError"),
-        ("evaluate", "literal", "cases must be a nonempty tuple of Fixture", "InvalidInputError"),
-        ("evaluate", "literal", "Evaluation fixture IDs must be unique", "InvalidInputError"),
+        (
+            "evaluate",
+            "literal",
+            "candidate must be a Format",
+            "InvalidInputError",
+        ),
+        (
+            "evaluate",
+            "literal",
+            "cases must be a nonempty tuple of Fixture",
+            "InvalidInputError",
+        ),
+        (
+            "evaluate",
+            "literal",
+            "Evaluation fixture IDs must be unique",
+            "InvalidInputError",
+        ),
         (
             "evaluate",
             "literal",
@@ -238,9 +334,24 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "Boundary must be a nonempty tuple of token IDs",
             "InvalidInputError",
         ),
-        ("evaluate", "literal", "seed must be an unsigned 64-bit integer", "InvalidInputError"),
-        ("evaluate", "literal", "cancel must be a threading.Event", "InvalidInputError"),
-        ("evaluate", "literal", "on_observation must be callable", "InvalidInputError"),
+        (
+            "evaluate",
+            "literal",
+            "seed must be an unsigned 64-bit integer",
+            "InvalidInputError",
+        ),
+        (
+            "evaluate",
+            "literal",
+            "cancel must be a threading.Event",
+            "InvalidInputError",
+        ),
+        (
+            "evaluate",
+            "literal",
+            "on_observation must be callable",
+            "InvalidInputError",
+        ),
         (
             "evaluate",
             "literal",
@@ -255,42 +366,1395 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
         ),
     ),
     "runprogress.py": (
-        ("_claim_windows_output", "literal", "resume_in_progress", "ResumeIdentityError"),
-        ("_claim_windows_output", "literal", "resume_progress_corrupt", "ResumeIdentityError"),
-        ("_claim_output", "literal", "resume_in_progress", "ResumeIdentityError"),
-        ("_claim_output", "literal", "resume_progress_corrupt", "ResumeIdentityError"),
-        ("__init__", "literal", "resume_progress_corrupt", "AdmissionError"),
-        ("__init__", "literal", "resume_already_complete", "ResumeIdentityError"),
-        ("__init__", "literal", "resume_progress_corrupt", "AdmissionError"),
-        ("recover", "literal", "progress_journal_initialized", "InternalInvariantError"),
-        ("recover", "literal", "resume_already_complete", "ResumeIdentityError"),
-        ("append", "literal", "progress_journal_closed", "InternalInvariantError"),
-        ("append", "literal", "progress_journal_uninitialized", "InternalInvariantError"),
-        ("finalize", "literal", "progress_journal_uninitialized", "InternalInvariantError"),
-        ("_reconstruct_observation", "literal", "resume_progress_corrupt", "AdmissionError"),
-        ("_reconstruct_observation", "literal", "resume_progress_corrupt", "AdmissionError"),
-        ("_reconstruct_observation", "literal", "resume_progress_corrupt", "AdmissionError"),
-        ("_read_progress", "literal", "resume_progress_corrupt", "AdmissionError"),
-        ("_read_progress", "literal", "resume_progress_corrupt", "AdmissionError"),
-        ("_read_progress", "literal", "resume_progress_corrupt", "AdmissionError"),
-        ("_read_progress", "literal", "resume_configuration_mismatch", "AdmissionError"),
-        ("_read_progress", "literal", "resume_configuration_mismatch", "ResumeIdentityError"),
-        ("_read_progress", "literal", "resume_configuration_mismatch", "ResumeIdentityError"),
-        ("_read_progress", "literal", "resume_progress_corrupt", "AdmissionError"),
-        ("_read_progress", "literal", "resume_progress_corrupt", "AdmissionError"),
-        ("_read_progress", "literal", "resume_progress_corrupt", "AdmissionError"),
-        ("_read_progress", "literal", "resume_progress_corrupt", "AdmissionError"),
-        ("_read_progress", "literal", "resume_progress_corrupt", "AdmissionError"),
-        ("_read_progress", "literal", "resume_progress_corrupt", "AdmissionError"),
-        ("_read_progress", "literal", "resume_progress_corrupt", "AdmissionError"),
-        ("_read_progress", "literal", "resume_progress_corrupt", "AdmissionError"),
-        ("_read_progress", "literal", "resume_progress_corrupt", "AdmissionError"),
-        ("_read_progress", "literal", "resume_stage_order_violation", "AdmissionError"),
-        ("_read_progress", "literal", "resume_progress_corrupt", "AdmissionError"),
-        ("_read_progress", "literal", "resume_progress_corrupt", "AdmissionError"),
-        ("_read_progress", "literal", "resume_progress_corrupt", "AdmissionError"),
-        ("_read_progress", "literal", "resume_progress_corrupt", "AdmissionError"),
-        ("_read_progress", "literal", "resume_progress_corrupt", "AdmissionError"),
+        (
+            "_claim_windows_output",
+            "literal",
+            "resume_in_progress",
+            "ResumeIdentityError",
+        ),
+        (
+            "_claim_windows_output",
+            "literal",
+            "resume_progress_corrupt",
+            "ResumeIdentityError",
+        ),
+        (
+            "_claim_output",
+            "literal",
+            "resume_in_progress",
+            "ResumeIdentityError",
+        ),
+        (
+            "_claim_output",
+            "literal",
+            "resume_progress_corrupt",
+            "ResumeIdentityError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "resume_progress_corrupt",
+            "AdmissionError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "resume_already_complete",
+            "ResumeIdentityError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "resume_progress_corrupt",
+            "AdmissionError",
+        ),
+        (
+            "recover",
+            "literal",
+            "progress_journal_initialized",
+            "InternalInvariantError",
+        ),
+        (
+            "recover",
+            "literal",
+            "resume_already_complete",
+            "ResumeIdentityError",
+        ),
+        (
+            "append",
+            "literal",
+            "progress_journal_closed",
+            "InternalInvariantError",
+        ),
+        (
+            "append",
+            "literal",
+            "progress_journal_uninitialized",
+            "InternalInvariantError",
+        ),
+        (
+            "finalize",
+            "literal",
+            "progress_journal_uninitialized",
+            "InternalInvariantError",
+        ),
+        (
+            "_reconstruct_observation",
+            "literal",
+            "resume_progress_corrupt",
+            "AdmissionError",
+        ),
+        (
+            "_reconstruct_observation",
+            "literal",
+            "resume_progress_corrupt",
+            "AdmissionError",
+        ),
+        (
+            "_reconstruct_observation",
+            "literal",
+            "resume_progress_corrupt",
+            "AdmissionError",
+        ),
+        (
+            "_read_progress",
+            "literal",
+            "resume_progress_corrupt",
+            "AdmissionError",
+        ),
+        (
+            "_read_progress",
+            "literal",
+            "resume_progress_corrupt",
+            "AdmissionError",
+        ),
+        (
+            "_read_progress",
+            "literal",
+            "resume_progress_corrupt",
+            "AdmissionError",
+        ),
+        (
+            "_read_progress",
+            "literal",
+            "resume_configuration_mismatch",
+            "AdmissionError",
+        ),
+        (
+            "_read_progress",
+            "literal",
+            "resume_configuration_mismatch",
+            "ResumeIdentityError",
+        ),
+        (
+            "_read_progress",
+            "literal",
+            "resume_configuration_mismatch",
+            "ResumeIdentityError",
+        ),
+        (
+            "_read_progress",
+            "literal",
+            "resume_progress_corrupt",
+            "AdmissionError",
+        ),
+        (
+            "_read_progress",
+            "literal",
+            "resume_progress_corrupt",
+            "AdmissionError",
+        ),
+        (
+            "_read_progress",
+            "literal",
+            "resume_progress_corrupt",
+            "AdmissionError",
+        ),
+        (
+            "_read_progress",
+            "literal",
+            "resume_progress_corrupt",
+            "AdmissionError",
+        ),
+        (
+            "_read_progress",
+            "literal",
+            "resume_progress_corrupt",
+            "AdmissionError",
+        ),
+        (
+            "_read_progress",
+            "literal",
+            "resume_progress_corrupt",
+            "AdmissionError",
+        ),
+        (
+            "_read_progress",
+            "literal",
+            "resume_progress_corrupt",
+            "AdmissionError",
+        ),
+        (
+            "_read_progress",
+            "literal",
+            "resume_progress_corrupt",
+            "AdmissionError",
+        ),
+        (
+            "_read_progress",
+            "literal",
+            "resume_progress_corrupt",
+            "AdmissionError",
+        ),
+        (
+            "_read_progress",
+            "literal",
+            "resume_stage_order_violation",
+            "AdmissionError",
+        ),
+        (
+            "_read_progress",
+            "literal",
+            "resume_progress_corrupt",
+            "AdmissionError",
+        ),
+        (
+            "_read_progress",
+            "literal",
+            "resume_progress_corrupt",
+            "AdmissionError",
+        ),
+        (
+            "_read_progress",
+            "literal",
+            "resume_progress_corrupt",
+            "AdmissionError",
+        ),
+        (
+            "_read_progress",
+            "literal",
+            "resume_progress_corrupt",
+            "AdmissionError",
+        ),
+        (
+            "_read_progress",
+            "literal",
+            "resume_progress_corrupt",
+            "AdmissionError",
+        ),
+    ),
+    "servingbackends.py": (
+        (
+            "tier_a_sampler_params",
+            "literal",
+            "stack_request_invalid",
+            "InvalidInputError",
+        ),
+        (
+            "take",
+            "literal",
+            "stack_checkpoint_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "string",
+            "literal",
+            "stack_checkpoint_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "skip_value",
+            "literal",
+            "stack_checkpoint_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "skip_value",
+            "literal",
+            "stack_checkpoint_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "skip_value",
+            "literal",
+            "stack_checkpoint_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "value",
+            "literal",
+            "stack_checkpoint_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "read_gguf_declared_tokens",
+            "literal",
+            "stack_checkpoint_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "read_gguf_declared_tokens",
+            "literal",
+            "stack_checkpoint_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "read_gguf_declared_tokens",
+            "literal",
+            "stack_checkpoint_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "_checked_token_ids",
+            "name",
+            "code",
+            "StackUnavailableError",
+        ),
+        (
+            "_checked_token_ids",
+            "name",
+            "code",
+            "InvalidInputError",
+        ),
+        (
+            "_checked_token_ids",
+            "name",
+            "code",
+            "StackUnavailableError",
+        ),
+        (
+            "_checked_token_ids",
+            "name",
+            "code",
+            "InvalidInputError",
+        ),
+        (
+            "_checked_seed",
+            "literal",
+            "stack_request_invalid",
+            "InvalidInputError",
+        ),
+        (
+            "__post_init__",
+            "literal",
+            "stack_request_invalid",
+            "InvalidInputError",
+        ),
+        (
+            "__post_init__",
+            "literal",
+            "stack_request_invalid",
+            "BudgetRefusalError",
+        ),
+        (
+            "__post_init__",
+            "literal",
+            "stack_request_invalid",
+            "BudgetRefusalError",
+        ),
+        (
+            "__post_init__",
+            "literal",
+            "stack_request_invalid",
+            "InvalidInputError",
+        ),
+        (
+            "__post_init__",
+            "literal",
+            "stack_request_invalid",
+            "InvalidInputError",
+        ),
+        (
+            "__post_init__",
+            "literal",
+            "stack_request_invalid",
+            "InvalidInputError",
+        ),
+        (
+            "__post_init__",
+            "literal",
+            "stack_request_invalid",
+            "InvalidInputError",
+        ),
+        (
+            "__post_init__",
+            "literal",
+            "stack_request_invalid",
+            "InvalidInputError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "stack_endpoint_refused",
+            "InvalidInputError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "stack_timeout_invalid",
+            "InvalidInputError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "stack_checkpoint_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "stack_checkpoint_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "_tok_decode",
+            "literal",
+            "token_vocab_mismatch",
+            "StackUnavailableError",
+        ),
+        (
+            "_wait_health",
+            "literal",
+            "stack_unreachable",
+            "StackUnavailableError",
+        ),
+        (
+            "probe",
+            "literal",
+            "stack_unreachable",
+            "StackUnavailableError",
+        ),
+        (
+            "probe",
+            "literal",
+            "stack_endpoint_refused",
+            "StackUnavailableError",
+        ),
+        (
+            "probe",
+            "literal",
+            "stack_identity_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "probe",
+            "literal",
+            "stack_version_unsupported",
+            "StackUnavailableError",
+        ),
+        (
+            "probe",
+            "literal",
+            "stack_identity_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "probe",
+            "literal",
+            "stack_topology_mismatch",
+            "StackUnavailableError",
+        ),
+        (
+            "probe",
+            "literal",
+            "token_vocab_mismatch",
+            "StackUnavailableError",
+        ),
+        (
+            "probe",
+            "literal",
+            "token_vocab_mismatch",
+            "StackUnavailableError",
+        ),
+        (
+            "probe",
+            "literal",
+            "stack_unreachable",
+            "StackUnavailableError",
+        ),
+        (
+            "probe",
+            "name",
+            "detail",
+            "StackUnavailableError",
+        ),
+        (
+            "probe",
+            "literal",
+            "stack_execution_failed",
+            "StackUnavailableError",
+        ),
+        (
+            "probe",
+            "literal",
+            "token_vocab_mismatch",
+            "StackUnavailableError",
+        ),
+        (
+            "probe",
+            "literal",
+            "prompt_echo_mismatch",
+            "ProtocolViolationError",
+        ),
+        (
+            "probe",
+            "literal",
+            "token_vocab_mismatch",
+            "StackUnavailableError",
+        ),
+        (
+            "probe",
+            "literal",
+            "token_vocab_mismatch",
+            "StackUnavailableError",
+        ),
+        (
+            "probe",
+            "literal",
+            "token_vocab_mismatch",
+            "StackUnavailableError",
+        ),
+        (
+            "capabilities",
+            "literal",
+            "stack_identity_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "_classify",
+            "literal",
+            "token_vocab_mismatch",
+            "StackUnavailableError",
+        ),
+        (
+            "execute",
+            "literal",
+            "stack_identity_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "_resolve_max_model_len",
+            "literal",
+            "stack_checkpoint_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "_resolve_max_model_len",
+            "literal",
+            "stack_checkpoint_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "stack_identity_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "stack_checkpoint_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "stack_checkpoint_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "stack_checkpoint_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "stack_checkpoint_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "stack_checkpoint_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "stack_config_unpinned",
+            "StackUnavailableError",
+        ),
+        (
+            "_probe_once",
+            "literal",
+            "stack_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "_probe_once",
+            "literal",
+            "stack_identity_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "_probe_once",
+            "literal",
+            "stack_identity_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "_probe_once",
+            "literal",
+            "stack_identity_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "_probe_once",
+            "literal",
+            "stack_identity_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "_probe_once",
+            "literal",
+            "stack_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "_probe_once",
+            "literal",
+            "stack_config_unpinned",
+            "StackUnavailableError",
+        ),
+        (
+            "_read_engine_config",
+            "literal",
+            "stack_config_unpinned",
+            "StackUnavailableError",
+        ),
+        (
+            "_read_engine_config",
+            "literal",
+            "stack_config_unpinned",
+            "StackUnavailableError",
+        ),
+        (
+            "_default_params_digest",
+            "literal",
+            "stack_config_unpinned",
+            "StackUnavailableError",
+        ),
+        (
+            "_detokenizer_variant",
+            "literal",
+            "stack_config_unpinned",
+            "StackUnavailableError",
+        ),
+        (
+            "_encode_sentinel",
+            "literal",
+            "stack_identity_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "_encode_sentinel",
+            "literal",
+            "stack_identity_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "_gate_g3_exact_ids",
+            "literal",
+            "stack_config_unpinned",
+            "StackUnavailableError",
+        ),
+        (
+            "_gate_g3_exact_ids",
+            "literal",
+            "stack_identity_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "_gate_g3_exact_ids",
+            "literal",
+            "stack_identity_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "_gate_g4_tokenizer",
+            "literal",
+            "stack_identity_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "_gate_g4_tokenizer",
+            "literal",
+            "stack_identity_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "capabilities",
+            "literal",
+            "stack_identity_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "execute",
+            "literal",
+            "stack_identity_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "predict_stop_outcome",
+            "literal",
+            "invalid_stop_texts",
+            "InvalidInputError",
+        ),
+        (
+            "predict_stop_outcome",
+            "literal",
+            "invalid_stop_model",
+            "InvalidInputError",
+        ),
+        (
+            "predict_stop_outcome",
+            "literal",
+            "stack_request_invalid",
+            "InvalidInputError",
+        ),
+        (
+            "execute_cell",
+            "literal",
+            "stack_identity_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "run_cache_sequence",
+            "literal",
+            "stack_identity_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "append",
+            "literal",
+            "serving_backends_artifact_closed",
+            "InternalInvariantError",
+        ),
+        (
+            "_reject_artifact_constant",
+            "fstring",
+            "non-finite JSON constant in records artifact: {}",
+            "AdmissionError",
+        ),
+        (
+            "_unique_artifact_object",
+            "fstring",
+            "duplicate JSON key in records artifact: {}",
+            "AdmissionError",
+        ),
+        (
+            "load_records_artifact",
+            "literal",
+            "serving_backends_artifact_invalid",
+            "InvalidInputError",
+        ),
+        (
+            "load_records_artifact",
+            "literal",
+            "serving_backends_artifact_invalid",
+            "BudgetRefusalError",
+        ),
+        (
+            "load_records_artifact",
+            "literal",
+            "serving_backends_artifact_invalid",
+            "AdmissionError",
+        ),
+        (
+            "load_records_artifact",
+            "literal",
+            "serving_backends_artifact_invalid",
+            "AdmissionError",
+        ),
+        (
+            "load_records_artifact",
+            "literal",
+            "serving_backends_artifact_invalid",
+            "AdmissionError",
+        ),
+        (
+            "load_records_artifact",
+            "literal",
+            "serving_backends_artifact_invalid",
+            "AdmissionError",
+        ),
+        (
+            "load_records_artifact",
+            "literal",
+            "serving_backends_artifact_invalid",
+            "AdmissionError",
+        ),
+        (
+            "load_records_artifact",
+            "literal",
+            "serving_backends_artifact_invalid",
+            "AdmissionError",
+        ),
+        (
+            "load_records_artifact",
+            "literal",
+            "serving_backends_artifact_invalid",
+            "AdmissionError",
+        ),
+        (
+            "load_records_artifact",
+            "literal",
+            "serving_backends_artifact_invalid",
+            "AdmissionError",
+        ),
+        (
+            "load_records_artifact",
+            "literal",
+            "serving_backends_artifact_invalid",
+            "AdmissionError",
+        ),
+        (
+            "load_records_artifact",
+            "literal",
+            "serving_backends_artifact_invalid",
+            "AdmissionError",
+        ),
+        (
+            "load_records_artifact",
+            "literal",
+            "serving_backends_artifact_invalid",
+            "AdmissionError",
+        ),
+        (
+            "load_records_artifact",
+            "literal",
+            "serving_backends_artifact_invalid",
+            "AdmissionError",
+        ),
+        (
+            "load_records_artifact",
+            "literal",
+            "serving_backends_artifact_invalid",
+            "AdmissionError",
+        ),
+        (
+            "load_records_artifact",
+            "literal",
+            "serving_backends_artifact_invalid",
+            "AdmissionError",
+        ),
+        (
+            "run_stage",
+            "literal",
+            "stack_identity_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "fidelity_section_data",
+            "literal",
+            "invalid_observations",
+            "InvalidInputError",
+        ),
+        (
+            "fidelity_section_data",
+            "literal",
+            "invalid_eos_id",
+            "InvalidInputError",
+        ),
+        (
+            "fidelity_section_data",
+            "literal",
+            "invalid_min_tokens",
+            "InvalidInputError",
+        ),
+        (
+            "fidelity_section_data",
+            "literal",
+            "stack_identity_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "fidelity_section_data",
+            "literal",
+            "invalid_backend",
+            "InvalidInputError",
+        ),
+        (
+            "run_exec_backends",
+            "literal",
+            "results file exceeds the size budget",
+            "BudgetRefusalError",
+        ),
+    ),
+    "backends.py": (
+        (
+            "_directory",
+            "literal",
+            "invalid_local_directory",
+            "StackUnavailableError",
+        ),
+        (
+            "_directory",
+            "literal",
+            "invalid_local_directory",
+            "StackUnavailableError",
+        ),
+        (
+            "_directory",
+            "literal",
+            "invalid_local_directory",
+            "StackUnavailableError",
+        ),
+        (
+            "_member",
+            "literal",
+            "invalid_asset_name",
+            "StackUnavailableError",
+        ),
+        (
+            "_member",
+            "literal",
+            "missing_or_unsafe_asset",
+            "StackUnavailableError",
+        ),
+        (
+            "_open_regular_read",
+            "literal",
+            "missing_or_unsafe_asset",
+            "StackUnavailableError",
+        ),
+        (
+            "_open_regular_read",
+            "literal",
+            "missing_or_unsafe_asset",
+            "StackUnavailableError",
+        ),
+        (
+            "_reject_asset_constant",
+            "literal",
+            "invalid_asset_json",
+            "StackUnavailableError",
+        ),
+        (
+            "_reject_asset_nonfinite_float",
+            "literal",
+            "invalid_asset_json",
+            "StackUnavailableError",
+        ),
+        (
+            "_unique_asset_object",
+            "literal",
+            "invalid_asset_json",
+            "StackUnavailableError",
+        ),
+        (
+            "_reject_asset_lone_surrogates",
+            "literal",
+            "invalid_asset_json",
+            "StackUnavailableError",
+        ),
+        (
+            "_read_json",
+            "literal",
+            "oversized_asset_json",
+            "StackUnavailableError",
+        ),
+        (
+            "_read_json",
+            "literal",
+            "invalid_asset_json",
+            "StackUnavailableError",
+        ),
+        (
+            "_read_json",
+            "literal",
+            "invalid_asset_json",
+            "StackUnavailableError",
+        ),
+        (
+            "_model_assets",
+            "literal",
+            "adapters_not_supported",
+            "StackUnavailableError",
+        ),
+        (
+            "_model_assets",
+            "literal",
+            "require_one_standard_safetensors_layout",
+            "StackUnavailableError",
+        ),
+        (
+            "_model_assets",
+            "literal",
+            "invalid_weight_index",
+            "StackUnavailableError",
+        ),
+        (
+            "_model_assets",
+            "literal",
+            "invalid_weight_index",
+            "StackUnavailableError",
+        ),
+        (
+            "_manifest_entries",
+            "literal",
+            "assets_changed",
+            "ResumeIdentityError",
+        ),
+        (
+            "_verify_manifest_fingerprints",
+            "literal",
+            "assets_changed",
+            "ResumeIdentityError",
+        ),
+        (
+            "_verify_manifest_fingerprints",
+            "literal",
+            "assets_changed",
+            "ResumeIdentityError",
+        ),
+        (
+            "_map",
+            "literal",
+            "token id must be a nonnegative integer",
+            "InvalidInputError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "drop_bytes must be a positive integer",
+            "InvalidInputError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "Backend fingerprint must be a string",
+            "InvalidInputError",
+        ),
+        (
+            "encode",
+            "literal",
+            "prompt_truncation_splits_codepoint",
+            "InvalidInputError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "drop_tokens must be a positive integer",
+            "InvalidInputError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "Backend fingerprint must be a string",
+            "InvalidInputError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "TokenTruncatedPromptBackend must wrap the base backend, not a "
+            "prefill-wrapped encoding",
+            "InvalidInputError",
+        ),
+        (
+            "encode",
+            "literal",
+            "prompt_token_truncation_beyond_length",
+            "ProtocolViolationError",
+        ),
+        (
+            "encode",
+            "literal",
+            "prompt_token_truncation_beyond_length",
+            "InvalidInputError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "Backend fingerprint must be a string",
+            "InvalidInputError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "Inner backend does not support token healing",
+            "StackUnavailableError",
+        ),
+        (
+            "generate",
+            "literal",
+            "healing_unavailable",
+            "ProtocolViolationError",
+        ),
+        (
+            "generate",
+            "literal",
+            "healing_contract_violated",
+            "ProtocolViolationError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "invalid_context_limit",
+            "InvalidInputError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "invalid_explicit_device",
+            "InvalidInputError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "invalid_dtype",
+            "InvalidInputError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "invalid_request_cache",
+            "InvalidInputError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "unsupported_model_type",
+            "StackUnavailableError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "unsupported_model_configuration",
+            "StackUnavailableError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "invalid_tokenizer",
+            "StackUnavailableError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "stochastic_tokenizer_not_supported",
+            "StackUnavailableError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "requested_device_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "oversized_tokenizer_file",
+            "StackUnavailableError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "checkpoint_loading_mismatch",
+            "StackUnavailableError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "dtype_verification_failed",
+            "StackUnavailableError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "tokenizer_model_vocabulary_mismatch",
+            "StackUnavailableError",
+        ),
+        (
+            "enable_forward_work",
+            "literal",
+            "forward_work_requires_cpu",
+            "StackUnavailableError",
+        ),
+        (
+            "configure_forward_position_caps",
+            "literal",
+            "invalid_forward_position_caps",
+            "InvalidInputError",
+        ),
+        (
+            "configure_forward_position_caps",
+            "literal",
+            "forward_position_caps_already_configured",
+            "InternalInvariantError",
+        ),
+        (
+            "select_forward_phase",
+            "literal",
+            "invalid_forward_phase",
+            "InvalidInputError",
+        ),
+        (
+            "encode",
+            "literal",
+            "invalid_text",
+            "InvalidInputError",
+        ),
+        (
+            "encode",
+            "literal",
+            "invalid_encoded_ids",
+            "ProtocolViolationError",
+        ),
+        (
+            "decode",
+            "literal",
+            "invalid_decode_ids",
+            "InvalidInputError",
+        ),
+        (
+            "heal_input_ids",
+            "literal",
+            "invalid_input_ids",
+            "InvalidInputError",
+        ),
+        (
+            "_reencode",
+            "literal",
+            "invalid_healed_ids",
+            "ProtocolViolationError",
+        ),
+        (
+            "_biased_argmax",
+            "literal",
+            "heal_context_limit_exceeded",
+            "BudgetRefusalError",
+        ),
+        (
+            "forward_logits",
+            "literal",
+            "invalid_input_ids",
+            "InvalidInputError",
+        ),
+        (
+            "forward_logits",
+            "literal",
+            "context_limit_exceeded",
+            "BudgetRefusalError",
+        ),
+        (
+            "generate_batch",
+            "literal",
+            "invalid_input_ids",
+            "InvalidInputError",
+        ),
+        (
+            "generate_batch",
+            "literal",
+            "invalid_output_cap",
+            "BudgetRefusalError",
+        ),
+        (
+            "generate_batch",
+            "literal",
+            "invalid_seed",
+            "InvalidInputError",
+        ),
+        (
+            "generate_batch",
+            "literal",
+            "invalid_cancellation_event",
+            "InvalidInputError",
+        ),
+        (
+            "generate_batch",
+            "literal",
+            "context_limit_exceeded",
+            "BudgetRefusalError",
+        ),
+        (
+            "generate_batch",
+            "literal",
+            "batch_size_exceeded",
+            "BudgetRefusalError",
+        ),
+    ),
+    "render_worker.py": (
+        (
+            "_special_value",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "_extra_values",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "_extra_values",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "declared_specials_from_docs",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "declared_specials_from_docs",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "plumb_declared_specials",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "plumb_declared_specials",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "plumb_declared_specials",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "render budget must be positive and finite",
+            "InvalidInputError",
+        ),
+        (
+            "_spawn_and_init",
+            "literal",
+            "the render worker init frame is too large",
+            "BudgetRefusalError",
+        ),
+        (
+            "_render_once",
+            "literal",
+            "chat_template_did_not_render_text",
+            "ProtocolViolationError",
+        ),
+    ),
+    "doctor.py": (
+        (
+            "_tokenizer_file",
+            "literal",
+            "oversized_tokenizer_file",
+            "StackUnavailableError",
+        ),
+        (
+            "_optional_json_doc",
+            "literal",
+            "tokenizer_config_unreadable",
+            "StackUnavailableError",
+        ),
+        (
+            "_reject_header_constant",
+            "literal",
+            "invalid_safetensors_header",
+            "StackUnavailableError",
+        ),
+        (
+            "_reject_header_nonfinite_float",
+            "literal",
+            "invalid_safetensors_header",
+            "StackUnavailableError",
+        ),
+        (
+            "_unique_header_object",
+            "literal",
+            "invalid_safetensors_header",
+            "StackUnavailableError",
+        ),
+        (
+            "_reject_header_lone_surrogates",
+            "literal",
+            "invalid_safetensors_header",
+            "StackUnavailableError",
+        ),
+        (
+            "portability_matrix",
+            "literal",
+            "second_checkpoint must be a path",
+            "InvalidInputError",
+        ),
+        (
+            "template_conformance",
+            "literal",
+            "template_conformance needs nonempty tuples of Format and Fixture",
+            "InvalidInputError",
+        ),
+        (
+            "marker_isolation",
+            "literal",
+            "marker_isolation needs nonempty tuples of Format and Fixture",
+            "InvalidInputError",
+        ),
+        (
+            "_build_primary_tokenizer",
+            "name",
+            "detail",
+            "StackUnavailableError",
+        ),
     ),
 }
 # END EXPECTED
@@ -579,6 +2043,53 @@ def _spot_internal_invariant() -> None:
             sink.close(discard_empty=True)
 
 
+class _ListEncodeBackend:
+    """Inner backend whose encode breaks the tuple contract."""
+
+    fingerprint = "list-encode"
+
+    def encode(self, text: str) -> Any:
+        return [1, 2]
+
+
+class _TupleEncodeBackend:
+    """Inner backend returning a one-token encoding."""
+
+    fingerprint = "tuple-encode"
+
+    def encode(self, text: str) -> tuple[int, ...]:
+        return (1,)
+
+
+def _spot_stack_unavailable() -> None:
+    _checked_token_ids((2**31,), "token_vocab_mismatch")
+
+
+def _spot_checked_ids_invalid() -> None:
+    _checked_token_ids("nope", "stack_request_invalid")
+
+
+def _spot_truncation_protocol() -> None:
+    backend: Any = _ListEncodeBackend()
+    TokenTruncatedPromptBackend(backend, 1).encode("x")
+
+
+def _spot_truncation_invalid() -> None:
+    backend: Any = _TupleEncodeBackend()
+    TokenTruncatedPromptBackend(backend, 1).encode("x")
+
+
+def _spot_stack_budget() -> None:
+    StackRequest(prompt_ids=(1,), seed=0, max_new_tokens=0)
+
+
+def _spot_artifact_admission() -> None:
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "artifact.json"
+        path.write_text('{"a": 1, "a": 2}', encoding="utf-8")
+        load_records_artifact(path)
+
+
 # (family, exact message, trigger) — extended per cluster; every
 # family present in EXPECTED must appear here (denominator proof).
 SPOTS = (
@@ -595,6 +2106,20 @@ SPOTS = (
     ),
     ("ResumeIdentityError", "resume_already_complete", _spot_resume_identity),
     ("AdmissionError", "resume_progress_corrupt", _spot_admission),
+    ("StackUnavailableError", "token_vocab_mismatch", _spot_stack_unavailable),
+    ("InvalidInputError", "stack_request_invalid", _spot_checked_ids_invalid),
+    (
+        "ProtocolViolationError",
+        "prompt_token_truncation_beyond_length",
+        _spot_truncation_protocol,
+    ),
+    (
+        "InvalidInputError",
+        "prompt_token_truncation_beyond_length",
+        _spot_truncation_invalid,
+    ),
+    ("BudgetRefusalError", "stack_request_invalid", _spot_stack_budget),
+    ("AdmissionError", "serving_backends_artifact_invalid", _spot_artifact_admission),
     (
         "InternalInvariantError",
         "progress_journal_initialized",

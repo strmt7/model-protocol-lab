@@ -1608,7 +1608,7 @@ class MutationTests(_TmpTestCase, unittest.TestCase):
         self._assert_mutant_caught(
             [
                 (
-                    '        raise ValueError("template_conformance needs '
+                    '        raise InvalidInputError("template_conformance needs '
                     'nonempty tuples of Format and Fixture")',
                     "        pass  # validation removed",
                 )

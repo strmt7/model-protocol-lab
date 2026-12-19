@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 255, A3 error taxonomy C2 — 2026-12-19)
+
+- The serving stack joins the error taxonomy (Bucket A3,
+  cluster 2 of 6): the 194 raise sites in
+  `servingbackends.py`, `backends.py`, `render_worker.py`, and
+  `doctor.py` now raise their provenance families — stack
+  output failing the vocabulary bound refuses as
+  `StackUnavailableError` while a malformed caller request
+  refuses as `InvalidInputError` (the shared token-id checker
+  splits by call provenance), a non-tuple inner encoding
+  breaks the measurement contract as `ProtocolViolationError`,
+  and stored-artifact admission failures refuse as
+  `AdmissionError`. Messages, handlers, and exit codes are
+  unchanged. The doctor dataset detail normalizes lab
+  subclasses to the `ValueError` family name so serialized
+  payload bytes stay stable across the split. The cycle-40
+  mutation anchor tracks the converted conformance raise,
+  and the taxonomy pin extends to all 279 converted sites
+  with runtime spots for the new families and both split
+  branches.
+
 ### Changed (cycle 254, A3 error taxonomy C1 — 2026-12-19)
 
 - Lab refusals now carry a typed taxonomy (Bucket A3, cluster

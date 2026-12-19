@@ -62,6 +62,12 @@ from importlib import metadata
 from typing import IO, Any
 
 from . import platform_caps
+from .core import (
+    BudgetRefusalError,
+    InvalidInputError,
+    ProtocolViolationError,
+    StackUnavailableError,
+)
 
 #: Rendered-text cap, enforced in the worker before the text crosses
 #: the wire. Mirrors ``doctor._RENDERED_MAX_CHARS`` (the parent keeps
@@ -131,7 +137,7 @@ def _special_value(value: Any, *, mapping_form: bool) -> str | None:
     if type(value) is dict and mapping_form:
         value = value.get("content")
     if type(value) is not str:
-        raise ValueError("special_tokens_unplumbable")
+        raise StackUnavailableError("special_tokens_unplumbable")
     return value
 
 
@@ -140,14 +146,14 @@ def _extra_values(value: Any, *, mapping_form: bool) -> list[str]:
     if value is None:
         return []
     if type(value) is not list:
-        raise ValueError("special_tokens_unplumbable")
+        raise StackUnavailableError("special_tokens_unplumbable")
     out: list[str] = []
     for entry in value:
         item = _special_value(entry, mapping_form=mapping_form)
         if not item:
             # An empty additional special cannot be registered; a
             # checkpoint declaring one is serving-unloadable.
-            raise ValueError("special_tokens_unplumbable")
+            raise StackUnavailableError("special_tokens_unplumbable")
         out.append(item)
     return out
 
@@ -172,14 +178,14 @@ def declared_specials_from_docs(
     extra: list[str] = []
     if config_doc is not None:
         if type(config_doc) is not dict:
-            raise ValueError("special_tokens_unplumbable")
+            raise StackUnavailableError("special_tokens_unplumbable")
         for name in SPECIAL_ROLE_ORDER:
             if name in config_doc:
                 roles[name] = _special_value(config_doc[name], mapping_form=False)
         extra.extend(_extra_values(config_doc.get("extra_special_tokens"), mapping_form=False))
     if map_doc is not None:
         if type(map_doc) is not dict:
-            raise ValueError("special_tokens_unplumbable")
+            raise StackUnavailableError("special_tokens_unplumbable")
         for name in SPECIAL_ROLE_ORDER:
             if name in map_doc:
                 value = _special_value(map_doc[name], mapping_form=True)
@@ -224,15 +230,15 @@ def plumb_declared_specials(
             if type(value) is str:
                 setattr(tokenizer, name, value)
     except Exception:  # noqa: BLE001 -- any plumb failure is the fixed code
-        raise ValueError("special_tokens_unplumbable") from None
+        raise StackUnavailableError("special_tokens_unplumbable") from None
     for name in SPECIAL_ROLE_ORDER:
         value = roles.get(name)
         if type(value) is str and getattr(tokenizer, name, None) != value:
-            raise ValueError("special_tokens_unplumbable")
+            raise StackUnavailableError("special_tokens_unplumbable")
     if extra:
         registered = getattr(tokenizer, "all_special_tokens", None)
         if not isinstance(registered, (list, tuple)) or not set(extra) <= set(registered):
-            raise ValueError("special_tokens_unplumbable")
+            raise StackUnavailableError("special_tokens_unplumbable")
 
 
 class RenderWorkerError(Exception):
@@ -451,7 +457,7 @@ class RenderSession:
             # structural now). Refuse the value instead of letting it
             # reach a queue wait, where inf would block forever and
             # nan would behave arbitrarily.
-            raise ValueError("render budget must be positive and finite")
+            raise InvalidInputError("render budget must be positive and finite")
         self._tokenizer_file = tokenizer_file
         self._template = template
         self._bos_token = bos_token
@@ -614,7 +620,7 @@ class RenderSession:
                 }
             )
             if len(frame) > _MAX_FRAME_BYTES:
-                raise ValueError("the render worker init frame is too large")
+                raise BudgetRefusalError("the render worker init frame is too large")
             kind, value = _exchange_frame(writer, inbox, frame, _INIT_DEADLINE_S)
         except (OSError, RuntimeError, ValueError, queue.Empty, queue.Full):
             self._kill()
@@ -751,7 +757,7 @@ def _render_once(tokenizer: Any, conversation: list[dict[str, str]]) -> str:
             add_generation_prompt=True,
         )
         if type(rendered) is not str:
-            raise ValueError("chat_template_did_not_render_text")
+            raise ProtocolViolationError("chat_template_did_not_render_text")
         return rendered
 
 

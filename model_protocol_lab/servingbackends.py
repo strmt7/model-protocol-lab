@@ -69,7 +69,15 @@ from pathlib import Path
 from typing import Any, Protocol, cast
 
 from . import diffbackends
-from .core import request_seed_for
+from .core import (
+    AdmissionError,
+    BudgetRefusalError,
+    InternalInvariantError,
+    InvalidInputError,
+    ProtocolViolationError,
+    StackUnavailableError,
+    request_seed_for,
+)
 from .determinism import compare_token_ids
 from .diffbackends import DIVERGENCE_SEVERITY, _checked_stop_texts, _observation_ids
 from .diffreports_core import parse_results_bytes
@@ -281,7 +289,7 @@ def tier_a_sampler_params(seed: int) -> dict[str, Any]:
         The seed is negative or is not an integer.
     """
     if type(seed) is not int or isinstance(seed, bool) or seed < 0:
-        raise ValueError("stack_request_invalid")
+        raise InvalidInputError("stack_request_invalid")
     return {
         "samplers": ["top_k", "top_p", "min_p", "temperature"],
         "temperature": 0.0,
@@ -394,7 +402,7 @@ class _GgufReader:
 
     def take(self, count: int) -> bytes:
         if count < 0 or self._pos + count > len(self._data):
-            raise ValueError("stack_checkpoint_unavailable")
+            raise StackUnavailableError("stack_checkpoint_unavailable")
         chunk = self._data[self._pos : self._pos + count]
         self._pos += count
         return chunk
@@ -408,7 +416,7 @@ class _GgufReader:
     def string(self) -> str:
         length = self.u64()
         if length > _GGUF_MAX_STRING_BYTES:
-            raise ValueError("stack_checkpoint_unavailable")
+            raise StackUnavailableError("stack_checkpoint_unavailable")
         return self.take(length).decode("utf-8", errors="replace")
 
     def skip_value(self, value_type: int) -> None:
@@ -420,16 +428,16 @@ class _GgufReader:
             element_type = self.u32()
             count = self.u64()
             if count > _GGUF_MAX_STRING_BYTES:
-                raise ValueError("stack_checkpoint_unavailable")
+                raise StackUnavailableError("stack_checkpoint_unavailable")
             if element_type in _GGUF_SCALAR_SIZES:
                 self.take(_GGUF_SCALAR_SIZES[element_type] * count)
             elif element_type == _GGUF_STRING:
                 for _ in range(count):
                     self.string()
             else:
-                raise ValueError("stack_checkpoint_unavailable")
+                raise StackUnavailableError("stack_checkpoint_unavailable")
         else:
-            raise ValueError("stack_checkpoint_unavailable")
+            raise StackUnavailableError("stack_checkpoint_unavailable")
 
     def value(self, value_type: int) -> Any:
         if value_type == 4:  # UINT32
@@ -441,7 +449,7 @@ class _GgufReader:
             element_type = self.u32()
             count = self.u64()
             if count > 4096:
-                raise ValueError("stack_checkpoint_unavailable")
+                raise StackUnavailableError("stack_checkpoint_unavailable")
             if element_type in (4, 5):
                 return [self.value(element_type) for _ in range(count)]
             self._pos -= 12
@@ -475,15 +483,15 @@ def read_gguf_declared_tokens(path: Path) -> dict[str, Any]:
         with path.open("rb") as handle:
             header = handle.read(24)
             if len(header) < 24 or header[:4] != b"GGUF":
-                raise ValueError("stack_checkpoint_unavailable")
+                raise StackUnavailableError("stack_checkpoint_unavailable")
             _version, _tensors, kv_count = struct.unpack("<IQQ", header[4:24])
             if kv_count > _GGUF_MAX_METADATA_KEYS:
-                raise ValueError("stack_checkpoint_unavailable")
+                raise StackUnavailableError("stack_checkpoint_unavailable")
             # Metadata for real checkpoints is small; cap the read so
             # a hostile header cannot make us slurp the tensor data.
             blob = handle.read(64 * 1024 * 1024)
     except OSError:
-        raise ValueError("stack_checkpoint_unavailable") from None
+        raise StackUnavailableError("stack_checkpoint_unavailable") from None
     reader = _GgufReader(blob)
     found: dict[str, Any] = {}
     wanted = {
@@ -528,19 +536,26 @@ MAX_TOKEN_ID = 2**31
 
 
 def _checked_token_ids(value: Any, code: str) -> tuple[int, ...]:
+    # A3: the two call provenances carry different families — stack
+    # output failing the vocab bound is StackUnavailable, a caller
+    # request failing shape checks is InvalidInput.
     if type(value) not in (list, tuple):
-        raise ValueError(code)
+        if code == "token_vocab_mismatch":
+            raise StackUnavailableError(code)
+        raise InvalidInputError(code)
     out: list[int] = []
     for item in value:
         if type(item) is not int or isinstance(item, bool) or not 0 <= item < MAX_TOKEN_ID:
-            raise ValueError(code)
+            if code == "token_vocab_mismatch":
+                raise StackUnavailableError(code)
+            raise InvalidInputError(code)
         out.append(item)
     return tuple(out)
 
 
 def _checked_seed(value: Any) -> int:
     if type(value) is not int or isinstance(value, bool) or value < 0:
-        raise ValueError("stack_request_invalid")
+        raise InvalidInputError("stack_request_invalid")
     return value
 
 
@@ -574,9 +589,9 @@ class StackRequest:
     def __post_init__(self) -> None:
         prompt = _checked_token_ids(self.prompt_ids, "stack_request_invalid")
         if not prompt:
-            raise ValueError("stack_request_invalid")
+            raise InvalidInputError("stack_request_invalid")
         if len(prompt) > diffbackends.MAX_PROMPT_IDS:
-            raise ValueError("stack_request_invalid")
+            raise BudgetRefusalError("stack_request_invalid")
         object.__setattr__(self, "prompt_ids", prompt)
         _checked_seed(self.seed)
         if (
@@ -584,7 +599,7 @@ class StackRequest:
             or isinstance(self.max_new_tokens, bool)
             or not 1 <= self.max_new_tokens <= 4096
         ):
-            raise ValueError("stack_request_invalid")
+            raise BudgetRefusalError("stack_request_invalid")
         stops = diffbackends._checked_stop_texts(self.stop_texts) if self.stop_texts else ()
         object.__setattr__(self, "stop_texts", stops)
         object.__setattr__(
@@ -597,20 +612,20 @@ class StackRequest:
             or isinstance(self.eos_id, bool)
             or not 0 <= self.eos_id < MAX_TOKEN_ID
         ):
-            raise ValueError("stack_request_invalid")
+            raise InvalidInputError("stack_request_invalid")
         for flag in (self.include_stop_str_in_output, self.ignore_eos):
             if type(flag) is not bool:
-                raise ValueError("stack_request_invalid")
+                raise InvalidInputError("stack_request_invalid")
         if (
             type(self.min_tokens) is not int
             or isinstance(self.min_tokens, bool)
             or self.min_tokens < 0
         ):
-            raise ValueError("stack_request_invalid")
+            raise InvalidInputError("stack_request_invalid")
         if self.cache_salt is not None and type(self.cache_salt) is not str:
-            raise ValueError("stack_request_invalid")
+            raise InvalidInputError("stack_request_invalid")
         if self.cache_mode not in CACHE_POSITIONS:
-            raise ValueError("stack_request_invalid")
+            raise InvalidInputError("stack_request_invalid")
 
     def request_config(self, sampler: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """The recorded request configuration (§6.3): verbatim fields.
@@ -1004,7 +1019,7 @@ class LlamacppHttpBackend:
             or not api_key
             or hardware_class not in HARDWARE_CLASSES
         ):
-            raise ValueError("stack_endpoint_refused")
+            raise InvalidInputError("stack_endpoint_refused")
         # The timeout reaches socket settimeout: nan/negative
         # raise ValueError and inf/huge raise OverflowError
         # outside the transport classification (wave 16,
@@ -1014,7 +1029,7 @@ class LlamacppHttpBackend:
             or not math.isfinite(timeout_s)
             or not 0 < timeout_s <= 86400
         ):
-            raise ValueError("stack_timeout_invalid")
+            raise InvalidInputError("stack_timeout_invalid")
         self._base = base_url.rstrip("/")
         self._api_key = api_key
         self._gguf_path = Path(gguf_path)
@@ -1030,12 +1045,12 @@ class LlamacppHttpBackend:
                     digest.update(chunk)
                     size += len(chunk)
         except OSError:
-            raise ValueError("stack_checkpoint_unavailable") from None
+            raise StackUnavailableError("stack_checkpoint_unavailable") from None
         self._checkpoint_digest = digest.hexdigest()
         self._checkpoint_bytes = size
         declared = read_gguf_declared_tokens(self._gguf_path)
         if not declared["eos_token_ids"]:
-            raise ValueError("stack_checkpoint_unavailable")
+            raise StackUnavailableError("stack_checkpoint_unavailable")
         self._declared_eos = tuple(sorted(set(declared["eos_token_ids"])))
         self._declared_bos = declared["bos_token_id"]
         self.identity: StackIdentity | None = None
@@ -1053,7 +1068,7 @@ class LlamacppHttpBackend:
     def _tok_decode(self, ids: Iterable[int]) -> str:
         text = self._tokenizer.decode(list(ids), skip_special_tokens=False)
         if type(text) is not str:
-            raise ValueError("token_vocab_mismatch")
+            raise StackUnavailableError("token_vocab_mismatch")
         return text
 
     def decode_ids(self, ids: tuple[int, ...]) -> str:
@@ -1143,7 +1158,7 @@ class LlamacppHttpBackend:
             except _StackUnreachable:
                 pass
             if time.monotonic() >= deadline:
-                raise ValueError("stack_unreachable")
+                raise StackUnavailableError("stack_unreachable")
             time.sleep(0.25)
 
     def reset_cache(self) -> bool:
@@ -1198,22 +1213,22 @@ class LlamacppHttpBackend:
             unauth_status, _ = self._call("GET", "/props", None, authenticated=False)
             auth_status, props = self._call("GET", "/props", None, authenticated=True)
         except _StackUnreachable:
-            raise ValueError("stack_unreachable") from None
+            raise StackUnavailableError("stack_unreachable") from None
         if unauth_status != 401 or auth_status != 200 or type(props) is not dict:
-            raise ValueError("stack_endpoint_refused")
+            raise StackUnavailableError("stack_endpoint_refused")
         # G1 (identity window): commit prefix + resolved model path
         # + the single-slot topology the protocol pins.
         build_info = props.get("build_info")
         commit = _build_info_commit(build_info)
         if commit is None or not LLAMACPP_COMMIT.startswith(commit):
             if commit is None and type(build_info) is str and build_info:
-                raise ValueError("stack_identity_unavailable")
-            raise ValueError("stack_version_unsupported")
+                raise StackUnavailableError("stack_identity_unavailable")
+            raise StackUnavailableError("stack_version_unsupported")
         model_path = props.get("model_path")
         if type(model_path) is not str or Path(model_path).resolve() != self._gguf_path.resolve():
-            raise ValueError("stack_identity_unavailable")
+            raise StackUnavailableError("stack_identity_unavailable")
         if props.get("total_slots") != 1:
-            raise ValueError("stack_topology_mismatch")
+            raise StackUnavailableError("stack_topology_mismatch")
         self._props_snapshot = {
             "build_info": build_info,
             "model_path": model_path,
@@ -1227,18 +1242,18 @@ class LlamacppHttpBackend:
         try:
             sentinel_ids = self._tok_encode(SENTINEL_TEXT)
         except ValueError:
-            raise ValueError("token_vocab_mismatch") from None
+            raise StackUnavailableError("token_vocab_mismatch") from None
         if len(sentinel_ids) < 2:
-            raise ValueError("token_vocab_mismatch")
+            raise StackUnavailableError("token_vocab_mismatch")
         probe_request = StackRequest(
             prompt_ids=sentinel_ids, seed=_PROBE_SEED, max_new_tokens=_PROBE_MAX_NEW_TOKENS
         )
         observation = self._raw_completion(probe_request, cache_prompt=False)
         if observation.detail == "stack_unreachable":
-            raise ValueError("stack_unreachable")
+            raise StackUnavailableError("stack_unreachable")
         if observation.detail != "" or observation.returned_ids is None:
             detail = observation.detail or "stack_response_invalid"
-            raise ValueError(detail)
+            raise StackUnavailableError(detail)
         # G3 (prompt echo, text form): the response's prompt text
         # must equal the local detokenization AND the server's own
         # /detokenize of the sent ids (amendment R-5: text equality,
@@ -1247,34 +1262,34 @@ class LlamacppHttpBackend:
             "POST", "/completion", self._completion_body(probe_request, cache_prompt=False)
         )
         if status != 200 or type(completion) is not dict:
-            raise ValueError("stack_execution_failed")
+            raise StackUnavailableError("stack_execution_failed")
         prompt_text = completion.get("prompt")
         detok_text = self._server_detokenize(sentinel_ids)
         try:
             local_text = self._tok_decode(sentinel_ids)
         except ValueError:
-            raise ValueError("token_vocab_mismatch") from None
+            raise StackUnavailableError("token_vocab_mismatch") from None
         if (
             type(prompt_text) is not str
             or prompt_text != local_text
             or detok_text is None
             or detok_text != local_text
         ):
-            raise ValueError("prompt_echo_mismatch")
+            raise ProtocolViolationError("prompt_echo_mismatch")
         # G4 (vocab roundtrip incl. EOT): detokenize the sentinel
         # plus the declared EOT, re-tokenize both ways.
         eot = self._declared_eos[0]
         extended = (*sentinel_ids, eot)
         extended_text = self._server_detokenize(extended)
         if extended_text is None:
-            raise ValueError("token_vocab_mismatch")
+            raise StackUnavailableError("token_vocab_mismatch")
         server_ids = self._server_tokenize(extended_text)
         try:
             local_ids = self._tok_encode(extended_text)
         except ValueError:
-            raise ValueError("token_vocab_mismatch") from None
+            raise StackUnavailableError("token_vocab_mismatch") from None
         if server_ids != extended or local_ids != extended:
-            raise ValueError("token_vocab_mismatch")
+            raise StackUnavailableError("token_vocab_mismatch")
         # G5 (cache quantity is cache_n, amendment R-2): a cold arm
         # and a warm repeat of the sentinel; discrimination is
         # warm > cold. Missing cache_n is capability data, not a
@@ -1355,7 +1370,7 @@ class LlamacppHttpBackend:
         """
         caps: StackCapabilities | None = getattr(self, "_capabilities", None)
         if caps is None:
-            raise ValueError("stack_identity_unavailable")
+            raise StackUnavailableError("stack_identity_unavailable")
         return caps
 
     def verify_identity(self) -> bool:
@@ -1507,7 +1522,7 @@ class LlamacppHttpBackend:
                 **base,
             )
         if type(decoded_locally) is not str:
-            raise ValueError("token_vocab_mismatch")
+            raise StackUnavailableError("token_vocab_mismatch")
         detok = self._server_detokenize(tokens)
         common: dict[str, Any] = {
             "returned_ids": tokens,
@@ -1596,7 +1611,7 @@ class LlamacppHttpBackend:
             Cancellation was requested before dispatch.
         """
         if self.identity is None:
-            raise ValueError("stack_identity_unavailable")
+            raise StackUnavailableError("stack_identity_unavailable")
         if cancel is not None and cancel.is_set():
             raise ExecutionCancelled
         # Capability-as-data: each unsupported exercised capability
@@ -1737,7 +1752,7 @@ def _resolve_max_model_len(model_dir: Path, explicit: int | None) -> int:
     construction fails — never a silent default."""
     if explicit is not None:
         if type(explicit) is not int or isinstance(explicit, bool) or explicit <= 0:
-            raise ValueError("stack_checkpoint_unavailable")
+            raise StackUnavailableError("stack_checkpoint_unavailable")
         return explicit
     from .backends import _read_json
 
@@ -1750,7 +1765,7 @@ def _resolve_max_model_len(model_dir: Path, explicit: int | None) -> int:
             value = payload.get(key)
             if type(value) is int and not isinstance(value, bool) and value > 0:
                 return value
-    raise ValueError("stack_checkpoint_unavailable")
+    raise StackUnavailableError("stack_checkpoint_unavailable")
 
 
 def _reported_count(output: Any, name: str) -> int | None:
@@ -1801,28 +1816,28 @@ class VllmOfflineBackend:
     ) -> None:
         global _VLLM_ENV_DIGEST
         if hardware_class != "cpu":
-            raise ValueError("stack_identity_unavailable")
+            raise StackUnavailableError("stack_identity_unavailable")
         if (
             type(kv_cache_memory_bytes) is not int
             or isinstance(kv_cache_memory_bytes, bool)
             or kv_cache_memory_bytes <= 0
         ):
-            raise ValueError("stack_checkpoint_unavailable")
+            raise StackUnavailableError("stack_checkpoint_unavailable")
         model_dir = Path(model_dir)
         if not model_dir.is_dir():
-            raise ValueError("stack_checkpoint_unavailable")
+            raise StackUnavailableError("stack_checkpoint_unavailable")
         from .backends import _manifest
 
         names = tuple(sorted(entry.name for entry in model_dir.iterdir() if entry.is_file()))
         if not names:
-            raise ValueError("stack_checkpoint_unavailable")
+            raise StackUnavailableError("stack_checkpoint_unavailable")
         try:
             manifest = _manifest(model_dir, names)
         except (OSError, ValueError) as exc:
-            raise ValueError("stack_checkpoint_unavailable") from exc
+            raise StackUnavailableError("stack_checkpoint_unavailable") from exc
         declared_eos_ids = _read_declared_eos_ids(model_dir)
         if not declared_eos_ids:
-            raise ValueError("stack_checkpoint_unavailable")
+            raise StackUnavailableError("stack_checkpoint_unavailable")
         resolved_max_model_len = _resolve_max_model_len(model_dir, max_model_len)
         # Pin the environment before anything can import vllm, then
         # apply the A8(iii) guard on the read-back digest.
@@ -1830,7 +1845,7 @@ class VllmOfflineBackend:
             os.environ[key] = value
         digest = _vllm_env_digest()
         if _VLLM_ENV_DIGEST is not None and digest != _VLLM_ENV_DIGEST:
-            raise ValueError("stack_config_unpinned")
+            raise StackUnavailableError("stack_config_unpinned")
         _VLLM_ENV_DIGEST = digest
         self._model_dir = model_dir
         self._tokenizer = tokenizer
@@ -1874,7 +1889,7 @@ class VllmOfflineBackend:
         try:
             import vllm
         except Exception as exc:
-            raise ValueError("stack_unavailable") from exc
+            raise StackUnavailableError("stack_unavailable") from exc
         import importlib.metadata
 
         try:
@@ -1882,23 +1897,23 @@ class VllmOfflineBackend:
             torch_version = importlib.metadata.version("torch")
             transformers_version = importlib.metadata.version("transformers")
         except Exception as exc:
-            raise ValueError("stack_identity_unavailable") from exc
+            raise StackUnavailableError("stack_identity_unavailable") from exc
         lib_version = str(getattr(vllm, "__version__", ""))
         # G1: the admitted window, cross-checked between the
         # distribution metadata and the library's own version.
         if _release_segment(meta_version) != _VLLM_ADMITTED_RELEASE or _release_segment(
             lib_version
         ) != _release_segment(meta_version):
-            raise ValueError("stack_identity_unavailable")
+            raise StackUnavailableError("stack_identity_unavailable")
         try:
             from vllm.platforms import current_platform
 
             device_type = getattr(current_platform, "device_type", None)
             platform_class = type(current_platform).__name__
         except Exception as exc:
-            raise ValueError("stack_identity_unavailable") from exc
+            raise StackUnavailableError("stack_identity_unavailable") from exc
         if type(device_type) is not str or device_type != "cpu" or platform_class != "CpuPlatform":
-            raise ValueError("stack_identity_unavailable")
+            raise StackUnavailableError("stack_identity_unavailable")
         try:
             llm = vllm.LLM(
                 model=str(self._model_dir),
@@ -1911,11 +1926,11 @@ class VllmOfflineBackend:
                 kv_cache_memory_bytes=self._kv_cache_memory_bytes,
             )
         except Exception as exc:
-            raise ValueError("stack_unavailable") from exc
+            raise StackUnavailableError("stack_unavailable") from exc
         engine = self._read_engine_config(llm)
         env_readback = {key: os.environ.get(key) for key in _VLLM_ENV_PINS}
         if env_readback != dict(_VLLM_ENV_PINS):
-            raise ValueError("stack_config_unpinned")
+            raise StackUnavailableError("stack_config_unpinned")
         default_params_digest = self._default_params_digest(llm)
         detokenizer_variant = self._detokenizer_variant(llm)
         sentinel_ids = self._encode_sentinel()
@@ -1979,7 +1994,7 @@ class VllmOfflineBackend:
             num_gpu_blocks = cache_config.num_gpu_blocks
             kv_bytes = cache_config.kv_cache_memory_bytes
         except Exception as exc:
-            raise ValueError("stack_config_unpinned") from exc
+            raise StackUnavailableError("stack_config_unpinned") from exc
         if (
             type(max_model_len) is not int
             or max_model_len != self._max_model_len
@@ -1991,7 +2006,7 @@ class VllmOfflineBackend:
             or type(kv_bytes) is not int
             or kv_bytes <= 0
         ):
-            raise ValueError("stack_config_unpinned")
+            raise StackUnavailableError("stack_config_unpinned")
         return {
             "checkpoint_digest": self._checkpoint_digest,
             "seed": 0,
@@ -2016,7 +2031,7 @@ class VllmOfflineBackend:
             fields = {name: getattr(defaults, name) for name in _VLLM_SAMPLING_FIELDS}
             return sha256_hex(canonical_json(fields).encode("utf-8"))
         except Exception as exc:
-            raise ValueError("stack_config_unpinned") from exc
+            raise StackUnavailableError("stack_config_unpinned") from exc
 
     def _detokenizer_variant(self, llm: Any) -> str:
         """The engine's detokenizer class name, decided by the
@@ -2029,15 +2044,15 @@ class VllmOfflineBackend:
                 return "FastIncrementalDetokenizer"
             return "SlowIncrementalDetokenizer"
         except Exception as exc:
-            raise ValueError("stack_config_unpinned") from exc
+            raise StackUnavailableError("stack_config_unpinned") from exc
 
     def _encode_sentinel(self) -> tuple[int, ...]:
         try:
             ids = tuple(int(token) for token in self._tokenizer.encode(SENTINEL_TEXT))
         except Exception as exc:
-            raise ValueError("stack_identity_unavailable") from exc
+            raise StackUnavailableError("stack_identity_unavailable") from exc
         if len(ids) < 2:
-            raise ValueError("stack_identity_unavailable")
+            raise StackUnavailableError("stack_identity_unavailable")
         return ids
 
     def _gate_g3_exact_ids(self, llm: Any, vllm_module: Any, sentinel_ids: tuple[int, ...]) -> None:
@@ -2053,7 +2068,7 @@ class VllmOfflineBackend:
             ),
         )
         if params is None:
-            raise ValueError("stack_config_unpinned")
+            raise StackUnavailableError("stack_config_unpinned")
         try:
             outputs = llm.generate(
                 [self._tokens_prompt(vllm_module, sentinel_ids, None)],
@@ -2062,9 +2077,9 @@ class VllmOfflineBackend:
             )
             echoed = list(outputs[0].prompt_token_ids)
         except Exception as exc:
-            raise ValueError("stack_identity_unavailable") from exc
+            raise StackUnavailableError("stack_identity_unavailable") from exc
         if echoed != list(sentinel_ids):
-            raise ValueError("stack_identity_unavailable")
+            raise StackUnavailableError("stack_identity_unavailable")
 
     def _gate_g4_tokenizer(self, llm: Any, sentinel_ids: tuple[int, ...]) -> None:
         """G4: the engine tokenizer and the lab tokenizer agree on
@@ -2075,13 +2090,13 @@ class VllmOfflineBackend:
             engine_text = engine_tokenizer.decode(list(sentinel_ids))
             local_text = self._tokenizer.decode(list(sentinel_ids))
         except Exception as exc:
-            raise ValueError("stack_identity_unavailable") from exc
+            raise StackUnavailableError("stack_identity_unavailable") from exc
         if (
             engine_ids != sentinel_ids
             or engine_text != SENTINEL_TEXT
             or local_text != SENTINEL_TEXT
         ):
-            raise ValueError("stack_identity_unavailable")
+            raise StackUnavailableError("stack_identity_unavailable")
         self._engine_tokenizer = engine_tokenizer
 
     def _run_abort_probe(self, llm: Any, sentinel_ids: tuple[int, ...]) -> dict[str, Any]:
@@ -2166,7 +2181,7 @@ class VllmOfflineBackend:
             A successful probe has yet to publish the capability flags.
         """
         if self._capabilities is None:
-            raise ValueError("stack_identity_unavailable")
+            raise StackUnavailableError("stack_identity_unavailable")
         return self._capabilities
 
     def _tokens_prompt(
@@ -2253,7 +2268,7 @@ class VllmOfflineBackend:
             Cancellation interrupted the request or its paired measurement.
         """
         if self.identity is None or self._llm is None:
-            raise ValueError("stack_identity_unavailable")
+            raise StackUnavailableError("stack_identity_unavailable")
         if cancel is not None and cancel.is_set():
             raise ExecutionCancelled
         import vllm
@@ -2561,12 +2576,12 @@ def predict_stop_outcome(
     # bytes/int member previously died as a raw TypeError inside the
     # containment scan, after the caller's decode work had run.
     if any(type(text) is not str for text in stop_texts):
-        raise ValueError("invalid_stop_texts")
+        raise InvalidInputError("invalid_stop_texts")
     if stop_model not in ("generic", "vllm"):
-        raise ValueError("invalid_stop_model")
+        raise InvalidInputError("invalid_stop_model")
     if stop_model == "vllm":
         if type(min_tokens) is not int or isinstance(min_tokens, bool) or min_tokens < 0:
-            raise ValueError("stack_request_invalid")
+            raise InvalidInputError("stack_request_invalid")
         stop_token_ids = _checked_token_ids(stop_token_ids, "stack_request_invalid")
     prefixes: list[str] = []
     for step in range(1, len(returned_ids) + 1):
@@ -3050,7 +3065,7 @@ def execute_cell(
     """
     identity = backend.identity
     if identity is None:
-        raise ValueError("stack_identity_unavailable")
+        raise StackUnavailableError("stack_identity_unavailable")
     if cancel is not None and cancel.is_set():
         raise ExecutionCancelled
     if _reserve_execution is not None:
@@ -3155,7 +3170,7 @@ def run_cache_sequence(
 
     identity = backend.identity
     if identity is None:
-        raise ValueError("stack_identity_unavailable")
+        raise StackUnavailableError("stack_identity_unavailable")
     prompts = {
         "cold": cold_ids,
         "warm_repeat": cold_ids,
@@ -3386,7 +3401,7 @@ class RecordSink:
             Writing or syncing the evidence failed.
         """
         if self._closed:
-            raise ValueError("serving_backends_artifact_closed")
+            raise InternalInvariantError("serving_backends_artifact_closed")
         if self._budget_tripped:
             return False
         line = (canonical_json({"record": dict(record)}) + "\n").encode("utf-8")
@@ -3454,7 +3469,7 @@ def _reject_artifact_constant(value: str) -> Any:
     The ValueError is mapped to the reader's fixed code by both call
     sites in :func:`load_records_artifact`.
     """
-    raise ValueError(f"non-finite JSON constant in records artifact: {value!r}")
+    raise AdmissionError(f"non-finite JSON constant in records artifact: {value!r}")
 
 
 def _unique_artifact_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -3467,7 +3482,7 @@ def _unique_artifact_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError(f"duplicate JSON key in records artifact: {key!r}")
+            raise AdmissionError(f"duplicate JSON key in records artifact: {key!r}")
         result[key] = value
     return result
 
@@ -3503,13 +3518,13 @@ def load_records_artifact(path: Path) -> dict[str, Any]:
         with Path(path).open("rb") as handle:
             raw = handle.read(_MAX_RECORD_ARTIFACT_BYTES + 1)
     except OSError:
-        raise ValueError("serving_backends_artifact_invalid") from None
+        raise InvalidInputError("serving_backends_artifact_invalid") from None
     if len(raw) > _MAX_RECORD_ARTIFACT_BYTES:
-        raise ValueError("serving_backends_artifact_invalid")
+        raise BudgetRefusalError("serving_backends_artifact_invalid")
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
-        raise ValueError("serving_backends_artifact_invalid") from None
+        raise AdmissionError("serving_backends_artifact_invalid") from None
     stripped = text.strip()
     if stripped.startswith("{") and "\n" not in stripped:
         try:
@@ -3519,7 +3534,7 @@ def load_records_artifact(path: Path) -> dict[str, Any]:
                 object_pairs_hook=_unique_artifact_object,
             )
         except ValueError:
-            raise ValueError("serving_backends_artifact_invalid") from None
+            raise AdmissionError("serving_backends_artifact_invalid") from None
         if type(doc) is dict and type(doc.get("serving_backends")) is dict:
             section = doc["serving_backends"]
             stored_records = section.get("records")
@@ -3554,7 +3569,7 @@ def load_records_artifact(path: Path) -> dict[str, Any]:
         if not line.strip():
             continue
         if footer_seen:
-            raise ValueError("serving_backends_artifact_invalid")
+            raise AdmissionError("serving_backends_artifact_invalid")
         try:
             payload = json.loads(
                 line,
@@ -3562,34 +3577,34 @@ def load_records_artifact(path: Path) -> dict[str, Any]:
                 object_pairs_hook=_unique_artifact_object,
             )
         except ValueError:
-            raise ValueError("serving_backends_artifact_invalid") from None
+            raise AdmissionError("serving_backends_artifact_invalid") from None
         if type(payload) is not dict or len(payload) != 1:
-            raise ValueError("serving_backends_artifact_invalid")
+            raise AdmissionError("serving_backends_artifact_invalid")
         if "header" in payload:
             if header is not None or type(payload["header"]) is not dict:
-                raise ValueError("serving_backends_artifact_invalid")
+                raise AdmissionError("serving_backends_artifact_invalid")
             header = payload["header"]
         elif "record" in payload:
             if header is None or budget_exceeded or type(payload["record"]) is not dict:
-                raise ValueError("serving_backends_artifact_invalid")
+                raise AdmissionError("serving_backends_artifact_invalid")
             records.append(payload["record"])
         elif "budget_exceeded" in payload:
             if header is None or budget_exceeded or payload["budget_exceeded"] is not True:
-                raise ValueError("serving_backends_artifact_invalid")
+                raise AdmissionError("serving_backends_artifact_invalid")
             budget_exceeded = True
         elif "footer" in payload:
             footer = payload["footer"]
             if header is None or type(footer) is not dict or footer.get("complete") is not True:
-                raise ValueError("serving_backends_artifact_invalid")
+                raise AdmissionError("serving_backends_artifact_invalid")
             complete = True
             footer_seen = True
         else:
-            raise ValueError("serving_backends_artifact_invalid")
+            raise AdmissionError("serving_backends_artifact_invalid")
     if header is None:
-        raise ValueError("serving_backends_artifact_invalid")
+        raise AdmissionError("serving_backends_artifact_invalid")
     plan = header.get("plan")
     if type(plan) is not list:
-        raise ValueError("serving_backends_artifact_invalid")
+        raise AdmissionError("serving_backends_artifact_invalid")
     # Dedup/matching keys are built only from validated string fields
     # (RTI-04 / wave-9 A8): an unhashable key field (a list candidate)
     # raised TypeError here. Such a record can never key a plan cell
@@ -3607,7 +3622,7 @@ def load_records_artifact(path: Path) -> dict[str, Any]:
         if type(cand) is str and type(fix) is str and type(pos) is str:
             key = (cand, fix, pos)
             if key in plan_keys:
-                raise ValueError("serving_backends_artifact_invalid")
+                raise AdmissionError("serving_backends_artifact_invalid")
             plan_keys.add(key)
     seen: set[tuple[str, str, str]] = set()
     for record in records:
@@ -3621,7 +3636,7 @@ def load_records_artifact(path: Path) -> dict[str, Any]:
         # journaled twice, is structurally impossible: the driver
         # executes each planned cell at most once.
         if key in seen or key not in plan_keys:
-            raise ValueError("serving_backends_artifact_invalid")
+            raise AdmissionError("serving_backends_artifact_invalid")
         seen.add(key)
     missing: list[dict[str, Any]] = []
     for descriptor in plan:
@@ -3765,7 +3780,7 @@ def run_stage(
     """
     identity = backend.identity
     if identity is None:
-        raise ValueError("stack_identity_unavailable")
+        raise StackUnavailableError("stack_identity_unavailable")
     records: list[dict[str, Any]] = []
     budget_spent = False
 
@@ -4281,22 +4296,22 @@ def fidelity_section_data(
     elif type(observations) is list:
         candidates = list(observations)
     else:
-        raise ValueError("invalid_observations")
+        raise InvalidInputError("invalid_observations")
     observations_total = len(candidates)
     truncated = observations_total > MAX_DIVERGENCE_OBSERVATIONS
     if truncated:
         candidates = candidates[:MAX_DIVERGENCE_OBSERVATIONS]
     stops = _checked_stop_texts(stop_texts)
     if eos_id is not None and (type(eos_id) is not int or eos_id < 0):
-        raise ValueError("invalid_eos_id")
+        raise InvalidInputError("invalid_eos_id")
     if type(min_tokens) is not int or min_tokens < 0:
-        raise ValueError("invalid_min_tokens")
+        raise InvalidInputError("invalid_min_tokens")
     if getattr(backend, "identity", None) is None or not callable(
         getattr(backend, "execute", None)
     ):
-        raise ValueError("stack_identity_unavailable")
+        raise StackUnavailableError("stack_identity_unavailable")
     if not callable(decode):
-        raise ValueError("invalid_backend")
+        raise InvalidInputError("invalid_backend")
 
     records: list[dict[str, Any]] = []
     per_fixture: list[dict[str, Any]] = []
@@ -4499,7 +4514,7 @@ def run_exec_backends(args: Any, parser: argparse.ArgumentParser) -> int:
             with Path(args.results).open("rb") as handle:
                 content = handle.read(MAX_RESULTS_BYTES + 1)
             if len(content) > MAX_RESULTS_BYTES:
-                raise ValueError("results file exceeds the size budget")
+                raise BudgetRefusalError("results file exceeds the size budget")
             # Wave-17 lead: read through the results loader so
             # duplicate keys, nonfinite literals, and over-deep
             # nesting meet the same discipline as every other
