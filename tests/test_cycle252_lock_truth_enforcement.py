@@ -196,7 +196,8 @@ class RosterAndCoverageTests(unittest.TestCase):
         on_disk.add("requirements-docs.txt")
         self.assertEqual(set(EXPECTED_LOCK_FILES), on_disk)
         self.assertEqual(
-            {str(p.relative_to(REPO_ROOT)) for p in LOCK_FILES}, set(EXPECTED_LOCK_FILES)
+            {p.relative_to(REPO_ROOT).as_posix() for p in LOCK_FILES},
+            set(EXPECTED_LOCK_FILES),
         )
 
     def test_manifest_releases_equal_pin_set(self) -> None:
