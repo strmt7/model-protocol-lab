@@ -7419,6 +7419,360 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "InvalidInputError",
         ),
     ),
+    "cli.py": (
+        (
+            "_run_perturbation_probe",
+            "literal",
+            "--perturb must be an integer between 1 and 8",
+            "InvalidInputError",
+        ),
+        (
+            "_run_verbosity_probe",
+            "literal",
+            "result has no search entries",
+            "ProtocolViolationError",
+        ),
+        (
+            "_run_cache_profile_probe",
+            "literal",
+            "result has no search entries",
+            "ProtocolViolationError",
+        ),
+        (
+            "main",
+            "literal",
+            "audit sidecar already exists; use a fresh path",
+            "InvalidInputError",
+        ),
+        (
+            "main",
+            "literal",
+            "at most 4 --transfer-model checkpoints",
+            "BudgetRefusalError",
+        ),
+        (
+            "main",
+            "literal",
+            "transfer checkpoint names must be unique",
+            "InvalidInputError",
+        ),
+    ),
+    "debug.py": (
+        (
+            "_parse_id_list",
+            "fstring",
+            "{}: expected 1-{} comma-separated ASCII token IDs",
+            "BudgetRefusalError",
+        ),
+        (
+            "_parse_id_list",
+            "fstring",
+            "{}: expected 1-{} comma-separated ASCII token IDs",
+            "InvalidInputError",
+        ),
+        (
+            "_parse_id_list",
+            "fstring",
+            "{}: token IDs must be < 2^31",
+            "InvalidInputError",
+        ),
+        (
+            "__init__",
+            "literal",
+            "DebugShell needs a Split",
+            "InvalidInputError",
+        ),
+        (
+            "__init__",
+            "fstring",
+            "unknown family {}",
+            "InvalidInputError",
+        ),
+        (
+            "_dispatch",
+            "fstring",
+            "message buffer full (max {} lines); end with a lone '.'",
+            "BudgetRefusalError",
+        ),
+        (
+            "_dispatch",
+            "literal",
+            "message buffer full (max 1MB); buffer discarded, end with a lone '.' to start over",
+            "BudgetRefusalError",
+        ),
+        (
+            "_dispatch",
+            "fstring",
+            "unknown command {}; dot-commands start with '.' (try .help)",
+            "InvalidInputError",
+        ),
+        (
+            "_resolve_command",
+            "fstring",
+            "ambiguous command {}; matches: {}",
+            "InvalidInputError",
+        ),
+        (
+            "_resolve_command",
+            "fstring",
+            "unknown dot-command {} (try .help)",
+            "InvalidInputError",
+        ),
+        (
+            "read_commands",
+            "literal",
+            "usage: .read <path>",
+            "InvalidInputError",
+        ),
+        (
+            "read_commands",
+            "fstring",
+            "nested .read too deep (max {})",
+            "BudgetRefusalError",
+        ),
+        (
+            "read_commands",
+            "fstring",
+            "unreadable script file: {}",
+            "InvalidInputError",
+        ),
+        (
+            "read_commands",
+            "fstring",
+            "unreadable script file: {}",
+            "InvalidInputError",
+        ),
+        (
+            "read_commands",
+            "fstring",
+            "refusing script larger than 1MB: {}",
+            "BudgetRefusalError",
+        ),
+        (
+            "read_commands",
+            "fstring",
+            "cannot read script {}: {}",
+            "InvalidInputError",
+        ),
+        (
+            "read_commands",
+            "fstring",
+            "refusing script longer than {} lines: {}",
+            "BudgetRefusalError",
+        ),
+        (
+            "_cmd_use",
+            "literal",
+            "usage: .use <family> (see .families)",
+            "InvalidInputError",
+        ),
+        (
+            "_cmd_use",
+            "fstring",
+            "unknown family {}; valid families: {}",
+            "InvalidInputError",
+        ),
+        (
+            "_cmd_families",
+            "literal",
+            "usage: .families (takes no arguments)",
+            "InvalidInputError",
+        ),
+        (
+            "_cmd_fixtures",
+            "literal",
+            "usage: .fixtures (takes no arguments)",
+            "InvalidInputError",
+        ),
+        (
+            "_cmd_fixture",
+            "literal",
+            "usage: .fixture <n|id> (see .fixtures)",
+            "InvalidInputError",
+        ),
+        (
+            "_cmd_fixture",
+            "fstring",
+            "unknown fixture {} (see .fixtures)",
+            "InvalidInputError",
+        ),
+        (
+            "_cmd_render",
+            "literal",
+            "usage: .render (takes no arguments)",
+            "InvalidInputError",
+        ),
+        (
+            "_cmd_tokens",
+            "literal",
+            "usage: .tokens (takes no arguments)",
+            "InvalidInputError",
+        ),
+        (
+            "_cmd_boundary",
+            "literal",
+            "usage: .boundary ID,ID,...",
+            "InvalidInputError",
+        ),
+        (
+            "_cmd_stream",
+            "literal",
+            "usage: .stream ID,ID,...",
+            "InvalidInputError",
+        ),
+        (
+            "_cmd_step",
+            "literal",
+            "no boundary set; use .boundary ID,ID,... first",
+            "InvalidInputError",
+        ),
+        (
+            "_cmd_step",
+            "literal",
+            "no recorded stream; use .stream ID,ID,... or .step ID,ID,...",
+            "InvalidInputError",
+        ),
+        (
+            "_cmd_step",
+            "fstring",
+            "stream exhausted ({} tokens); use .stream to load a new one",
+            "InvalidInputError",
+        ),
+        (
+            "_cmd_audit",
+            "literal",
+            "usage: .audit (takes no arguments)",
+            "InvalidInputError",
+        ),
+        (
+            "_cmd_say",
+            "literal",
+            "usage: .say (takes no arguments)",
+            "InvalidInputError",
+        ),
+        (
+            "_cmd_say",
+            "literal",
+            "already entering messages; end with a lone '.'",
+            "InvalidInputError",
+        ),
+        (
+            "_cmd_save",
+            "literal",
+            "usage: .save <path>",
+            "InvalidInputError",
+        ),
+        (
+            "_cmd_save",
+            "literal",
+            "invalid path",
+            "InvalidInputError",
+        ),
+        (
+            "_cmd_save",
+            "fstring",
+            "not a directory: {}",
+            "InvalidInputError",
+        ),
+        (
+            "_cmd_save",
+            "fstring",
+            "not a regular file: {}",
+            "InvalidInputError",
+        ),
+        (
+            "_cmd_save",
+            "fstring",
+            "refusing to append to a file over 5MB: {}",
+            "BudgetRefusalError",
+        ),
+        (
+            "_cmd_save",
+            "literal",
+            "transcript too large to save (over 5MB)",
+            "BudgetRefusalError",
+        ),
+        (
+            "_cmd_save",
+            "fstring",
+            "refusing to append: the saved file would exceed 5MB: {}",
+            "BudgetRefusalError",
+        ),
+        (
+            "_cmd_quit",
+            "literal",
+            "usage: .quit (takes no arguments)",
+            "InvalidInputError",
+        ),
+    ),
+    "fixturefuzz.py": (
+        (
+            "__post_init__",
+            "fstring",
+            "unknown fuzz target {}",
+            "InvalidInputError",
+        ),
+        (
+            "__post_init__",
+            "fstring",
+            "unknown fuzz outcome {}",
+            "InvalidInputError",
+        ),
+        (
+            "__post_init__",
+            "fstring",
+            "{}: text target payload must be str",
+            "InvalidInputError",
+        ),
+        (
+            "__post_init__",
+            "fstring",
+            "{}: file target payload must be bytes",
+            "InvalidInputError",
+        ),
+        (
+            "__post_init__",
+            "fstring",
+            "{}: unknown file kind {}",
+            "InvalidInputError",
+        ),
+        (
+            "__post_init__",
+            "fstring",
+            "{}: file targets have no warning channel",
+            "InvalidInputError",
+        ),
+        (
+            "__post_init__",
+            "fstring",
+            "{}: accept_warn needs the csv target and a warn_id",
+            "InvalidInputError",
+        ),
+        (
+            "__post_init__",
+            "fstring",
+            "{}: message_pin only applies to reject cases",
+            "InvalidInputError",
+        ),
+        (
+            "__post_init__",
+            "fstring",
+            "{}: malformed stored check {}",
+            "InvalidInputError",
+        ),
+        (
+            "_materialize",
+            "fstring",
+            "{}: fifo unsupported on this platform",
+            "InvalidInputError",
+        ),
+        (
+            "generate_cases",
+            "literal",
+            "fixture-fuzz seed must be an int",
+            "InvalidInputError",
+        ),
+    ),
 }
 # END EXPECTED
 
@@ -7886,6 +8240,18 @@ def _spot_wscanonical_invalid() -> None:
     apply_mutation("abc", "nope")
 
 
+def _spot_debug_budget() -> None:
+    from model_protocol_lab.debug import _parse_id_list
+
+    _parse_id_list("1,2,3", what="stream", max_len=2)
+
+
+def _spot_debug_invalid() -> None:
+    from model_protocol_lab.debug import _parse_id_list
+
+    _parse_id_list("1,x", what="stream", max_len=4)
+
+
 def _spot_dataset_surrogate() -> None:
     from model_protocol_lab.datasets import parse_dataset
 
@@ -7973,6 +8339,16 @@ SPOTS = (
         _spot_wscanonical_invalid,
     ),
     (
+        "BudgetRefusalError",
+        "stream: expected 1-2 comma-separated ASCII token IDs",
+        _spot_debug_budget,
+    ),
+    (
+        "InvalidInputError",
+        "stream: expected 1-4 comma-separated ASCII token IDs",
+        _spot_debug_invalid,
+    ),
+    (
         "AdmissionError",
         "Dataset text contains a lone surrogate",
         _spot_dataset_surrogate,
@@ -8027,6 +8403,14 @@ class TaxonomyShapeTests(unittest.TestCase):
                 self.assertEqual(bare, [], f"{module} still raises bare ValueError")
                 self.assertGreater(len(sites), 0, f"{module} exercised no sites")
         self.assertGreater(total, 0)
+        # C6 completeness: no module in the package raises bare
+        # ValueError anymore, converted or not.
+        offenders = []
+        for path in sorted(PKG.glob("*.py")):
+            bare = [site for site in _live_sites(path.name) if site[3] == "ValueError"]
+            if bare:
+                offenders.append(path.name)
+        self.assertEqual(offenders, [], "bare ValueError raises remain")
 
     def test_sites_match_classification(self) -> None:
         """Every converted site carries its adjudicated family (M-C kill)."""

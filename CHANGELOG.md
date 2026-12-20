@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 260, A3 error taxonomy C6 — 2026-12-20)
+
+- The CLI surface completes the error taxonomy (Bucket A3,
+  cluster 6 of 6): the 58 raise sites in `cli.py`,
+  `debug.py`, and `fixturefuzz.py` now refuse by
+  provenance, with the debug ID-list parser splitting its
+  declared-count cap (`BudgetRefusalError`) from malformed
+  parts (`InvalidInputError`). CLI exit codes are
+  unchanged — every handler still keys on `ValueError`,
+  which all seven families derive from. The taxonomy pin
+  now enumerates all 1,258 converted sites across 77
+  modules and proves no bare `ValueError` raise remains
+  anywhere in the package. Messages and report bytes are
+  unchanged; the sample report regenerates byte-identical,
+  as it has at every cluster.
+
 ### Changed (cycle 259, A3 error taxonomy C5b — 2026-12-20)
 
 - The instrument modules join the error taxonomy (Bucket

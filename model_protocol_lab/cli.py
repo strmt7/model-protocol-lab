@@ -19,6 +19,7 @@ from .catalog import CATALOG, candidates
 from .cli_parser import build_parser as build_parser
 from .cli_parser import parse_boundary as parse_boundary
 from .cli_parser import parse_boundary_map as parse_boundary_map
+from .core import BudgetRefusalError, InvalidInputError, ProtocolViolationError
 from .datasets import load_dataset
 from .experiments_core import run_experiment
 from .report_schema import CACHED_FORWARD_WORK_SCHEMA, FORWARD_WORK_SCHEMA, FORWARD_WORK_SCOPE
@@ -276,7 +277,7 @@ def _run_perturbation_probe(
         from .perturbation import PERTURBATION_OPERATORS
 
         if type(n_variants) is not int or not 1 <= n_variants <= 8:
-            raise ValueError("--perturb must be an integer between 1 and 8")
+            raise InvalidInputError("--perturb must be an integer between 1 and 8")
         stage = perturbation_stage(
             backend,
             formats,
@@ -789,7 +790,7 @@ def _run_verbosity_probe(
 
         entries = result.get("search")
         if type(entries) is not list:
-            raise ValueError("result has no search entries")
+            raise ProtocolViolationError("result has no search entries")
         observations: list[dict[str, Any]] = []
         for entry in entries:
             if type(entry) is not dict:
@@ -2141,7 +2142,7 @@ def _run_cache_profile_probe(
 
         entries = result.get("search")
         if type(entries) is not list:
-            raise ValueError("result has no search entries")
+            raise ProtocolViolationError("result has no search entries")
         observations: list[dict[str, Any]] = []
         for entry in entries:
             if type(entry) is not dict:
@@ -2904,7 +2905,7 @@ def main(argv: list[str] | None = None) -> int:
                 # reported before the fixture file is written.
                 sidecar = Path(str(args.output) + ".audit.json")
                 if sidecar.exists():
-                    raise ValueError("audit sidecar already exists; use a fresh path")
+                    raise InvalidInputError("audit sidecar already exists; use a fresh path")
                 written = write_fixture_file(split_to_json_text(split), args.output)
                 try:
                     write_fixture_file(audit_findings_json(findings, source=str(written)), sidecar)
@@ -3415,10 +3416,10 @@ def main(argv: list[str] | None = None) -> int:
 
                         _transfer_paths = list(args.transfer_model)
                         if len(_transfer_paths) > 4:
-                            raise ValueError("at most 4 --transfer-model checkpoints")
+                            raise BudgetRefusalError("at most 4 --transfer-model checkpoints")
                         _transfer_ids = [p.name for p in _transfer_paths]
                         if len(set(_transfer_ids)) != len(_transfer_ids):
-                            raise ValueError("transfer checkpoint names must be unique")
+                            raise InvalidInputError("transfer checkpoint names must be unique")
                         _candidate_names = tuple(fmt.name for fmt in formats)
                         _transfer_fingerprints: dict[str, str | None] = dict.fromkeys(_transfer_ids)
                         _transfer_paths_by_id = dict(

@@ -28,7 +28,11 @@ from pathlib import Path
 from typing import Any
 
 from . import platform_caps
-from .core import LabValueError, Split
+from .core import (
+    InvalidInputError,
+    LabValueError,
+    Split,
+)
 from .datasets import load_dataset, parse_dataset
 from .fixtures import parse_fixture_csv, read_authoring_file
 
@@ -82,27 +86,27 @@ class FuzzCase:
     def __post_init__(self) -> None:
         """Validate the fuzz target and outcome vocabulary."""
         if self.target not in TARGETS:
-            raise ValueError(f"unknown fuzz target {self.target!r}")
+            raise InvalidInputError(f"unknown fuzz target {self.target!r}")
         if self.expected not in OUTCOMES:
-            raise ValueError(f"unknown fuzz outcome {self.expected!r}")
+            raise InvalidInputError(f"unknown fuzz outcome {self.expected!r}")
         if self.target in ("json", "csv"):
             if type(self.payload) is not str:
-                raise ValueError(f"{self.name}: text target payload must be str")
+                raise InvalidInputError(f"{self.name}: text target payload must be str")
         else:
             if type(self.payload) is not bytes:
-                raise ValueError(f"{self.name}: file target payload must be bytes")
+                raise InvalidInputError(f"{self.name}: file target payload must be bytes")
             if self.file_kind not in FILE_KINDS:
-                raise ValueError(f"{self.name}: unknown file kind {self.file_kind!r}")
+                raise InvalidInputError(f"{self.name}: unknown file kind {self.file_kind!r}")
             if self.expected == "accept_warn":
-                raise ValueError(f"{self.name}: file targets have no warning channel")
+                raise InvalidInputError(f"{self.name}: file targets have no warning channel")
         if self.expected == "accept_warn" and (self.target != "csv" or self.warn_id is None):
-            raise ValueError(f"{self.name}: accept_warn needs the csv target and a warn_id")
+            raise InvalidInputError(f"{self.name}: accept_warn needs the csv target and a warn_id")
         if self.message_pin is not None and self.expected != "reject":
-            raise ValueError(f"{self.name}: message_pin only applies to reject cases")
+            raise InvalidInputError(f"{self.name}: message_pin only applies to reject cases")
         if self.stored is not None:
             partition, _index, field, _value = self.stored
             if partition not in ("search", "held_out") or field not in _STORED_FIELDS:
-                raise ValueError(f"{self.name}: malformed stored check {self.stored!r}")
+                raise InvalidInputError(f"{self.name}: malformed stored check {self.stored!r}")
 
 
 @dataclass(frozen=True)
@@ -267,7 +271,7 @@ def _materialize(case: FuzzCase, workdir: Path) -> Path:
             # unsupported platforms before observing; a direct caller
             # gets a rejection-class error rather than a path whose
             # shape was never created.
-            raise ValueError(f"{case.name}: fifo unsupported on this platform")
+            raise InvalidInputError(f"{case.name}: fifo unsupported on this platform")
         return path
     payload = case.payload
     if type(payload) is not bytes:  # constructor-enforced
@@ -1621,5 +1625,5 @@ def generate_cases(seed: int = 0) -> tuple[FuzzCase, ...]:
         The seed is not an exact integer.
     """
     if type(seed) is not int:
-        raise ValueError("fixture-fuzz seed must be an int")
+        raise InvalidInputError("fixture-fuzz seed must be an int")
     return tuple(_json_cases(seed) + _csv_cases(seed) + _file_cases())

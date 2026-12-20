@@ -33,7 +33,15 @@ from typing import Any, Literal
 
 from . import __version__
 from .catalog import CATALOG
-from .core import Fixture, Format, Message, Split, first_boundary
+from .core import (
+    BudgetRefusalError,
+    Fixture,
+    Format,
+    InvalidInputError,
+    Message,
+    Split,
+    first_boundary,
+)
 from .datasets import load_dataset
 from .fixtures import audit_special_token_literals
 
@@ -82,13 +90,15 @@ def _sanitize_display(value: str) -> str:
 def _parse_id_list(value: str, *, what: str, max_len: int) -> tuple[int, ...]:
     """Strict comma-separated ASCII token-ID list (cli.parse_boundary style)."""
     parts = [part.strip() for part in value.split(",")]
-    if not 1 <= len(parts) <= max_len or any(
-        not part or any(not ("0" <= ch <= "9") for ch in part) for part in parts
-    ):
-        raise ValueError(f"{what}: expected 1-{max_len} comma-separated ASCII token IDs")
+    # A3: exceeding the declared list cap refuses the budget;
+    # malformed parts refuse the input. Same message either way.
+    if len(parts) > max_len:
+        raise BudgetRefusalError(f"{what}: expected 1-{max_len} comma-separated ASCII token IDs")
+    if any(not part or any(not ("0" <= ch <= "9") for ch in part) for part in parts):
+        raise InvalidInputError(f"{what}: expected 1-{max_len} comma-separated ASCII token IDs")
     ids = tuple(int(part) for part in parts)
     if any(token_id > 2**31 - 1 for token_id in ids):
-        raise ValueError(f"{what}: token IDs must be < 2^31")
+        raise InvalidInputError(f"{what}: token IDs must be < 2^31")
     return ids
 
 
@@ -196,9 +206,9 @@ class DebugShell(cmd.Cmd):
     ) -> None:
         """Initialise the debug shell over a fixture split."""
         if type(split) is not Split:
-            raise ValueError("DebugShell needs a Split")
+            raise InvalidInputError("DebugShell needs a Split")
         if family not in CATALOG:
-            raise ValueError(f"unknown family {family!r}")
+            raise InvalidInputError(f"unknown family {family!r}")
         super().__init__(stdin=stdin, stdout=stdout)
         # Never block on real stdin: scripted/queued sessions must terminate
         # on EOF instead of waiting at an interactive prompt.
@@ -386,14 +396,14 @@ class DebugShell(cmd.Cmd):
                 self._finish_say()
             else:
                 if len(self._say_buffer) >= _MAX_SCRIPT_LINES:
-                    raise ValueError(
+                    raise BudgetRefusalError(
                         f"message buffer full (max {_MAX_SCRIPT_LINES} lines); end with a lone '.'"
                     )
                 self._say_buffer.append(line)
                 if sum(len(entry) for entry in self._say_buffer) > _MAX_SCRIPT_BYTES:
                     self._say_buffer = None
                     self._refresh_prompt()
-                    raise ValueError(
+                    raise BudgetRefusalError(
                         "message buffer full (max 1MB); buffer discarded, "
                         "end with a lone '.' to start over"
                     )
@@ -402,7 +412,9 @@ class DebugShell(cmd.Cmd):
             return False
         if not stripped.startswith("."):
             word = stripped.split(None, 1)[0]
-            raise ValueError(f"unknown command {word!r}; dot-commands start with '.' (try .help)")
+            raise InvalidInputError(
+                f"unknown command {word!r}; dot-commands start with '.' (try .help)"
+            )
         parts = stripped.split(None, 1)
         name, arg = parts[0], (parts[1] if len(parts) > 1 else "")
         return self._commands[self._resolve_command(name)](arg.strip())
@@ -415,8 +427,10 @@ class DebugShell(cmd.Cmd):
         if len(matches) == 1:
             return matches[0]
         if matches:
-            raise ValueError(f"ambiguous command {name!r}; matches: {', '.join(sorted(matches))}")
-        raise ValueError(f"unknown dot-command {name!r} (try .help)")
+            raise InvalidInputError(
+                f"ambiguous command {name!r}; matches: {', '.join(sorted(matches))}"
+            )
+        raise InvalidInputError(f"unknown dot-command {name!r} (try .help)")
 
     # -- shared helpers -------------------------------------------------
 
@@ -494,27 +508,29 @@ class DebugShell(cmd.Cmd):
         """
         target = str(path).strip()
         if not target:
-            raise ValueError("usage: .read <path>")
+            raise InvalidInputError("usage: .read <path>")
         if self._read_depth >= _MAX_READ_DEPTH:
-            raise ValueError(f"nested .read too deep (max {_MAX_READ_DEPTH})")
+            raise BudgetRefusalError(f"nested .read too deep (max {_MAX_READ_DEPTH})")
         script = Path(target).expanduser()
         try:
             # stat() size is unreliable for non-regular files (0 for /proc
             # entries, blocking for FIFOs): only regular files are scripts.
             if not script.is_file():
-                raise ValueError(f"unreadable script file: {script}")
+                raise InvalidInputError(f"unreadable script file: {script}")
             size = script.stat().st_size
         except OSError:
-            raise ValueError(f"unreadable script file: {script}") from None
+            raise InvalidInputError(f"unreadable script file: {script}") from None
         if size > _MAX_SCRIPT_BYTES:
-            raise ValueError(f"refusing script larger than 1MB: {script}")
+            raise BudgetRefusalError(f"refusing script larger than 1MB: {script}")
         try:
             text = script.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
-            raise ValueError(f"cannot read script {script}: {exc}") from None
+            raise InvalidInputError(f"cannot read script {script}: {exc}") from None
         lines = text.splitlines()
         if len(lines) > _MAX_SCRIPT_LINES:
-            raise ValueError(f"refusing script longer than {_MAX_SCRIPT_LINES} lines: {script}")
+            raise BudgetRefusalError(
+                f"refusing script longer than {_MAX_SCRIPT_LINES} lines: {script}"
+            )
         self._read_depth += 1
         try:
             for raw in lines:
@@ -572,9 +588,11 @@ class DebugShell(cmd.Cmd):
         """
         family = arg.strip()
         if not family:
-            raise ValueError("usage: .use <family> (see .families)")
+            raise InvalidInputError("usage: .use <family> (see .families)")
         if family not in CATALOG:
-            raise ValueError(f"unknown family {family!r}; valid families: {', '.join(CATALOG)}")
+            raise InvalidInputError(
+                f"unknown family {family!r}; valid families: {', '.join(CATALOG)}"
+            )
         self._family = family
         self._refresh_prompt()
         print(f"using family {family}")
@@ -587,7 +605,7 @@ class DebugShell(cmd.Cmd):
         List every format-hypothesis family in the catalog.
         """
         if arg:
-            raise ValueError("usage: .families (takes no arguments)")
+            raise InvalidInputError("usage: .families (takes no arguments)")
         for name in CATALOG:
             print(name)
         return False
@@ -599,7 +617,7 @@ class DebugShell(cmd.Cmd):
         1-based numbers for .fixture; the current one is marked with '*'.
         """
         if arg:
-            raise ValueError("usage: .fixtures (takes no arguments)")
+            raise InvalidInputError("usage: .fixtures (takes no arguments)")
         for index, case in enumerate(self._cases):
             marker = " *" if index == self._case_index else ""
             print(f"{index + 1}: {_sanitize_display(case.id)}{marker}")
@@ -613,7 +631,7 @@ class DebugShell(cmd.Cmd):
         """
         target = arg.strip()
         if not target:
-            raise ValueError("usage: .fixture <n|id> (see .fixtures)")
+            raise InvalidInputError("usage: .fixture <n|id> (see .fixtures)")
         index: int | None = None
         if target.isascii() and target.isdigit():
             number = int(target)
@@ -625,7 +643,7 @@ class DebugShell(cmd.Cmd):
                     index = position
                     break
         if index is None:
-            raise ValueError(f"unknown fixture {target!r} (see .fixtures)")
+            raise InvalidInputError(f"unknown fixture {target!r} (see .fixtures)")
         self._case_index = index
         self._refresh_prompt()
         print(f"selected fixture {index + 1}: {_sanitize_display(self._case.id)}")
@@ -640,7 +658,7 @@ class DebugShell(cmd.Cmd):
         a tokenizer is attached -- the exact token IDs of each segment.
         """
         if arg:
-            raise ValueError("usage: .render (takes no arguments)")
+            raise InvalidInputError("usage: .render (takes no arguments)")
         messages, label = self._active_messages()
         segments = _render_segments(self._fmt, messages)
         rendered = "".join(text for _, text in segments)
@@ -665,7 +683,7 @@ class DebugShell(cmd.Cmd):
         Print the exact token IDs of the full render (needs --model).
         """
         if arg:
-            raise ValueError("usage: .tokens (takes no arguments)")
+            raise InvalidInputError("usage: .tokens (takes no arguments)")
         if self._tokenizer is None:
             print("no tokenizer attached; rerun with --model PATH for exact token IDs.")
             return False
@@ -683,7 +701,7 @@ class DebugShell(cmd.Cmd):
         (1-16 ASCII IDs, same grammar as the CLI --boundary flag).
         """
         if not arg:
-            raise ValueError("usage: .boundary ID,ID,...")
+            raise InvalidInputError("usage: .boundary ID,ID,...")
         self._boundary = _parse_id_list(arg, what="boundary", max_len=_MAX_BOUNDARY_IDS)
         print(f"boundary set: {list(self._boundary)}")
         return False
@@ -695,7 +713,7 @@ class DebugShell(cmd.Cmd):
         resets the walk to the start of the new stream.
         """
         if not arg:
-            raise ValueError("usage: .stream ID,ID,...")
+            raise InvalidInputError("usage: .stream ID,ID,...")
         self._stream = _parse_id_list(arg, what="stream", max_len=_MAX_STREAM_TOKENS)
         self._seen = []
         print(f"stream set: {len(self._stream)} tokens; walk it with .step")
@@ -711,7 +729,7 @@ class DebugShell(cmd.Cmd):
         full-boundary position via core.first_boundary.
         """
         if self._boundary is None:
-            raise ValueError("no boundary set; use .boundary ID,ID,... first")
+            raise InvalidInputError("no boundary set; use .boundary ID,ID,... first")
         boundary = self._boundary
         if arg:
             typed = _parse_id_list(arg, what="step", max_len=_MAX_STREAM_TOKENS)
@@ -721,9 +739,9 @@ class DebugShell(cmd.Cmd):
                 self._print_step(len(seen), len(typed), token_id, tuple(seen), boundary)
             return False
         if self._stream is None:
-            raise ValueError("no recorded stream; use .stream ID,ID,... or .step ID,ID,...")
+            raise InvalidInputError("no recorded stream; use .stream ID,ID,... or .step ID,ID,...")
         if len(self._seen) >= len(self._stream):
-            raise ValueError(
+            raise InvalidInputError(
                 f"stream exhausted ({len(self._stream)} tokens); use .stream to load a new one"
             )
         token_id = self._stream[len(self._seen)]
@@ -740,7 +758,7 @@ class DebugShell(cmd.Cmd):
         boundary and poison the experiment.
         """
         if arg:
-            raise ValueError("usage: .audit (takes no arguments)")
+            raise InvalidInputError("usage: .audit (takes no arguments)")
         case = self._case
         findings = audit_special_token_literals(case, (self._fmt,))
         sanitized_id = _sanitize_display(case.id)
@@ -766,9 +784,9 @@ class DebugShell(cmd.Cmd):
         the buffered messages instead of the fixture's.
         """
         if arg:
-            raise ValueError("usage: .say (takes no arguments)")
+            raise InvalidInputError("usage: .say (takes no arguments)")
         if self._say_buffer is not None:
-            raise ValueError("already entering messages; end with a lone '.'")
+            raise InvalidInputError("already entering messages; end with a lone '.'")
         self._say_buffer = []
         self._refresh_prompt()
         print("enter messages (one per line); end with a lone '.'")
@@ -789,25 +807,25 @@ class DebugShell(cmd.Cmd):
         """
         target = arg.strip()
         if not target:
-            raise ValueError("usage: .save <path>")
+            raise InvalidInputError("usage: .save <path>")
         if "\x00" in target:
-            raise ValueError("invalid path")
+            raise InvalidInputError("invalid path")
         path = Path(target).expanduser()
         if not path.parent.is_dir():
-            raise ValueError(f"not a directory: {path.parent}")
+            raise InvalidInputError(f"not a directory: {path.parent}")
         existing_bytes = 0
         if path.exists():
             if not path.is_file():
-                raise ValueError(f"not a regular file: {path}")
+                raise InvalidInputError(f"not a regular file: {path}")
             existing_bytes = path.stat().st_size
             if existing_bytes > _MAX_SAVE_BYTES:
-                raise ValueError(f"refusing to append to a file over 5MB: {path}")
+                raise BudgetRefusalError(f"refusing to append to a file over 5MB: {path}")
         text = "".join(self._transcript)
         payload = text.encode("utf-8")
         if len(payload) > _MAX_SAVE_BYTES:
-            raise ValueError("transcript too large to save (over 5MB)")
+            raise BudgetRefusalError("transcript too large to save (over 5MB)")
         if existing_bytes + len(payload) > _MAX_SAVE_BYTES:
-            raise ValueError(f"refusing to append: the saved file would exceed 5MB: {path}")
+            raise BudgetRefusalError(f"refusing to append: the saved file would exceed 5MB: {path}")
         # Text-mode newline translation would change the bytes counted above.
         with path.open("ab") as handle:
             handle.write(payload)
@@ -830,7 +848,7 @@ class DebugShell(cmd.Cmd):
         Exit the debugger.
         """
         if arg:
-            raise ValueError("usage: .quit (takes no arguments)")
+            raise InvalidInputError("usage: .quit (takes no arguments)")
         return True
 
 
