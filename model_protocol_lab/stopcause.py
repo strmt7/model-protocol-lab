@@ -46,6 +46,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from .core import InvalidInputError, ProtocolViolationError
+
 #: Termination-cause vocabulary for one generation.
 CAUSES = ("eos_id", "stop_string", "max_length", "stop_unknown")
 
@@ -76,20 +78,20 @@ def first_position(output_ids: object, token_id: int | Iterable[int]) -> int | N
     """
     if isinstance(token_id, int):
         if type(token_id) is not int or token_id < 0:
-            raise ValueError("token_id must be a nonnegative int")
+            raise InvalidInputError("token_id must be a nonnegative int")
         wanted = frozenset((token_id,))
     else:
         try:
             items = tuple(token_id)
         except TypeError:
-            raise ValueError("token_id must be a nonnegative int") from None
+            raise InvalidInputError("token_id must be a nonnegative int") from None
         if any(type(item) is not int or item < 0 for item in items):
-            raise ValueError("token_id must be a nonnegative int")
+            raise InvalidInputError("token_id must be a nonnegative int")
         wanted = frozenset(items)
     if type(output_ids) is not tuple or any(
         type(token) is not int or token < 0 for token in output_ids
     ):
-        raise ValueError("output_ids must be a tuple of nonnegative ints")
+        raise InvalidInputError("output_ids must be a tuple of nonnegative ints")
     for index, token in enumerate(output_ids):
         if token in wanted:
             return index
@@ -146,14 +148,14 @@ def classify_cause(
         cause when evidence is incomplete.
     """
     if type(output_len) is not int or output_len < 0:
-        raise ValueError("output_len must be a nonnegative int")
+        raise ProtocolViolationError("output_len must be a nonnegative int")
     if type(max_new_tokens) is not int or max_new_tokens <= 0:
-        raise ValueError("max_new_tokens must be a positive int")
+        raise InvalidInputError("max_new_tokens must be a positive int")
     for name, value in (("eos_first", eos_first), ("stop_first", stop_first)):
         if value is not None and (type(value) is not int or value < 0 or value >= output_len):
-            raise ValueError(f"{name} must be None or a valid index into the output")
+            raise ProtocolViolationError(f"{name} must be None or a valid index into the output")
     if type(eos_known) is not bool or type(stop_known) is not bool:
-        raise ValueError("eos_known and stop_known must be bools")
+        raise InvalidInputError("eos_known and stop_known must be bools")
     if not eos_known and not stop_known:
         return STOP_UNKNOWN
     fired: list[tuple[int, str]] = []
@@ -193,11 +195,11 @@ def over_generated_tokens(output_len: int, eos_first: int | None) -> int:
         The number of IDs following EOT, or zero when EOT was absent.
     """
     if type(output_len) is not int or output_len < 0:
-        raise ValueError("output_len must be a nonnegative int")
+        raise ProtocolViolationError("output_len must be a nonnegative int")
     if eos_first is not None and (
         type(eos_first) is not int or eos_first < 0 or eos_first >= output_len
     ):
-        raise ValueError("eos_first must be None or a valid index into the output")
+        raise ProtocolViolationError("eos_first must be None or a valid index into the output")
     if eos_first is None:
         return 0
     return output_len - eos_first - 1
@@ -221,11 +223,11 @@ def cause_rates(causes: list[str]) -> dict[str, float]:
         A share for every cause, including zero shares when the input list is empty.
     """
     if type(causes) is not list:
-        raise ValueError("causes must be a list")
+        raise InvalidInputError("causes must be a list")
     rates = dict.fromkeys(CAUSES, 0.0)
     for cause in causes:
         if cause not in rates:
-            raise ValueError(f"unknown cause {cause!r}")
+            raise ProtocolViolationError(f"unknown cause {cause!r}")
         rates[cause] += 1.0
     if causes:
         rates = {cause: count / len(causes) for cause, count in rates.items()}
@@ -255,19 +257,19 @@ def aggregate_cause_records(records: list[dict[str, object]]) -> dict[str, objec
         A record is malformed.
     """
     if type(records) is not list:
-        raise ValueError("records must be a list")
+        raise InvalidInputError("records must be a list")
     causes: list[str] = []
     n_bleed = 0
     n_early = 0
     for record in records:
         if type(record) is not dict:
-            raise ValueError("records must be dicts")
+            raise InvalidInputError("records must be dicts")
         cause = record.get("cause")
         bleed = record.get("over_generated")
         if cause not in CAUSES:
-            raise ValueError(f"record has unknown cause {cause!r}")
+            raise ProtocolViolationError(f"record has unknown cause {cause!r}")
         if type(bleed) is not int or bleed < 0:
-            raise ValueError("record over_generated must be a nonnegative int")
+            raise ProtocolViolationError("record over_generated must be a nonnegative int")
         causes.append(cause)
         if bleed > 0:
             n_bleed += 1

@@ -42,6 +42,8 @@ from model_protocol_lab import __version__, datasets, platform_caps
 from model_protocol_lab import surfacenoise as sn
 from model_protocol_lab.core import Backend, Fixture, Message
 
+from .core import InvalidInputError
+
 _LEGACY_PROTOCOL_VERSION = "2024-11-05"
 _MODERN_PROTOCOL_VERSION = "2026-07-28"
 _PROTOCOL_VERSION_META = "io.modelcontextprotocol/protocolVersion"
@@ -936,7 +938,7 @@ def _unique_frame_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     obj = {}
     for key, value in pairs:
         if key in obj:
-            raise ValueError("duplicate key in frame")
+            raise InvalidInputError("duplicate key in frame")
         obj[key] = value
     return obj
 
@@ -947,7 +949,7 @@ def _reject_frame_constant(value: str) -> NoReturn:
     parse_constant hook, so ``{"id": NaN}`` was accepted and the NaN
     was echoed back in the response — invalid JSON on the wire.
     """
-    raise ValueError(f"non-finite constant {value!r}")
+    raise InvalidInputError(f"non-finite constant {value!r}")
 
 
 def _reject_frame_float(text: str) -> float:
@@ -958,7 +960,7 @@ def _reject_frame_float(text: str) -> float:
     """
     value = float(text)
     if math.isnan(value) or value in (float("inf"), float("-inf")):
-        raise ValueError(f"non-finite float literal {text!r}")
+        raise InvalidInputError(f"non-finite float literal {text!r}")
     return value
 
 

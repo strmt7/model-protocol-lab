@@ -41,6 +41,7 @@ import unicodedata
 from typing import Any
 
 from .confidentiality import mcnemar_exact_p
+from .core import InternalInvariantError, InvalidInputError, ProtocolViolationError
 
 PROTOCOL_VERSION = 1
 
@@ -226,7 +227,7 @@ def _validate_case_text(content: str, value: str) -> None:
     character or an accented value into the instrument.
     """
     if not isinstance(content, str) or not content:
-        raise ValueError("canonical-form case content must be nonempty text")
+        raise InternalInvariantError("canonical-form case content must be nonempty text")
     # Singletons first: a singleton is never NFC-stable (its
     # NFD is a single different codepoint, and NFC of that is
     # the codepoint itself), so the NFC check below would
@@ -235,15 +236,15 @@ def _validate_case_text(content: str, value: str) -> None:
     # error from non-NFC text and deserves its own verdict.
     for char in content:
         if _is_singleton(char):
-            raise ValueError("canonical-form case content must not contain singletons")
+            raise InternalInvariantError("canonical-form case content must not contain singletons")
         if _is_hangul_syllable(char):
-            raise ValueError("canonical-form case content must not contain Hangul")
+            raise InternalInvariantError("canonical-form case content must not contain Hangul")
     if unicodedata.normalize("NFC", content) != content:
-        raise ValueError("canonical-form case content must be authored in NFC")
+        raise InternalInvariantError("canonical-form case content must be authored in NFC")
     if unicodedata.normalize("NFC", content) == unicodedata.normalize("NFD", content):
-        raise ValueError("canonical-form case content must be NFC/NFD-divergent")
+        raise InternalInvariantError("canonical-form case content must be NFC/NFD-divergent")
     if not isinstance(value, str) or not value.isascii():
-        raise ValueError("canonical-form expected value must be pure ASCII")
+        raise InternalInvariantError("canonical-form expected value must be pure ASCII")
 
 
 def _derive(seed: int, index: int, slot: int, counter: int) -> int:
@@ -279,7 +280,7 @@ def generate_cases(seed: int) -> list[dict[str, Any]]:
         The seed is not an exact integer.
     """
     if type(seed) is not int:
-        raise ValueError("canonical-form seed must be an int")
+        raise InvalidInputError("canonical-form seed must be an int")
     cases: list[dict[str, Any]] = []
     seen: set[str] = set()
     for index in range(CASE_COUNT):
@@ -339,7 +340,7 @@ def form_content(case: dict[str, Any], arm: str) -> str:
         The arm key is unknown.
     """
     if arm not in ARM_KEYS:
-        raise ValueError("unknown canonical-form arm")
+        raise InvalidInputError("unknown canonical-form arm")
     content = str(case["content"])
     if arm == "nfc":
         return unicodedata.normalize("NFC", content)
@@ -574,7 +575,7 @@ def classify_canonical_form(
         or nfd_only < 0
         or nfc_only + nfd_only > n_paired
     ):
-        raise ValueError("invalid_discordance_counts")
+        raise ProtocolViolationError("invalid_discordance_counts")
     d = nfc_only + nfd_only
     if n_paired < MIN_PAIRED_EVALUABLE:
         return "insufficient"

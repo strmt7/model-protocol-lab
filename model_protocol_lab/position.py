@@ -43,7 +43,11 @@ from __future__ import annotations
 import random
 from typing import cast
 
-from .core import Fixture, Message
+from .core import (
+    Fixture,
+    InvalidInputError,
+    Message,
+)
 
 #: Conditions: which position holds the correct option in the permuted
 #: fixture layout.
@@ -133,30 +137,32 @@ def validate_position_specs(specs: object) -> tuple[dict[str, object], ...]:
         options, unique IDs or correct-option membership is invalid.
     """
     if type(specs) is not tuple or not specs:
-        raise ValueError("specs must be a nonempty tuple")
+        raise InvalidInputError("specs must be a nonempty tuple")
     seen: set[str] = set()
     clean: list[dict[str, object]] = []
     for spec in specs:
         if type(spec) is not dict:
-            raise ValueError("each spec must be a dict")
+            raise InvalidInputError("each spec must be a dict")
         spec_id = spec.get("id")
         question = spec.get("question")
         if type(spec_id) is not str or not spec_id.strip():
-            raise ValueError("spec field 'id' must be a nonblank string")
+            raise InvalidInputError("spec field 'id' must be a nonblank string")
         if type(question) is not str or not question.strip():
-            raise ValueError("spec field 'question' must be a nonblank string")
+            raise InvalidInputError("spec field 'question' must be a nonblank string")
         options = spec.get("options")
         if type(options) is not tuple or not 2 <= len(options) <= len(LABELS):
-            raise ValueError("spec field 'options' must be a tuple of 2-4 strings")
+            raise InvalidInputError("spec field 'options' must be a tuple of 2-4 strings")
         if any(type(opt) is not str or not opt.strip() for opt in options):
-            raise ValueError("every option must be a nonblank string")
+            raise InvalidInputError("every option must be a nonblank string")
         if len(set(options)) != len(options):
-            raise ValueError(f"spec {spec_id!r}: options must be distinct")
+            raise InvalidInputError(f"spec {spec_id!r}: options must be distinct")
         correct = spec.get("correct")
         if type(correct) is not str or correct not in options:
-            raise ValueError(f"spec {spec_id!r}: 'correct' must be exactly one of the options")
+            raise InvalidInputError(
+                f"spec {spec_id!r}: 'correct' must be exactly one of the options"
+            )
         if spec_id in seen:
-            raise ValueError(f"duplicate spec id {spec_id!r}")
+            raise InvalidInputError(f"duplicate spec id {spec_id!r}")
         seen.add(spec_id)
         clean.append(
             {
@@ -200,17 +206,17 @@ def layout_options(
         The reordered options for the same fixture.
     """
     if type(options) is not tuple or not options:
-        raise ValueError("options must be a nonempty tuple")
+        raise InvalidInputError("options must be a nonempty tuple")
     if any(type(opt) is not str for opt in options):
-        raise ValueError("options must contain only strings")
+        raise InvalidInputError("options must contain only strings")
     if len(set(options)) != len(options):
-        raise ValueError("options must be distinct strings")
+        raise InvalidInputError("options must be distinct strings")
     if type(correct) is not str or correct not in options:
-        raise ValueError("correct must be one of the options")
+        raise InvalidInputError("correct must be one of the options")
     if condition not in CONDITIONS:
-        raise ValueError(f"condition must be one of {CONDITIONS}")
+        raise InvalidInputError(f"condition must be one of {CONDITIONS}")
     if type(seed) is not int or not 0 <= seed < 2**64:
-        raise ValueError("seed must be an unsigned 64-bit integer")
+        raise InvalidInputError("seed must be an unsigned 64-bit integer")
     rng = random.Random(seed)  # noqa: S311 # nosec B311
     distractors = [opt for opt in options if opt != correct]
     rng.shuffle(distractors)
@@ -241,11 +247,11 @@ def render_options(question: str, layout: tuple[str, ...]) -> str:
         ``ValueError``.
     """
     if type(question) is not str or not question.strip():
-        raise ValueError("question must be a nonblank string")
+        raise InvalidInputError("question must be a nonblank string")
     if type(layout) is not tuple or not 2 <= len(layout) <= len(LABELS):
-        raise ValueError("layout must be a tuple of 2-4 option strings")
+        raise InvalidInputError("layout must be a tuple of 2-4 option strings")
     if any(type(opt) is not str for opt in layout):
-        raise ValueError("layout must contain only strings")
+        raise InvalidInputError("layout must contain only strings")
     lines = [question, "", "Options:"]
     # Lengths are validated above (2-4); zip stops at the shorter side,
     # which is always the layout here (LABELS has 4).
@@ -281,9 +287,9 @@ def build_position_fixtures(
         The specifications, condition or seed is invalid.
     """
     if condition not in CONDITIONS:
-        raise ValueError(f"condition must be one of {CONDITIONS}")
+        raise InvalidInputError(f"condition must be one of {CONDITIONS}")
     if type(seed) is not int or not 0 <= seed < 2**64:
-        raise ValueError("seed must be an unsigned 64-bit integer")
+        raise InvalidInputError("seed must be an unsigned 64-bit integer")
     clean = validate_position_specs(specs)
     fixtures: list[Fixture] = []
     for spec in clean:

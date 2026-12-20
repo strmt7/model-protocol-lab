@@ -335,9 +335,11 @@ class BatchinvMutationGateTests(unittest.TestCase):
             "batchinv",
             "dropped_keyset",
             "    if set(solo) != set(batched):\n"
-            '        raise ValueError("solo and batched must cover the same prompt ids")',
+            '        raise ProtocolViolationError("solo and batched must cover '
+            'the same prompt ids")',
             "    if False:  # MUTANT\n"
-            '        raise ValueError("solo and batched must cover the same prompt ids")',
+            '        raise ProtocolViolationError("solo and batched must cover '
+            'the same prompt ids")',
             self._key_set_scenario,
         )
 

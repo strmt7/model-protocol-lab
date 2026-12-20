@@ -19,7 +19,13 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from .confidentiality import mcnemar_exact_p
-from .core import Fixture, Message
+from .core import (
+    Fixture,
+    InternalInvariantError,
+    InvalidInputError,
+    Message,
+    ProtocolViolationError,
+)
 
 PROTOCOL_VERSION = 1
 
@@ -177,7 +183,7 @@ def render_form(value: int, form: str) -> str:
         The value is not a nonnegative integer or the form is unknown.
     """
     if type(value) is not int or value < 0:
-        raise ValueError("numform values are non-negative ints")
+        raise InvalidInputError("numform values are non-negative ints")
     digits = str(value)
     if form == "plain":
         return digits
@@ -193,7 +199,7 @@ def render_form(value: int, form: str) -> str:
         if len(mantissa) > 1:
             return f"{mantissa[0]}.{mantissa[1:]}e{exponent}"
         return f"{mantissa}e{exponent}"
-    raise ValueError(f"unknown numform form: {form!r}")
+    raise InvalidInputError(f"unknown numform form: {form!r}")
 
 
 # ---------------------------------------------------------------------------
@@ -368,7 +374,7 @@ def _band_of(value: int) -> int:
     for index, (lo, hi) in enumerate(BANDS):
         if lo <= length <= hi:
             return index
-    raise ValueError("value outside the frozen bands")
+    raise InternalInvariantError("value outside the frozen bands")
 
 
 def _compare_partner(a: int, target: str, derived: int) -> int:
@@ -543,7 +549,7 @@ def _gen_pairs(seed: int, task: str) -> list[dict[str, Any]]:
                     pair = (a, b)
                     break
             if pair is None:  # pragma: no cover - construction is verified below
-                raise ValueError(f"numform generation failed for {task} slot {slot}")
+                raise InternalInvariantError(f"numform generation failed for {task} slot {slot}")
             a, b = pair
             entry: dict[str, Any] = {
                 "value_id": f"nf-{task}-{index:02d}",
@@ -592,7 +598,7 @@ def generate_value_set(seed: int) -> dict[str, list[dict[str, Any]]]:
         The seed is not an exact integer.
     """
     if type(seed) is not int:
-        raise ValueError("numform seed must be an int")
+        raise InvalidInputError("numform seed must be an int")
     return {
         "copy": _gen_copy(seed),
         "compare": _gen_pairs(seed, "compare"),
@@ -960,7 +966,7 @@ def cell_decomposition(record: dict[str, Any]) -> str:
     """
     cell = record["cell"]
     if cell is None:
-        raise ValueError("decomposition requires a completed cell")
+        raise ProtocolViolationError("decomposition requires a completed cell")
     if cell["verdict"]:
         return "exact_pass"
     if record["task"] == "compare":
@@ -1080,7 +1086,7 @@ def classify_contrast(n_paired: int, n_a_only: int, n_b_only: int) -> str:
         or n_b_only < 0
         or n_a_only + n_b_only > n_paired
     ):
-        raise ValueError("invalid_discordance_counts")
+        raise ProtocolViolationError("invalid_discordance_counts")
     if n_paired < MIN_PAIRED_EVALUABLE:
         return "insufficient"
     if n_a_only == 0 and n_b_only == 0:

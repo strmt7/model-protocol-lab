@@ -61,7 +61,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from .core import _valid_token_ids
+from .core import (
+    InvalidInputError,
+    ProtocolViolationError,
+    _valid_token_ids,
+)
 
 #: Detail code recorded when the backend exposes no batch path.
 BATCH_UNSUPPORTED = "batch_unsupported"
@@ -101,13 +105,13 @@ def validate_prompt_ids(prompts: object) -> dict[str, tuple[int, ...]]:
         Validated copy of the prompt map.
     """
     if type(prompts) is not dict or not prompts:
-        raise ValueError("prompts must be a nonempty dict")
+        raise InvalidInputError("prompts must be a nonempty dict")
     clean: dict[str, tuple[int, ...]] = {}
     for key, ids in prompts.items():
         if type(key) is not str or not key.strip():
-            raise ValueError("prompt ids must be keyed by nonempty strings")
+            raise InvalidInputError("prompt ids must be keyed by nonempty strings")
         if not _valid_token_ids(ids, nonempty=True):
-            raise ValueError(f"prompt {key!r} has invalid input ids")
+            raise InvalidInputError(f"prompt {key!r} has invalid input ids")
         clean[key] = ids
     return clean
 
@@ -137,7 +141,7 @@ def compare_outputs(
         Match status, both lengths, and the first differing index when present.
     """
     if not _valid_token_ids(solo_ids) or not _valid_token_ids(batched_ids):
-        raise ValueError("id sequences must be tuples of nonnegative ints")
+        raise InvalidInputError("id sequences must be tuples of nonnegative ints")
     first: int | None = None
     for index, (solo_tok, batched_tok) in enumerate(zip(solo_ids, batched_ids, strict=False)):
         if solo_tok != batched_tok:
@@ -178,9 +182,9 @@ def compare_solo_vs_batched(
         The prompt-ID sets differ or a map value is malformed.
     """
     if not isinstance(solo, Mapping) or not isinstance(batched, Mapping):
-        raise ValueError("solo and batched must be mappings")
+        raise InvalidInputError("solo and batched must be mappings")
     if set(solo) != set(batched):
-        raise ValueError("solo and batched must cover the same prompt ids")
+        raise ProtocolViolationError("solo and batched must cover the same prompt ids")
     per_prompt: dict[str, dict[str, int | bool | None]] = {}
     n_diverged = 0
     for pid in sorted(solo, key=str):
@@ -217,9 +221,9 @@ def audit_verdict(n_evaluable: int, n_diverged: int) -> str:
         The audit verdict over evaluable pairs.
     """
     if type(n_evaluable) is not int or n_evaluable < 0:
-        raise ValueError("n_evaluable must be a nonnegative int")
+        raise ProtocolViolationError("n_evaluable must be a nonnegative int")
     if type(n_diverged) is not int or n_diverged < 0 or n_diverged > n_evaluable:
-        raise ValueError("n_diverged must be within [0, n_evaluable]")
+        raise ProtocolViolationError("n_diverged must be within [0, n_evaluable]")
     if n_evaluable == 0:
         return "unavailable"
     return "batch_variant" if n_diverged else "batch_invariant"

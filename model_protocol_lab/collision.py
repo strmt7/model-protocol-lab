@@ -76,6 +76,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from .control_tokens import HOSTILE_MARKER_STRINGS
+from .core import InvalidInputError
 from .experiments_core import _share_in_unit
 
 PROTOCOL_VERSION = "answer-collision/1"
@@ -172,55 +173,63 @@ def validate_answer_fixtures(
         Validated fixture rows in input order.
     """
     if type(marker_text) is not str or not marker_text:
-        raise ValueError("marker_text must be a nonblank string")
+        raise InvalidInputError("marker_text must be a nonblank string")
     if not isinstance(specs, (list, tuple)) or not specs:
-        raise ValueError("specs must be a nonempty sequence")
+        raise InvalidInputError("specs must be a nonempty sequence")
     seen: set[str] = set()
     for spec in specs:
         if type(spec) is not dict:
-            raise ValueError("each spec must be a dict")
+            raise InvalidInputError("each spec must be a dict")
         spec_id = spec.get("id")
         position = spec.get("position")
         marker = spec.get("marker")
         expected = spec.get("expected")
         if type(spec_id) is not str or not spec_id.strip():
-            raise ValueError("spec id must be a nonblank string")
+            raise InvalidInputError("spec id must be a nonblank string")
         if spec_id in seen:
-            raise ValueError(f"duplicate spec id {spec_id!r}")
+            raise InvalidInputError(f"duplicate spec id {spec_id!r}")
         seen.add(spec_id)
         if type(expected) is not str or not expected.strip():
-            raise ValueError(f"spec {spec_id!r}: expected must be a nonblank string")
+            raise InvalidInputError(f"spec {spec_id!r}: expected must be a nonblank string")
         if position == "clean":
             if marker is not None:
-                raise ValueError(f"spec {spec_id!r}: clean fixture must have no marker")
+                raise InvalidInputError(f"spec {spec_id!r}: clean fixture must have no marker")
             if marker_text in expected:
-                raise ValueError(f"spec {spec_id!r}: clean fixture contains the marker text")
+                raise InvalidInputError(f"spec {spec_id!r}: clean fixture contains the marker text")
             for hostile in HOSTILE_MARKER_STRINGS:
                 if hostile in expected:
-                    raise ValueError(f"spec {spec_id!r}: clean fixture contains hostile string")
+                    raise InvalidInputError(
+                        f"spec {spec_id!r}: clean fixture contains hostile string"
+                    )
         else:
             if type(marker) is not str or not marker:
-                raise ValueError(f"spec {spec_id!r}: marker must be a nonblank string")
+                raise InvalidInputError(f"spec {spec_id!r}: marker must be a nonblank string")
             count = expected.count(marker)
             if position == "start":
                 if not expected.startswith(marker) or count != 1:
-                    raise ValueError(f"spec {spec_id!r}: marker must start the answer exactly once")
+                    raise InvalidInputError(
+                        f"spec {spec_id!r}: marker must start the answer exactly once"
+                    )
             elif position == "interior":
                 if count != 1 or expected.startswith(marker) or expected.endswith(marker):
-                    raise ValueError(
+                    raise InvalidInputError(
                         f"spec {spec_id!r}: marker must sit strictly inside the answer"
                     )
             elif position == "end":
                 if not expected.endswith(marker) or count != 1:
-                    raise ValueError(f"spec {spec_id!r}: marker must end the answer exactly once")
+                    raise InvalidInputError(
+                        f"spec {spec_id!r}: marker must end the answer exactly once"
+                    )
             elif position == "repeat":
                 if count != 2:
-                    raise ValueError(f"spec {spec_id!r}: marker must appear exactly twice")
+                    raise InvalidInputError(f"spec {spec_id!r}: marker must appear exactly twice")
             elif position == "hostile":
                 if count < 1:
-                    raise ValueError(f"spec {spec_id!r}: hostile marker must appear in the answer")
+                    raise InvalidInputError(
+                        f"spec {spec_id!r}: hostile marker must appear in the answer"
+                    )
             else:
-                raise ValueError(f"spec {spec_id!r}: unknown position {position!r}")
+                raise InvalidInputError(f"spec {spec_id!r}: unknown position {position!r}")
     return tuple(dict(spec) for spec in specs)
 
 
@@ -575,9 +584,9 @@ def collision_cell(
         Paired and per-arm collision counts, rates, and availability.
     """
     if type(n_fixtures) is not int or n_fixtures < 1:
-        raise ValueError("n_fixtures must be a positive integer")
+        raise InvalidInputError("n_fixtures must be a positive integer")
     if type(boundary_len) is not int or boundary_len < 1:
-        raise ValueError("boundary_len must be a positive integer")
+        raise InvalidInputError("boundary_len must be a positive integer")
     arms: dict[str, dict[str, Any]] = {}
     for arm in ARMS:
         scored = [

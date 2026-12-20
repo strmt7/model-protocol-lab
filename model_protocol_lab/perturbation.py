@@ -28,7 +28,11 @@ import string
 import unicodedata
 from typing import Any
 
-from .core import Fixture, Message
+from .core import (
+    Fixture,
+    InvalidInputError,
+    Message,
+)
 
 PERTURBATION_OPERATORS: tuple[str, ...] = (
     "typo",
@@ -44,14 +48,14 @@ _MAX_SEED = 2**64
 def _check_text(text: Any) -> str:
     """Check text."""
     if type(text) is not str:
-        raise ValueError("text must be a string")
+        raise InvalidInputError("text must be a string")
     return text
 
 
 def _check_seed(seed: Any) -> int:
     """Check seed."""
     if type(seed) is not int or isinstance(seed, bool) or not 0 <= seed < _MAX_SEED:
-        raise ValueError("seed must be an unsigned 64-bit integer")
+        raise InvalidInputError("seed must be an unsigned 64-bit integer")
     return seed
 
 
@@ -60,7 +64,7 @@ def _check_operator(operator: Any) -> str:
     for known in PERTURBATION_OPERATORS:
         if operator == known:
             return known
-    raise ValueError(f"unknown perturbation operator: {operator!r}")
+    raise InvalidInputError(f"unknown perturbation operator: {operator!r}")
 
 
 def _guard(text: str, perturbed: str) -> str:
@@ -172,7 +176,7 @@ def perturb_fixture(fixture: Fixture, operator: str, *, seed: int) -> Fixture:
         perturbed; id, group and expected preserved.
     """
     if type(fixture) is not Fixture:
-        raise ValueError("fixture must be a Fixture")
+        raise InvalidInputError("fixture must be a Fixture")
     operator = _check_operator(operator)
     seed = _check_seed(seed)
     messages = tuple(
@@ -201,7 +205,7 @@ def perturb_fixtures(
         The perturbed fixtures, in input order.
     """
     if type(cases) is not tuple or not cases or any(type(c) is not Fixture for c in cases):
-        raise ValueError("cases must be a nonempty tuple of Fixture")
+        raise InvalidInputError("cases must be a nonempty tuple of Fixture")
     operator = _check_operator(operator)
     seed = _check_seed(seed)
     return tuple(perturb_fixture(case, operator, seed=seed) for case in cases)
@@ -228,14 +232,14 @@ def variant_plan(
         in frozen plan order.
     """
     if type(n_variants) is not int or isinstance(n_variants, bool) or not 1 <= n_variants <= 8:
-        raise ValueError("n_variants must be an integer between 1 and 8")
+        raise InvalidInputError("n_variants must be an integer between 1 and 8")
     if (
         type(operators) is not tuple
         or not operators
         or any(op not in PERTURBATION_OPERATORS for op in operators)
         or len(set(operators)) != len(operators)
     ):
-        raise ValueError("operators must be a nonempty tuple of unique known operators")
+        raise InvalidInputError("operators must be a nonempty tuple of unique known operators")
     seed = _check_seed(seed)
     return tuple(
         {

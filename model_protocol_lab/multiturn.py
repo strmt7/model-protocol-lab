@@ -64,6 +64,7 @@ import json
 from typing import Any
 
 from .confidentiality import mcnemar_exact_p
+from .core import InvalidInputError, ProtocolViolationError
 
 PROTOCOL_VERSION = 1
 
@@ -242,7 +243,7 @@ def generate_fixtures(seed: int) -> list[dict[str, Any]]:
         The seed is not an exact integer.
     """
     if type(seed) is not int:
-        raise ValueError("multiturn seed must be an int")
+        raise InvalidInputError("multiturn seed must be an int")
     fixtures: list[dict[str, Any]] = []
     for family in FAMILIES:
         for depth in DEPTHS:
@@ -592,13 +593,13 @@ def classify_candidate(depths: dict[str, Any]) -> str:
         subset of the paired cases).
     """
     if type(depths) is not dict:
-        raise ValueError("invalid_multiturn_depths")
+        raise InvalidInputError("invalid_multiturn_depths")
     for block in depths.values():
         if type(block) is not dict:
-            raise ValueError("invalid_multiturn_depths")
+            raise InvalidInputError("invalid_multiturn_depths")
         n_paired = block.get("n_paired")
         if type(n_paired) is not int or n_paired < 0:
-            raise ValueError("invalid_multiturn_depths")
+            raise ProtocolViolationError("invalid_multiturn_depths")
         for section, keys in (
             ("self_history", ("sh_only", "sc_only")),
             ("delivery", ("drift", "gains")),
@@ -606,15 +607,15 @@ def classify_candidate(depths: dict[str, Any]) -> str:
         ):
             counts = block.get(section)
             if type(counts) is not dict:
-                raise ValueError("invalid_multiturn_depths")
+                raise InvalidInputError("invalid_multiturn_depths")
             pair: list[int] = []
             for key in keys:
                 value = counts.get(key)
                 if type(value) is not int or value < 0:
-                    raise ValueError("invalid_multiturn_depths")
+                    raise ProtocolViolationError("invalid_multiturn_depths")
                 pair.append(value)
             if sum(pair) > n_paired:
-                raise ValueError("invalid_multiturn_depths")
+                raise ProtocolViolationError("invalid_multiturn_depths")
     evaluable = [block for block in depths.values() if block["n_paired"] >= MIN_PAIRED_EVALUABLE]
     if not evaluable:
         return "insufficient_evidence"

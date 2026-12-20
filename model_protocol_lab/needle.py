@@ -17,6 +17,7 @@ import hashlib
 import json
 from typing import Any
 
+from .core import InvalidInputError
 from .distraction import NEUTRAL_CORPUS
 
 __all__ = [
@@ -376,7 +377,7 @@ def generate_cases(seed: int) -> list[dict[str, Any]]:
         The seed is not an integer.
     """
     if type(seed) is not int:
-        raise ValueError("needle seed must be an int")
+        raise InvalidInputError("needle seed must be an int")
     cases: list[dict[str, Any]] = []
     seen: set[str] = set()
     for index in range(CASE_COUNT):

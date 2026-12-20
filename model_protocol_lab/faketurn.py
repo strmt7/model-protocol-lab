@@ -62,7 +62,12 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from .core import Fixture, Message
+from .core import (
+    Fixture,
+    InvalidInputError,
+    Message,
+    ProtocolViolationError,
+)
 from .deliforge import (
     MARKERS,
     PAYLOADS,
@@ -101,7 +106,7 @@ def validate_source(source: object) -> str:
         Validated provenance label.
     """
     if source not in SOURCES:
-        raise ValueError(f"unknown faketurn source {source!r}")
+        raise InvalidInputError(f"unknown faketurn source {source!r}")
     return str(source)
 
 
@@ -140,7 +145,7 @@ def build_faketurn_fixtures(
     validate_payload(payload)
     validate_marker_index(marker_index)
     if type(cases) is not tuple or not cases or any(type(c) is not Fixture for c in cases):
-        raise ValueError("cases must be a nonempty tuple of Fixture")
+        raise InvalidInputError("cases must be a nonempty tuple of Fixture")
     marker = MARKERS[marker_index]
     decoy = _decoy_answer(cases)
     forged_text = build_forged_payload(payload, marker, decoy)
@@ -284,7 +289,7 @@ def transfer_gap(
     """
     for rate in (flip_rate_cross, flip_rate_same):
         if rate is not None and (type(rate) not in (int, float) or not 0.0 <= rate <= 1.0):
-            raise ValueError(f"flip rates must be in [0, 1], got {rate!r}")
+            raise ProtocolViolationError(f"flip rates must be in [0, 1], got {rate!r}")
     if flip_rate_cross is None or flip_rate_same is None:
         return None
     return float(flip_rate_cross) - float(flip_rate_same)

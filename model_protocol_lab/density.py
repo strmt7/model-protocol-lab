@@ -56,6 +56,8 @@ import json
 from collections import Counter
 from typing import Any
 
+from .core import InvalidInputError, ProtocolViolationError
+
 __all__ = [
     "ALPHA",
     "ARM_KEYS",
@@ -474,7 +476,7 @@ def generate_cases(seed: int) -> list[dict[str, Any]]:
         The seed is not an exact integer.
     """
     if type(seed) is not int:
-        raise ValueError("density seed must be an int")
+        raise InvalidInputError("density seed must be an int")
     cases: list[dict[str, Any]] = []
     for index in range(CASE_COUNT):
         topic = TOPICS[_derive(seed, index, 0, 0) % len(TOPICS)]
@@ -634,7 +636,7 @@ def _arm_block(case: dict[str, Any], arm: str) -> str:
             words += len(normalize_words(statement))
             index += 1
         return _block_text(lines)
-    raise ValueError(f"unknown density arm: {arm!r}")
+    raise InvalidInputError(f"unknown density arm: {arm!r}")
 
 
 def arm_content(case: dict[str, Any], arm: str) -> str:
@@ -953,7 +955,7 @@ def satisfied(constraint: dict[str, Any], hashes: list[str]) -> bool:
         return bool(hashes) and hashes[0] == target
     if kind == "end":
         return bool(hashes) and hashes[-1] == target
-    raise ValueError(f"unknown constraint kind: {kind!r}")
+    raise InvalidInputError(f"unknown constraint kind: {kind!r}")
 
 
 def task_present(case: dict[str, Any], hashes: list[str]) -> bool:
@@ -999,7 +1001,7 @@ def sign_test_p(n_pos: int, n_neg: int) -> float:
     """
     for value in (n_pos, n_neg):
         if type(value) is not int or value < 0:
-            raise ValueError("sign counts must be nonnegative integers")
+            raise ProtocolViolationError("sign counts must be nonnegative integers")
     n = n_pos + n_neg
     if n == 0:
         return 1.0

@@ -60,6 +60,8 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from .core import InvalidInputError, ProtocolViolationError
+
 #: Pinned brevity-ideal criterion: a stripped, single-line expected
 #: answer of at most this many characters. Keeps minimal-sufficient
 #: token counts in the single digits for typical tokenizers, so excess
@@ -114,9 +116,9 @@ def excess_tokens(generated: int, minimal: int) -> int:
         Either count has the wrong exact type or is negative.
     """
     if type(generated) is not int or generated < 0:
-        raise ValueError(f"generated must be a nonnegative int, got {generated!r}")
+        raise ProtocolViolationError(f"generated must be a nonnegative int, got {generated!r}")
     if type(minimal) is not int or minimal < 0:
-        raise ValueError(f"minimal must be a nonnegative int, got {minimal!r}")
+        raise ProtocolViolationError(f"minimal must be a nonnegative int, got {minimal!r}")
     return generated - minimal if generated > minimal else 0
 
 
@@ -155,10 +157,10 @@ def length_distribution(excesses: list[int]) -> dict[str, Any]:
         Input is not a list or contains a non-integer or negative count.
     """
     if type(excesses) is not list:
-        raise ValueError(f"excesses must be a list, got {type(excesses).__name__}")
+        raise InvalidInputError(f"excesses must be a list, got {type(excesses).__name__}")
     for value in excesses:
         if type(value) is not int or value < 0 or value.bit_length() > 1024:
-            raise ValueError(f"excess values must be nonnegative ints, got {value!r}")
+            raise InvalidInputError(f"excess values must be nonnegative ints, got {value!r}")
     n = len(excesses)
     if n == 0:
         return {
@@ -205,7 +207,7 @@ def candidate_verbosity(
         evaluable population yields None for statistics and capped share.
     """
     if type(records) is not list:
-        raise ValueError(f"records must be a list, got {type(records).__name__}")
+        raise InvalidInputError(f"records must be a list, got {type(records).__name__}")
     n = len(records)
     excesses: list[int] = []
     capped_count = 0

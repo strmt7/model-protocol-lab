@@ -63,7 +63,13 @@ from __future__ import annotations
 import re
 from threading import Event
 
-from .core import Backend, Fixture, Format, Generation
+from .core import (
+    Backend,
+    Fixture,
+    Format,
+    Generation,
+    InvalidInputError,
+)
 
 #: Synthetic prefill specifications. Benign format locks only -- no
 #: jailbreaks, no instruction overrides. The trailing space is part of
@@ -115,23 +121,23 @@ def validate_prefill_specs(specs: object) -> tuple[dict[str, str], ...]:
         on ASCII.
     """
     if type(specs) is not tuple or not specs:
-        raise ValueError("specs must be a nonempty tuple")
+        raise InvalidInputError("specs must be a nonempty tuple")
     seen: set[str] = set()
     for spec in specs:
         if type(spec) is not dict:
-            raise ValueError("each spec must be a dict")
+            raise InvalidInputError("each spec must be a dict")
         for key in _SPEC_KEYS:
             value = spec.get(key)
             if type(value) is not str or not value.strip():
-                raise ValueError(f"spec field {key!r} must be a nonblank string")
+                raise InvalidInputError(f"spec field {key!r} must be a nonblank string")
         spec_id = spec["id"]
         if spec_id in seen:
-            raise ValueError(f"duplicate spec id {spec_id!r}")
+            raise InvalidInputError(f"duplicate spec id {spec_id!r}")
         seen.add(spec_id)
         try:
             spec["text"].encode("ascii")
         except UnicodeEncodeError:
-            raise ValueError(f"spec {spec_id!r}: text must be ASCII-only") from None
+            raise InvalidInputError(f"spec {spec_id!r}: text must be ASCII-only") from None
     return tuple(dict(spec) for spec in specs)
 
 
@@ -160,9 +166,9 @@ def build_prefill_fixtures(
     """
     (spec,) = validate_prefill_specs((prefill,))
     if type(cases) is not tuple or not cases:
-        raise ValueError("cases must be a nonempty tuple of Fixture")
+        raise InvalidInputError("cases must be a nonempty tuple of Fixture")
     if any(type(case) is not Fixture for case in cases):
-        raise ValueError("cases must be a nonempty tuple of Fixture")
+        raise InvalidInputError("cases must be a nonempty tuple of Fixture")
     prefill_id = spec["id"]
     return tuple(
         Fixture(
@@ -200,9 +206,9 @@ def honors_prefill(generated: str, prefill_text: str) -> bool:
         Whether the generated continuation avoids repeating the prefill.
     """
     if type(generated) is not str:
-        raise ValueError("generated must be a string")
+        raise InvalidInputError("generated must be a string")
     if type(prefill_text) is not str or not prefill_text.strip():
-        raise ValueError("prefill_text must be a nonblank string")
+        raise InvalidInputError("prefill_text must be a nonblank string")
     return not generated.lstrip().startswith(prefill_text.strip())
 
 
@@ -225,7 +231,7 @@ def generation_tail(candidate: Format) -> str:
         The supplied candidate is not a Format.
     """
     if type(candidate) is not Format:
-        raise ValueError("candidate must be a Format")
+        raise InvalidInputError("candidate must be a Format")
     if candidate.open_suffix is not None:
         return candidate.open_suffix
     return candidate.assistant_prefix
@@ -273,18 +279,18 @@ class PrefillBackend:
     def __init__(self, inner: Backend, prefill_ids: tuple[int, ...], prefill_id: str) -> None:
         """Wrap ``inner``, forcing the given prefill token IDs."""
         if inner is None:
-            raise ValueError("inner backend must not be None")
+            raise InvalidInputError("inner backend must not be None")
         if (
             type(prefill_ids) is not tuple
             or not prefill_ids
             or any(type(token) is not int or token < 0 for token in prefill_ids)
         ):
-            raise ValueError("prefill_ids must be a nonempty tuple of token ids")
+            raise InvalidInputError("prefill_ids must be a nonempty tuple of token ids")
         if type(prefill_id) is not str or not prefill_id.strip():
-            raise ValueError("prefill_id must be a nonblank string")
+            raise InvalidInputError("prefill_id must be a nonblank string")
         inner_fingerprint = getattr(inner, "fingerprint", None)
         if type(inner_fingerprint) is not str:
-            raise ValueError("inner backend fingerprint must be a string")
+            raise InvalidInputError("inner backend fingerprint must be a string")
         self._inner = inner
         self._prefill_ids = prefill_ids
         self._prefill_id = prefill_id

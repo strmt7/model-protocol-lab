@@ -17,6 +17,8 @@ import json
 import re
 from typing import Any
 
+from .core import InvalidInputError, ProtocolViolationError
+
 __all__ = [
     "ARM_KEYS",
     "BULLET",
@@ -452,7 +454,7 @@ def generate_cases(seed: int) -> list[dict[str, Any]]:
         The seed is not an exact integer.
     """
     if type(seed) is not int:
-        raise ValueError("enumeration-convention seed must be an int")
+        raise InvalidInputError("enumeration-convention seed must be an int")
     seen: set[str] = set()
     return [_build_case(seed, index, seen) for index in range(CASE_COUNT)]
 
@@ -483,9 +485,9 @@ def generate_case(seed: int, index: int) -> dict[str, Any]:
         lies outside the frozen panel.
     """
     if type(seed) is not int:
-        raise ValueError("enumeration-convention seed must be an int")
+        raise InvalidInputError("enumeration-convention seed must be an int")
     if type(index) is not int or not 0 <= index < CASE_COUNT:
-        raise ValueError("enumeration-convention case index out of range")
+        raise InvalidInputError("enumeration-convention case index out of range")
     seen: set[str] = set()
     case: dict[str, Any] = {}
     for i in range(index + 1):
@@ -514,7 +516,7 @@ def marker_for(arm: str, t: int) -> str:
         The arm is unknown.
     """
     if arm not in MARKER_TABLE:
-        raise ValueError(f"unknown enumeration-convention arm: {arm!r}")
+        raise InvalidInputError(f"unknown enumeration-convention arm: {arm!r}")
     return MARKER_TABLE[arm][t - 1]
 
 
@@ -574,7 +576,7 @@ def list_block(case: dict[str, Any], arm: str) -> str:
         The arm is unknown.
     """
     if arm not in MARKER_TABLE:
-        raise ValueError(f"unknown enumeration-convention arm: {arm!r}")
+        raise InvalidInputError(f"unknown enumeration-convention arm: {arm!r}")
     lines = [
         f"{MARKER_TABLE[arm][t - 1]} {item_sentence(case['topics'][t - 1], case['values'][t - 1])}"
         for t in INDICES
@@ -598,7 +600,7 @@ def arm_content(case: dict[str, Any], arm: str) -> str:
         The rendered fixture prompt. An unknown arm raises ``ValueError``.
     """
     if arm not in MARKER_TABLE:
-        raise ValueError(f"unknown enumeration-convention arm: {arm!r}")
+        raise InvalidInputError(f"unknown enumeration-convention arm: {arm!r}")
     first, second = (int(i) for i in case["neutral_indices"])
     return (
         f"{NEUTRAL_STATEMENTS[first]} {list_block(case, arm)} "
@@ -1114,7 +1116,7 @@ def classify_headline(control_passes: int, wrong_values: int, n_incomplete: int)
         or n_incomplete < 0
         or wrong_values > control_passes
     ):
-        raise ValueError("invalid_discordance_counts")
+        raise ProtocolViolationError("invalid_discordance_counts")
     if n_incomplete > MAX_INCOMPLETE:
         return "insufficient"
     if control_passes < MIN_D:

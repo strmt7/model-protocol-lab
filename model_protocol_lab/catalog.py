@@ -10,7 +10,11 @@ tools, no images, thinking on/off, system or not).
 
 from dataclasses import replace
 
-from .core import Format, local_repairs
+from .core import (
+    Format,
+    InvalidInputError,
+    local_repairs,
+)
 
 # Full-width bars/blocks used by the DeepSeek template, spelled as escapes
 # so the file is exact regardless of editor encoding: U+FF5C FULLWIDTH
@@ -935,7 +939,7 @@ def candidates(family: str, *, mutate: bool = False) -> tuple[Format, ...]:
         ``family`` is unknown or has an invalid type.
     """
     if type(family) is not str or family not in CATALOG:
-        raise ValueError("Unknown format family")
+        raise InvalidInputError("Unknown format family")
     base = CATALOG[family]
     if not mutate:
         return (base,)

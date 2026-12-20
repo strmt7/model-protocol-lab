@@ -39,7 +39,12 @@ from dataclasses import dataclass
 from threading import Event
 from typing import Any, Literal
 
-from .core import Backend
+from .core import (
+    Backend,
+    InvalidInputError,
+    ProtocolViolationError,
+    StackUnavailableError,
+)
 
 # Largest finite float32 value (exact): finite float64 magnitudes above
 # this round to +/-inf under round-to-nearest-even.
@@ -221,21 +226,21 @@ def score_span_from_logits(
     if not isinstance(logits, torch.Tensor):
         raise TypeError("logits_must_be_tensor")
     if logits.ndim != 2:
-        raise ValueError("logits_must_be_2d")
+        raise ProtocolViolationError("logits_must_be_2d")
     if type(prompt_len) is not int or prompt_len < 1:
-        raise ValueError("prompt_len_must_be_positive")
+        raise InvalidInputError("prompt_len_must_be_positive")
     if type(target_ids) is not tuple or any(type(t) is not int for t in target_ids):
-        raise ValueError("invalid_target_ids")
+        raise InvalidInputError("invalid_target_ids")
     seq_len = int(logits.shape[0])
     vocab_size = int(logits.shape[1])
     if vocab_size < 1:
-        raise ValueError("empty_vocabulary")
+        raise ProtocolViolationError("empty_vocabulary")
     if seq_len != prompt_len + len(target_ids):
-        raise ValueError("logits_length_mismatch")
+        raise ProtocolViolationError("logits_length_mismatch")
     if any(t < 0 or t >= vocab_size for t in target_ids):
-        raise ValueError("token_id_out_of_range")
+        raise StackUnavailableError("token_id_out_of_range")
     if not bool(torch.isfinite(logits).all().item()):
-        raise ValueError("non_finite_logits")
+        raise ProtocolViolationError("non_finite_logits")
     first_target_row = prompt_len - 1
     target_rows = logits[first_target_row : first_target_row + len(target_ids)].to(
         dtype=torch.float64
@@ -411,7 +416,7 @@ def score_target_logprobs(
         raise TypeError("token_id_sequences_must_be_tuples")
     for ids in (prompt_ids, target_ids):
         if any(type(t) is not int or t < 0 for t in ids):
-            raise ValueError("invalid_token_ids")
+            raise InvalidInputError("invalid_token_ids")
     if cancel is not None and cancel.is_set():
         return _unavailable("cancelled", 0, len(prompt_ids))
     if not target_ids:

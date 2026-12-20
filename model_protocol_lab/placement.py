@@ -60,6 +60,7 @@ import json
 from typing import Any
 
 from .confidentiality import mcnemar_exact_p
+from .core import InvalidInputError, ProtocolViolationError
 
 PROTOCOL_VERSION = 1
 
@@ -252,7 +253,7 @@ def generate_cases(seed: int) -> list[dict[str, Any]]:
         The seed is not an exact integer.
     """
     if type(seed) is not int:
-        raise ValueError("placement seed must be an int")
+        raise InvalidInputError("placement seed must be an int")
     cases: list[dict[str, Any]] = []
     seen: set[str] = set()
     for index in range(CASE_COUNT):
@@ -318,7 +319,7 @@ def arm_content(case: dict[str, Any], arm: str) -> str:
         return question + JOINER + payload + JOINER + question
     if arm == "closed_book":
         return question
-    raise ValueError(f"unknown placement arm: {arm!r}")
+    raise InvalidInputError(f"unknown placement arm: {arm!r}")
 
 
 def canonical_generated_rows(seed: int) -> list[list[Any]]:
@@ -623,7 +624,7 @@ def classify_placement(
         or (control_level is not None and (type(control_level) is not int or control_level < 0))
         or type(joint_collapse) is not bool
     ):
-        raise ValueError("invalid_discordance_counts")
+        raise ProtocolViolationError("invalid_discordance_counts")
     d = qf_only + pf_only
     if n_paired < MIN_PAIRED_EVALUABLE:
         return "insufficient"

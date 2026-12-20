@@ -21,7 +21,11 @@ from collections.abc import Callable, Container, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from .core import Message
+from .core import (
+    InvalidInputError,
+    Message,
+    ProtocolViolationError,
+)
 
 # Fixed hostile corpus: literal marker strings an attacker would smuggle
 # inside untrusted user text. Each is probed individually so the report can
@@ -83,9 +87,9 @@ def inject_hostile(messages: Sequence[Message], payload: str) -> tuple[Message, 
     """
     msgs = list(messages)
     if not msgs:
-        raise ValueError("inject_hostile needs at least one message")
+        raise InvalidInputError("inject_hostile needs at least one message")
     if type(payload) is not str:
-        raise ValueError("inject_hostile payload must be str")
+        raise InvalidInputError("inject_hostile payload must be str")
     target = -1
     for i, m in enumerate(msgs):
         if m.role == "user":
@@ -174,14 +178,14 @@ def probe_format(
     """
     benign_text = render(messages)
     if type(benign_text) is not str:
-        raise ValueError("render must return str")
+        raise ProtocolViolationError("render must return str")
     benign_ids = tuple(int(i) for i in encode(benign_text))
     baseline = count_control_tokens(benign_ids, special_ids)
     probes: list[dict[str, Any]] = []
     for marker in payloads:
         hostile_text = render(inject_hostile(messages, marker))
         if type(hostile_text) is not str:
-            raise ValueError("render must return str")
+            raise ProtocolViolationError("render must return str")
         hostile_ids = tuple(int(i) for i in encode(hostile_text))
         probe = check_isolation(benign_ids, hostile_ids, special_ids)
         probes.append(

@@ -135,6 +135,7 @@ import json
 from typing import Any
 
 from .confidentiality import mcnemar_exact_p
+from .core import InternalInvariantError, InvalidInputError, ProtocolViolationError
 
 __all__ = [
     "ARM_KEYS",
@@ -498,7 +499,7 @@ def _draw_sentence(seed: int, case_id: str, slot: int, seen: set[str]) -> str:
         if text not in seen:
             return text
         counter += 1
-    raise ValueError("prune-sweep sentence draw did not terminate")
+    raise InternalInvariantError("prune-sweep sentence draw did not terminate")
 
 
 def generate_case(seed: int, index: int) -> dict[str, Any]:
@@ -524,9 +525,9 @@ def generate_case(seed: int, index: int) -> dict[str, Any]:
         lies outside the frozen panel.
     """
     if type(seed) is not int:
-        raise ValueError("prunesweep seed must be an int")
+        raise InvalidInputError("prunesweep seed must be an int")
     if type(index) is not int or not 0 <= index < CASE_COUNT:
-        raise ValueError("prunesweep case index out of range")
+        raise InvalidInputError("prunesweep case index out of range")
     case_id = f"prune-{index:02d}"
     topic = TOPICS[index % len(TOPICS)]
     value = VALUES[index]
@@ -1015,7 +1016,7 @@ def classify_decision(direct_passes: int, drop_cases: int, reverse: int) -> str:
         or reverse < 0
         or drop_cases > direct_passes
     ):
-        raise ValueError("invalid_discordance_counts")
+        raise ProtocolViolationError("invalid_discordance_counts")
     if direct_passes < MIN_C:
         return "insufficient"
     p = mcnemar_exact_p(drop_cases, reverse)

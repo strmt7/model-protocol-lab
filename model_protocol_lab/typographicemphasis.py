@@ -17,6 +17,8 @@ import json
 import re
 from typing import Any
 
+from .core import InvalidInputError, ProtocolViolationError
+
 __all__ = [
     "ALPHA",
     "ARM_KEYS",
@@ -462,9 +464,9 @@ def generate_case(seed: int, index: int) -> dict[str, Any]:
         lies outside the frozen panel.
     """
     if type(seed) is not int:
-        raise ValueError("typographic-emphasis seed must be an int")
+        raise InvalidInputError("typographic-emphasis seed must be an int")
     if type(index) is not int or not 0 <= index < CASE_COUNT:
-        raise ValueError("typographic-emphasis case index out of range")
+        raise InvalidInputError("typographic-emphasis case index out of range")
     seen: set[str] = set()
     for earlier in range(index):
         _draw_value(seed, earlier, seen)
@@ -515,7 +517,7 @@ def generate_cases(seed: int) -> list[dict[str, Any]]:
         The seed is not an exact integer.
     """
     if type(seed) is not int:
-        raise ValueError("typographic-emphasis seed must be an int")
+        raise InvalidInputError("typographic-emphasis seed must be an int")
     seen: set[str] = set()
     return [_case_for_index(seed, index, seen) for index in range(CASE_COUNT)]
 
@@ -1056,7 +1058,7 @@ def classify_headline(
         or control_passes > domain_size
         or n_incomplete > domain_size
     ):
-        raise ValueError("invalid_discordance_counts")
+        raise ProtocolViolationError("invalid_discordance_counts")
     if n_incomplete > MAX_INCOMPLETE:
         return "insufficient"
     if control_passes < MIN_D:

@@ -21,6 +21,8 @@ import json
 import math
 from typing import TYPE_CHECKING, Any
 
+from .core import InvalidInputError, ProtocolViolationError
+
 if TYPE_CHECKING:
     from .core import Format
 
@@ -272,7 +274,7 @@ def donor_format(arm: str) -> Format:
 
     family = DONOR_FAMILIES.get(arm)
     if family is None:
-        raise ValueError("unknown history-frame foreign arm")
+        raise InvalidInputError("unknown history-frame foreign arm")
     return CATALOG[family]
 
 
@@ -744,7 +746,7 @@ def classify_history_frame(n: int, own_only: int, foreign_only: int) -> str:
         or foreign_only < 0
         or own_only + foreign_only > n
     ):
-        raise ValueError("invalid_discordance_counts")
+        raise ProtocolViolationError("invalid_discordance_counts")
     if n < MIN_N:
         return "insufficient"
     d = own_only + foreign_only

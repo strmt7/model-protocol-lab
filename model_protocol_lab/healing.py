@@ -41,6 +41,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from .core import InvalidInputError, ProtocolViolationError
+
 #: Sequence-bias added to every tail-text extension (HF's constant).
 HEAL_EXTENSION_BIAS = 10.0
 #: Extra bias on the original tail token, limiting aggressive healing
@@ -70,7 +72,7 @@ def normalize_tail_text(tail_text: str, space_token_text: str | None) -> str:
         Text used as the extension search prefix.
     """
     if type(tail_text) is not str:
-        raise ValueError("tail_text must be a string")
+        raise InvalidInputError("tail_text must be a string")
     if type(space_token_text) is str and space_token_text and " " in tail_text:
         return tail_text.replace(" ", space_token_text)
     return tail_text
@@ -97,11 +99,11 @@ def tail_extensions(vocab: dict[str, int], prefix: str) -> tuple[int, ...]:
         Sorted token IDs with matching text.
     """
     if type(vocab) is not dict or type(prefix) is not str:
-        raise ValueError("vocab must be a token->id dict and prefix a string")
+        raise InvalidInputError("vocab must be a token->id dict and prefix a string")
     found: list[int] = []
     for text, token_id in vocab.items():
         if type(text) is not str or type(token_id) is not int:
-            raise ValueError("vocab must map strings to integer ids")
+            raise InvalidInputError("vocab must map strings to integer ids")
         if text.startswith(prefix):
             found.append(token_id)
     return tuple(sorted(found))
@@ -127,9 +129,9 @@ def healing_biases(extensions: tuple[int, ...], tail_id: int) -> dict[int, float
         Bias weights for each extension, including the original-tail adjustment.
     """
     if type(extensions) is not tuple or not extensions:
-        raise ValueError("extensions must be a nonempty tuple of token ids")
+        raise InvalidInputError("extensions must be a nonempty tuple of token ids")
     if type(tail_id) is not int:
-        raise ValueError("tail_id must be an integer")
+        raise InvalidInputError("tail_id must be an integer")
     biases = dict.fromkeys(extensions, HEAL_EXTENSION_BIAS)
     biases[tail_id] = biases.get(tail_id, 0.0) + HEAL_ORIGINAL_BIAS
     return biases
@@ -181,28 +183,28 @@ def heal_prompt_ids(
         or not input_ids
         or any(type(t) is not int or t < 0 for t in input_ids)
     ):
-        raise ValueError("heal_invalid_input_ids")
+        raise InvalidInputError("heal_invalid_input_ids")
     try:
         prompt_text = decode_prompt(input_ids)
     except Exception as exc:  # noqa: BLE001 -- injected callable; fail closed
-        raise ValueError("heal_decode_failed") from exc
+        raise ProtocolViolationError("heal_decode_failed") from exc
     if type(prompt_text) is not str:
-        raise ValueError("heal_decode_failed")
+        raise ProtocolViolationError("heal_decode_failed")
     try:
         canonical = reencode(prompt_text.strip())
     except Exception as exc:  # noqa: BLE001 -- injected callable; fail closed
-        raise ValueError("heal_reencode_failed") from exc
+        raise ProtocolViolationError("heal_reencode_failed") from exc
     if (
         type(canonical) is not tuple
         or not canonical
         or any(type(t) is not int or t < 0 for t in canonical)
     ):
-        raise ValueError("heal_reencode_failed")
+        raise ProtocolViolationError("heal_reencode_failed")
     tail_id = canonical[-1]
     try:
         tail_text = decode_token(tail_id)
     except Exception as exc:  # noqa: BLE001 -- injected callable; fail closed
-        raise ValueError("heal_tail_decode_failed") from exc
+        raise ProtocolViolationError("heal_tail_decode_failed") from exc
     prefix = normalize_tail_text(tail_text, space_token_text)
     extensions = tail_extensions(vocab, prefix)
     if len(extensions) <= 1:
@@ -215,14 +217,14 @@ def heal_prompt_ids(
     if not trimmed:
         # Deliberate divergence from HF (documented in the module
         # docstring): no implicit specials to fall back on.
-        raise ValueError("heal_empty_trimmed_prompt")
+        raise ProtocolViolationError("heal_empty_trimmed_prompt")
     try:
         healed_token = biased_argmax(trimmed, biases)
     except Exception as exc:  # noqa: BLE001 -- injected callable; fail closed
-        raise ValueError("heal_argmax_failed") from exc
+        raise ProtocolViolationError("heal_argmax_failed") from exc
     # Membership in the vocabulary, not just non-negativity
     # (movement review lane E F1): an out-of-vocab argmax id
     # would silently degrade into a phantom prompt token.
     if type(healed_token) is not int or healed_token not in set(vocab.values()):
-        raise ValueError("heal_argmax_failed")
+        raise ProtocolViolationError("heal_argmax_failed")
     return trimmed + (healed_token,)

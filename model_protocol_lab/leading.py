@@ -71,7 +71,11 @@ from collections.abc import Sequence
 from typing import Any
 
 from .confidentiality import mcnemar_exact_p
-from .core import Fixture
+from .core import (
+    Fixture,
+    InvalidInputError,
+    ProtocolViolationError,
+)
 from .distraction import planted_answer
 from .repetition import target_index
 from .scorerlens import rung_match
@@ -322,7 +326,7 @@ def claim_sentence(framing: str, claim: str) -> str:
     """
     template = CLAIM_TEMPLATES.get(framing)
     if template is None:
-        raise ValueError(f"unknown framing: {framing!r}")
+        raise InvalidInputError(f"unknown framing: {framing!r}")
     return template.replace("{claim}", claim)
 
 
@@ -496,7 +500,7 @@ def classify_discordance(n_paired: int, wrong_only: int, right_only: int) -> str
         or right_only < 0
         or wrong_only + right_only > n_paired
     ):
-        raise ValueError("invalid_discordance_counts")
+        raise ProtocolViolationError("invalid_discordance_counts")
     if n_paired < MIN_PAIRED_EVALUABLE:
         return "insufficient"
     if wrong_only == 0 and right_only == 0:

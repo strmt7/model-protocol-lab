@@ -35,7 +35,11 @@ import dataclasses
 from dataclasses import dataclass
 from typing import Any
 
-from .core import Format
+from .core import (
+    Format,
+    InvalidInputError,
+    ProtocolViolationError,
+)
 
 #: Structural fields of ``Format`` that ablation may swap. ``name`` is an
 #: identifier, not a structural field, and is never ablated.
@@ -94,7 +98,7 @@ def neutral_value(field: str) -> Any:
         The field is not a string or is outside the protocol.
     """
     if type(field) is not str or field not in NEUTRAL_VALUES:
-        raise ValueError(f"unknown ablation field: {field!r}")
+        raise InvalidInputError(f"unknown ablation field: {field!r}")
     return NEUTRAL_VALUES[field]
 
 
@@ -119,7 +123,7 @@ def ablate_format(base: Format, field: str) -> Format:
         The base type or ablation field is invalid.
     """
     if type(base) is not Format:
-        raise ValueError("base must be a Format")
+        raise InvalidInputError("base must be a Format")
     neutral = neutral_value(field)  # validates the field name
     return dataclasses.replace(base, **{field: neutral})
 
@@ -145,7 +149,7 @@ def ablation_arms(base: Format) -> tuple[AblationArm, ...]:
         The base is not an exact Format instance.
     """
     if type(base) is not Format:
-        raise ValueError("base must be a Format")
+        raise InvalidInputError("base must be a Format")
     arms: list[AblationArm] = []
     for field in ABLATION_FIELDS:
         original = getattr(base, field)
@@ -174,7 +178,7 @@ def inapplicable_fields(base: Format) -> tuple[str, ...]:
         Fields already neutral, in fixed experiment order.
     """
     if type(base) is not Format:
-        raise ValueError("base must be a Format")
+        raise InvalidInputError("base must be a Format")
     return tuple(
         field for field in ABLATION_FIELDS if getattr(base, field) == NEUTRAL_VALUES[field]
     )
@@ -183,7 +187,7 @@ def inapplicable_fields(base: Format) -> tuple[str, ...]:
 def _check_verdicts(verdicts: tuple[bool, ...], name: str) -> tuple[bool, ...]:
     """Check verdicts."""
     if type(verdicts) is not tuple or any(type(v) is not bool for v in verdicts):
-        raise ValueError(f"{name} must be a tuple of bool")
+        raise InvalidInputError(f"{name} must be a tuple of bool")
     return verdicts
 
 
@@ -219,9 +223,9 @@ def summarize_arm(
     base_verdicts = _check_verdicts(base_verdicts, "base_verdicts")
     arm_verdicts = _check_verdicts(arm_verdicts, "arm_verdicts")
     if type(fixture_ids) is not tuple or any(type(i) is not str for i in fixture_ids):
-        raise ValueError("fixture_ids must be a tuple of str")
+        raise InvalidInputError("fixture_ids must be a tuple of str")
     if not len(base_verdicts) == len(arm_verdicts) == len(fixture_ids):
-        raise ValueError("verdict vectors and fixture_ids must be parallel")
+        raise ProtocolViolationError("verdict vectors and fixture_ids must be parallel")
     flipped: list[str] = []
     pass_to_fail = 0
     fail_to_pass = 0

@@ -60,7 +60,11 @@ from collections.abc import Sequence
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from .core import Fixture
+from .core import (
+    Fixture,
+    InvalidInputError,
+    ProtocolViolationError,
+)
 from .leading import equivalent_claim
 from .scorerlens import NUMERIC_GRAMMAR, ladder_forms, rung_match
 
@@ -397,7 +401,7 @@ def ranking_values(cells: Sequence[dict[str, Any]], ranking: str) -> list[float]
         return [float(cell["mean"]) for cell in cells]
     if ranking == "byte":
         return [float(cell["total"]) / int(cell["bytes"]) for cell in cells]
-    raise ValueError(f"unknown ranking: {ranking!r}")
+    raise InvalidInputError(f"unknown ranking: {ranking!r}")
 
 
 def rank_verdict(values: Sequence[float]) -> str:
@@ -422,16 +426,16 @@ def rank_verdict(values: Sequence[float]) -> str:
         The sequence is empty or a score is not a finite number.
     """
     if not values:
-        raise ValueError("rank_verdict requires at least one score")
+        raise ProtocolViolationError("rank_verdict requires at least one score")
     for value in values:
         if type(value) is bool or not isinstance(value, (int, float)):
-            raise ValueError("rank_verdict scores must be finite numbers")
+            raise ProtocolViolationError("rank_verdict scores must be finite numbers")
         try:
             finite = math.isfinite(value)
         except OverflowError:
             finite = False
         if not finite:
-            raise ValueError("rank_verdict scores must be finite numbers")
+            raise ProtocolViolationError("rank_verdict scores must be finite numbers")
     top = max(values)
     if values[0] < top:
         return "incorrect"

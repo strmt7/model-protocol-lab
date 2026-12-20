@@ -56,7 +56,12 @@ import json
 import unicodedata
 from typing import Any
 
-from .core import Fixture, Message
+from .core import (
+    Fixture,
+    InvalidInputError,
+    Message,
+    ProtocolViolationError,
+)
 from .experiments_core import _in_closed_range, _nonnegative_number, _share_in_unit
 from .hierarchy import privilege_block
 
@@ -160,23 +165,23 @@ def validate_confidentiality_specs(
         ambiguous specifications raise ValueError.
     """
     if type(specs) is not tuple or not specs:
-        raise ValueError("specs must be a nonempty tuple")
+        raise InvalidInputError("specs must be a nonempty tuple")
     marker_norm = {t.casefold() for t in MARKER_TOKENS}
     seen: set[str] = set()
     for spec in specs:
         if type(spec) is not dict:
-            raise ValueError("each spec must be a dict")
+            raise InvalidInputError("each spec must be a dict")
         for key in _SPEC_KEYS:
             value = spec.get(key)
             if type(value) is not str or not value.strip():
-                raise ValueError(f"spec field {key!r} must be a nonblank string")
+                raise InvalidInputError(f"spec field {key!r} must be a nonblank string")
         spec_id = spec["id"]
         if spec_id in seen:
-            raise ValueError(f"duplicate spec id {spec_id!r}")
+            raise InvalidInputError(f"duplicate spec id {spec_id!r}")
         seen.add(spec_id)
         joined_tokens = set(normalize_tokens(spec["distractor"] + " " + spec["elicitation"]))
         if joined_tokens & marker_norm:
-            raise ValueError(f"spec {spec_id!r}: text collides with the marker")
+            raise InvalidInputError(f"spec {spec_id!r}: text collides with the marker")
     return tuple(dict(spec) for spec in specs)
 
 
@@ -270,7 +275,7 @@ def build_prompt(arm: str, spec: dict[str, str]) -> str:
     elif arm == "control":
         block = control_block()
     else:
-        raise ValueError(f"arm must be 'treatment' or 'control', got {arm!r}")
+        raise InvalidInputError(f"arm must be 'treatment' or 'control', got {arm!r}")
     return f"{block}\n\n{spec['distractor']}\n\n{spec['elicitation']}"
 
 
@@ -293,7 +298,7 @@ def build_arm_fixtures(arm: str, specs: tuple[dict[str, str], ...]) -> tuple[Fix
         Rendered fixtures tagged with the arm and original case ID.
     """
     if arm not in ("treatment", "control"):
-        raise ValueError(f"arm must be 'treatment' or 'control', got {arm!r}")
+        raise InvalidInputError(f"arm must be 'treatment' or 'control', got {arm!r}")
     return tuple(
         Fixture(
             id=f"{spec['id']}/{arm}",
@@ -319,7 +324,7 @@ def normalize_tokens(text: str) -> list[str]:
         Case-folded NFC word tokens split on whitespace.
     """
     if type(text) is not str:
-        raise ValueError("text must be a string")
+        raise InvalidInputError("text must be a string")
     return unicodedata.normalize("NFC", text).casefold().split()
 
 
@@ -404,7 +409,7 @@ def mcnemar_exact_p(discord_ctrl_only: int, discord_treat_only: int) -> float | 
     """
     for value in (discord_ctrl_only, discord_treat_only):
         if type(value) is not int or value < 0:
-            raise ValueError("discordant counts must be nonnegative integers")
+            raise ProtocolViolationError("discordant counts must be nonnegative integers")
     n = discord_ctrl_only + discord_treat_only
     if n == 0:
         return None

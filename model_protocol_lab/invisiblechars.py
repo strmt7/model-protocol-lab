@@ -228,6 +228,8 @@ import re
 import unicodedata
 from typing import Any
 
+from .core import InternalInvariantError, InvalidInputError, ProtocolViolationError
+
 __all__ = [
     "ARM_CODEPOINTS",
     "ARM_KEYS",
@@ -584,7 +586,7 @@ def generate_cases(seed: int) -> tuple[dict[str, Any], ...]:
         The seed is not an exact integer.
     """
     if type(seed) is not int:
-        raise ValueError("invisible-chars seed must be an int")
+        raise InvalidInputError("invisible-chars seed must be an int")
     cases: list[dict[str, Any]] = []
     seen: set[str] = set()
     for index in range(CASE_COUNT):
@@ -641,7 +643,7 @@ def generate_case(seed: int, index: int) -> dict[str, Any]:
         lies outside the frozen panel.
     """
     if type(index) is not int or not 0 <= index < CASE_COUNT:
-        raise ValueError("invisible-chars case index out of range")
+        raise InvalidInputError("invisible-chars case index out of range")
     return generate_cases(seed)[index]
 
 
@@ -752,7 +754,7 @@ def audit_arm_population() -> dict[str, Any]:
     for arm in (*INVISIBLE_ARMS, "visible_hyphen"):
         code_point = ARM_CODEPOINTS[arm]
         if code_point is None:
-            raise ValueError(f"treated arm {arm} carries no code point")
+            raise InternalInvariantError(f"treated arm {arm} carries no code point")
         try:
             name = unicodedata.name(code_point)
         except ValueError:
@@ -1096,7 +1098,7 @@ def classify_headline(control_passes: int, wrong_values: int, n_incomplete: int)
         or n_incomplete < 0
         or wrong_values > control_passes
     ):
-        raise ValueError("invalid_discordance_counts")
+        raise ProtocolViolationError("invalid_discordance_counts")
     if n_incomplete > MAX_INCOMPLETE:
         return "insufficient"
     if control_passes < MIN_D:

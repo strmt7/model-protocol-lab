@@ -53,6 +53,8 @@ import hashlib
 import json
 from typing import Any
 
+from .core import InvalidInputError, ProtocolViolationError
+
 __all__ = [
     "ARM_KEYS",
     "BASELINE_ARM",
@@ -276,7 +278,7 @@ def arm_order(arm: str) -> tuple[int, ...]:
         return _rotate(REVERSED_ORDER, 4 - slot)
     if arm == "absent":
         return ABSENT_ORDER
-    raise ValueError(f"unknown rotation span arm: {arm!r}")
+    raise InvalidInputError(f"unknown rotation span arm: {arm!r}")
 
 
 def asked_slot(arm: str) -> int:
@@ -442,7 +444,7 @@ def generate_cases(seed: int) -> list[dict[str, Any]]:
         The seed is not an exact integer.
     """
     if type(seed) is not int:
-        raise ValueError("rotation seed must be an int")
+        raise InvalidInputError("rotation seed must be an int")
     cases: list[dict[str, Any]] = []
     used_asked: set[int] = set()
     seen_asked_values: set[str] = set()
@@ -852,7 +854,7 @@ def classify_rotation(
         or n_flips_paired > n_mirror_paired
         or n_flips_mirror > n_mirror_paired
     ):
-        raise ValueError("invalid_discordance_counts")
+        raise ProtocolViolationError("invalid_discordance_counts")
     if n_headline < MIN_HEADLINE_POPULATION:
         return "insufficient"
     if n_flip_any == 0 and n_all_fail > n_all_pass:

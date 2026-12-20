@@ -63,6 +63,8 @@ import hashlib
 import json
 from typing import Any
 
+from .core import InternalInvariantError, InvalidInputError, ProtocolViolationError
+
 PROTOCOL_VERSION = 1
 
 GROUP = "negation"
@@ -220,7 +222,7 @@ def other_label(label: str) -> str:
         return "second"
     if label == "second":
         return "first"
-    raise ValueError("negation label must be first or second")
+    raise InvalidInputError("negation label must be first or second")
 
 
 def expected_label(arm: str, larger_first: bool) -> str:
@@ -243,7 +245,7 @@ def expected_label(arm: str, larger_first: bool) -> str:
         The required ASCII position label for the arm.
     """
     if arm not in ARM_KEYS:
-        raise ValueError("unknown negation arm")
+        raise InvalidInputError("unknown negation arm")
     larger = "first" if larger_first else "second"
     if arm == "flipped":
         return other_label(larger)
@@ -271,7 +273,7 @@ def arm_content(arm: str, first: int, second: int) -> str:
         The complete user-turn text including the operands in order.
     """
     if arm not in INSTRUCTIONS:
-        raise ValueError("unknown negation arm")
+        raise InvalidInputError("unknown negation arm")
     return f"{INSTRUCTIONS[arm]}\n{first}\n{second}"
 
 
@@ -311,7 +313,7 @@ def cases_for(seed: int) -> list[dict[str, Any]]:
     from .numform import generate_value_set
 
     if type(seed) is not int:
-        raise ValueError("negation seed must be an int")
+        raise InvalidInputError("negation seed must be an int")
     entries = generate_value_set(seed)["compare"]
     cases: list[dict[str, Any]] = []
     for entry in entries:
@@ -319,7 +321,7 @@ def cases_for(seed: int) -> list[dict[str, Any]]:
         first = int(operands[0])
         second = int(operands[1])
         if first == second:
-            raise ValueError("negation case operands must differ")
+            raise InternalInvariantError("negation case operands must differ")
         larger_first = bool(entry["larger_first"])
         cases.append(
             {
@@ -333,7 +335,7 @@ def cases_for(seed: int) -> list[dict[str, Any]]:
             }
         )
     if len(cases) != CASE_COUNT:
-        raise ValueError("negation case count must be 16")
+        raise InternalInvariantError("negation case count must be 16")
     return cases
 
 
@@ -490,7 +492,7 @@ def decompose_cell(cell: dict[str, Any], expected: str) -> str:
         Missing cells are attrition and must not be classified.
     """
     if cell is None:
-        raise ValueError("decomposition requires a completed cell")
+        raise ProtocolViolationError("decomposition requires a completed cell")
     if bool(cell["verdict"]):
         return "exact_pass"
     digest = cell.get("answer_digest")
@@ -545,7 +547,7 @@ def classify_negation(direct_passes: int, joint: int) -> str:
         or joint < 0
         or joint > direct_passes
     ):
-        raise ValueError("invalid_discordance_counts")
+        raise ProtocolViolationError("invalid_discordance_counts")
     if direct_passes < MIN_DIRECT_PASSES:
         return "insufficient"
     if joint >= MIN_JOINT:

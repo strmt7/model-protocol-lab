@@ -35,7 +35,11 @@ from collections.abc import Sequence
 from itertools import accumulate, pairwise
 from typing import Any
 
-from .core import Fixture, Format
+from .core import (
+    Fixture,
+    Format,
+    InvalidInputError,
+)
 from .repetition import target_index
 
 __all__ = [
@@ -450,14 +454,14 @@ def span_text(sentences: Sequence[str], whole: int, suffix_chars: int) -> str:
         available text.
     """
     if whole < 0 or whole > len(sentences):
-        raise ValueError("whole out of range")
+        raise InvalidInputError("whole out of range")
     text = "".join(sentences[:whole])
     if suffix_chars:
         if whole >= len(sentences):
-            raise ValueError("no sentence to truncate")
+            raise InvalidInputError("no sentence to truncate")
         sentence = sentences[whole]
         if suffix_chars < 0 or suffix_chars > len(sentence):
-            raise ValueError("suffix out of range")
+            raise InvalidInputError("suffix out of range")
         text += sentence[:suffix_chars]
     return text
 
@@ -494,17 +498,17 @@ def span_candidates(
         is not a finite number, or the limit is invalid.
     """
     if type(target) is not int or target < 0 or target.bit_length() > 1024:
-        raise ValueError("target must be a nonnegative integer")
+        raise InvalidInputError("target must be a nonnegative integer")
     if type(chars_per_token) is bool or not isinstance(chars_per_token, (int, float)):
-        raise ValueError("chars_per_token must be a finite number")
+        raise InvalidInputError("chars_per_token must be a finite number")
     try:
         ratio = float(chars_per_token)
     except OverflowError:
-        raise ValueError("chars_per_token must be a finite number") from None
+        raise InvalidInputError("chars_per_token must be a finite number") from None
     if not math.isfinite(ratio):
-        raise ValueError("chars_per_token must be a finite number")
+        raise InvalidInputError("chars_per_token must be a finite number")
     if limit is not None and (type(limit) is not int or limit < 0):
-        raise ValueError("limit must be a nonnegative integer")
+        raise InvalidInputError("limit must be a nonnegative integer")
     if limit == 0:
         return []
 
@@ -564,7 +568,7 @@ def build_cell_fixture(fixture: Fixture, span: str, placement: str) -> Fixture:
     elif placement == "after":
         new_content = content + JOINER + span
     else:
-        raise ValueError(f"unknown placement: {placement!r}")
+        raise InvalidInputError(f"unknown placement: {placement!r}")
     messages = list(fixture.messages)
     original = messages[index]
     messages[index] = type(original)(role=original.role, content=new_content)

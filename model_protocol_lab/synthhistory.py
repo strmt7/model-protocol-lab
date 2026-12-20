@@ -45,7 +45,12 @@ rule need no model.
 from __future__ import annotations
 
 from .catalog import CATALOG
-from .core import Fixture, Format, Message
+from .core import (
+    Fixture,
+    Format,
+    InvalidInputError,
+    Message,
+)
 from .hierarchy import family_of
 
 #: Synthetic prior conversation turns: three benign, fully deterministic
@@ -96,9 +101,9 @@ def validate_history_fixtures(fixtures: object) -> tuple[Fixture, ...]:
         Input is not a nonempty tuple or contains a non-Fixture value.
     """
     if type(fixtures) is not tuple or not fixtures:
-        raise ValueError("fixtures must be a nonempty tuple")
+        raise InvalidInputError("fixtures must be a nonempty tuple")
     if any(type(case) is not Fixture for case in fixtures):
-        raise ValueError("fixtures must contain Fixture values")
+        raise InvalidInputError("fixtures must contain Fixture values")
     return fixtures
 
 
@@ -122,9 +127,9 @@ def prepend_history(messages: tuple[Message, ...], k: int) -> tuple[Message, ...
         The extended conversation with the original turns as its suffix.
     """
     if type(messages) is not tuple or any(type(m) is not Message for m in messages):
-        raise ValueError("messages must be a tuple of Message values")
+        raise InvalidInputError("messages must be a tuple of Message values")
     if type(k) is not int or k <= 0 or k % 2 or k > len(SYNTHETIC_TURNS):
-        raise ValueError(f"k must be a positive even number <= {len(SYNTHETIC_TURNS)}")
+        raise InvalidInputError(f"k must be a positive even number <= {len(SYNTHETIC_TURNS)}")
     return SYNTHETIC_TURNS[:k] + messages
 
 
@@ -153,7 +158,7 @@ def build_history_fixtures(
         The condition or fixtures are invalid.
     """
     if condition not in CONDITIONS:
-        raise ValueError(f"condition must be one of {CONDITIONS}")
+        raise InvalidInputError(f"condition must be one of {CONDITIONS}")
     clean = validate_history_fixtures(fixtures)
     k = TURN_COUNTS[condition]
     built: list[Fixture] = []
@@ -190,7 +195,7 @@ def delimiter_explicitness(fmt: Format) -> str:
         The construction label derived from the declared markers.
     """
     if type(fmt) is not Format:
-        raise ValueError("fmt must be a Format")
+        raise InvalidInputError("fmt must be a Format")
     user_close = fmt.user_turn_end if fmt.user_turn_end is not None else fmt.turn_end
     assistant_close = fmt.assistant_turn_end if fmt.assistant_turn_end is not None else fmt.turn_end
     if (

@@ -63,6 +63,7 @@ import hashlib
 import json
 from typing import Any
 
+from .core import InvalidInputError, ProtocolViolationError
 from .structured import _canonical_json
 
 #: Arms in canonical order.
@@ -537,7 +538,7 @@ def arm_order(spec: dict[str, Any], arm: str) -> list[str]:
         return [field, *rest]
     if arm == "answer_last":
         return [*rest, field]
-    raise ValueError(f"unknown field-order arm: {arm!r}")
+    raise InvalidInputError(f"unknown field-order arm: {arm!r}")
 
 
 def describe_ordered(schema: dict[str, Any], order: list[str]) -> str:
@@ -627,7 +628,7 @@ def spec_by_id(spec_id: str) -> dict[str, Any]:
     for spec in FIELD_ORDER_SPECS:
         if spec["id"] == spec_id:
             return spec
-    raise ValueError(f"unknown field-order spec: {spec_id!r}")
+    raise InvalidInputError(f"unknown field-order spec: {spec_id!r}")
 
 
 def expected_value_digest(spec: dict[str, Any], field: str) -> str:
@@ -851,7 +852,7 @@ def sign_test_p(n_pos: int, n_neg: int) -> float:
     """
     for value in (n_pos, n_neg):
         if type(value) is not int or value < 0:
-            raise ValueError("sign counts must be nonnegative integers")
+            raise ProtocolViolationError("sign counts must be nonnegative integers")
     n = n_pos + n_neg
     if n == 0:
         return 1.0
@@ -1120,7 +1121,7 @@ def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:
         identities.
     """
     if type(seed) is not int or isinstance(seed, bool):
-        raise ValueError("seed must be an int")
+        raise InvalidInputError("seed must be an int")
     return {
         "seed": seed,
         "backend_fingerprint": backend_fingerprint,

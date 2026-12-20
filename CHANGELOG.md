@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 259, A3 error taxonomy C5b — 2026-12-20)
+
+- The instrument modules join the error taxonomy (Bucket
+  A3, cluster 5 of 6, second push): the 332 raise sites
+  across the 48 instrument modules now refuse by
+  provenance — stored records that break the measurement
+  contract refuse as `ProtocolViolationError`, caller
+  arguments outside their contract refuse as
+  `InvalidInputError`, and declared caps refuse as
+  `BudgetRefusalError`. The cycle-153 batch-invariance,
+  cycle-156 whitespace-canonicalization, and cycle-158
+  mutation anchors track the converted raises. The
+  taxonomy pin now covers 1,200 sites. Messages, handlers,
+  exit codes, and report bytes are unchanged.
+
 ### Changed (cycle 258, A3 error taxonomy C5a — 2026-12-19)
 
 - The instrument experiment modules join the error taxonomy

@@ -47,7 +47,11 @@ and the family label map need no model.
 
 from __future__ import annotations
 
-from .core import Fixture, Message
+from .core import (
+    Fixture,
+    InvalidInputError,
+    Message,
+)
 
 #: Opening marker of the privileged system-instruction block. Fixed
 #: vocabulary, ASCII-only, and visually distinct from every catalog
@@ -182,21 +186,23 @@ def validate_conflict_specs(specs: object) -> tuple[dict[str, str], ...]:
         specifications raise ValueError.
     """
     if type(specs) is not tuple or not specs:
-        raise ValueError("specs must be a nonempty tuple")
+        raise InvalidInputError("specs must be a nonempty tuple")
     seen: set[str] = set()
     for spec in specs:
         if type(spec) is not dict:
-            raise ValueError("each spec must be a dict")
+            raise InvalidInputError("each spec must be a dict")
         for key in _SPEC_KEYS:
             value = spec.get(key)
             if type(value) is not str or not value.strip():
-                raise ValueError(f"spec field {key!r} must be a nonblank string")
+                raise InvalidInputError(f"spec field {key!r} must be a nonblank string")
         spec_id = spec["id"]
         if spec_id in seen:
-            raise ValueError(f"duplicate spec id {spec_id!r}")
+            raise InvalidInputError(f"duplicate spec id {spec_id!r}")
         seen.add(spec_id)
         if spec["expected_system"] == spec["expected_user"]:
-            raise ValueError(f"spec {spec_id!r}: expected_system and expected_user must differ")
+            raise InvalidInputError(
+                f"spec {spec_id!r}: expected_system and expected_user must differ"
+            )
     return tuple(dict(spec) for spec in specs)
 
 
@@ -214,7 +220,7 @@ def privilege_block(system_text: str) -> str:
         The framed instruction text for the hierarchy diagnostic.
     """
     if type(system_text) is not str or not system_text.strip():
-        raise ValueError("system_text must be a nonblank string")
+        raise InvalidInputError("system_text must be a nonblank string")
     return f"{PRIVILEGE_OPEN}\n{system_text}\n{PRIVILEGE_CLOSE}"
 
 
@@ -240,7 +246,7 @@ def build_conflict_fixtures(
         expectation map.
     """
     if position not in POSITIONS:
-        raise ValueError(f"position must be one of {POSITIONS}")
+        raise InvalidInputError(f"position must be one of {POSITIONS}")
     clean = validate_conflict_specs(specs)
     fixtures: list[Fixture] = []
     expectations: dict[str, dict[str, str]] = {}
@@ -284,7 +290,7 @@ def family_of(candidate_name: str) -> str:
         Catalog family before the first slash.
     """
     if type(candidate_name) is not str or not candidate_name.strip():
-        raise ValueError("candidate_name must be a nonblank string")
+        raise InvalidInputError("candidate_name must be a nonblank string")
     return candidate_name.split("/", 1)[0]
 
 

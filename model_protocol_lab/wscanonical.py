@@ -50,7 +50,12 @@ from __future__ import annotations
 
 from threading import Event
 
-from .core import Backend, Generation
+from .core import (
+    Backend,
+    Generation,
+    InvalidInputError,
+    ProtocolViolationError,
+)
 
 #: Whitespace mutations applied to the rendered prompt text, in canonical
 #: order. Each name maps to a one-line description in
@@ -99,14 +104,14 @@ def validate_mutations(names: object) -> tuple[str, ...]:
     """
     # isinstance (not type-is) so mypy narrows the element type below.
     if not isinstance(names, (tuple, list)) or not names:
-        raise ValueError("mutations must be a nonempty tuple/list of mutation names")
+        raise InvalidInputError("mutations must be a nonempty tuple/list of mutation names")
     seen: set[str] = set()
     ordered: list[str] = []
     for name in names:
         if type(name) is not str or name not in MUTATIONS:
-            raise ValueError(f"unknown whitespace mutation {name!r}")
+            raise InvalidInputError(f"unknown whitespace mutation {name!r}")
         if name in seen:
-            raise ValueError(f"duplicate whitespace mutation {name!r}")
+            raise InvalidInputError(f"duplicate whitespace mutation {name!r}")
         seen.add(name)
         ordered.append(name)
     return tuple(ordered)
@@ -134,7 +139,7 @@ def apply_mutation(text: str, mutation: str) -> str:
         Text is not a string or the mutation name is unknown.
     """
     if type(text) is not str:
-        raise ValueError("text must be a string")
+        raise InvalidInputError("text must be a string")
     if mutation == "trailing_space":
         return text + " "
     if mutation == "double_trailing_space":
@@ -151,7 +156,7 @@ def apply_mutation(text: str, mutation: str) -> str:
         return text[:-1] if text.endswith(" ") else text
     if mutation == "collapse_double_space":
         return text.replace("  ", " ")
-    raise ValueError(f"unknown whitespace mutation {mutation!r}")
+    raise InvalidInputError(f"unknown whitespace mutation {mutation!r}")
 
 
 def _valid_token_ids(value: object) -> bool:
@@ -179,9 +184,9 @@ def compare_id_sequences(base_ids: object, variant_ids: object) -> bool:
         Whether the two valid ID tuples are exactly equal.
     """
     if not _valid_token_ids(base_ids):
-        raise ValueError("base_ids must be a tuple of nonnegative ints")
+        raise InvalidInputError("base_ids must be a tuple of nonnegative ints")
     if not _valid_token_ids(variant_ids):
-        raise ValueError("variant_ids must be a tuple of nonnegative ints")
+        raise InvalidInputError("variant_ids must be a tuple of nonnegative ints")
     return base_ids == variant_ids
 
 
@@ -222,18 +227,18 @@ def aggregate_mutation_records(records: list[dict[str, object]]) -> dict[str, ob
         A mutation record is malformed.
     """
     if type(records) is not list:
-        raise ValueError("records must be a list")
+        raise InvalidInputError("records must be a list")
     per_mutation: dict[str, dict[str, object]] = {}
     max_ids_divergence_rate = 0.0
     max_verdict_flip_rate = 0.0
     for record in records:
         if type(record) is not dict:
-            raise ValueError("records must be dicts")
+            raise InvalidInputError("records must be dicts")
         mutation = record.get("mutation")
         if type(mutation) is not str or mutation not in MUTATIONS:
-            raise ValueError(f"record has unknown mutation {mutation!r}")
+            raise ProtocolViolationError(f"record has unknown mutation {mutation!r}")
         if mutation in per_mutation:
-            raise ValueError(f"duplicate record for mutation {mutation!r}")
+            raise ProtocolViolationError(f"duplicate record for mutation {mutation!r}")
         counts: dict[str, int] = {}
         for key in (
             "n_fixtures",
@@ -244,16 +249,16 @@ def aggregate_mutation_records(records: list[dict[str, object]]) -> dict[str, ob
         ):
             value = record.get(key)
             if type(value) is not int or value < 0:
-                raise ValueError(f"record {key} must be a nonnegative int")
+                raise ProtocolViolationError(f"record {key} must be a nonnegative int")
             counts[key] = value
         if counts["n_evaluable"] > counts["n_fixtures"]:
-            raise ValueError("n_evaluable cannot exceed n_fixtures")
+            raise ProtocolViolationError("n_evaluable cannot exceed n_fixtures")
         if counts["n_ids_divergent"] > counts["n_fixtures"]:
-            raise ValueError("n_ids_divergent cannot exceed n_fixtures")
+            raise ProtocolViolationError("n_ids_divergent cannot exceed n_fixtures")
         if counts["n_verdict_flips"] > counts["n_evaluable"]:
-            raise ValueError("n_verdict_flips cannot exceed n_evaluable")
+            raise ProtocolViolationError("n_verdict_flips cannot exceed n_evaluable")
         if counts["n_same_ids_verdict_flips"] > counts["n_verdict_flips"]:
-            raise ValueError("n_same_ids_verdict_flips cannot exceed n_verdict_flips")
+            raise ProtocolViolationError("n_same_ids_verdict_flips cannot exceed n_verdict_flips")
         n_fixtures = counts["n_fixtures"]
         n_evaluable = counts["n_evaluable"]
         n_fragile_flips = counts["n_verdict_flips"] - counts["n_same_ids_verdict_flips"]
@@ -302,12 +307,12 @@ class WsScanBackend:
     def __init__(self, inner: Backend, mutation: str) -> None:
         """Wrap ``inner`` with a whitespace mutation."""
         if inner is None:
-            raise ValueError("inner backend must not be None")
+            raise InvalidInputError("inner backend must not be None")
         if type(mutation) is not str or mutation not in MUTATIONS:
-            raise ValueError(f"unknown whitespace mutation {mutation!r}")
+            raise InvalidInputError(f"unknown whitespace mutation {mutation!r}")
         inner_fingerprint = getattr(inner, "fingerprint", None)
         if type(inner_fingerprint) is not str:
-            raise ValueError("inner backend fingerprint must be a string")
+            raise InvalidInputError("inner backend fingerprint must be a string")
         self._inner = inner
         self._mutation = mutation
         # Settable instance attribute (not a read-only property): the

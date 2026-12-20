@@ -77,6 +77,8 @@ import unicodedata
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from .core import InvalidInputError
+
 LADDER_ID = "scorerlens-ladder-v1"
 
 # The R3 edge-strip set, published as data: presentational marks
@@ -294,7 +296,7 @@ def rung_match(answer: str, expected: str, rung: int) -> bool:
         rung values raise ValueError.
     """
     if rung not in RUNGS:
-        raise ValueError(f"unknown rung: {rung!r}")
+        raise InvalidInputError(f"unknown rung: {rung!r}")
     if answer == expected:
         return True
     a_forms = ladder_forms(answer)

@@ -73,6 +73,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
+from .core import InvalidInputError
 from .report_schema import _float_convertible, _recomputed_equal
 
 #: Lab default for the full-block estimate, recorded with the result.
@@ -399,11 +400,11 @@ def candidate_cache_profile(
         The records container or block size is invalid.
     """
     if type(records) is not list:
-        raise ValueError(f"records must be a list, got {type(records).__name__}")
+        raise InvalidInputError(f"records must be a list, got {type(records).__name__}")
     if type(block_size) is not int or block_size < 1 or not _float_convertible(block_size):
         # Matches the profile validator's domain (wave 16,
         # BH16-30); never repr the value into the message.
-        raise ValueError("block_size must be a positive float-convertible int")
+        raise InvalidInputError("block_size must be a positive float-convertible int")
     n = len(records)
     prompts = [tuple(record) for record in records if is_evaluable_prompt(record)]
     n_evaluable = len(prompts)

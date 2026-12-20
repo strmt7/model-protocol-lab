@@ -180,6 +180,8 @@ import random
 import re
 from typing import Any
 
+from .core import InvalidInputError, ProtocolViolationError
+
 __all__ = [
     "ANSWER_FIELD",
     "ARM_KEYS",
@@ -429,9 +431,9 @@ def generate_case(seed: int, index: int) -> dict[str, Any]:
         The seed is not an exact integer.
     """
     if type(seed) is not int:
-        raise ValueError("record-notation seed must be an int")
+        raise InvalidInputError("record-notation seed must be an int")
     if type(index) is not int or not 0 <= index < CASE_COUNT:
-        raise ValueError("record-notation case index out of range")
+        raise InvalidInputError("record-notation case index out of range")
     n_records, fields = table_shape(index)
     rng = random.Random(seed * 1000 + index)  # noqa: S311 # nosec B311
     values: list[str] = []
@@ -542,18 +544,20 @@ def parse_prose(text: str) -> list[dict[str, str]]:
         separator is absent.
     """
     if not text.endswith("."):
-        raise ValueError("prose rendering must end with a period")
+        raise ProtocolViolationError("prose rendering must end with a period")
     table: list[dict[str, str]] = []
     for sentence in text[:-1].split(". "):
         if not sentence.startswith("The "):
-            raise ValueError("prose sentence must open with 'The '")
+            raise ProtocolViolationError("prose sentence must open with 'The '")
         body = sentence[4:]
         body = body.replace(", and the ", ", the ").replace(" and the ", ", the ")
         record: dict[str, str] = {}
         for segment in body.split(", the "):
             field, sep, value = segment.partition(" is ")
             if not sep or not field or not value:
-                raise ValueError("prose segment must have the form '<field> is <value>'")
+                raise ProtocolViolationError(
+                    "prose segment must have the form '<field> is <value>'"
+                )
             record[field] = value
         table.append(record)
     return table
@@ -584,7 +588,7 @@ def arm_content(case: dict[str, Any], arm: str) -> str:
     elif arm == "canonical_json":
         rendering = render_json(case["table"])
     else:
-        raise ValueError(f"unknown record-notation arm: {arm}")
+        raise InvalidInputError(f"unknown record-notation arm: {arm}")
     return f"{rendering}\n\n{question} {CONTRACT}"
 
 
@@ -929,7 +933,7 @@ def _ids_identical(record: dict[str, Any]) -> bool:
 
 def _reject_constant(value: str) -> Any:
     """Reject NaN/Infinity/-Infinity JSON constants (fail-closed)."""
-    raise ValueError(f"non-finite constant {value!r}")
+    raise ProtocolViolationError(f"non-finite constant {value!r}")
 
 
 def _reject_nonfinite_float(text: str) -> float:
@@ -942,7 +946,7 @@ def _reject_nonfinite_float(text: str) -> float:
     """
     value = float(text)
     if not math.isfinite(value):
-        raise ValueError(f"non-finite float literal {text!r}")
+        raise ProtocolViolationError(f"non-finite float literal {text!r}")
     return value
 
 

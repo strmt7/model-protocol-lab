@@ -97,6 +97,8 @@ import json
 import re
 from typing import Any
 
+from .core import InvalidInputError, ProtocolViolationError
+
 __all__ = [
     "ARM_KEYS",
     "CASE_COUNT",
@@ -433,7 +435,7 @@ def generate_cases(seed: int) -> list[dict[str, Any]]:
         The seed is not an exact int.
     """
     if type(seed) is not int:
-        raise ValueError("instruction-distance seed must be an int")
+        raise InvalidInputError("instruction-distance seed must be an int")
     cases: list[dict[str, Any]] = []
     seen: set[str] = set()
     for index in range(CASE_COUNT):
@@ -510,7 +512,7 @@ def arm_content(case: dict[str, Any], arm: str, span: str = "") -> str:
         return CONSTRAINT + JOINER + block + JOINER + span
     if arm == "adj_after":
         return block + JOINER + CONSTRAINT
-    raise ValueError("unknown instruction-distance arm")
+    raise InvalidInputError("unknown instruction-distance arm")
 
 
 def arm_dose(arm: str) -> int:
@@ -537,7 +539,7 @@ def arm_dose(arm: str) -> int:
         return 1024
     if arm in ARM_KEYS:
         return 0
-    raise ValueError("unknown instruction-distance arm")
+    raise InvalidInputError("unknown instruction-distance arm")
 
 
 def canonical_generated_rows(seed: int) -> list[list[Any]]:
@@ -905,7 +907,7 @@ def decompose_cell(cell: dict[str, Any], expected_digest: str) -> str:
         digests and boundary flag.
     """
     if cell is None:
-        raise ValueError("decomposition requires a completed cell")
+        raise ProtocolViolationError("decomposition requires a completed cell")
     return _class_from_digests(
         answer_digest=cell.get("answer_digest"),
         run_digest=cell.get("first_digit_run_digest"),
@@ -956,7 +958,7 @@ def classify_instruction_distance(direct_passes: int, separated: int, displaced:
         or separated > direct_passes
         or displaced > direct_passes
     ):
-        raise ValueError("invalid_discordance_counts")
+        raise ProtocolViolationError("invalid_discordance_counts")
     if direct_passes < MIN_D:
         return "insufficient"
     if separated >= MIN_S and separated - displaced >= MIN_MARGIN:

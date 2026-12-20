@@ -55,6 +55,8 @@ import hashlib
 import json
 from typing import Any
 
+from .core import InvalidInputError
+
 # Version 2 (cycle 249, BH17-23): the inconclusive aggregation
 # gained transform_unverifiable/content_dropped and the role arms
 # entered the denominator, so the same outcome table can carry a
@@ -317,11 +319,11 @@ def probe_message(role: str, body: str, logical_id: int) -> dict[str, str]:
         If the role, body, or identifier is outside its accepted domain.
     """
     if role not in _ROLES:
-        raise ValueError(f"probe role must be one of {_ROLES}, got {role!r}")
+        raise InvalidInputError(f"probe role must be one of {_ROLES}, got {role!r}")
     if type(body) is not str or not body:
-        raise ValueError("probe body must be a non-empty str")
+        raise InvalidInputError("probe body must be a non-empty str")
     if type(logical_id) is not int or not 0 <= logical_id <= 98:
-        raise ValueError("probe logical_id must be an int in [0, 98]")
+        raise InvalidInputError("probe logical_id must be an int in [0, 98]")
     content = f"{left_sentinel(logical_id)} {body} {right_sentinel(logical_id)}"
     return {"role": role, "content": content}
 

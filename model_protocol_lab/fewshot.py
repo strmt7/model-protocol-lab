@@ -48,7 +48,12 @@ import hashlib
 import itertools
 import math
 
-from .core import Fixture, Message
+from .core import (
+    Fixture,
+    InvalidInputError,
+    Message,
+    ProtocolViolationError,
+)
 
 #: v1 protocol: k=2 demos, both orders (the two-orders design).
 FEWSHOT_K = 2
@@ -67,9 +72,9 @@ DETAIL_INSUFFICIENT_DEMO_POOL = "insufficient_demo_pool"
 def _fixture_tuple(fixtures: object, what: str) -> tuple[Fixture, ...]:
     """Validate a nonempty tuple of Fixture; raise ValueError otherwise."""
     if type(fixtures) is not tuple or not fixtures:
-        raise ValueError(f"{what} must be a nonempty tuple")
+        raise InvalidInputError(f"{what} must be a nonempty tuple")
     if any(type(case) is not Fixture for case in fixtures):
-        raise ValueError(f"{what} must contain Fixture values")
+        raise InvalidInputError(f"{what} must contain Fixture values")
     return fixtures
 
 
@@ -155,11 +160,11 @@ def sample_demos(
     """
     clean = validate_demo_pool(pool)
     if type(k) is not int or k <= 0:
-        raise ValueError("k must be a positive integer")
+        raise InvalidInputError("k must be a positive integer")
     if type(seed) is not int or not 0 <= seed < 2**64:
-        raise ValueError("seed must be an unsigned 64-bit integer")
+        raise InvalidInputError("seed must be an unsigned 64-bit integer")
     if len(clean) < k:
-        raise ValueError(f"demo pool holds {len(clean)} fixtures, fewer than k={k}")
+        raise InvalidInputError(f"demo pool holds {len(clean)} fixtures, fewer than k={k}")
     keyed = sorted(clean, key=lambda case: _demo_key(seed, case.id))
     return tuple(keyed[:k])
 
@@ -203,10 +208,10 @@ def demo_question_text(demo: Fixture) -> str:
         The fixture is invalid or has no user message.
     """
     if type(demo) is not Fixture:
-        raise ValueError("demo must be a Fixture")
+        raise InvalidInputError("demo must be a Fixture")
     parts = [message.content for message in demo.messages if message.role == "user"]
     if not parts:
-        raise ValueError("demo fixture has no user message")
+        raise InvalidInputError("demo fixture has no user message")
     return "\n".join(parts)
 
 
@@ -234,11 +239,11 @@ def build_demo_messages(demo: Fixture, index: int, n_demos: int) -> tuple[Messag
         The user and assistant messages for the demonstration.
     """
     if type(demo) is not Fixture:
-        raise ValueError("demo must be a Fixture")
+        raise InvalidInputError("demo must be a Fixture")
     if type(index) is not int or type(n_demos) is not int:
-        raise ValueError("index and n_demos must be integers")
+        raise InvalidInputError("index and n_demos must be integers")
     if not 1 <= index <= n_demos:
-        raise ValueError("index must satisfy 1 <= index <= n_demos")
+        raise InvalidInputError("index must satisfy 1 <= index <= n_demos")
     question = demo_question_text(demo)
     user_text = f"Example {index} of {n_demos}:\nQ: {question}\nA: {demo.expected}"
     return (Message("user", user_text), Message("assistant", demo.expected))
@@ -289,7 +294,7 @@ def build_demo_fixtures(
     clean_eval = validate_eval_fixtures(eval_fixtures)
     clean_demos = validate_demo_pool(demos)
     if type(perm_index) is not int or perm_index < 0:
-        raise ValueError("perm_index must be a nonnegative integer")
+        raise InvalidInputError("perm_index must be a nonnegative integer")
     demo_turns: tuple[Message, ...] = ()
     for position, demo in enumerate(clean_demos, start=1):
         demo_turns += build_demo_messages(demo, position, len(clean_demos))
@@ -297,7 +302,7 @@ def build_demo_fixtures(
     for case in clean_eval:
         messages = demo_turns + case.messages
         if not _messages_alternate_user_last(messages):
-            raise ValueError(
+            raise InvalidInputError(
                 f"eval fixture {case.id!r} messages do not alternate user/assistant "
                 "ending with a user turn"
             )
@@ -326,13 +331,13 @@ def original_fixture_id(namespaced_id: str) -> str:
         The original evaluation fixture identifier.
     """
     if type(namespaced_id) is not str:
-        raise ValueError("namespaced id must be a string")
+        raise InvalidInputError("namespaced id must be a string")
     prefix = "fewshot/perm"
     if not namespaced_id.startswith(prefix):
-        raise ValueError("id is not a fewshot-namespaced fixture id")
+        raise InvalidInputError("id is not a fewshot-namespaced fixture id")
     _head, _sep, rest = namespaced_id[len(prefix) :].partition("/")
     if not rest:
-        raise ValueError("id is not a fewshot-namespaced fixture id")
+        raise InvalidInputError("id is not a fewshot-namespaced fixture id")
     return rest
 
 
@@ -362,10 +367,10 @@ def change_rate(
     """
     for name, verdicts in (("baseline", baseline), ("arm", arm)):
         if type(verdicts) is not dict:
-            raise ValueError(f"{name} verdicts must be a dict")
+            raise InvalidInputError(f"{name} verdicts must be a dict")
         for fid, verdict in verdicts.items():
             if type(fid) is not str or (verdict is not None and type(verdict) is not bool):
-                raise ValueError(f"{name} verdicts must map str fixture ids to bool|None")
+                raise InvalidInputError(f"{name} verdicts must map str fixture ids to bool|None")
     fids = [fid for fid in baseline if fid in arm]
     evaluable = [fid for fid in fids if baseline[fid] is not None and arm[fid] is not None]
     changed = sum(1 for fid in evaluable if baseline[fid] != arm[fid])
@@ -399,15 +404,15 @@ def order_sensitivity(rates: tuple[float | None, ...]) -> float | None:
         value in [0, 1].
     """
     if type(rates) is not tuple:
-        raise ValueError("rates must be a tuple")
+        raise InvalidInputError("rates must be a tuple")
     clean: list[float] = []
     for rate in rates:
         if rate is None:
             continue
         if type(rate) not in (int, float) or isinstance(rate, bool):
-            raise ValueError("rates must be floats in [0, 1] or None")
+            raise ProtocolViolationError("rates must be floats in [0, 1] or None")
         if not 0.0 <= rate <= 1.0:
-            raise ValueError("rates must be floats in [0, 1] or None")
+            raise ProtocolViolationError("rates must be floats in [0, 1] or None")
         clean.append(float(rate))
     if not clean:
         return None

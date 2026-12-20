@@ -18,7 +18,11 @@ from heapq import merge
 from itertools import islice
 from typing import Any
 
-from .core import Fixture, Message
+from .core import (
+    Fixture,
+    InvalidInputError,
+    Message,
+)
 
 PROTOCOL_VERSION = 1
 JOINER = "\n"
@@ -138,7 +142,7 @@ def target_index(fixture: Fixture) -> int:
     for index in range(len(fixture.messages) - 1, -1, -1):
         if fixture.messages[index].role == "user":
             return index
-    raise ValueError("fixture has no user message")
+    raise InvalidInputError("fixture has no user message")
 
 
 def target_content(fixture: Fixture) -> str:
@@ -320,7 +324,7 @@ def build_arm_fixture(fixture: Fixture, arm: str, filler: str = "") -> Fixture:
     elif arm == "x1":
         new_content = content
     else:
-        raise ValueError(f"unknown repetition arm {arm!r}")
+        raise InvalidInputError(f"unknown repetition arm {arm!r}")
     messages = tuple(
         Message(role=m.role, content=new_content if i == index else m.content)
         for i, m in enumerate(fixture.messages)

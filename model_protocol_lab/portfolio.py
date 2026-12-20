@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from functools import partial
 
+from .core import InvalidInputError, ProtocolViolationError
+
 #: Passed fixture ids per candidate, as validated by
 #: :func:`validate_passing`: candidate name -> sorted tuple of fixture
 #: ids the candidate passes (exact answer AND explicit boundary).
@@ -40,12 +42,12 @@ def validate_fixture_ids(fixture_ids: object) -> tuple[str, ...]:
         duplicate ID.
     """
     if type(fixture_ids) is not tuple or not fixture_ids:
-        raise ValueError("fixture_ids must be a nonempty tuple")
+        raise InvalidInputError("fixture_ids must be a nonempty tuple")
     for fixture_id in fixture_ids:
         if type(fixture_id) is not str or not fixture_id:
-            raise ValueError("fixture ids must be nonblank strings")
+            raise InvalidInputError("fixture ids must be nonblank strings")
     if len(set(fixture_ids)) != len(fixture_ids):
-        raise ValueError("fixture ids must be unique")
+        raise InvalidInputError("fixture ids must be unique")
     return fixture_ids
 
 
@@ -71,19 +73,21 @@ def validate_passing(passing: object, fixture_ids: tuple[str, ...]) -> PassingMa
     """
     fixture_ids = validate_fixture_ids(fixture_ids)
     if type(passing) is not dict or not passing:
-        raise ValueError("passing must be a nonempty dict")
+        raise InvalidInputError("passing must be a nonempty dict")
     known = set(fixture_ids)
     normalized: PassingMap = {}
     for name, passed in passing.items():
         if type(name) is not str or not name:
-            raise ValueError("candidate names must be nonblank strings")
+            raise InvalidInputError("candidate names must be nonblank strings")
         if type(passed) is not tuple:
-            raise ValueError(f"candidate {name!r}: passed fixtures must be a tuple")
+            raise InvalidInputError(f"candidate {name!r}: passed fixtures must be a tuple")
         for fixture_id in passed:
             if type(fixture_id) is not str or not fixture_id:
-                raise ValueError(f"candidate {name!r}: fixture ids must be nonblank strings")
+                raise InvalidInputError(f"candidate {name!r}: fixture ids must be nonblank strings")
             if fixture_id not in known:
-                raise ValueError(f"candidate {name!r}: unknown fixture id {fixture_id!r}")
+                raise ProtocolViolationError(
+                    f"candidate {name!r}: unknown fixture id {fixture_id!r}"
+                )
         normalized[name] = tuple(sorted(set(passed)))
     return normalized
 
@@ -150,9 +154,9 @@ def oracle_rates(
     passing = validate_passing(passing, fixture_ids)
     if winner is not None:
         if type(winner) is not str or not winner:
-            raise ValueError("winner must be a nonblank string or None")
+            raise InvalidInputError("winner must be a nonblank string or None")
         if winner not in passing:
-            raise ValueError(f"unknown winner {winner!r}")
+            raise ProtocolViolationError(f"unknown winner {winner!r}")
     solvable = [fid for fid in fixture_ids if any(fid in passed for passed in passing.values())]
     n = len(fixture_ids)
     oracle_rate = len(solvable) / n

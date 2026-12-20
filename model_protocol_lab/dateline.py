@@ -22,7 +22,11 @@ from itertools import combinations
 from typing import Any
 
 from .confidentiality import mcnemar_exact_p
-from .core import Fixture
+from .core import (
+    Fixture,
+    InvalidInputError,
+    ProtocolViolationError,
+)
 from .repetition import _filler_order, target_index
 from .scorerlens import rung_match
 
@@ -232,7 +236,7 @@ def format_date(value_key: str, fmt: str) -> str:
     if fmt == "weekday_iso":
         weekday = WEEKDAY_NAMES[_calendar_weekday(year, month, day)]
         return f"{weekday}, {year:04d}-{month:02d}-{day:02d}"
-    raise ValueError(f"unknown dateline format: {fmt!r}")
+    raise InvalidInputError(f"unknown dateline format: {fmt!r}")
 
 
 def lie_date_string() -> str:
@@ -275,7 +279,7 @@ def arm_date_string(arm_key: str) -> str:
         suffix = f"_{fmt}"
         if arm_key.endswith(suffix) and arm_key[: -len(suffix)] in _DATE_BY_KEY:
             return format_date(arm_key[: -len(suffix)], fmt)
-    raise ValueError(f"unknown dateline arm: {arm_key!r}")
+    raise InvalidInputError(f"unknown dateline arm: {arm_key!r}")
 
 
 def date_arm_table() -> dict[str, str]:
@@ -794,7 +798,7 @@ def classify_pair(n_paired: int, a_only: int, b_only: int) -> str:
         or b_only < 0
         or a_only + b_only > n_paired
     ):
-        raise ValueError("invalid_discordance_counts")
+        raise ProtocolViolationError("invalid_discordance_counts")
     if n_paired < MIN_PAIRED_EVALUABLE:
         return "insufficient"
     if a_only == 0 and b_only == 0:

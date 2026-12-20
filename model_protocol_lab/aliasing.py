@@ -94,6 +94,8 @@ import hashlib
 import json
 from typing import Any
 
+from .core import ProtocolViolationError
+
 AUDIT_ID = "candidate-aliasing-audit-v1"
 
 # The one canonical digest definition for token-ID lists, frozen
@@ -377,7 +379,9 @@ def redundant_counts(
                 None,
             )
             if cell is None:  # cohort members share one evaluable fixture set
-                raise ValueError("cohort member lacks an evaluable record for a cohort fixture")
+                raise ProtocolViolationError(
+                    "cohort member lacks an evaluable record for a cohort fixture"
+                )
             render_tuples.add(cell["input_sha256"])
             measurement_tuples.add((cell["input_sha256"], tuple(record["boundary_token_ids"])))
         measurement_total += len(members) - len(measurement_tuples)
@@ -423,7 +427,9 @@ def suspect_cells(
                     None,
                 )
                 if cell is None:  # cohort members share one evaluable fixture set
-                    raise ValueError("cohort member lacks an evaluable record for a cohort fixture")
+                    raise ProtocolViolationError(
+                        "cohort member lacks an evaluable record for a cohort fixture"
+                    )
                 outputs.add(cell["output_sha256"])
                 outcomes.add(
                     (

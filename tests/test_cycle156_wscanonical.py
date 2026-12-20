@@ -1115,7 +1115,7 @@ class WsCanonicalMutationGateTests(unittest.TestCase):
             (
                 '    if mutation == "collapse_double_space":\n'
                 '        return text.replace("  ", " ")\n'
-                '    raise ValueError(f"unknown whitespace mutation {mutation!r}")'
+                '    raise InvalidInputError(f"unknown whitespace mutation {mutation!r}")'
             ),
             (
                 '    if mutation == "collapse_double_space":\n'

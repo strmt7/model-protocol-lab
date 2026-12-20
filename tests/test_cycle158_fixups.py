@@ -573,7 +573,7 @@ class FixupMutationGateTests(unittest.TestCase):
         self._run_gate(
             "wscanonical",
             "b1_dropped_subset_check",
-            '            raise ValueError("n_same_ids_verdict_flips '
+            '            raise ProtocolViolationError("n_same_ids_verdict_flips '
             'cannot exceed n_verdict_flips")\n',
             "            pass  # MUTANT\n",
             self._b1_subset_scenario,
@@ -662,7 +662,7 @@ class FixupMutationGateTests(unittest.TestCase):
             "position",
             "f3_duplicates_accepted",
             "    if len(set(options)) != len(options):\n"
-            '        raise ValueError("options must be distinct strings")\n',
+            '        raise InvalidInputError("options must be distinct strings")\n',
             "    pass  # MUTANT\n",
             self._f3_scenario,
         )
