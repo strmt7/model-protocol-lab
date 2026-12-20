@@ -61,8 +61,8 @@ from typing import Any
 
 from .confidentiality import mcnemar_exact_p
 from .core import InvalidInputError, ProtocolViolationError
+from .instrumentkernel import derive_namespaced, fingerprint_of, fingerprint_of_unsorted
 from .instrumentkernel import digest_text as digest_text
-from .instrumentkernel import fingerprint_of, fingerprint_of_unsorted
 
 PROTOCOL_VERSION = 1
 
@@ -212,8 +212,7 @@ def _derive(seed: int, index: int, slot: int, counter: int) -> int:
     rules in :func:`generate_cases` are frozen together -- the
     diff validator's mirror reproduces them exactly.
     """
-    material = f"{seed}|placement|{index}|{slot}|{counter}"
-    return int.from_bytes(hashlib.sha256(material.encode("ascii")).digest()[:8], "big")
+    return derive_namespaced(seed, "placement", index, slot, counter)
 
 
 def generate_cases(seed: int) -> list[dict[str, Any]]:

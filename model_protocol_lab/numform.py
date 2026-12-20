@@ -26,8 +26,8 @@ from .core import (
     Message,
     ProtocolViolationError,
 )
+from .instrumentkernel import derive_draw, fingerprint_of, fingerprint_of_unsorted
 from .instrumentkernel import digest_text as digest_text
-from .instrumentkernel import fingerprint_of, fingerprint_of_unsorted
 
 PROTOCOL_VERSION = 1
 
@@ -326,7 +326,7 @@ def margin_class(a: int, b: int) -> str:
 def _derive(seed: int, task: str, band_index: int, slot: int, counter: int, stream: int) -> int:
     """Return the derive."""
     material = f"numform-v1|{seed}|{task}|{band_index}|{slot}|{counter}|{stream}"
-    return int.from_bytes(hashlib.sha256(material.encode("ascii")).digest()[:8], "big")
+    return derive_draw(material)
 
 
 def _value_in_band(derived: int, lo: int, hi: int, *, min_length: int = 1) -> int:

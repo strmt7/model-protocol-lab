@@ -35,6 +35,7 @@ from .core import (
 )
 from .datasets import load_dataset, parse_dataset
 from .fixtures import parse_fixture_csv, read_authoring_file
+from .instrumentkernel import derive_draw
 
 MONDAY_MORNING_USE = (
     "before trusting fixture files with an experiment, prove the loaders "
@@ -219,8 +220,8 @@ def _derive(seed: int, case: str, param: str, modulus: int) -> int:
     ``random.random()``; deriving every parameter from a hash keeps
     the corpus identical on every supported interpreter.
     """
-    material = f"fixturefuzz/v1:{seed}:{case}:{param}".encode()
-    return int.from_bytes(hashlib.sha256(material).digest()[:8], "big") % modulus
+    material = f"fixturefuzz/v1:{seed}:{case}:{param}"
+    return derive_draw(material) % modulus
 
 
 def corpus_digest(cases: tuple[FuzzCase, ...]) -> str:

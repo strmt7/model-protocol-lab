@@ -229,9 +229,9 @@ import unicodedata
 from typing import Any
 
 from .core import InternalInvariantError, InvalidInputError, ProtocolViolationError
+from .instrumentkernel import derive_namespaced, fingerprint_of, fingerprint_of_unsorted
 from .instrumentkernel import digest_ids as digest_ids
 from .instrumentkernel import digest_text as digest_text
-from .instrumentkernel import fingerprint_of, fingerprint_of_unsorted
 
 __all__ = [
     "ARM_CODEPOINTS",
@@ -519,8 +519,7 @@ def _derive(seed: int, index: int, slot: int, counter: int) -> int:
     """One frozen draw (amendment A1): the SHA-256 derivation
     with its digest-to-integer conversion pinned exactly.
     """
-    material = f"{seed}|invisiblechars|{index}|{slot}|{counter}"
-    return int.from_bytes(hashlib.sha256(material.encode("ascii")).digest()[:8], "big")
+    return derive_namespaced(seed, "invisiblechars", index, slot, counter)
 
 
 class RedrawExhausted(Exception):

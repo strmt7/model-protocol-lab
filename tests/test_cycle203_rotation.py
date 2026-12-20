@@ -1784,3 +1784,18 @@ class TestMainDispatchGap(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ClassifyRotationGuardTests(unittest.TestCase):
+    def test_mirror_flips_cannot_exceed_mirror_pairs(self):
+        """Mirror flips beyond the paired mirror count are impossible.
+
+        Spec: classify_rotation's discordance guard raises
+        ProtocolViolationError("invalid_discordance_counts") for
+        count tuples no completed run can produce.
+        """
+        from model_protocol_lab import rotation
+        from model_protocol_lab.core import ProtocolViolationError
+
+        with self.assertRaises(ProtocolViolationError):
+            rotation.classify_rotation(0, 0, 0, 0, 0, 0, 1)

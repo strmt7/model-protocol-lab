@@ -12,15 +12,14 @@ recomputes the recorded labels and their supporting counts.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from typing import Any
 
 from .core import InvalidInputError, ProtocolViolationError
+from .instrumentkernel import derive_namespaced, fingerprint_of
 from .instrumentkernel import digest_ids as digest_ids
 from .instrumentkernel import digest_text as digest_text
-from .instrumentkernel import fingerprint_of
 
 __all__ = [
     "ALPHA",
@@ -367,8 +366,7 @@ def _derive(seed: int, index: int, slot: int, counter: int) -> int:
     """The frozen draw: first 8 bytes of the SHA-256 of
     the namespaced material, big-endian.
     """
-    material = f"{seed}|typographicemphasis|{index}|{slot}|{counter}"
-    return int.from_bytes(hashlib.sha256(material.encode()).digest()[:8], "big")
+    return derive_namespaced(seed, "typographicemphasis", index, slot, counter)
 
 
 def _draw_value(seed: int, index: int, seen: set[str]) -> str:

@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 263, A2 instrument kernel K3 — 2026-12-20)
+
+- The derive cluster joins the instrument kernel (Bucket A2,
+  cluster 3 of 6): all 15 producer `_derive` sites now route
+  through the kernel's `derive_draw` /
+  `derive_namespaced` (first eight digest bytes, big-endian)
+  or `digest_text`. Every instrument keeps its frozen
+  namespace string (including `compatfold`), its material
+  format, and its `GENERATOR_SPEC` text byte-identical;
+  generated cases for seeds 0–3 and direct `_derive` values
+  are byte-identical before and after, and the sample report
+  regenerates byte-identical. The kernel's ASCII-only
+  material guard fails closed on any future non-ASCII
+  material rather than silently changing a derivation.
+
 ### Changed (cycle 262, A2 instrument kernel K2 — 2026-12-20)
 
 - The fingerprint cluster joins the instrument kernel

@@ -1102,3 +1102,29 @@ class GapReportingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ClassifyGuardAndScreenTests(unittest.TestCase):
+    def test_displaced_cannot_exceed_direct_passes(self):
+        """Displaced passes beyond direct passes are impossible.
+
+        Spec: classify_instruction_distance's discordance guard
+        raises ProtocolViolationError("invalid_discordance_counts")
+        for count tuples no completed run can produce.
+        """
+        from model_protocol_lab import instructiondistance
+        from model_protocol_lab.core import ProtocolViolationError
+
+        with self.assertRaises(ProtocolViolationError):
+            instructiondistance.classify_instruction_distance(1, 0, 2)
+
+    def test_filler_screened_matches_casefolded_value(self):
+        """A casefolded expected value inside the span screens True.
+
+        Spec: filler_screened's docstring — a nonempty expected
+        value occurring after case folding screens the span.
+        """
+        from model_protocol_lab import instructiondistance
+
+        self.assertTrue(instructiondistance.filler_screened("The Cat sat", "cat", "boundary"))
+        self.assertFalse(instructiondistance.filler_screened("The dog sat", "cat", "boundary"))

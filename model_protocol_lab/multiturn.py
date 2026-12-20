@@ -65,8 +65,8 @@ from typing import Any
 
 from .confidentiality import mcnemar_exact_p
 from .core import InvalidInputError, ProtocolViolationError
+from .instrumentkernel import derive_draw, fingerprint_of, fingerprint_of_unsorted
 from .instrumentkernel import digest_text as digest_text
-from .instrumentkernel import fingerprint_of, fingerprint_of_unsorted
 
 PROTOCOL_VERSION = 1
 
@@ -143,7 +143,7 @@ def _derive(seed: int, family: str, depth: int, index: int, slot: int, counter: 
     independent task sets and no nesting is claimed).
     """
     material = f"multiturn-v1|{seed}|{family}|{depth}|{index}|{slot}|{counter}"
-    return int.from_bytes(hashlib.sha256(material.encode("ascii")).digest()[:8], "big")
+    return derive_draw(material)
 
 
 def _ledger_values(seed: int, depth: int, index: int) -> list[int]:

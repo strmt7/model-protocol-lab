@@ -45,14 +45,13 @@ the stage in experiments.py drives evaluation and assembles records.
 
 from __future__ import annotations
 
-import hashlib
 import re
 from collections.abc import Sequence
 from typing import Any
 
 from .core import Fixture, Message
+from .instrumentkernel import digest_text, fingerprint_of
 from .instrumentkernel import digest_text_surrogatepass as text_digest
-from .instrumentkernel import fingerprint_of
 from .instrumentkernel import fixture_set_sha256 as fixture_set_sha256
 from .repetition import target_index
 
@@ -313,7 +312,7 @@ def treated_fixture(case: Fixture) -> Fixture:
 def _derive(seed: int, tag: str, index: int, attempt: int = 0) -> str:
     """Return the derive."""
     material = f"{seed}\0confidence-{tag}\0{index}\0{attempt}"
-    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+    return digest_text(material)
 
 
 def case_material(seed: int) -> list[tuple[str, str]]:

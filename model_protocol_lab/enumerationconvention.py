@@ -18,9 +18,9 @@ import re
 from typing import Any
 
 from .core import InvalidInputError, ProtocolViolationError
+from .instrumentkernel import derive_namespaced, fingerprint_of, fingerprint_of_unsorted
 from .instrumentkernel import digest_ids as digest_ids
 from .instrumentkernel import digest_text as digest_text
-from .instrumentkernel import fingerprint_of, fingerprint_of_unsorted
 
 __all__ = [
     "ARM_KEYS",
@@ -351,8 +351,7 @@ class RedrawExhausted(Exception):
 
 def _derive(seed: int, index: int, slot: int, counter: int) -> int:
     """The frozen SHA-256 draw (design section 3)."""
-    material = f"{seed}|enumerationconvention|{index}|{slot}|{counter}"
-    return int.from_bytes(hashlib.sha256(material.encode("ascii")).digest()[:8], "big")
+    return derive_namespaced(seed, "enumerationconvention", index, slot, counter)
 
 
 def _build_case(seed: int, index: int, seen: set[str]) -> dict[str, Any]:
