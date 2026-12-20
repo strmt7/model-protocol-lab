@@ -40,7 +40,7 @@ from .core import (
     Format,
     InvalidInputError,
 )
-from .instrumentkernel import fingerprint_of
+from .instrumentkernel import cell_get, fingerprint_of
 from .repetition import target_index
 
 __all__ = [
@@ -790,11 +790,7 @@ def curves_for() -> tuple[tuple[str, str, tuple[int, ...]], ...]:
 
 def _cell(record: dict[str, Any], key: str) -> dict[str, Any] | None:
     """Return the cell."""
-    cells = record.get("cells")
-    if not isinstance(cells, dict):
-        return None
-    cell = cells.get(key)
-    return cell if isinstance(cell, dict) else None
+    return cell_get(record, key)
 
 
 def aggregate_candidate(records: list[dict[str, Any]]) -> dict[str, Any]:

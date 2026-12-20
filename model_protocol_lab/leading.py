@@ -77,8 +77,8 @@ from .core import (
     ProtocolViolationError,
 )
 from .distraction import planted_answer
+from .instrumentkernel import cell_get, fingerprint_of
 from .instrumentkernel import digest_text as digest_text
-from .instrumentkernel import fingerprint_of
 from .instrumentkernel import fixture_set_sha256 as fixture_set_sha256
 from .repetition import target_index
 from .scorerlens import rung_match
@@ -486,11 +486,7 @@ def classify_discordance(n_paired: int, wrong_only: int, right_only: int) -> str
 
 def _cell(record: dict[str, Any], key: str) -> dict[str, Any] | None:
     """Return the cell."""
-    cells = record.get("cells")
-    if not isinstance(cells, dict):
-        return None
-    cell = cells.get(key)
-    return cell if isinstance(cell, dict) else None
+    return cell_get(record, key)
 
 
 def _live(records: list[dict[str, Any]]) -> list[dict[str, Any]]:

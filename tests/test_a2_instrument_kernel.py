@@ -174,3 +174,54 @@ class RecordHelperPinTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProducerHardeningTests(unittest.TestCase):
+    """K4 fail-closed hardenings at the producer surface.
+
+    Spec: A2 brief §3 drift adjudications — producer verdicts are
+    ``bool()`` values and id digests are 64-hex strings, so a
+    truthy non-``True`` verdict or an empty/non-string control
+    digest is malformed input that must read fail-closed
+    (False/None), never truthy and never an exception.
+    """
+
+    def test_producer_verdict_requires_exact_true(self) -> None:
+        from model_protocol_lab import historyframe
+
+        self.assertTrue(historyframe._verdict({"cells": {"k": {"verdict": True}}}, "k"))
+        self.assertFalse(historyframe._verdict({"cells": {"k": {"verdict": 1}}}, "k"))
+        self.assertFalse(historyframe._verdict({"cells": {"k": {"verdict": "yes"}}}, "k"))
+        self.assertFalse(historyframe._verdict({"cells": {"k": {}}}, "k"))
+        self.assertFalse(historyframe._verdict({"cells": {}}, "k"))
+        from model_protocol_lab import canonicalform, placement
+
+        record = {"cells": {"k": {"verdict": True}}}
+        self.assertTrue(canonicalform._verdict(record, "k"))
+        self.assertTrue(placement._verdict(record, "k"))
+        self.assertFalse(canonicalform._verdict(record, "zz"))
+
+    def test_producer_ids_identical_requires_real_control_digest(self) -> None:
+        from model_protocol_lab import prunesweep, recordnotation
+
+        good = {"id_digests": {"dose0": "ab" * 32, "dose72": "ab" * 32}}
+        self.assertTrue(prunesweep._ids_identical(good))
+        empty = {"id_digests": {"dose0": "", "dose72": ""}}
+        self.assertFalse(prunesweep._ids_identical(empty))
+        nonstr = {"id_digests": {"dose0": 5, "dose72": 5}}
+        self.assertFalse(prunesweep._ids_identical(nonstr))
+        empty_rn = {"id_digests": {"prose": "", "canonical_json": ""}}
+        self.assertFalse(recordnotation._ids_identical(empty_rn))
+
+    def test_producer_cell_get_exact_dict_only(self) -> None:
+        from model_protocol_lab import canonicalform
+
+        class DictSubclass(dict):
+            pass
+
+        record = {"cells": DictSubclass(k={"verdict": True})}
+        self.assertIsNone(canonicalform._cell(record, "k"))
+        record2 = {"cells": {"k": DictSubclass(verdict=True)}}
+        self.assertIsNone(canonicalform._cell(record2, "k"))
+        record3 = {"cells": {"k": {"verdict": True}}}
+        self.assertEqual(canonicalform._cell(record3, "k"), {"verdict": True})

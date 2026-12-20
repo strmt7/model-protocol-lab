@@ -64,9 +64,9 @@ import json
 from typing import Any
 
 from .core import InternalInvariantError, InvalidInputError, ProtocolViolationError
+from .instrumentkernel import cell_get, fingerprint_of, fingerprint_of_unsorted, rate
 from .instrumentkernel import digest_ids as digest_ids
 from .instrumentkernel import digest_text as digest_text
-from .instrumentkernel import fingerprint_of, fingerprint_of_unsorted
 
 PROTOCOL_VERSION = 1
 
@@ -519,11 +519,7 @@ def classify_negation(direct_passes: int, joint: int) -> str:
 
 def _cell(record: dict[str, Any], key: str) -> dict[str, Any] | None:
     """Return the cell."""
-    cells = record.get("cells")
-    if not isinstance(cells, dict):
-        return None
-    cell = cells.get(key)
-    return cell if isinstance(cell, dict) else None
+    return cell_get(record, key)
 
 
 def _expected(record: dict[str, Any], arm: str) -> str:
@@ -536,7 +532,7 @@ def _expected(record: dict[str, Any], arm: str) -> str:
 
 def _rate(numerator: int, denominator: int) -> float | None:
     """Return the rate."""
-    return (numerator / denominator) if denominator else None
+    return rate(numerator, denominator)
 
 
 def aggregate_candidate(records: list[dict[str, Any]]) -> dict[str, Any]:

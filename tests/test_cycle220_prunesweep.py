@@ -2247,3 +2247,59 @@ class GeneratorDomainTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ClassifyDecisionGuardTests(unittest.TestCase):
+    def test_drop_cases_cannot_exceed_direct_passes(self):
+        """Drop cases beyond direct passes are impossible.
+
+        Spec: classify_decision's discordance guard raises
+        ProtocolViolationError("invalid_discordance_counts").
+        """
+        from model_protocol_lab import prunesweep
+        from model_protocol_lab.core import ProtocolViolationError
+
+        with self.assertRaises(ProtocolViolationError):
+            prunesweep.classify_decision(1, 2, 0)
+
+
+class ValidateCaseRejectionTests(unittest.TestCase):
+    def test_validate_case_rejects_malformed_cases(self):
+        """Context and fact word-count guards reject malformed cases.
+
+        Spec: validate_case requires every context sentence to
+        carry WORDS_PER_SENTENCE words and the fact sentence
+        FACT_WORDS words; a generated case passes.
+        """
+        import copy
+        from unittest import mock
+
+        from model_protocol_lab import prunesweep as ps
+
+        case = ps.generate_cases(0)[0]
+        self.assertTrue(ps.validate_case(case, 0))
+
+        def validate(mutated):
+            # Regeneration equality is validate_case's first
+            # guard; patching generate_case to return the mutated
+            # case exercises the downstream invariant guards the
+            # way a drifting generator would reach them.
+            with mock.patch.object(ps, "generate_case", return_value=mutated):
+                return ps.validate_case(mutated, 0)
+
+        bad_context = copy.deepcopy(case)
+        sentences = list(case["context_sentences"])
+        sentences[0] = "one two"
+        bad_context["context_sentences"] = tuple(sentences)
+        self.assertFalse(validate(bad_context))
+        bad_fact = copy.deepcopy(case)
+        bad_fact["fact_sentence"] = "too short"
+        self.assertFalse(validate(bad_fact))
+        spelled = copy.deepcopy(case)
+        sentences = list(case["context_sentences"])
+        for i, word in enumerate(("arch", "meadow", "birch", "evening", "river")):
+            parts = sentences[i].split(" ")
+            parts[0] = word
+            sentences[i] = " ".join(parts)
+        spelled["context_sentences"] = tuple(sentences)
+        self.assertFalse(validate(spelled))

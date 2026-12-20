@@ -6,6 +6,33 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 264, A2 instrument kernel K4 — 2026-12-20)
+
+- The cell family joins the instrument kernel (Bucket A2,
+  cluster 4 of 6): `_cell`/`_cell_get`, `_verdict`,
+  `_detail`/`_detail_get`, `_rate`, `_ids_identical`,
+  `decompose_pair`, the three-argument `classify_headline`
+  wrappers, and `_selection_over` now delegate to the
+  kernel's `cell_get`, `cell_verdict`, `cell_detail`, `rate`,
+  `ids_identical`, `decompose_pair`, `classify_headline`
+  (module thresholds passed explicitly), and
+  `selection_over`. Producer signatures, docstrings, control
+  keys, and thresholds are unchanged; well-formed helper
+  outputs are byte-identical before and after, and the
+  800-pair differential fuzz replication passes unedited.
+- Two fail-closed hardenings ride this cluster, each with
+  regression tests that fail on the pre-change code:
+  verdicts require the exact `True` (a missing or truthy
+  non-`True` verdict now reads False instead of raising
+  `KeyError` or passing), and id-identity requires a
+  non-empty string control digest (an empty or non-string
+  control digest no longer reads as identical). Cell access
+  is exact-type: a dict-subclass `cells` mapping — outside
+  the producer record contract — reads as no cells.
+  Producer-emitted records are unaffected: verdicts are
+  `bool()` values, digests are 64-hex strings, and records
+  carry plain dicts.
+
 ### Changed (cycle 263, A2 instrument kernel K3 — 2026-12-20)
 
 - The derive cluster joins the instrument kernel (Bucket A2,

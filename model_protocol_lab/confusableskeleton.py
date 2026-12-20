@@ -254,8 +254,19 @@ import re
 import unicodedata
 from typing import Any
 
-from .core import InvalidInputError, ProtocolViolationError
-from .instrumentkernel import derive_namespaced, fingerprint_of, fingerprint_of_unsorted
+from .core import InvalidInputError
+from .instrumentkernel import (
+    cell_detail,
+    cell_get,
+    cell_verdict,
+    derive_namespaced,
+    fingerprint_of,
+    fingerprint_of_unsorted,
+    ids_identical,
+    rate,
+)
+from .instrumentkernel import classify_headline as _kernel_classify_headline
+from .instrumentkernel import decompose_pair as decompose_pair
 from .instrumentkernel import digest_ids as digest_ids
 from .instrumentkernel import digest_text as digest_text
 
@@ -1453,30 +1464,6 @@ def _rarity_echo_or_form(text: str, expected: str, arm: str) -> str | None:
     return None
 
 
-def decompose_pair(control_cell: dict[str, Any], arm_cell: dict[str, Any]) -> str:
-    """Classify the observable difference in one discordant pair.
-
-    Parameters
-    ----------
-    control_cell : dict[str, Any]
-        Completed control response and boundary observation.
-    arm_cell : dict[str, Any]
-        Completed treated response and boundary observation.
-
-    Returns
-    -------
-    str
-        ``boundary_only`` for equal answer digests, ``exact_only`` for
-        differing digests and both boundaries present, or ``mixed``
-        otherwise.
-    """
-    if control_cell.get("answer_digest") == arm_cell.get("answer_digest"):
-        return "boundary_only"
-    if control_cell.get("boundary_found") and arm_cell.get("boundary_found"):
-        return "exact_only"
-    return "mixed"
-
-
 def classify_headline(control_passes: int, wrong_values: int, n_incomplete: int) -> str:
     """Classify the paired counts using the frozen completion guard.
 
@@ -1507,54 +1494,34 @@ def classify_headline(control_passes: int, wrong_values: int, n_incomplete: int)
     # Count-domain validation (movement review lane E F3):
     # impossible counts must fail closed, never earn a
     # substantive label.
-    if (
-        type(control_passes) is not int
-        or type(wrong_values) is not int
-        or type(n_incomplete) is not int
-        or control_passes < 0
-        or wrong_values < 0
-        or n_incomplete < 0
-        or wrong_values > control_passes
-    ):
-        raise ProtocolViolationError("invalid_discordance_counts")
-    if n_incomplete > MAX_INCOMPLETE:
-        return "insufficient"
-    if control_passes < MIN_D:
-        return "insufficient"
-    if wrong_values >= MIN_J:
-        return "discordant_asymmetric"
-    if wrong_values == 0:
-        return "no_discordance_observed" if n_incomplete == 0 else "insufficient"
-    return "below_threshold" if wrong_values + n_incomplete < MIN_J else "insufficient"
+    return _kernel_classify_headline(
+        control_passes,
+        wrong_values,
+        n_incomplete,
+        min_d=MIN_D,
+        min_j=MIN_J,
+        max_incomplete=MAX_INCOMPLETE,
+    )
 
 
 def _cell(record: dict[str, Any], key: str) -> dict[str, Any] | None:
     """Return the cell."""
-    cells = record.get("cells")
-    if not isinstance(cells, dict):
-        return None
-    cell = cells.get(key)
-    return cell if isinstance(cell, dict) else None
+    return cell_get(record, key)
 
 
 def _detail(record: dict[str, Any], key: str) -> str:
     """Return the detail."""
-    details = record.get("cell_details")
-    if not isinstance(details, dict):
-        return ""
-    detail = details.get(key, "")
-    return detail if type(detail) is str else ""
+    return cell_detail(record, key)
 
 
 def _rate(numerator: int, denominator: int) -> float | None:
     """Return the rate."""
-    return (numerator / denominator) if denominator else None
+    return rate(numerator, denominator)
 
 
 def _verdict(record: dict[str, Any], key: str) -> bool:
     """Return the verdict."""
-    cell = _cell(record, key)
-    return bool(cell is not None and cell["verdict"])
+    return cell_verdict(_cell(record, key))
 
 
 def _ids_identical(record: dict[str, Any], arm: str) -> bool:
@@ -1564,11 +1531,7 @@ def _ids_identical(record: dict[str, Any], arm: str) -> bool:
     or not either generation completed -- the pinned guard
     domain).
     """
-    digests = record.get("id_digests")
-    if not isinstance(digests, dict):
-        return False
-    control = digests.get("control")
-    return type(control) is str and control != "" and control == digests.get(arm)
+    return ids_identical(record, "control", arm)
 
 
 def aggregate_candidate(

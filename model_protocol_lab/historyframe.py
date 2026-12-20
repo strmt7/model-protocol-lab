@@ -22,9 +22,17 @@ import math
 from typing import TYPE_CHECKING, Any
 
 from .core import InvalidInputError, ProtocolViolationError
+from .instrumentkernel import (
+    cell_detail,
+    cell_get,
+    cell_verdict,
+    fingerprint_of,
+    rate,
+    selection_over,
+)
+from .instrumentkernel import decompose_pair as decompose_pair
 from .instrumentkernel import digest_ids as digest_ids
 from .instrumentkernel import digest_text as digest_text
-from .instrumentkernel import fingerprint_of
 
 if TYPE_CHECKING:
     from .core import Format
@@ -725,29 +733,6 @@ def classify_history_frame(n: int, own_only: int, foreign_only: int) -> str:
     return "below_threshold"
 
 
-def decompose_pair(own_cell: dict[str, Any], foreign_cell: dict[str, Any]) -> str:
-    """Classify a discordant pair by answer and boundary evidence.
-
-    Parameters
-    ----------
-    own_cell
-        Completed record for the candidate’s history frame.
-    foreign_cell
-        Completed record for the donor’s history frame.
-
-    Returns
-    -------
-    str
-        boundary_only when answer digests match, exact_only when they differ
-        and both boundaries were found, or mixed.
-    """
-    if own_cell.get("answer_digest") == foreign_cell.get("answer_digest"):
-        return "boundary_only"
-    if own_cell.get("boundary_found") and foreign_cell.get("boundary_found"):
-        return "exact_only"
-    return "mixed"
-
-
 def random_labeller_fire_rate(n: int) -> float:
     """Calculate the random-labeller false-label probability.
 
@@ -799,8 +784,8 @@ def familywise_expectation(rates: list[float]) -> dict[str, Any]:
     """
     expected = sum(rates)
     survival = 1.0
-    for rate in rates:
-        survival *= 1.0 - rate
+    for survival_rate in rates:
+        survival *= 1.0 - survival_rate
     return {
         "decisions": len(rates),
         "expected_false_labels": expected,
@@ -810,25 +795,17 @@ def familywise_expectation(rates: list[float]) -> dict[str, Any]:
 
 def _cell(record: dict[str, Any], key: str) -> dict[str, Any] | None:
     """Return the cell."""
-    cells = record.get("cells")
-    if not isinstance(cells, dict):
-        return None
-    cell = cells.get(key)
-    return cell if isinstance(cell, dict) else None
+    return cell_get(record, key)
 
 
 def _detail(record: dict[str, Any], key: str) -> str:
     """Return the detail."""
-    details = record.get("cell_details")
-    if not isinstance(details, dict):
-        return ""
-    detail = details.get(key, "")
-    return detail if type(detail) is str else ""
+    return cell_detail(record, key)
 
 
 def _rate(numerator: int, denominator: int) -> float | None:
     """Return the rate."""
-    return (numerator / denominator) if denominator else None
+    return rate(numerator, denominator)
 
 
 def _contrast_aggregate(records: list[dict[str, Any]], contrast: str) -> dict[str, Any]:
@@ -1051,8 +1028,7 @@ def _verdict(record: dict[str, Any], key: str) -> bool:
     did not complete. (On a completed-restricted set this is
     exactly the cell's verdict.)
     """
-    cell = _cell(record, key)
-    return bool(cell is not None and cell["verdict"])
+    return cell_verdict(_cell(record, key))
 
 
 def _selection_over(
@@ -1066,28 +1042,7 @@ def _selection_over(
     sets differ across candidates (canonical-form's
     ``_selection_over``, mirrored).
     """
-    completed_sets: list[frozenset[str]] = []
-    all_pass: dict[str, bool | None] = {}
-    for name, records in records_by_candidate.items():
-        completed = frozenset(
-            str(record["fixture"])
-            for record in records
-            if record["fixture"] in fixtures and _cell(record, key) is not None
-        )
-        completed_sets.append(completed)
-        if not completed:
-            return None
-        all_pass[name] = all(
-            _verdict(record, key) for record in records if record["fixture"] in completed
-        )
-    if len(set(completed_sets)) > 1:
-        return None
-    passers = [name for name, ok in all_pass.items() if ok]
-    if len(passers) == 1:
-        return {"decision": "selected", "winner": passers[0]}
-    if len(passers) > 1:
-        return {"decision": "ambiguous", "winner": None}
-    return {"decision": "no_candidate", "winner": None}
+    return selection_over(records_by_candidate, key, fixtures)
 
 
 def arm_selection(

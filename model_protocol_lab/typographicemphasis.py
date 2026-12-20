@@ -17,6 +17,7 @@ import re
 from typing import Any
 
 from .core import InvalidInputError, ProtocolViolationError
+from .instrumentkernel import decompose_pair as decompose_pair
 from .instrumentkernel import derive_namespaced, fingerprint_of
 from .instrumentkernel import digest_ids as digest_ids
 from .instrumentkernel import digest_text as digest_text
@@ -868,30 +869,6 @@ def decompose_cell(cell: dict[str, Any], expected: str, arm: str) -> str:
     if text != expected and strip_marks(text, arm) == expected:
         return "form_only"
     return "non_answer"
-
-
-def decompose_pair(control_cell: dict[str, Any], arm_cell: dict[str, Any]) -> str:
-    """Classify the observable difference in a completed pair.
-
-    Parameters
-    ----------
-    control_cell : dict[str, Any]
-        Recorded answer digest and boundary flag for the baseline.
-    arm_cell : dict[str, Any]
-        Corresponding record for the treated arm.
-
-    Returns
-    -------
-    str
-        ``boundary_only`` for equal answer digests, ``exact_only`` for
-        different digests with both boundaries found, or ``mixed``
-        otherwise.
-    """
-    if control_cell.get("answer_digest") == arm_cell.get("answer_digest"):
-        return "boundary_only"
-    if control_cell.get("boundary_found") and arm_cell.get("boundary_found"):
-        return "exact_only"
-    return "mixed"
 
 
 def pc_gate_passed(info_passes: int, margin_base: int, margin_harm: int, n_incomplete: int) -> bool:

@@ -2355,3 +2355,35 @@ class GeneratorDomainTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ValidateCaseRejectionTests(unittest.TestCase):
+    def test_validate_case_rejects_malformed_cases(self):
+        """Each structural guard in _validate_case rejects its mutation.
+
+        Spec: _validate_case's guards (fixture id form, index
+        binding, topic binding, position membership, topic-list
+        shape and order) fail closed on malformed cases; a
+        generated case passes.
+        """
+        import copy
+
+        from model_protocol_lab import enumerationconvention as ec
+
+        case = ec.generate_cases(0)[0]
+        self.assertTrue(ec._validate_case(case))
+
+        def mutated(**changes):
+            clone = copy.deepcopy(case)
+            clone.update(changes)
+            return ec._validate_case(clone)
+
+        self.assertFalse(mutated(fixture_id="nope"))
+        self.assertFalse(mutated(fixture_id="enumerationconvention-0"))
+        self.assertFalse(mutated(index=99))
+        self.assertFalse(mutated(topic="nope"))
+        self.assertFalse(mutated(position=99))
+        self.assertFalse(mutated(topics=[]))
+        self.assertFalse(mutated(topics=list(reversed(case["topics"]))))
+        self.assertFalse(mutated(question="What?"))
+        self.assertFalse(mutated(values=["a"] * len(case["values"])))

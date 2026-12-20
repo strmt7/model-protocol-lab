@@ -1234,3 +1234,23 @@ class SignTestDomainTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DescribeOrderedExtrasTests(unittest.TestCase):
+    def test_describe_ordered_reports_key_policy(self):
+        """The description states whether other keys are allowed.
+
+        Spec: describe_ordered's tail reports "no other keys
+        allowed" exactly when additionalProperties is False,
+        and "other keys allowed" otherwise.
+        """
+        from model_protocol_lab import fieldorder as fo
+
+        schema = {
+            "properties": {"a": {"type": "string"}},
+            "required": ["a"],
+            "additionalProperties": True,
+        }
+        self.assertIn("other keys allowed", fo.describe_ordered(schema, ["a"]))
+        closed = dict(schema, additionalProperties=False)
+        self.assertIn("no other keys allowed", fo.describe_ordered(closed, ["a"]))

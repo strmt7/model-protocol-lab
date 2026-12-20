@@ -64,6 +64,7 @@ from typing import Any
 
 from .core import InvalidInputError, ProtocolViolationError
 from .instrumentkernel import digest_text as digest_text
+from .instrumentkernel import rate
 from .structured import _canonical_json
 
 #: Arms in canonical order.
@@ -856,7 +857,7 @@ def sign_test_p(n_pos: int, n_neg: int) -> float:
 
 def _rate(correct: int, n: int) -> float | None:
     """Return the rate."""
-    return correct / n if n else None
+    return rate(correct, n)
 
 
 def _decision(n_first_only: int, n_last_only: int) -> dict[str, Any]:

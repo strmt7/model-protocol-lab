@@ -2348,3 +2348,42 @@ class GeneratorDomainTests(unittest.TestCase):
         self.assertEqual(
             cf.generate_case(0, 0)["fixture_id"], cf.generate_cases(0)[0]["fixture_id"]
         )
+
+
+class ValidateCaseRejectionTests(unittest.TestCase):
+    def test_validate_case_rejects_malformed_cases(self):
+        """Each structural guard in _validate_case rejects its mutation.
+
+        Spec: _validate_case's guards (fixture id form, topic
+        binding, value/expected identity, ASCII value grammar,
+        word/number ranges, neutral indices, member classes)
+        fail closed on malformed cases; a generated case passes.
+        """
+        import copy
+
+        from model_protocol_lab import compatibilityform as cf
+
+        case = cf.generate_cases(0)[0]
+        self.assertTrue(cf._validate_case(case))
+
+        def mutated(**changes):
+            clone = copy.deepcopy(case)
+            clone.update(changes)
+            return cf._validate_case(clone)
+
+        self.assertFalse(mutated(fixture_id="nope-00"))
+        self.assertFalse(mutated(fixture_id="compatibilityform-0"))
+        self.assertFalse(mutated(topic="nope"))
+        self.assertFalse(mutated(expected="cedar-0000"))
+        self.assertFalse(mutated(value="é-1234", expected="é-1234"))
+        self.assertFalse(mutated(value="zzzz-1234", expected="zzzz-1234"))
+        self.assertFalse(mutated(neutral_indices=[1, 1]))
+        self.assertFalse(mutated(members={}))
+        members = dict(case["members"])
+        members["katakana"] = 999999
+        self.assertFalse(mutated(members=members))
+        members = dict(case["members"])
+        members["katakana"] = "x"
+        self.assertFalse(mutated(members=members))
+        self.assertFalse(mutated(value="cedar-10000", expected="cedar-10000"))
+        self.assertFalse(mutated(neutral_indices="x"))

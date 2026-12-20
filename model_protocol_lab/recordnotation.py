@@ -181,9 +181,18 @@ import re
 from typing import Any
 
 from .core import InvalidInputError, ProtocolViolationError
+from .instrumentkernel import (
+    cell_detail,
+    cell_get,
+    cell_verdict,
+    fingerprint_of,
+    fingerprint_of_unsorted,
+    ids_identical,
+    rate,
+)
+from .instrumentkernel import decompose_pair as decompose_pair
 from .instrumentkernel import digest_ids as digest_ids
 from .instrumentkernel import digest_text as digest_text
-from .instrumentkernel import fingerprint_of, fingerprint_of_unsorted
 
 __all__ = [
     "ANSWER_FIELD",
@@ -819,57 +828,24 @@ def decompose_cell(cell: dict[str, Any], expected_digest: str) -> str:
     return "other_failure"
 
 
-def decompose_pair(prose_cell: dict[str, Any], json_cell: dict[str, Any]) -> str:
-    """Classify the observable difference between the two notation arms.
-
-    Parameters
-    ----------
-    prose_cell : dict[str, Any]
-        Completed prose-arm observation.
-    json_cell : dict[str, Any]
-        Completed JSON-arm observation.
-
-    Returns
-    -------
-    str
-        ``boundary_only`` for equal answer digests, ``exact_only`` for
-        differing digests and both boundaries present, or ``mixed``
-        otherwise.
-    """
-    if prose_cell.get("answer_digest") == json_cell.get("answer_digest"):
-        return "boundary_only"
-    if prose_cell.get("boundary_found") and json_cell.get("boundary_found"):
-        return "exact_only"
-    return "mixed"
-
-
 def _cell(record: dict[str, Any], key: str) -> dict[str, Any] | None:
     """Return the cell."""
-    cells = record.get("cells")
-    if not isinstance(cells, dict):
-        return None
-    cell = cells.get(key)
-    return cell if isinstance(cell, dict) else None
+    return cell_get(record, key)
 
 
 def _detail(record: dict[str, Any], key: str) -> str:
     """Return the detail."""
-    details = record.get("cell_details")
-    if not isinstance(details, dict):
-        return ""
-    detail = details.get(key, "")
-    return detail if type(detail) is str else ""
+    return cell_detail(record, key)
 
 
 def _rate(numerator: int, denominator: int) -> float | None:
     """Return the rate."""
-    return (numerator / denominator) if denominator else None
+    return rate(numerator, denominator)
 
 
 def _verdict(record: dict[str, Any], key: str) -> bool:
     """Return the verdict."""
-    cell = _cell(record, key)
-    return bool(cell is not None and cell["verdict"])
+    return cell_verdict(_cell(record, key))
 
 
 def _screened(record: dict[str, Any]) -> bool:
@@ -886,12 +862,7 @@ def _ids_identical(record: dict[str, Any]) -> bool:
     identically, so the pair is a rendering anomaly, not a
     measurement.
     """
-    digests = record.get("id_digests")
-    if not isinstance(digests, dict):
-        return False
-    return digests.get("prose") is not None and digests.get("prose") == digests.get(
-        "canonical_json"
-    )
+    return ids_identical(record, "prose", "canonical_json")
 
 
 def _reject_constant(value: str) -> Any:

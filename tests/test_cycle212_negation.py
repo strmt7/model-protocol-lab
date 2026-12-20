@@ -777,3 +777,22 @@ class CliTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NegationGuardTests(unittest.TestCase):
+    def test_label_arm_and_seed_guards_fail_closed(self):
+        """Unknown labels, arms, and non-int seeds are refused.
+
+        Spec: other_label accepts only first/second, arm_content
+        only the fixed arms, and cases_for only int seeds; each
+        raises InvalidInputError otherwise.
+        """
+        from model_protocol_lab import negation
+        from model_protocol_lab.core import InvalidInputError
+
+        with self.assertRaises(InvalidInputError):
+            negation.other_label("third")
+        with self.assertRaises(InvalidInputError):
+            negation.arm_content("bogus", "a", "b")
+        with self.assertRaises(InvalidInputError):
+            negation.cases_for("x")

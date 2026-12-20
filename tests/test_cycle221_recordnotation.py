@@ -1893,3 +1893,28 @@ class GeneratorDomainTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ValidateCaseRejectionTests(unittest.TestCase):
+    def test_validate_case_rejects_malformed_cases(self):
+        """Value grammar, key uniqueness, and query guards reject.
+
+        Spec: validate_case requires table values in the frozen
+        word-number grammar, unique record keys, and an
+        in-range query index; a generated case passes.
+        """
+        import copy
+
+        from model_protocol_lab import recordnotation as rn
+
+        case = rn.generate_cases(0)[0]
+        self.assertTrue(rn.validate_case(case, 0))
+        bad_value = copy.deepcopy(case)
+        bad_value["table"][0]["code"] = "not a value!"
+        self.assertFalse(rn.validate_case(bad_value, 0))
+        dup_keys = copy.deepcopy(case)
+        dup_keys["table"][1][rn.KEY_FIELD] = dup_keys["table"][0][rn.KEY_FIELD]
+        self.assertFalse(rn.validate_case(dup_keys, 0))
+        bad_query = copy.deepcopy(case)
+        bad_query["query_index"] = 99
+        self.assertFalse(rn.validate_case(bad_query, 0))

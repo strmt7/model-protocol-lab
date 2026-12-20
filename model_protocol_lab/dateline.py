@@ -25,8 +25,8 @@ from .core import (
     InvalidInputError,
     ProtocolViolationError,
 )
+from .instrumentkernel import cell_get, fingerprint_of
 from .instrumentkernel import digest_text as digest_text
-from .instrumentkernel import fingerprint_of
 from .instrumentkernel import fixture_set_sha256 as fixture_set_sha256
 from .repetition import _filler_order, target_index
 from .scorerlens import rung_match
@@ -780,11 +780,7 @@ def classify_pair(n_paired: int, a_only: int, b_only: int) -> str:
 
 def _cell(record: dict[str, Any], key: str) -> dict[str, Any] | None:
     """Return the cell."""
-    cells = record.get("cells")
-    if not isinstance(cells, dict):
-        return None
-    cell = cells.get(key)
-    return cell if isinstance(cell, dict) else None
+    return cell_get(record, key)
 
 
 def live_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:

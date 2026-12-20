@@ -136,10 +136,18 @@ from typing import Any
 
 from .confidentiality import mcnemar_exact_p
 from .core import InternalInvariantError, InvalidInputError, ProtocolViolationError
+from .instrumentkernel import (
+    cell_detail,
+    cell_get,
+    cell_verdict,
+    fingerprint_of,
+    fingerprint_of_unsorted,
+    ids_identical,
+    rate,
+)
 from .instrumentkernel import digest_ids as digest_ids
 from .instrumentkernel import digest_text as _sha
 from .instrumentkernel import digest_text as digest_text
-from .instrumentkernel import fingerprint_of, fingerprint_of_unsorted
 
 __all__ = [
     "ARM_KEYS",
@@ -985,25 +993,17 @@ def classify_decision(direct_passes: int, drop_cases: int, reverse: int) -> str:
 
 def _cell(record: dict[str, Any], key: str) -> dict[str, Any] | None:
     """Return the cell."""
-    cells = record.get("cells")
-    if not isinstance(cells, dict):
-        return None
-    cell = cells.get(key)
-    return cell if isinstance(cell, dict) else None
+    return cell_get(record, key)
 
 
 def _detail(record: dict[str, Any], key: str) -> str:
     """Return the detail."""
-    details = record.get("cell_details")
-    if not isinstance(details, dict):
-        return ""
-    detail = details.get(key, "")
-    return detail if type(detail) is str else ""
+    return cell_detail(record, key)
 
 
 def _rate(numerator: int, denominator: int) -> float | None:
     """Return the rate."""
-    return (numerator / denominator) if denominator else None
+    return rate(numerator, denominator)
 
 
 def _verdict(record: dict[str, Any], key: str) -> bool:
@@ -1011,8 +1011,7 @@ def _verdict(record: dict[str, Any], key: str) -> bool:
     did not complete. (On a completed-restricted set this is
     exactly the cell's verdict.)
     """
-    cell = _cell(record, key)
-    return bool(cell is not None and cell["verdict"])
+    return cell_verdict(_cell(record, key))
 
 
 def _screened(record: dict[str, Any]) -> bool:
@@ -1029,10 +1028,7 @@ def _ids_identical(record: dict[str, Any]) -> bool:
     tokenise identically, so the pair is a rendering anomaly,
     not a measurement.
     """
-    digests = record.get("id_digests")
-    if not isinstance(digests, dict):
-        return False
-    return digests.get("dose0") is not None and digests.get("dose0") == digests.get("dose72")
+    return ids_identical(record, "dose0", "dose72")
 
 
 def _first_flip(record: dict[str, Any]) -> str:

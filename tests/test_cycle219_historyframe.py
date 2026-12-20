@@ -1335,3 +1335,17 @@ class GapReportingTests(unittest.TestCase):
         self.assertTrue(payload["flips"])
         html = reporting.render_html({"history_frame": payload})
         self.assertIn("Flips against the primary run", html)
+
+
+class ClassifyHistoryFrameGuardTests(unittest.TestCase):
+    def test_discordant_counts_cannot_exceed_n(self):
+        """Discordant counts beyond n are impossible.
+
+        Spec: classify_history_frame's discordance guard raises
+        ProtocolViolationError("invalid_discordance_counts").
+        """
+        from model_protocol_lab import historyframe
+        from model_protocol_lab.core import ProtocolViolationError
+
+        with self.assertRaises(ProtocolViolationError):
+            historyframe.classify_history_frame(1, 2, 0)

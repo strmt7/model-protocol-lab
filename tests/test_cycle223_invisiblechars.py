@@ -1333,18 +1333,41 @@ class TestCoverageGaps(unittest.TestCase):
         self.assertEqual(headline["n_reverse"], 1)
 
     def test_aggregate_flaky_cells_continue(self):
-        """Aggregate."""
+        """Aggregate skips records whose arm cell is absent.
+
+        A record missing the arm cell hits the aggregate's
+        ``continue`` and contributes nothing to that arm's
+        population; a complete record beside it still counts.
+        A dict-subclass ``cells`` mapping is outside the producer
+        record contract (records carry plain dicts) and reads
+        fail-closed as no cells under the kernel's exact-type
+        cell access (A2 K4 adjudication).
+        """
         case = _gap_case()
-        record = _gap_record(
+        complete = _gap_record(
             case,
             {
                 "control": _cell(case["expected"], verdict=True),
                 "zwsp": _cell(case["expected"], verdict=True),
             },
         )
-        record["cells"] = _FlakyCells(record["cells"])
-        aggregates = ic.aggregate_candidate([record], [case])
+        partial = _gap_record(
+            case,
+            {"control": _cell(case["expected"], verdict=True)},
+        )
+        aggregates = ic.aggregate_candidate([complete, partial], [case])
         self.assertEqual(aggregates["headline"]["zwsp"]["n_population"], 1)
+        self.assertEqual(aggregates["headline"]["zwsp"]["control_passes"], 1)
+        subclassed = _gap_record(
+            case,
+            {
+                "control": _cell(case["expected"], verdict=True),
+                "zwsp": _cell(case["expected"], verdict=True),
+            },
+        )
+        subclassed["cells"] = _FlakyCells(subclassed["cells"])
+        aggregates = ic.aggregate_candidate([subclassed], [case])
+        self.assertEqual(aggregates["headline"]["zwsp"]["n_population"], 0)
         self.assertEqual(aggregates["headline"]["zwsp"]["control_passes"], 0)
 
     def test_stage_formats_validation(self):

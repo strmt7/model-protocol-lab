@@ -5678,12 +5678,6 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "unknown compatibility-form arm: {}",
             "InvalidInputError",
         ),
-        (
-            "classify_headline",
-            "literal",
-            "invalid_discordance_counts",
-            "ProtocolViolationError",
-        ),
     ),
     "confidentiality.py": (
         (
@@ -5753,12 +5747,6 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "literal",
             "confusable-skeleton case index out of range",
             "InvalidInputError",
-        ),
-        (
-            "classify_headline",
-            "literal",
-            "invalid_discordance_counts",
-            "ProtocolViolationError",
         ),
     ),
     "control_tokens.py": (
@@ -6023,12 +6011,6 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "fstring",
             "unknown enumeration-convention arm: {}",
             "InvalidInputError",
-        ),
-        (
-            "classify_headline",
-            "literal",
-            "invalid_discordance_counts",
-            "ProtocolViolationError",
         ),
     ),
     "faketurn.py": (
@@ -6399,12 +6381,6 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "fstring",
             "treated arm {} carries no code point",
             "InternalInvariantError",
-        ),
-        (
-            "classify_headline",
-            "literal",
-            "invalid_discordance_counts",
-            "ProtocolViolationError",
         ),
     ),
     "leading.py": (

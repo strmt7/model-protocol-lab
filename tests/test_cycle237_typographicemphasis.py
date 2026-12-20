@@ -2724,3 +2724,17 @@ class GeneratorDomainTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ClassifyHeadlineGuardTests(unittest.TestCase):
+    def test_wrong_values_cannot_exceed_control_passes(self):
+        """Wrong values beyond control passes are impossible.
+
+        Spec: classify_headline's discordance guard raises
+        ProtocolViolationError("invalid_discordance_counts").
+        """
+        from model_protocol_lab import typographicemphasis
+        from model_protocol_lab.core import ProtocolViolationError
+
+        with self.assertRaises(ProtocolViolationError):
+            typographicemphasis.classify_headline(1, 2, 0, 0, 0, 12, 0)

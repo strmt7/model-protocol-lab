@@ -1665,6 +1665,7 @@ class TestGapPassModule(unittest.TestCase):
 
         with mock.patch.object(cs, "treated_word", double_dose):
             self.assertFalse(cs.validate_case(case, 0))
+
         self.assertTrue(cs.validate_case(case, 0))
 
     @staticmethod
@@ -2254,3 +2255,71 @@ class GeneratorDomainTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ValidateCaseDoseGuardTests(unittest.TestCase):
+    def test_validate_case_rejects_wrong_mapping_and_double_dose(self):
+        """Treatment guards reject non-frozen mappings and overdoses.
+
+        Spec: validate_case requires each substituted position to
+        carry the arm's frozen mapping and exactly the arm's
+        dose (single_site: one substitution per treated word).
+        A drifting treatment function fails the screen closed.
+        """
+        from unittest import mock
+
+        from model_protocol_lab import confusableskeleton as cs
+
+        case = cs.generate_cases(0)[0]
+        self.assertTrue(cs.validate_case(case, 0))
+        real_treated = cs.treated_word
+
+        def wrong_mapping(original, arm):
+            treated = real_treated(original, arm)
+            if arm == "single_site":
+                for i, ch in enumerate(treated):
+                    if ch != original[i]:
+                        return treated[:i] + "x" + treated[i + 1 :]
+            return treated
+
+        with mock.patch.object(cs, "treated_word", wrong_mapping):
+            self.assertFalse(cs.validate_case(case, 0))
+
+        def double_dose(original, arm):
+            treated = real_treated(original, arm)
+            if arm == "single_site":
+                chars = list(treated)
+                done = 0
+                for i, ch in enumerate(original):
+                    if done < 2 and ch in cs.FROZEN_REPLACEMENTS:
+                        chars[i] = cs.FROZEN_REPLACEMENTS[ch]
+                        done += 1
+                return "".join(chars)
+            return treated
+
+        with mock.patch.object(cs, "treated_word", double_dose):
+            self.assertFalse(cs.validate_case(case, 0))
+
+    def test_validate_case_rejects_skeleton_violations(self):
+        """Skeleton guards reject drift on confusable and rarity arms.
+
+        Spec: confusable arms must preserve the skeleton form
+        and the rarity arm must move it; a skeleton function
+        that breaks either invariant fails the screen closed.
+        """
+        from unittest import mock
+
+        from model_protocol_lab import confusableskeleton as cs
+
+        case = cs.generate_cases(0)[0]
+        real_skeleton = cs.skeleton_form
+
+        def drifting(text):
+            if any(ord(ch) > 127 for ch in text):
+                return "drifted"
+            return real_skeleton(text)
+
+        with mock.patch.object(cs, "skeleton_form", drifting):
+            self.assertFalse(cs.validate_case(case, 0))
+        with mock.patch.object(cs, "skeleton_form", lambda text: "same"):
+            self.assertFalse(cs.validate_case(case, 0))

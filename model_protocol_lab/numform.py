@@ -26,7 +26,7 @@ from .core import (
     Message,
     ProtocolViolationError,
 )
-from .instrumentkernel import derive_draw, fingerprint_of, fingerprint_of_unsorted
+from .instrumentkernel import derive_draw, fingerprint_of, fingerprint_of_unsorted, rate
 from .instrumentkernel import digest_text as digest_text
 
 PROTOCOL_VERSION = 1
@@ -962,7 +962,7 @@ def cell_decomposition(record: dict[str, Any]) -> str:
 
 def _rate(numerator: int, denominator: int) -> float | None:
     """Return the rate."""
-    return (numerator / denominator) if denominator else None
+    return rate(numerator, denominator)
 
 
 def aggregate_records(records: list[dict[str, Any]], task: str, form: str) -> dict[str, Any]:

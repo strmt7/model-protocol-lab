@@ -19,7 +19,14 @@ from typing import Any
 
 from .core import InvalidInputError
 from .distraction import NEUTRAL_CORPUS
-from .instrumentkernel import derive_namespaced, fingerprint_of, fingerprint_of_unsorted
+from .instrumentkernel import (
+    cell_get,
+    cell_verdict,
+    derive_namespaced,
+    fingerprint_of,
+    fingerprint_of_unsorted,
+    selection_over,
+)
 from .instrumentkernel import digest_text as digest_text
 
 __all__ = [
@@ -647,17 +654,12 @@ def offset_measurement(
 
 def _cell(record: dict[str, Any], key: str) -> dict[str, Any] | None:
     """Return the cell."""
-    cells = record.get("cells")
-    if type(cells) is not dict:
-        return None
-    cell = cells.get(key)
-    return cell if type(cell) is dict else None
+    return cell_get(record, key)
 
 
 def _verdict(record: dict[str, Any], key: str) -> bool:
     """Return the verdict."""
-    cell = _cell(record, key)
-    return bool(cell["verdict"]) if cell is not None else False
+    return cell_verdict(_cell(record, key))
 
 
 def dose0_control(records: list[dict[str, Any]]) -> dict[str, Any]:
@@ -951,28 +953,7 @@ def _selection_over(
     on that restriction is empty or the restricted completed
     sets differ across candidates.
     """
-    completed_sets: list[frozenset[str]] = []
-    all_pass: dict[str, bool | None] = {}
-    for name, records in records_by_candidate.items():
-        completed = frozenset(
-            record["fixture"]
-            for record in records
-            if record["fixture"] in fixtures and _cell(record, key) is not None
-        )
-        completed_sets.append(completed)
-        if not completed:
-            return None
-        all_pass[name] = all(
-            _verdict(record, key) for record in records if record["fixture"] in completed
-        )
-    if len(set(completed_sets)) > 1:
-        return None
-    passers = [name for name, ok in all_pass.items() if ok]
-    if len(passers) == 1:
-        return {"decision": "selected", "winner": passers[0]}
-    if len(passers) > 1:
-        return {"decision": "ambiguous", "winner": None}
-    return {"decision": "no_candidate", "winner": None}
+    return selection_over(records_by_candidate, key, fixtures)
 
 
 def cell_selection(

@@ -57,7 +57,7 @@ from collections import Counter
 from typing import Any
 
 from .core import InvalidInputError, ProtocolViolationError
-from .instrumentkernel import derive_namespaced, fingerprint_of, fingerprint_of_unsorted
+from .instrumentkernel import derive_namespaced, fingerprint_of, fingerprint_of_unsorted, rate
 from .instrumentkernel import digest_text as digest_text
 
 __all__ = [
@@ -1017,7 +1017,7 @@ def _rate(numerator: int, denominator: int) -> float | None:
     """A rate is None iff its denominator is 0 (the tree's
     global rule); denominators are always printed beside it.
     """
-    return numerator / denominator if denominator else None
+    return rate(numerator, denominator)
 
 
 def _eligible(constraint: dict[str, Any], hashes: list[str]) -> bool:

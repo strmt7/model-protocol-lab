@@ -1128,3 +1128,18 @@ class ClassifyGuardAndScreenTests(unittest.TestCase):
 
         self.assertTrue(instructiondistance.filler_screened("The Cat sat", "cat", "boundary"))
         self.assertFalse(instructiondistance.filler_screened("The dog sat", "cat", "boundary"))
+
+
+class ArmDoseTests(unittest.TestCase):
+    def test_arm_dose_sizes(self):
+        """Sized arms carry their dose; unsized arms dose zero.
+
+        Spec: arm_dose's docstring — 256/1024 for sized arms,
+        zero for unsized arms in the fixed ARM_KEYS protocol.
+        """
+        from model_protocol_lab import instructiondistance as m
+
+        self.assertEqual(m.arm_dose("sep_256"), 256)
+        self.assertEqual(m.arm_dose("disp_1024"), 1024)
+        self.assertEqual(m.arm_dose("adj"), 0)
+        self.assertEqual(m.arm_dose("adj_after"), 0)

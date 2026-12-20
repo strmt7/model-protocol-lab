@@ -2125,3 +2125,17 @@ class TestValidatorFinalBranches(unittest.TestCase):
         payload = _fab_payload(_vrecords(behaviors=behaviors))
         self.assertTrue(_valid_leading(payload))
         self.assertTrue(payload["conditions"]["right_first_person"]["withheld"])
+
+
+class ClassifyDiscordanceGuardTests(unittest.TestCase):
+    def test_discordant_counts_cannot_exceed_paired(self):
+        """Discordant counts beyond the paired count are impossible.
+
+        Spec: classify_discordance's guard raises
+        ProtocolViolationError("invalid_discordance_counts").
+        """
+        from model_protocol_lab import leading
+        from model_protocol_lab.core import ProtocolViolationError
+
+        with self.assertRaises(ProtocolViolationError):
+            leading.classify_discordance(1, 2, 0)

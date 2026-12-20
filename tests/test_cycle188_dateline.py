@@ -1741,3 +1741,17 @@ class TestMutationGates(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ClassifyPairGuardTests(unittest.TestCase):
+    def test_discordant_counts_cannot_exceed_paired(self):
+        """Discordant counts beyond the paired count are impossible.
+
+        Spec: classify_pair's discordance guard raises
+        ProtocolViolationError("invalid_discordance_counts").
+        """
+        from model_protocol_lab import dateline
+        from model_protocol_lab.core import ProtocolViolationError
+
+        with self.assertRaises(ProtocolViolationError):
+            dateline.classify_pair(1, 2, 0)

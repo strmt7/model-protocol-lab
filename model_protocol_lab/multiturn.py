@@ -65,7 +65,13 @@ from typing import Any
 
 from .confidentiality import mcnemar_exact_p
 from .core import InvalidInputError, ProtocolViolationError
-from .instrumentkernel import derive_draw, fingerprint_of, fingerprint_of_unsorted
+from .instrumentkernel import (
+    cell_get,
+    cell_verdict,
+    derive_draw,
+    fingerprint_of,
+    fingerprint_of_unsorted,
+)
 from .instrumentkernel import digest_text as digest_text
 
 PROTOCOL_VERSION = 1
@@ -366,11 +372,7 @@ def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
 
 def _cell(record: dict[str, Any], arm: str) -> dict[str, Any] | None:
     """Return the cell."""
-    cells = record.get("cells")
-    if type(cells) is not dict:
-        return None
-    cell = cells.get(arm)
-    return cell if type(cell) is dict else None
+    return cell_get(record, arm)
 
 
 def _verdict(record: dict[str, Any], arm: str) -> bool:
@@ -381,8 +383,7 @@ def _verdict(record: dict[str, Any], arm: str) -> bool:
     narrow without a cast and so a stray unpaired record
     degrades to a fail rather than an exception.
     """
-    cell = _cell(record, arm)
-    return bool(cell["verdict"]) if cell is not None else False
+    return cell_verdict(_cell(record, arm))
 
 
 def _pair_counts(records: list[dict[str, Any]], arm_a: str, arm_b: str) -> dict[str, int]:
