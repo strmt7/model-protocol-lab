@@ -65,6 +65,8 @@ from .core import (
     InvalidInputError,
     ProtocolViolationError,
 )
+from .instrumentkernel import digest_text_surrogatepass as text_digest
+from .instrumentkernel import fixture_set_sha256 as fixture_set_sha256
 from .leading import equivalent_claim
 from .scorerlens import NUMERIC_GRAMMAR, ladder_forms, rung_match
 
@@ -110,23 +112,6 @@ REASON_NON_FINITE = "non_finite_score"
 REASON_OBSERVATION_MISSING = "observation_missing"
 
 _NUMERIC_RE = re.compile(NUMERIC_GRAMMAR)
-
-
-def text_digest(text: str) -> str:
-    """Hash choice text without retaining the original text.
-
-    Parameters
-    ----------
-    text
-        Choice text encoded with UTF-8 surrogatepass.
-
-    Returns
-    -------
-    str
-        Lowercase SHA-256 hexadecimal digest. Well-formed strings use ordinary
-        UTF-8; lone surrogates remain hashable.
-    """
-    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def is_numeric_answer(text: str) -> bool:
@@ -263,23 +248,6 @@ def donor_map_sha256(block: Sequence[dict[str, Any]]) -> str:
     """
     canonical = json.dumps(list(block), sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
-def fixture_set_sha256(fixture_ids: Sequence[str]) -> str:
-    """Hash the sorted fixture identifiers.
-
-    Parameters
-    ----------
-    fixture_ids : Sequence[str]
-        Identifiers of the search fixtures bound by this protocol.
-
-    Returns
-    -------
-    str
-        SHA-256 hexadecimal digest of newline-joined UTF-8 fixture
-        identifiers.
-    """
-    return hashlib.sha256("\n".join(sorted(fixture_ids)).encode("utf-8")).hexdigest()
 
 
 def protocol_object(

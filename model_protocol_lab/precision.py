@@ -38,6 +38,10 @@ import json
 from collections.abc import Sequence
 from typing import Any
 
+from .instrumentkernel import digest_ids_json as ids_digest
+from .instrumentkernel import digest_text_surrogatepass as text_digest
+from .instrumentkernel import fixture_set_sha256 as fixture_set_sha256
+
 #: Protocol version for the precision payload.
 PROTOCOL_VERSION = 1
 
@@ -71,56 +75,6 @@ WITHHELD_BF16_UNAVAILABLE = "bf16_unavailable"
 _WINNER_BEARING = frozenset({"compatible_on_fixture_set", "held_out_failed"})
 
 _HEX64 = frozenset("0123456789abcdef")
-
-
-def text_digest(text: str) -> str:
-    """Hash precision-probe text without retaining its original content.
-
-    Parameters
-    ----------
-    text
-        Text encoded as UTF-8 with surrogatepass.
-
-    Returns
-    -------
-    str
-        SHA-256 hexadecimal digest, including for lone surrogates; well-formed
-        strings use ordinary UTF-8. Matches choiceaudit.text_digest.
-    """
-    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
-
-
-def ids_digest(token_ids: Sequence[int]) -> str:
-    """SHA-256 over a token-id sequence's canonical JSON form.
-
-    Parameters
-    ----------
-    token_ids
-        Measured prompt or continuation IDs in order.
-
-    Returns
-    -------
-    str
-        The hexadecimal SHA-256 of the canonical ID list.
-    """
-    canonical = json.dumps(list(token_ids), separators=(",", ":"), ensure_ascii=True)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
-def fixture_set_sha256(fixture_ids: Sequence[str]) -> str:
-    """SHA-256 over the sorted fixture id set (leading's form).
-
-    Parameters
-    ----------
-    fixture_ids
-        Identifiers of the measured fixtures.
-
-    Returns
-    -------
-    str
-        The hexadecimal SHA-256 of the sorted, newline-joined IDs.
-    """
-    return hashlib.sha256("\n".join(sorted(fixture_ids)).encode("utf-8")).hexdigest()
 
 
 def is_digest(value: Any) -> bool:

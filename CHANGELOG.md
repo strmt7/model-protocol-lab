@@ -6,6 +6,31 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 261, A2 instrument kernel K1 — 2026-12-20)
+
+- The producer-side instrument kernel lands (Bucket A2,
+  cluster 1 of 6): `instrumentkernel.py` now holds the one
+  implementation of the digest helpers 26 instrument modules
+  previously copied per module — strict-UTF-8 and
+  surrogatepass text digests, comma-ASCII and JSON-array id
+  digests (distinct wire formats, kept distinct), the
+  fixture-set digest, canonical-JSON fingerprinting, and the
+  generated-row ground tails. Adopters import the kernel
+  names under their existing names, so module surfaces are
+  unchanged and the diffreports mirrors are untouched.
+  The ground tails keep their insertion-order JSON form
+  (`fingerprint_of_unsorted`): the generated rows carry
+  producer dict order, and recorded ground digests bind to
+  those bytes — sorting them would change digests whose
+  rows contain a non-sorted dict (negation's rows do; the
+  execution goldens caught what the prep pilot's capture
+  missed). A new pin test file holds literal spec-derived
+  goldens for every kernel wire format, because the
+  producer-built oracles shift with consistent format drift
+  and cannot guard it. Golden outputs are byte-identical
+  before and after across all 26 modules; the sample report
+  regenerates byte-identical.
+
 ### Changed (cycle 260, A3 error taxonomy C6 — 2026-12-20)
 
 - The CLI surface completes the error taxonomy (Bucket A3,

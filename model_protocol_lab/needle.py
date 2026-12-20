@@ -19,6 +19,8 @@ from typing import Any
 
 from .core import InvalidInputError
 from .distraction import NEUTRAL_CORPUS
+from .instrumentkernel import digest_text as digest_text
+from .instrumentkernel import fingerprint_of_unsorted
 
 __all__ = [
     "CASE_COUNT",
@@ -330,22 +332,6 @@ GENERATION_BUDGET = len(CELL_KEYS) * MAX_GROUND_RECORDS
 MAX_RECORDS_BYTES = 12 * 1024 * 1024
 
 
-def digest_text(text: str) -> str:
-    """Hash text for a ground record.
-
-    Parameters
-    ----------
-    text : str
-        Text to encode as UTF-8.
-
-    Returns
-    -------
-    str
-        SHA-256 hexadecimal digest.
-    """
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
 def _derive(seed: int, index: int, slot: int, counter: int) -> int:
     """One deterministic draw. The material string, the slot
     meanings (0 = code word, 1 = number), and the redraw rule
@@ -443,8 +429,7 @@ def ground_sha256(seed: int) -> str:
     ValueError
         The seed is not an integer.
     """
-    canonical = json.dumps(canonical_generated_rows(seed), separators=(",", ":"), ensure_ascii=True)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return fingerprint_of_unsorted(canonical_generated_rows(seed))
 
 
 def case_material_sha256() -> str:

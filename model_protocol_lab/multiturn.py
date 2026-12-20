@@ -65,6 +65,8 @@ from typing import Any
 
 from .confidentiality import mcnemar_exact_p
 from .core import InvalidInputError, ProtocolViolationError
+from .instrumentkernel import digest_text as digest_text
+from .instrumentkernel import fingerprint_of_unsorted
 
 PROTOCOL_VERSION = 1
 
@@ -130,22 +132,6 @@ MAX_GROUND_RECORDS = 1152
 MAX_RECORDS_BYTES = 12 * 1024 * 1024
 
 GENERATIONS_PER_CANDIDATE = 216
-
-
-def digest_text(text: str) -> str:
-    """Hash text in the multiturn record representation.
-
-    Parameters
-    ----------
-    text
-        Text to encode as strict UTF-8.
-
-    Returns
-    -------
-    str
-        SHA-256 hexadecimal digest of the encoded text.
-    """
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 EMPTY_DIGEST = digest_text("")
@@ -306,8 +292,7 @@ def ground_sha256(seed: int) -> str:
         SHA-256 digest of the compact ASCII JSON canonical fixture rows, binding
         the generated instrument.
     """
-    canonical = json.dumps(canonical_generated_rows(seed), separators=(",", ":"), ensure_ascii=True)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return fingerprint_of_unsorted(canonical_generated_rows(seed))
 
 
 def template_digest() -> str:

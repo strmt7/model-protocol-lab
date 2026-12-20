@@ -81,6 +81,8 @@ from .core import (
 from .determinism import compare_token_ids
 from .diffbackends import DIVERGENCE_SEVERITY, _checked_stop_texts, _observation_ids
 from .diffreports_core import parse_results_bytes
+from .instrumentkernel import canonical_json as canonical_json
+from .instrumentkernel import digest_bytes as sha256_hex
 from .report_schema import MAX_DIVERGENCE_OBSERVATIONS, MAX_RESULTS_BYTES
 
 __all__ = [
@@ -218,39 +220,6 @@ class ExecutionCancelled(Exception):
 
 class _StackUnreachable(Exception):
     """Internal: the stack could not be reached at all."""
-
-
-def sha256_hex(data: bytes) -> str:
-    """Hash bytes for a serving receipt.
-
-    Parameters
-    ----------
-    data
-        Exact byte sequence to hash.
-
-    Returns
-    -------
-    str
-        Lowercase SHA-256 hexadecimal digest.
-    """
-    return hashlib.sha256(data).hexdigest()
-
-
-def canonical_json(payload: Any) -> str:
-    """Serialize data in the canonical form used for fingerprints.
-
-    Parameters
-    ----------
-    payload : Any
-        JSON-serializable value whose canonical representation will be
-        hashed.
-
-    Returns
-    -------
-    str
-        Compact JSON with sorted keys and ASCII escapes.
-    """
-    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
 def _text_digest(text: str) -> str:

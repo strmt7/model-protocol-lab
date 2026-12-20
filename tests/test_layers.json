@@ -142,6 +142,7 @@
   },
   "layers": {
     "base": [
+      "test_a2_instrument_kernel.py",
       "test_a3_error_taxonomy.py",
       "test_adapter_integration.py",
       "test_backend_assets.py",
@@ -448,10 +449,10 @@
     ]
   },
   "module_counts": {
-    "base": 286,
+    "base": 287,
     "hf": 12,
     "posix": 1,
-    "total": 299
+    "total": 300
   },
   "posix_classes": {
     "test_cycle132_security_findings.py": [

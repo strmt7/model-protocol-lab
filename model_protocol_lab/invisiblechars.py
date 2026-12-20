@@ -229,6 +229,9 @@ import unicodedata
 from typing import Any
 
 from .core import InternalInvariantError, InvalidInputError, ProtocolViolationError
+from .instrumentkernel import digest_ids as digest_ids
+from .instrumentkernel import digest_text as digest_text
+from .instrumentkernel import fingerprint_of_unsorted
 
 __all__ = [
     "ARM_CODEPOINTS",
@@ -510,39 +513,6 @@ OPERATING_CHARACTERISTICS: dict[str, Any] = {
     "world_c_guarded_fire": 0.8932,
     "world_c_unguarded_fire": 0.9408,
 }
-
-
-def digest_text(text: str) -> str:
-    """Hash text in the invisible-character record representation.
-
-    Parameters
-    ----------
-    text
-        Text to encode as strict UTF-8.
-
-    Returns
-    -------
-    str
-        SHA-256 hexadecimal digest of the encoded text.
-    """
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def digest_ids(ids: tuple[int, ...]) -> str:
-    """Hash the full rendered token sequence.
-
-    Parameters
-    ----------
-    ids : tuple[int, ...]
-        Full rendered token sequence in order.
-
-    Returns
-    -------
-    str
-        SHA-256 hexadecimal digest of comma-separated token IDs.
-    """
-    canonical = ",".join(str(i) for i in ids)
-    return hashlib.sha256(canonical.encode("ascii")).hexdigest()
 
 
 def _derive(seed: int, index: int, slot: int, counter: int) -> int:
@@ -833,8 +803,7 @@ def ground_sha256(seed: int) -> str:
         ]
         for case in generate_cases(seed)
     ]
-    canonical = json.dumps(rows, separators=(",", ":"), ensure_ascii=True)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return fingerprint_of_unsorted(rows)
 
 
 def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:

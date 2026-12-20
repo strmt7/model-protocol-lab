@@ -18,6 +18,9 @@ import re
 from typing import Any
 
 from .core import InvalidInputError, ProtocolViolationError
+from .instrumentkernel import digest_ids as digest_ids
+from .instrumentkernel import digest_text as digest_text
+from .instrumentkernel import fingerprint_of
 
 __all__ = [
     "ALPHA",
@@ -345,39 +348,6 @@ class RedrawExhausted(Exception):
     """A frozen draw needed more redraws than the
     frozen limit allows; the stage fails closed.
     """
-
-
-def digest_text(text: str) -> str:
-    """Hash text in the typographic-emphasis record representation.
-
-    Parameters
-    ----------
-    text
-        Text to encode as strict UTF-8.
-
-    Returns
-    -------
-    str
-        SHA-256 hexadecimal digest of the encoded text.
-    """
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def digest_ids(ids: tuple[int, ...]) -> str:
-    """Hash a rendered token sequence.
-
-    Parameters
-    ----------
-    ids
-        Token IDs in render order.
-
-    Returns
-    -------
-    str
-        SHA-256 digest of the comma-separated string representations after
-        integer conversion.
-    """
-    return digest_text(",".join(str(int(i)) for i in ids))
 
 
 def _pool_digest(pool: tuple[str, ...]) -> str:
@@ -1107,10 +1077,7 @@ def ground_sha256(seed: int) -> str:
     str
         SHA-256 digest of compact key-sorted ASCII JSON for all generated cases.
     """
-    canonical = json.dumps(
-        generate_cases(seed), sort_keys=True, separators=(",", ":"), ensure_ascii=True
-    )
-    return digest_text(canonical)
+    return fingerprint_of(generate_cases(seed))
 
 
 def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:

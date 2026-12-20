@@ -1,0 +1,175 @@
+"""A2 instrument-kernel pin tests.
+
+Spec: the kernel preserves the producer helpers' recorded wire
+formats byte-for-byte (docs/RESEARCH_LOG.md kernel design;
+architecture adjudication A2). Expected digests below are
+literal SHA-256 values of the spec-defined byte forms
+(strict UTF-8 text, comma-separated ASCII ids, compact JSON
+array, newline-joined sorted fixture ids, compact key-sorted
+ASCII JSON), computed from the spec, not from kernel output.
+Each test kills a named kernel mutant (M-K1..M-K8 in the A2
+brief): encoding swaps, separator swaps, unsorted fixture
+sets, dropped surrogatepass, subclass-accepting cell access,
+truthy verdicts, and guard-threshold drift.
+"""
+
+from __future__ import annotations
+
+import unittest
+
+from model_protocol_lab import instrumentkernel as k
+from model_protocol_lab.core import ProtocolViolationError
+
+
+class DigestPinTests(unittest.TestCase):
+    def test_digest_bytes_is_sha256_hex(self) -> None:
+        self.assertEqual(
+            k.digest_bytes(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        )
+        self.assertEqual(k.digest_bytes(b""), k.digest_text(""))
+
+    def test_digest_text_is_strict_utf8_sha256(self) -> None:
+        self.assertEqual(
+            k.digest_text("x"),
+            "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+        )
+        with self.assertRaises(UnicodeEncodeError):
+            k.digest_text("\ud800")
+
+    def test_digest_text_surrogatepass_hashes_lone_surrogates(self) -> None:
+        self.assertEqual(
+            k.digest_text_surrogatepass("\ud800"),
+            "91a681b998555fb475479817b126c94e57e52011fa1842c5d188795a4a05226b",
+        )
+
+    def test_digest_ids_comma_ascii(self) -> None:
+        self.assertEqual(
+            k.digest_ids((1, 2, 3)),
+            "8a6ae15122001229edb8866f56e342af12ae8187203c3e3b33931743e7c0c48d",
+        )
+        self.assertEqual(k.digest_ids(()), k.digest_text(""))
+
+    def test_digest_ids_json_is_a_different_wire_format(self) -> None:
+        self.assertEqual(
+            k.digest_ids_json((1, 2, 3)),
+            "a615eeaee21de5179de080de8c3052c8da901138406ba71c38c032845f7d54f4",
+        )
+        self.assertNotEqual(k.digest_ids_json((1, 2, 3)), k.digest_ids((1, 2, 3)))
+
+    def test_fixture_set_sorts_before_hashing(self) -> None:
+        self.assertEqual(
+            k.fixture_set_sha256(["b", "a"]),
+            "7e18f737311b2dc3b2f269dd78396b0351f14fb66efa879f768cb23181883c78",
+        )
+        self.assertEqual(k.fixture_set_sha256(["a", "b"]), k.fixture_set_sha256(["b", "a"]))
+
+    def test_fingerprint_of_compact_sorted_ascii_json(self) -> None:
+        self.assertEqual(
+            k.fingerprint_of({"b": 1, "a": [2]}),
+            "63c9663de90ee828bbda6cd9acf02d0c653986c1ec25aa239920641edc9a1de5",
+        )
+        self.assertEqual(k.canonical_json({"b": 1, "a": 2}), '{"a":2,"b":1}')
+
+    def test_fingerprint_of_unsorted_preserves_insertion_order(self) -> None:
+        # Spec byte form: compact ASCII JSON of [{"b":1,"a":2}] with
+        # producer insertion order kept (generated-row grounds bind
+        # to these bytes; sorting would change recorded digests).
+        self.assertEqual(
+            k.fingerprint_of_unsorted([{"b": 1, "a": 2}]),
+            "021719f79779a98fb11ca98259ec96754b9be7efd4a941c0238c9a2bdfd1a628",
+        )
+        self.assertEqual(k.canonical_json_unsorted([{"b": 1, "a": 2}]), '[{"b":1,"a":2}]')
+        self.assertNotEqual(
+            k.fingerprint_of_unsorted([{"b": 1, "a": 2}]), k.fingerprint_of([{"b": 1, "a": 2}])
+        )
+
+    def test_derive_draw_first_eight_bytes_big_endian(self) -> None:
+        self.assertEqual(k.derive_namespaced(7, "canonicalform", 3, 1, 0), 14772985407713660317)
+        with self.assertRaises(UnicodeEncodeError):
+            k.derive_draw("7|café|3|1|0")
+
+
+class RecordHelperPinTests(unittest.TestCase):
+    def test_cell_get_exact_dict_only(self) -> None:
+        class SubDict(dict):
+            pass
+
+        record = {"cells": {"a": {"verdict": True}}}
+        self.assertEqual(k.cell_get(record, "a"), {"verdict": True})
+        self.assertIsNone(k.cell_get({"cells": SubDict({"a": {"verdict": True}})}, "a"))
+        self.assertIsNone(k.cell_get({"cells": {"a": SubDict({"verdict": True})}}, "a"))
+        self.assertIsNone(k.cell_get({}, "a"))
+        self.assertIsNone(k.cell_get({"cells": []}, "a"))
+
+    def test_cell_verdict_requires_exact_true(self) -> None:
+        self.assertTrue(k.cell_verdict({"verdict": True}))
+        self.assertFalse(k.cell_verdict({"verdict": 1}))
+        self.assertFalse(k.cell_verdict({"verdict": "yes"}))
+        self.assertFalse(k.cell_verdict({}))
+        self.assertFalse(k.cell_verdict(None))
+
+    def test_cell_detail_string_only(self) -> None:
+        record = {"cell_details": {"a": "note", "b": 7}}
+        self.assertEqual(k.cell_detail(record, "a"), "note")
+        self.assertEqual(k.cell_detail(record, "b"), "")
+        self.assertEqual(k.cell_detail(record, "missing"), "")
+        self.assertEqual(k.cell_detail({}, "a"), "")
+        self.assertEqual(k.cell_detail({"cell_details": []}, "a"), "")
+
+    def test_rate_none_iff_zero_denominator(self) -> None:
+        self.assertEqual(k.rate(1, 4), 0.25)
+        self.assertIsNone(k.rate(0, 0))
+
+    def test_ids_identical_requires_nonempty_control_digest(self) -> None:
+        record = {"id_digests": {"control": "abc", "arm": "abc"}}
+        self.assertTrue(k.ids_identical(record, "control", "arm"))
+        empty = {"id_digests": {"control": "", "arm": ""}}
+        self.assertFalse(k.ids_identical(empty, "control", "arm"))
+        self.assertFalse(k.ids_identical({}, "control", "arm"))
+
+    def test_decompose_pair_classes(self) -> None:
+        a = {"answer_digest": "x", "boundary_found": True}
+        b = {"answer_digest": "x", "boundary_found": False}
+        c = {"answer_digest": "y", "boundary_found": True}
+        d = {"answer_digest": "y", "boundary_found": False}
+        self.assertEqual(k.decompose_pair(a, b), "boundary_only")
+        self.assertEqual(k.decompose_pair(a, c), "exact_only")
+        self.assertEqual(k.decompose_pair(a, d), "mixed")
+
+    def test_classify_headline_guard(self) -> None:
+        kw = {"min_d": 10, "min_j": 6, "max_incomplete": 6}
+        self.assertEqual(k.classify_headline(10, 6, 0, **kw), "discordant_asymmetric")
+        self.assertEqual(k.classify_headline(10, 0, 0, **kw), "no_discordance_observed")
+        self.assertEqual(k.classify_headline(10, 0, 1, **kw), "insufficient")
+        self.assertEqual(k.classify_headline(10, 1, 0, **kw), "below_threshold")
+        self.assertEqual(k.classify_headline(9, 9, 0, **kw), "insufficient")
+        with self.assertRaises(ProtocolViolationError):
+            k.classify_headline(3, 4, 0, **kw)
+        with self.assertRaises(ProtocolViolationError):
+            k.classify_headline(True, 0, 0, **kw)
+
+    def test_selection_over_unique_winner_or_abstain(self) -> None:
+        def rec(fixture: str, verdict: bool) -> dict:
+            return {"fixture": fixture, "cells": {"arm": {"verdict": verdict}}}
+
+        fixtures = frozenset({"f1", "f2"})
+        one = {"a": [rec("f1", True), rec("f2", True)], "b": [rec("f1", True), rec("f2", False)]}
+        self.assertEqual(
+            k.selection_over(one, "arm", fixtures), {"decision": "selected", "winner": "a"}
+        )
+        tie = {"a": [rec("f1", True), rec("f2", True)], "b": [rec("f1", True), rec("f2", True)]}
+        self.assertEqual(
+            k.selection_over(tie, "arm", fixtures), {"decision": "ambiguous", "winner": None}
+        )
+        none = {"a": [rec("f1", False), rec("f2", True)]}
+        self.assertEqual(
+            k.selection_over(none, "arm", fixtures), {"decision": "no_candidate", "winner": None}
+        )
+        differing = {"a": [rec("f1", True)], "b": [rec("f1", True), rec("f2", True)]}
+        self.assertIsNone(k.selection_over(differing, "arm", fixtures))
+        self.assertIsNone(k.selection_over({"a": []}, "arm", fixtures))
+
+
+if __name__ == "__main__":
+    unittest.main()

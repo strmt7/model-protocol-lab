@@ -23,6 +23,7 @@ from .core import (
     InvalidInputError,
     Message,
 )
+from .instrumentkernel import fixture_set_sha256 as fixture_set_sha256
 
 PROTOCOL_VERSION = 1
 JOINER = "\n"
@@ -45,22 +46,6 @@ CONTRASTS: tuple[tuple[str, str, str], ...] = (
     ("pad", "x1", "length_effect"),
     ("x2", "pad", "repetition_effect"),
 )
-
-
-def fixture_set_sha256(fixture_ids: list[str] | tuple[str, ...]) -> str:
-    """Hash the sorted fixture identifiers.
-
-    Parameters
-    ----------
-    fixture_ids : list[str] or tuple[str, ...]
-        Fixture identifiers from the recorded run.
-
-    Returns
-    -------
-    str
-        Hex digest of the UTF-8 identifiers joined by newlines.
-    """
-    return hashlib.sha256("\n".join(sorted(fixture_ids)).encode("utf-8")).hexdigest()
 
 
 def protocol_fingerprint(fixture_ids: list[str] | tuple[str, ...], backend_fingerprint: str) -> str:

@@ -1,0 +1,267 @@
+"""Shared producer-side instrument kernel.
+
+One implementation of the pure helpers the instrument modules
+previously copied per module: text/id digests, canonical JSON
+fingerprinting, deterministic draws, and record-cell accessors.
+Producers import these names so each module keeps its public
+surface; the diffreports mirrors deliberately do NOT import
+this module -- mirror validators recompute independently, and
+sharing this code across that boundary would let a producer
+bug validate itself.
+
+This module is a leaf: it imports only the standard library
+(and, for the classification guard, the exception taxonomy in
+``core``, itself a leaf).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Iterable, Sequence
+from typing import Any
+
+from .core import ProtocolViolationError
+
+__all__ = [
+    "canonical_json",
+    "canonical_json_unsorted",
+    "cell_detail",
+    "cell_get",
+    "cell_verdict",
+    "classify_headline",
+    "decompose_pair",
+    "derive_draw",
+    "derive_namespaced",
+    "digest_bytes",
+    "digest_ids",
+    "digest_ids_json",
+    "digest_text",
+    "digest_text_surrogatepass",
+    "fingerprint_of",
+    "fingerprint_of_unsorted",
+    "fixture_set_sha256",
+    "ids_identical",
+    "rate",
+    "selection_over",
+]
+
+
+def digest_bytes(data: bytes) -> str:
+    """Return the SHA-256 hex digest of ``data``."""
+    return hashlib.sha256(data).hexdigest()
+
+
+def digest_text(text: str) -> str:
+    """Hash text as strict UTF-8; lone surrogates raise."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def digest_text_surrogatepass(text: str) -> str:
+    """Hash text as UTF-8 with surrogatepass; lone surrogates hash."""
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def canonical_json(payload: Any) -> str:
+    """Serialize ``payload`` as compact, key-sorted, ASCII JSON."""
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+def fingerprint_of(payload: Any) -> str:
+    """Hash the canonical JSON form of ``payload``."""
+    return digest_text(canonical_json(payload))
+
+
+def canonical_json_unsorted(payload: Any) -> str:
+    """Serialize ``payload`` as compact ASCII JSON, insertion order kept.
+
+    A different wire format from :func:`canonical_json`: the
+    generated-row grounds hash rows whose dicts carry producer
+    insertion order, and recorded ground digests bind to those
+    bytes. Sorting here would silently change every such digest
+    whose rows contain a non-sorted dict.
+    """
+    return json.dumps(payload, separators=(",", ":"), ensure_ascii=True)
+
+
+def fingerprint_of_unsorted(payload: Any) -> str:
+    """Hash the insertion-order JSON form of ``payload``."""
+    return digest_text(canonical_json_unsorted(payload))
+
+
+def digest_ids(ids: Iterable[int]) -> str:
+    """Hash a token-id sequence as comma-separated ASCII integers.
+
+    Elements are coerced with ``int()`` (the majority producer
+    behaviour); for genuine token ids (``int``) this is the
+    identity, so every producer copy agrees byte-for-byte.
+    """
+    return hashlib.sha256(",".join(str(int(i)) for i in ids).encode("ascii")).hexdigest()
+
+
+def digest_ids_json(ids: Iterable[int]) -> str:
+    """Hash a token-id sequence as a compact JSON array.
+
+    A different wire format from :func:`digest_ids`; the two
+    must never be merged (recorded digests bind to each form).
+    """
+    canonical = json.dumps(list(ids), separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def fixture_set_sha256(fixture_ids: Sequence[str]) -> str:
+    """Hash the sorted fixture identifiers, newline-joined."""
+    return hashlib.sha256("\n".join(sorted(fixture_ids)).encode("utf-8")).hexdigest()
+
+
+def derive_draw(material: str) -> int:
+    """One deterministic draw: first 8 SHA-256 bytes, big-endian.
+
+    The material string is ASCII by construction at every call
+    site (seed, namespace, indices); encoding is pinned to
+    ASCII so a non-ASCII material fails closed instead of
+    silently hashing different bytes than the mirror expects.
+    """
+    return int.from_bytes(hashlib.sha256(material.encode("ascii")).digest()[:8], "big")
+
+
+def derive_namespaced(seed: int, namespace: str, index: int, slot: int, counter: int) -> int:
+    """The common ``seed|namespace|index|slot|counter`` draw."""
+    return derive_draw(f"{seed}|{namespace}|{index}|{slot}|{counter}")
+
+
+def cell_get(record: dict[str, Any], key: str) -> dict[str, Any] | None:
+    """Return ``record["cells"][key]`` when both levels are dicts.
+
+    Exact-type checks (``type() is dict``), matching the
+    fail-closed producer copies: a dict subclass cell is not
+    a producer cell and reads as absent.
+    """
+    cells = record.get("cells")
+    if type(cells) is not dict:
+        return None
+    cell = cells.get(key)
+    return cell if type(cell) is dict else None
+
+
+def cell_verdict(cell: dict[str, Any] | None) -> bool:
+    """True only when ``cell`` carries the exact verdict ``True``.
+
+    A missing or non-``True`` verdict reads False (fail-closed)
+    instead of raising ``KeyError`` or accepting truthy values
+    the producer never emits (producer verdicts are ``bool()``).
+    """
+    return cell is not None and cell.get("verdict") is True
+
+
+def cell_detail(record: dict[str, Any], key: str) -> str:
+    """Return ``record["cell_details"][key]`` when it is a string."""
+    details = record.get("cell_details")
+    if not isinstance(details, dict):
+        return ""
+    detail = details.get(key, "")
+    return detail if type(detail) is str else ""
+
+
+def rate(numerator: int, denominator: int) -> float | None:
+    """A rate is None iff its denominator is 0."""
+    return numerator / denominator if denominator else None
+
+
+def ids_identical(record: dict[str, Any], control_key: str, arm_key: str) -> bool:
+    """Whether two recorded id digests are present and equal.
+
+    Derived from the recorded id digests alone. The control
+    digest must be a non-empty string (a digest the producer
+    emits is 64 hex chars; an empty string is not a digest).
+    """
+    digests = record.get("id_digests")
+    if not isinstance(digests, dict):
+        return False
+    control = digests.get(control_key)
+    return type(control) is str and control != "" and control == digests.get(arm_key)
+
+
+def decompose_pair(first_cell: dict[str, Any], second_cell: dict[str, Any]) -> str:
+    """Classify a completed pair by answer and boundary evidence."""
+    if first_cell.get("answer_digest") == second_cell.get("answer_digest"):
+        return "boundary_only"
+    if first_cell.get("boundary_found") and second_cell.get("boundary_found"):
+        return "exact_only"
+    return "mixed"
+
+
+def classify_headline(
+    control_passes: int,
+    wrong_values: int,
+    n_incomplete: int,
+    *,
+    min_d: int,
+    min_j: int,
+    max_incomplete: int,
+) -> str:
+    """Apply the frozen completion guard to paired discordance counts.
+
+    Thresholds are parameters, not constants: each instrument
+    passes its own frozen ``MIN_D``/``MIN_J``/``MAX_INCOMPLETE``
+    so a future protocol revision moves one instrument's guard
+    without touching the others.
+    """
+    if (
+        type(control_passes) is not int
+        or type(wrong_values) is not int
+        or type(n_incomplete) is not int
+        or control_passes < 0
+        or wrong_values < 0
+        or n_incomplete < 0
+        or wrong_values > control_passes
+    ):
+        raise ProtocolViolationError("invalid_discordance_counts")
+    if n_incomplete > max_incomplete:
+        return "insufficient"
+    if control_passes < min_d:
+        return "insufficient"
+    if wrong_values >= min_j:
+        return "discordant_asymmetric"
+    if wrong_values == 0:
+        return "no_discordance_observed" if n_incomplete == 0 else "insufficient"
+    return "below_threshold" if wrong_values + n_incomplete < min_j else "insufficient"
+
+
+def selection_over(
+    records_by_candidate: dict[str, list[dict[str, Any]]],
+    key: str,
+    fixtures: frozenset[str],
+) -> dict[str, Any] | None:
+    """The conservative selection for one arm restricted to ``fixtures``.
+
+    None when any candidate's completed set on that restriction
+    is empty or the restricted completed sets differ across
+    candidates; otherwise the unique all-pass candidate wins,
+    ties read ``ambiguous``, and no passer reads
+    ``no_candidate``.
+    """
+    completed_sets: list[frozenset[str]] = []
+    all_pass: dict[str, bool] = {}
+    for name, records in records_by_candidate.items():
+        completed = frozenset(
+            str(record["fixture"])
+            for record in records
+            if record["fixture"] in fixtures and cell_get(record, key) is not None
+        )
+        completed_sets.append(completed)
+        if not completed:
+            return None
+        all_pass[name] = all(
+            cell_verdict(cell_get(record, key))
+            for record in records
+            if record["fixture"] in completed
+        )
+    if len(set(completed_sets)) > 1:
+        return None
+    passers = [name for name, ok in all_pass.items() if ok]
+    if len(passers) == 1:
+        return {"decision": "selected", "winner": passers[0]}
+    if len(passers) > 1:
+        return {"decision": "ambiguous", "winner": None}
+    return {"decision": "no_candidate", "winner": None}

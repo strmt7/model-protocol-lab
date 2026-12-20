@@ -57,6 +57,8 @@ from collections import Counter
 from typing import Any
 
 from .core import InvalidInputError, ProtocolViolationError
+from .instrumentkernel import digest_text as digest_text
+from .instrumentkernel import fingerprint_of_unsorted
 
 __all__ = [
     "ALPHA",
@@ -414,22 +416,6 @@ CHECKING_RULE_TEXT = (
 )
 
 
-def digest_text(text: str) -> str:
-    """Hash text in the density record representation.
-
-    Parameters
-    ----------
-    text
-        Text to encode as strict UTF-8.
-
-    Returns
-    -------
-    str
-        SHA-256 hexadecimal digest of the encoded text.
-    """
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
 def _derive(seed: int, index: int, slot: int, counter: int) -> int:
     """One deterministic draw. The material string, the slot
     meanings in GENERATION_RULE_TEXT, and the redraw rules in
@@ -707,8 +693,7 @@ def ground_sha256(seed: int) -> str:
         SHA-256 hexadecimal digest of compact ASCII JSON canonical rows.
         Matching digests bind runs to the same generated instrument.
     """
-    canonical = json.dumps(canonical_generated_rows(seed), separators=(",", ":"), ensure_ascii=True)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return fingerprint_of_unsorted(canonical_generated_rows(seed))
 
 
 def case_material_sha256() -> str:
@@ -900,8 +885,7 @@ def commitment_digest(hashes: list[str]) -> str:
     str
         The hexadecimal SHA-256 of the canonical commitment.
     """
-    canonical = json.dumps(list(hashes), separators=(",", ":"), ensure_ascii=True)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return fingerprint_of_unsorted(list(hashes))
 
 
 def derive_from_hashes(hashes: list[str]) -> dict[str, Any]:

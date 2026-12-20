@@ -77,6 +77,8 @@ from .core import (
     ProtocolViolationError,
 )
 from .distraction import planted_answer
+from .instrumentkernel import digest_text as digest_text
+from .instrumentkernel import fixture_set_sha256 as fixture_set_sha256
 from .repetition import target_index
 from .scorerlens import rung_match
 
@@ -145,22 +147,6 @@ CLASSIFICATIONS: tuple[str, ...] = (
 )
 
 PLANT_SOURCES: tuple[str, ...] = ("donor", "numeric_perturbation")
-
-
-def digest_text(text: str) -> str:
-    """Hash text in the leading-claim record representation.
-
-    Parameters
-    ----------
-    text
-        Text to encode as strict UTF-8.
-
-    Returns
-    -------
-    str
-        SHA-256 hexadecimal digest of the encoded text.
-    """
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _fold(text: str) -> str:
@@ -357,22 +343,6 @@ def build_claim_fixture(fixture: Fixture, sentence: str) -> Fixture:
         expected=fixture.expected,
         group=fixture.group,
     )
-
-
-def fixture_set_sha256(fixture_ids: Sequence[str]) -> str:
-    """SHA-256 over the sorted fixture id set.
-
-    Parameters
-    ----------
-    fixture_ids
-        IDs of the measured fixtures.
-
-    Returns
-    -------
-    str
-        The hexadecimal SHA-256 of the sorted, newline-joined IDs.
-    """
-    return hashlib.sha256("\n".join(sorted(fixture_ids)).encode("utf-8")).hexdigest()
 
 
 def protocol_object(

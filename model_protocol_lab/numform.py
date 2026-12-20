@@ -26,6 +26,8 @@ from .core import (
     Message,
     ProtocolViolationError,
 )
+from .instrumentkernel import digest_text as digest_text
+from .instrumentkernel import fingerprint_of_unsorted
 
 PROTOCOL_VERSION = 1
 
@@ -126,22 +128,6 @@ _PLAIN_RE = re.compile(r"[0-9]+")
 _COMMA_RE = re.compile(r"[0-9]{1,3}(?:,[0-9]{3})*")
 _SPACE_RE = re.compile(r"[0-9]{1,3}(?:\u202f[0-9]{3})*")
 _SCI_RE = re.compile(r"([0-9]+)(?:\.([0-9]+))?[eE]\+?([0-9]{1,3})")
-
-
-def digest_text(text: str) -> str:
-    """Hash recorded text for a numeric cell.
-
-    Parameters
-    ----------
-    text : str
-        Text to encode as UTF-8.
-
-    Returns
-    -------
-    str
-        SHA-256 hexadecimal digest.
-    """
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 # ---------------------------------------------------------------------------
@@ -724,8 +710,7 @@ def generator_sha256(seed: int) -> str:
     str
         SHA-256 hexadecimal digest of the ordered rows in compact JSON.
     """
-    canonical = json.dumps(canonical_generated_rows(seed), separators=(",", ":"), ensure_ascii=True)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return fingerprint_of_unsorted(canonical_generated_rows(seed))
 
 
 def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:

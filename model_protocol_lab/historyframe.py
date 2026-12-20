@@ -22,6 +22,8 @@ import math
 from typing import TYPE_CHECKING, Any
 
 from .core import InvalidInputError, ProtocolViolationError
+from .instrumentkernel import digest_ids as digest_ids
+from .instrumentkernel import digest_text as digest_text
 
 if TYPE_CHECKING:
     from .core import Format
@@ -216,40 +218,6 @@ JITTER_GRID: tuple[dict[str, Any], ...] = (
     {"epsilon": 0.02, "fire_rate": 0.0048},
     {"epsilon": 0.05, "fire_rate": 0.0213},
 )
-
-
-def digest_text(text: str) -> str:
-    """Hash text in the history-frame record representation.
-
-    Parameters
-    ----------
-    text
-        Text to encode as strict UTF-8.
-
-    Returns
-    -------
-    str
-        SHA-256 hexadecimal digest of the encoded text.
-    """
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def digest_ids(ids: tuple[int, ...]) -> str:
-    """Fingerprint an ordered sequence of token IDs.
-
-    Parameters
-    ----------
-    ids
-        Token IDs in their original order. An empty tuple is valid.
-
-    Returns
-    -------
-    str
-        SHA-256 hex digest of their comma-separated ASCII decimal
-        representation.
-    """
-    canonical = ",".join(str(i) for i in ids)
-    return hashlib.sha256(canonical.encode("ascii")).hexdigest()
 
 
 def donor_format(arm: str) -> Format:

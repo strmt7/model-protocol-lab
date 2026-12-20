@@ -13671,3 +13671,44 @@ resulting graph is also robust to the single most likely
 regression: re-adding a `diffreports_runlevel → reporting` lazy
 edge no longer closes a cycle, because step 4 removed the
 reporting → diffreports reachability it used to close against.
+
+### Cycle 261 — producer-side instrument kernel, digest cluster (2026-12-20)
+
+Bucket A2 (architecture adjudication, 2026-12-16) extracts the
+producer-side helper clusters the instrument modules copy per
+module into one kernel, cluster by cluster, with the
+diffreports mirrors deliberately left independent: a mirror
+that imported the producer's digest code could no longer
+recompute independently, and a producer bug would validate
+itself. The prep census at `4e54bc00` measured 77 producer
+clone clusters (3,343 removable lines); the digest cluster
+lands first. `instrumentkernel.py` is a leaf (standard
+library plus the `core` exception taxonomy) and core-internal
+only — no facade re-export, so the deliberate surface pin
+does not move. Adopters import kernel names under their
+existing names (explicit re-export alias form, which mypy
+strict requires and which stops ruff from removing imports
+whose only consumers are external).
+
+The load-bearing design fact came from the pilot's mutant
+proof: two wire-format mutants (the `digest_ids` separator,
+dropped `surrogatepass`) survived every existing test,
+including the cycle-67 oracle, because the oracles build
+records through the producer stages — a consistent
+producer-side format change shifts both sides together and
+no diff fires. Literal golden pins computed from the spec
+byte forms are the only guard on recorded wire formats, so
+the kernel pin test file lands in the same push as the
+kernel, one named mutant per kernel function. Execution
+added one correction to the prep brief: its claim that
+`sort_keys` is a no-op on the generated-row lists is false
+for rows containing dicts (negation's rows carry
+producer-insertion-order dicts), and the pilot's golden
+capture missed it. The kernel therefore carries both
+canonical forms as distinct wire formats —
+`fingerprint_of` (key-sorted) and `fingerprint_of_unsorted`
+(insertion order) — and each ground tail keeps the form its
+recorded digests bind to, censused per module from the
+pre-change sources. Before/after goldens across all 26
+adopter modules are byte-identical, and the sample report
+regenerates byte-identical.

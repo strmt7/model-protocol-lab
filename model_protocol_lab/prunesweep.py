@@ -136,6 +136,10 @@ from typing import Any
 
 from .confidentiality import mcnemar_exact_p
 from .core import InternalInvariantError, InvalidInputError, ProtocolViolationError
+from .instrumentkernel import digest_ids as digest_ids
+from .instrumentkernel import digest_text as _sha
+from .instrumentkernel import digest_text as digest_text
+from .instrumentkernel import fingerprint_of_unsorted
 
 __all__ = [
     "ARM_KEYS",
@@ -433,45 +437,6 @@ OPERATING_CHARACTERISTICS: dict[str, Any] = {
 }
 
 
-def digest_text(text: str) -> str:
-    """Hash text in the prune-sweep record representation.
-
-    Parameters
-    ----------
-    text
-        Text to encode as strict UTF-8.
-
-    Returns
-    -------
-    str
-        SHA-256 hexadecimal digest of the encoded text.
-    """
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def digest_ids(ids: tuple[int, ...]) -> str:
-    """SHA-256 hex digest of a render id sequence, so records
-    carry the sequence's identity without its contents.
-
-    Parameters
-    ----------
-    ids
-        Prompt token IDs in execution order.
-
-    Returns
-    -------
-    str
-        The hexadecimal SHA-256 of the canonical list.
-    """
-    canonical = ",".join(str(i) for i in ids)
-    return hashlib.sha256(canonical.encode("ascii")).hexdigest()
-
-
-def _sha(text: str) -> str:
-    """Return the sha."""
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
 _VALUE_DIGESTS: frozenset[str] = frozenset(digest_text(value) for value in VALUES)
 _POOL_WORDS: frozenset[str] = frozenset(
     word for pool in (SUBJECTS, OBJECTS, PLACES, TIMES) for word in pool
@@ -725,8 +690,7 @@ def ground_sha256(seed: int) -> str:
         ]
         for case in generate_cases(seed)
     ]
-    canonical = json.dumps(rows, separators=(",", ":"), ensure_ascii=True)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return fingerprint_of_unsorted(rows)
 
 
 def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:

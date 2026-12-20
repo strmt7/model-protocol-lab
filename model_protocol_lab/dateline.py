@@ -27,6 +27,8 @@ from .core import (
     InvalidInputError,
     ProtocolViolationError,
 )
+from .instrumentkernel import digest_text as digest_text
+from .instrumentkernel import fixture_set_sha256 as fixture_set_sha256
 from .repetition import _filler_order, target_index
 from .scorerlens import rung_match
 
@@ -179,22 +181,6 @@ CELL_DETAILS: tuple[str, ...] = (
     "control_unmatchable",
     "control_screened",
 )
-
-
-def digest_text(text: str) -> str:
-    """Hash text in the dateline record representation.
-
-    Parameters
-    ----------
-    text
-        Text to encode as strict UTF-8.
-
-    Returns
-    -------
-    str
-        SHA-256 hexadecimal digest of the encoded text.
-    """
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _calendar_weekday(year: int, month: int, day: int) -> int:
@@ -672,22 +658,6 @@ def screen_neutral(
         if boundary_text and boundary_text in NEUTRAL_UNIT:
             screened_candidates.add(name)
     return frozenset(screened_fixtures), frozenset(screened_candidates)
-
-
-def fixture_set_sha256(fixture_ids: Sequence[str]) -> str:
-    """Fingerprint the supplied fixture IDs in sorted order.
-
-    Parameters
-    ----------
-    fixture_ids
-        Fixture ID sequence for the panel.
-
-    Returns
-    -------
-    str
-        SHA-256 hex digest over the UTF-8 encoded IDs joined by newlines.
-    """
-    return hashlib.sha256("\n".join(sorted(fixture_ids)).encode("utf-8")).hexdigest()
 
 
 def protocol_object(

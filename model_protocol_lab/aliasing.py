@@ -90,11 +90,10 @@ from absent input.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from typing import Any
 
 from .core import ProtocolViolationError
+from .instrumentkernel import digest_ids_json as ids_digest
 
 AUDIT_ID = "candidate-aliasing-audit-v1"
 
@@ -118,24 +117,6 @@ SCOPE = (
     "relative to this run's fixture set and backend tokenizer; "
     "held-out is never audited"
 )
-
-
-def ids_digest(ids: Any) -> str:
-    """Hash the recorded token array.
-
-    Parameters
-    ----------
-    ids : Any
-        Recorded token IDs in order.
-
-    Returns
-    -------
-    str
-        SHA-256 hexadecimal digest of the ordered IDs encoded as a compact
-        JSON array.
-    """
-    canonical = json.dumps(list(ids), separators=(",", ":"))
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _valid_ids(value: Any, *, nonempty: bool) -> bool:

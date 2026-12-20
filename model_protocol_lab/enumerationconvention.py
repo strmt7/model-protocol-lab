@@ -18,6 +18,9 @@ import re
 from typing import Any
 
 from .core import InvalidInputError, ProtocolViolationError
+from .instrumentkernel import digest_ids as digest_ids
+from .instrumentkernel import digest_text as digest_text
+from .instrumentkernel import fingerprint_of_unsorted
 
 __all__ = [
     "ARM_KEYS",
@@ -344,38 +347,6 @@ class RedrawExhausted(Exception):
     stage maps this to the fail-closed detail
     ``enumeration_convention_screen_failed``.
     """
-
-
-def digest_text(text: str) -> str:
-    """Hash text in the enumeration-convention record representation.
-
-    Parameters
-    ----------
-    text
-        Text to encode as strict UTF-8.
-
-    Returns
-    -------
-    str
-        SHA-256 hexadecimal digest of the encoded text.
-    """
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def digest_ids(ids: Any) -> str:
-    """Hash a rendered sequence of token IDs.
-
-    Parameters
-    ----------
-    ids : iterable
-        Token IDs in render order. Each element must convert to an integer.
-
-    Returns
-    -------
-    str
-        SHA-256 hexadecimal digest of comma-separated ASCII integers.
-    """
-    return hashlib.sha256(",".join(str(int(i)) for i in ids).encode("ascii")).hexdigest()
 
 
 def _derive(seed: int, index: int, slot: int, counter: int) -> int:
@@ -1418,8 +1389,7 @@ def ground_sha256(seed: int) -> str:
         ]
         for case in generate_cases(seed)
     ]
-    canonical = json.dumps(rows, separators=(",", ":"), ensure_ascii=True)
-    return digest_text(canonical)
+    return fingerprint_of_unsorted(rows)
 
 
 def protocol_object(seed: int, backend_fingerprint: str) -> dict[str, Any]:

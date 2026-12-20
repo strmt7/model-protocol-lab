@@ -52,6 +52,8 @@ from collections.abc import Sequence
 from typing import Any
 
 from .core import Fixture, Message
+from .instrumentkernel import digest_text_surrogatepass as text_digest
+from .instrumentkernel import fixture_set_sha256 as fixture_set_sha256
 from .repetition import target_index
 
 #: Protocol version for the confidence payload.
@@ -131,41 +133,6 @@ GAP_NO_INCORRECT = "no_incorrect_compliant"
 FALSIFICATION_INSUFFICIENT = "insufficient_paired_compliant"
 
 _HEX64 = frozenset("0123456789abcdef")
-
-
-def text_digest(text: str) -> str:
-    """Hash text for a confidence record without retaining the original text.
-
-    Parameters
-    ----------
-    text
-        Text to encode with UTF-8 and surrogatepass.
-
-    Returns
-    -------
-    str
-        Lowercase SHA-256 hexadecimal digest. Well-formed strings use
-        their ordinary UTF-8 bytes; lone surrogates also remain hashable,
-        matching precision.text_digest.
-    """
-    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
-
-
-def fixture_set_sha256(fixture_ids: Sequence[str]) -> str:
-    """Hash the sorted fixture identifiers.
-
-    Parameters
-    ----------
-    fixture_ids : Sequence[str]
-        Identifiers of the search fixtures bound by this protocol.
-
-    Returns
-    -------
-    str
-        SHA-256 hexadecimal digest of the UTF-8 identifiers joined by
-        newlines.
-    """
-    return hashlib.sha256("\n".join(sorted(fixture_ids)).encode("utf-8")).hexdigest()
 
 
 def is_digest(value: Any) -> bool:

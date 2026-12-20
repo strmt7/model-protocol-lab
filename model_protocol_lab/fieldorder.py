@@ -59,11 +59,11 @@ endpoint gap falsifies only about 15% of the time.
 
 from __future__ import annotations
 
-import hashlib
 import json
 from typing import Any
 
 from .core import InvalidInputError, ProtocolViolationError
+from .instrumentkernel import digest_text as digest_text
 from .structured import _canonical_json
 
 #: Arms in canonical order.
@@ -478,22 +478,6 @@ FIELD_ORDER_SPECS: tuple[dict[str, Any], ...] = (
         "source": "fieldorder",
     },
 )
-
-
-def digest_text(text: str) -> str:
-    """Hash text in the field-order record representation.
-
-    Parameters
-    ----------
-    text
-        Text to encode as strict UTF-8.
-
-    Returns
-    -------
-    str
-        SHA-256 hexadecimal digest of the encoded text.
-    """
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def canonical_order(spec: dict[str, Any]) -> list[str]:

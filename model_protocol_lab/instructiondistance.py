@@ -98,6 +98,9 @@ import re
 from typing import Any
 
 from .core import InvalidInputError, ProtocolViolationError
+from .instrumentkernel import digest_ids as digest_ids
+from .instrumentkernel import digest_text as digest_text
+from .instrumentkernel import fingerprint_of_unsorted
 
 __all__ = [
     "ARM_KEYS",
@@ -365,39 +368,6 @@ _ASCII_DIGITS = "0123456789"
 _DIGIT_RUN_RE = re.compile(r"[0-9]+")
 
 
-def digest_text(text: str) -> str:
-    """Hash text in the instruction-distance record representation.
-
-    Parameters
-    ----------
-    text
-        Text to encode as strict UTF-8.
-
-    Returns
-    -------
-    str
-        SHA-256 hexadecimal digest of the encoded text.
-    """
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def digest_ids(ids: tuple[int, ...]) -> str:
-    """Hash a rendered token sequence for recorded identity.
-
-    Parameters
-    ----------
-    ids : tuple[int, ...]
-        Rendered token IDs in input order.
-
-    Returns
-    -------
-    str
-        SHA-256 hexadecimal digest of the comma-separated token IDs.
-    """
-    canonical = ",".join(str(i) for i in ids)
-    return hashlib.sha256(canonical.encode("ascii")).hexdigest()
-
-
 EMPTY_DIGEST = digest_text("")
 
 
@@ -573,8 +543,7 @@ def ground_sha256(seed: int) -> str:
         SHA-256 hexadecimal digest of the compact ASCII JSON rows.
         Runs share the generated instrument only when this digest agrees.
     """
-    canonical = json.dumps(canonical_generated_rows(seed), separators=(",", ":"), ensure_ascii=True)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return fingerprint_of_unsorted(canonical_generated_rows(seed))
 
 
 def case_material_sha256() -> str:

@@ -54,6 +54,8 @@ import json
 from typing import Any
 
 from .core import InvalidInputError, ProtocolViolationError
+from .instrumentkernel import digest_text as digest_text
+from .instrumentkernel import fingerprint_of_unsorted
 
 __all__ = [
     "ARM_KEYS",
@@ -371,22 +373,6 @@ SCREENING_RULE_TEXT = (
 )
 
 
-def digest_text(text: str) -> str:
-    """Hash text in the rotation record representation.
-
-    Parameters
-    ----------
-    text
-        Text to encode as strict UTF-8.
-
-    Returns
-    -------
-    str
-        SHA-256 hexadecimal digest of the encoded text.
-    """
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
 def inventory_digest(ids: tuple[int, ...]) -> str:
     """Hash the token inventory independently of token order.
 
@@ -562,8 +548,7 @@ def ground_sha256(seed: int) -> str:
         SHA-256 hexadecimal digest of the compact ASCII JSON canonical
         rows. Matching digests bind runs to the same generated instrument.
     """
-    canonical = json.dumps(canonical_generated_rows(seed), separators=(",", ":"), ensure_ascii=True)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return fingerprint_of_unsorted(canonical_generated_rows(seed))
 
 
 def case_material_sha256() -> str:
