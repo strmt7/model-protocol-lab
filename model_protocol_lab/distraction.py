@@ -40,6 +40,7 @@ from .core import (
     Format,
     InvalidInputError,
 )
+from .instrumentkernel import fingerprint_of
 from .repetition import target_index
 
 __all__ = [
@@ -761,13 +762,7 @@ def protocol_fingerprint(fixture_ids: Sequence[str], backend_fingerprint: str) -
     str
         The hexadecimal SHA-256 of the canonical protocol object.
     """
-    canonical = json.dumps(
-        protocol_object(fixture_ids, backend_fingerprint),
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=True,
-    )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return fingerprint_of(protocol_object(fixture_ids, backend_fingerprint))
 
 
 # ---------------------------------------------------------------------

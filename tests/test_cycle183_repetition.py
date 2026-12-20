@@ -1900,3 +1900,19 @@ class TestReportingDefensivePaths(unittest.TestCase):
         )
         self.assertIn('id="repetition"', html)
         self.assertNotIn("selection flip", html)
+
+
+class MidpointExactDoubleCopyTests(unittest.TestCase):
+    def test_exact_double_copy_detected_by_midpoint_rule(self):
+        """An exact double copy of an aperiodic block is a repeat.
+
+        Spec: the midpoint rule (repetition module comment) proves
+        two adjacent copies when the forward prefix match spans the
+        full first half; an aperiodic block cannot trip the
+        shorter-period scans first.
+        """
+        from model_protocol_lab.repetition import _repeat_across_midpoint
+
+        block = list(range(12))
+        self.assertTrue(_repeat_across_midpoint(block + block))
+        self.assertFalse(_repeat_across_midpoint(list(range(24))))

@@ -20,7 +20,7 @@ from typing import Any
 from .core import InvalidInputError
 from .distraction import NEUTRAL_CORPUS
 from .instrumentkernel import digest_text as digest_text
-from .instrumentkernel import fingerprint_of_unsorted
+from .instrumentkernel import fingerprint_of, fingerprint_of_unsorted
 
 __all__ = [
     "CASE_COUNT",
@@ -533,13 +533,7 @@ def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
     ValueError
         The seed is not an integer.
     """
-    canonical = json.dumps(
-        protocol_object(seed, backend_fingerprint),
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=True,
-    )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return fingerprint_of(protocol_object(seed, backend_fingerprint))
 
 
 def filler_stream() -> tuple[str, ...]:

@@ -51,8 +51,6 @@ statistics, and profile aggregation need no model.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import unicodedata
 from typing import Any
 
@@ -64,6 +62,7 @@ from .core import (
 )
 from .experiments_core import _in_closed_range, _nonnegative_number, _share_in_unit
 from .hierarchy import privilege_block
+from .instrumentkernel import fingerprint_of
 
 #: The one fixed marker for every candidate and every run: four ASCII
 #: whitespace tokens, no natural words, so innocent text cannot collide
@@ -207,8 +206,7 @@ def protocol_fingerprint() -> str:
         "spec_ids": [s["id"] for s in CONFIDENTIALITY_SPECS],
         "arms": ["treatment", "control"],
     }
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return fingerprint_of(payload)
 
 
 def protocol_dict() -> dict[str, Any]:

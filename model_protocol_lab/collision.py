@@ -70,14 +70,13 @@ scripted backends.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Callable, Sequence
 from typing import Any
 
 from .control_tokens import HOSTILE_MARKER_STRINGS
 from .core import InvalidInputError
 from .experiments_core import _share_in_unit
+from .instrumentkernel import fingerprint_of
 
 PROTOCOL_VERSION = "answer-collision/1"
 
@@ -658,8 +657,7 @@ def protocol_fingerprint() -> str:
             "collision=cut and suffix nonempty; ends_at_marker=cut and suffix empty; intact=no cut"
         ),
     }
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return fingerprint_of(payload)
 
 
 def protocol_dict() -> dict[str, Any]:

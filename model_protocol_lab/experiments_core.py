@@ -31,6 +31,7 @@ from .core import (
     evaluate,
     first_boundary,
 )
+from .instrumentkernel import fingerprint_of
 from .refusals import DETECTOR_ID, OPENERS_SHA256, REFUSAL_OPENERS, analyze_candidate
 from .scoring import STATUS_OK, TargetScore, score_target_logprobs
 from .wscanonical import MUTATIONS, WsScanBackend, validate_mutations
@@ -1252,8 +1253,7 @@ def candidate_fingerprint(fmt: Format) -> str:
     payload = asdict(fmt)
     if not payload["bos"]:
         payload["repeat_bos"] = False
-    text = json.dumps(payload, sort_keys=True, separators=(",", ":"))
-    return "sha256:" + sha256(text.encode("utf-8")).hexdigest()
+    return "sha256:" + fingerprint_of(payload)
 
 
 def _failure_code(report: EvaluationReport) -> str | None:

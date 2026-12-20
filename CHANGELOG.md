@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 262, A2 instrument kernel K2 — 2026-12-20)
+
+- The fingerprint cluster joins the instrument kernel
+  (Bucket A2, cluster 2 of 6): the hashing step of all 27
+  `protocol_fingerprint` wrappers now routes through the
+  kernel's `fingerprint_of` (compact, key-sorted ASCII
+  JSON), and `candidate_fingerprint` adopts the same
+  canonical form under its `sha256:` prefix. Each
+  instrument keeps its `protocol_object`, signature, and
+  docstring — only the two-line dumps-and-hash tail is
+  shared. `fieldorder` is excluded: it hashes through
+  `structured`'s spaced canonical form, a different wire
+  format that stays pinned. Fingerprint goldens for every
+  module are byte-identical before and after, and the
+  sample report regenerates byte-identical.
+
 ### Changed (cycle 261, A2 instrument kernel K1 — 2026-12-20)
 
 - The producer-side instrument kernel lands (Bucket A2,

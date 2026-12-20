@@ -12,7 +12,6 @@ identity. Generation runs in ``experiments.repetition_stage``.
 from __future__ import annotations
 
 import hashlib
-import json
 from collections.abc import Iterator
 from heapq import merge
 from itertools import islice
@@ -23,6 +22,7 @@ from .core import (
     InvalidInputError,
     Message,
 )
+from .instrumentkernel import fingerprint_of
 from .instrumentkernel import fixture_set_sha256 as fixture_set_sha256
 
 PROTOCOL_VERSION = 1
@@ -73,8 +73,7 @@ def protocol_fingerprint(fixture_ids: list[str] | tuple[str, ...], backend_finge
         "fixture_set_sha256": fixture_set_sha256(fixture_ids),
         "backend_fingerprint": backend_fingerprint,
     }
-    canonical = json.dumps(table, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return fingerprint_of(table)
 
 
 def protocol_block(

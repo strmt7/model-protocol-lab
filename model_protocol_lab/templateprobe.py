@@ -52,10 +52,10 @@ or "backdoored".
 from __future__ import annotations
 
 import hashlib
-import json
 from typing import Any
 
 from .core import InvalidInputError
+from .instrumentkernel import fingerprint_of
 
 # Version 2 (cycle 249, BH17-23): the inconclusive aggregation
 # gained transform_unverifiable/content_dropped and the role arms
@@ -727,8 +727,7 @@ def protocol_fingerprint() -> str:
             "alphabet": SENTINEL_ALPHABET,
         },
     }
-    canonical = json.dumps(table, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return fingerprint_of(table)
 
 
 def protocol_block() -> dict[str, Any]:

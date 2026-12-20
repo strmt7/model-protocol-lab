@@ -1141,8 +1141,7 @@ def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
         keys.
     """
     protocol = protocol_object(seed, backend_fingerprint)
-    canonical = json.dumps(protocol, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-    return digest_text(canonical)
+    return fingerprint_of(protocol)
 
 
 def records_bytes(records: list[dict[str, Any]]) -> int:

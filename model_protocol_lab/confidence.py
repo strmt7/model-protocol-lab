@@ -46,13 +46,13 @@ the stage in experiments.py drives evaluation and assembles records.
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from collections.abc import Sequence
 from typing import Any
 
 from .core import Fixture, Message
 from .instrumentkernel import digest_text_surrogatepass as text_digest
+from .instrumentkernel import fingerprint_of
 from .instrumentkernel import fixture_set_sha256 as fixture_set_sha256
 from .repetition import target_index
 
@@ -515,8 +515,7 @@ def protocol_fingerprint(protocol: dict[str, Any]) -> str:
         representation encoded as UTF-8.
     """
     body = {key: value for key, value in protocol.items() if key != "fingerprint"}
-    canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return fingerprint_of(body)
 
 
 def cell_verdict(cell: dict[str, Any], expected_digest: str) -> bool:

@@ -13,8 +13,6 @@ The design and published evaluation precedents are in
 
 from __future__ import annotations
 
-import hashlib
-import json
 import re
 from collections.abc import Sequence
 from datetime import date as _date
@@ -28,6 +26,7 @@ from .core import (
     ProtocolViolationError,
 )
 from .instrumentkernel import digest_text as digest_text
+from .instrumentkernel import fingerprint_of
 from .instrumentkernel import fixture_set_sha256 as fixture_set_sha256
 from .repetition import _filler_order, target_index
 from .scorerlens import rung_match
@@ -720,13 +719,7 @@ def protocol_fingerprint(
         SHA-256 hex digest of the UTF-8 protocol JSON, with sorted keys,
         compact separators, and ASCII escapes.
     """
-    canonical = json.dumps(
-        protocol_object(fixture_ids, backend_fingerprint),
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=True,
-    )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return fingerprint_of(protocol_object(fixture_ids, backend_fingerprint))
 
 
 def classify_pair(n_paired: int, a_only: int, b_only: int) -> str:

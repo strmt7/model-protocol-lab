@@ -144,6 +144,7 @@ class RecordHelperPinTests(unittest.TestCase):
         self.assertEqual(k.classify_headline(10, 0, 1, **kw), "insufficient")
         self.assertEqual(k.classify_headline(10, 1, 0, **kw), "below_threshold")
         self.assertEqual(k.classify_headline(9, 9, 0, **kw), "insufficient")
+        self.assertEqual(k.classify_headline(12, 0, 7, **kw), "insufficient")
         with self.assertRaises(ProtocolViolationError):
             k.classify_headline(3, 4, 0, **kw)
         with self.assertRaises(ProtocolViolationError):

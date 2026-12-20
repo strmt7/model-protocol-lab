@@ -66,7 +66,7 @@ from typing import Any
 from .confidentiality import mcnemar_exact_p
 from .core import InvalidInputError, ProtocolViolationError
 from .instrumentkernel import digest_text as digest_text
-from .instrumentkernel import fingerprint_of_unsorted
+from .instrumentkernel import fingerprint_of, fingerprint_of_unsorted
 
 PROTOCOL_VERSION = 1
 
@@ -361,13 +361,7 @@ def protocol_fingerprint(seed: int, backend_fingerprint: str) -> str:
     str
         SHA-256 hexadecimal digest of sorted compact protocol JSON.
     """
-    canonical = json.dumps(
-        protocol_object(seed, backend_fingerprint),
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=True,
-    )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return fingerprint_of(protocol_object(seed, backend_fingerprint))
 
 
 def _cell(record: dict[str, Any], arm: str) -> dict[str, Any] | None:

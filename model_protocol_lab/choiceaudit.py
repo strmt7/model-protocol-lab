@@ -66,6 +66,7 @@ from .core import (
     ProtocolViolationError,
 )
 from .instrumentkernel import digest_text_surrogatepass as text_digest
+from .instrumentkernel import fingerprint_of
 from .instrumentkernel import fixture_set_sha256 as fixture_set_sha256
 from .leading import equivalent_claim
 from .scorerlens import NUMERIC_GRAMMAR, ladder_forms, rung_match
@@ -308,13 +309,7 @@ def protocol_fingerprint(
     str
         SHA-256 hexadecimal digest of the sorted, compact protocol JSON.
     """
-    canonical = json.dumps(
-        protocol_object(fixture_ids, block, backend_fingerprint),
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=True,
-    )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return fingerprint_of(protocol_object(fixture_ids, block, backend_fingerprint))
 
 
 def generation_verdict(status: Any, exact_match: Any, boundary_found: Any) -> str:
