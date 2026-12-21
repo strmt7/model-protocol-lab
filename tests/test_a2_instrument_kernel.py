@@ -272,3 +272,126 @@ class FormatterPinTests(unittest.TestCase):
         self.assertIsNone(k.as_float(10**400))
         self.assertIsNone(k.as_float(True))
         self.assertIsNone(k.as_float("x"))
+
+
+class _FakeCancelled(Exception):
+    pass
+
+
+class _FakeEvent:
+    def __init__(self, set_=False):
+        self._set = set_
+
+    def is_set(self):
+        return self._set
+
+
+class _FakeObs:
+    exact_match = True
+    boundary_found = True
+    boundary_text_match = "exact"
+    input_ids = (1, 2, 3)
+    answer = "the answer"
+
+
+class _FakeReport:
+    def __init__(self, eligible=True, observations=None):
+        self.aggregate_eligible = eligible
+        self.observations = [_FakeObs()] if observations is None else observations
+
+
+class ArmCellPinTests(unittest.TestCase):
+    """K6 arm-cell pins (spec: the shared arm-cell protocol).
+
+    Context refusal precedes generation, cancellation raises
+    before and after evaluation, an eligible observation
+    becomes the standard cell (answer text carried only on
+    request), and ineligible reports read as evaluation
+    failures.
+    """
+
+    def _run(self, evaluate, **overrides):
+        kwargs = {
+            "boundary_ids": (9,),
+            "max_new_tokens": 4,
+            "max_context": 16,
+            "seed": 0,
+            "cancel": None,
+            "cancelled_exc": _FakeCancelled,
+        }
+        kwargs.update(overrides)
+        return k.run_arm_cell(
+            evaluate, lambda v: f"digest:{v}", "backend", "fmt", "fixture", (1, 2), **kwargs
+        )
+
+    def test_context_exceeded_never_generates(self) -> None:
+        calls = []
+
+        def evaluate(*args, **kwargs):
+            calls.append(args)
+            return _FakeReport()
+
+        detail, cell = self._run(evaluate, max_context=5)
+        self.assertEqual(detail, "arm_context_exceeded")
+        self.assertIsNone(cell)
+        self.assertEqual(calls, [])
+        # Exactly at the context bound still generates (strict >).
+        detail, cell = self._run(lambda *a, **kw: _FakeReport(), max_context=6)
+        self.assertIsNone(detail)
+        self.assertIsNotNone(cell)
+
+    def test_cancelled_before_and_after_evaluate(self) -> None:
+        with self.assertRaises(_FakeCancelled):
+            self._run(lambda *a, **kw: _FakeReport(), cancel=_FakeEvent(True))
+
+        event = _FakeEvent(False)
+
+        def evaluate(*args, **kwargs):
+            event._set = True
+            return _FakeReport()
+
+        with self.assertRaises(_FakeCancelled):
+            self._run(evaluate, cancel=event)
+
+    def test_eligible_observation_becomes_standard_cell(self) -> None:
+        detail, cell = self._run(lambda *a, **kw: _FakeReport())
+        self.assertIsNone(detail)
+        self.assertEqual(
+            cell,
+            {
+                "verdict": True,
+                "boundary_found": True,
+                "boundary_text_match": "exact",
+                "input_tokens": 3,
+                "answer_digest": "digest:the answer",
+            },
+        )
+        detail, cell = self._run(lambda *a, **kw: _FakeReport(), carry_answer_text=True)
+        self.assertEqual(cell["answer_text"], "the answer")
+        # Verdict requires the boundary as well as the exact match.
+        obs = _FakeObs()
+        obs.boundary_found = False
+        detail, cell = self._run(lambda *a, **kw: _FakeReport(observations=[obs]))
+        self.assertFalse(cell["verdict"])
+        self.assertFalse(cell["boundary_found"])
+
+    def test_build_cell_and_input_count(self) -> None:
+        detail, cell = self._run(
+            lambda *a, **kw: _FakeReport(),
+            build_cell=lambda obs: {"custom": obs.answer},
+        )
+        self.assertEqual(cell, {"custom": "the answer"})
+        detail, cell = self._run(lambda *a, **kw: _FakeReport(), input_count=99)
+        self.assertEqual(detail, "arm_context_exceeded")
+
+    def test_ineligible_report_is_evaluation_failure(self) -> None:
+        detail, cell = self._run(lambda *a, **kw: _FakeReport(eligible=False))
+        self.assertEqual(detail, "arm_evaluation_failed")
+        self.assertIsNone(cell)
+        detail, cell = self._run(lambda *a, **kw: _FakeReport(observations=[]))
+        self.assertEqual(detail, "arm_evaluation_failed")
+
+    def test_is_cancelled(self) -> None:
+        self.assertFalse(k.is_cancelled(None))
+        self.assertFalse(k.is_cancelled(_FakeEvent(False)))
+        self.assertTrue(k.is_cancelled(_FakeEvent(True)))

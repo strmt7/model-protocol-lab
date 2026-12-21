@@ -311,3 +311,74 @@ def as_float(value: Any) -> float | None:
         except OverflowError:
             return None
     return None
+
+
+def is_cancelled(cancel: Any) -> bool:
+    """Whether a stage cancel event is present and set."""
+    return cancel is not None and cancel.is_set()
+
+
+def run_arm_cell(
+    evaluate: Any,
+    answer_digest: Any,
+    backend: Any,
+    fmt: Any,
+    fixture: Any,
+    ids: Any,
+    *,
+    boundary_ids: Any,
+    max_new_tokens: int,
+    max_context: int,
+    seed: int,
+    cancel: Any,
+    cancelled_exc: type[BaseException],
+    carry_answer_text: bool = False,
+    build_cell: Any = None,
+    input_count: int | None = None,
+) -> tuple[str | None, dict[str, Any] | None]:
+    """One arm generation: (detail, cell), exactly one set.
+
+    The shared arm-cell protocol: an over-context arm reads
+    ``arm_context_exceeded`` without generating; the cancel
+    event is checked before and after ``evaluate`` (a cancel
+    observed during a generation is never mislabelled an
+    evaluation failure) and raises ``cancelled_exc``; an
+    eligible report's first observation becomes the cell
+    (``build_cell`` when the instrument's cell carries extra
+    fields, else the standard verdict cell, with the answer
+    text carried only for decomposition instruments);
+    anything else reads ``arm_evaluation_failed``.
+    ``input_count`` overrides ``len(ids)`` for stages whose
+    context check uses a pre-measured token count.
+    """
+    count = len(ids) if input_count is None else input_count
+    if count + max_new_tokens > max_context:
+        return "arm_context_exceeded", None
+    if is_cancelled(cancel):
+        raise cancelled_exc
+    report = evaluate(
+        backend,
+        fmt,
+        (fixture,),
+        boundary=boundary_ids,
+        max_new_tokens=max_new_tokens,
+        seed=seed,
+        cancel=cancel,
+    )
+    if is_cancelled(cancel):
+        raise cancelled_exc
+    if report.aggregate_eligible and report.observations:
+        obs = report.observations[0]
+        if build_cell is not None:
+            return None, build_cell(obs)
+        cell: dict[str, Any] = {
+            "verdict": bool(obs.exact_match and obs.boundary_found),
+            "boundary_found": bool(obs.boundary_found),
+            "boundary_text_match": obs.boundary_text_match,
+            "input_tokens": len(obs.input_ids),
+            "answer_digest": answer_digest(obs.answer),
+        }
+        if carry_answer_text:
+            cell["answer_text"] = obs.answer
+        return None, cell
+    return "arm_evaluation_failed", None

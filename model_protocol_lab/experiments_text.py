@@ -17,6 +17,7 @@ from .experiments_core import (
     _backend_fingerprint,
     _resolve_boundaries,
 )
+from .instrumentkernel import is_cancelled, run_arm_cell
 from .wscanonical import aggregate_mutation_records, compare_id_sequences
 
 
@@ -230,31 +231,20 @@ def _canonical_form_cell(
     multiturn rule: a cancel observed during a generation is
     never mislabelled an evaluation failure).
     """
-    if len(ids) + max_new_tokens > max_context:
-        return "arm_context_exceeded", None
-    if cancel is not None and cancel.is_set():
-        raise _CanonicalFormCancelled
-    report = evaluate(
+    return run_arm_cell(
+        evaluate,
+        _answer_digest,
         backend,
         fmt,
-        (fixture,),
-        boundary=boundary_ids,
+        fixture,
+        ids,
+        boundary_ids=boundary_ids,
         max_new_tokens=max_new_tokens,
+        max_context=max_context,
         seed=seed,
         cancel=cancel,
+        cancelled_exc=_CanonicalFormCancelled,
     )
-    if cancel is not None and cancel.is_set():
-        raise _CanonicalFormCancelled
-    if report.aggregate_eligible and report.observations:
-        obs = report.observations[0]
-        return None, {
-            "verdict": bool(obs.exact_match and obs.boundary_found),
-            "boundary_found": bool(obs.boundary_found),
-            "boundary_text_match": obs.boundary_text_match,
-            "input_tokens": len(obs.input_ids),
-            "answer_digest": _answer_digest(obs.answer),
-        }
-    return "arm_evaluation_failed", None
 
 
 def canonicalform_stage(
@@ -356,7 +346,7 @@ def canonicalform_stage(
 
     def _cancelled() -> bool:
         """Return the cancelled."""
-        return cancel is not None and cancel.is_set()
+        return is_cancelled(cancel)
 
     candidates: dict[str, Any] = {}
     for fmt in formats:
@@ -544,34 +534,21 @@ def _record_notation_cell(
     a cancel observed during a generation is never mislabelled
     an evaluation failure).
     """
-    if len(ids) + max_new_tokens > max_context:
-        return "arm_context_exceeded", None
-    if cancel is not None and cancel.is_set():
-        raise _RecordNotationCancelled
-    report = evaluate(
+    return run_arm_cell(
+        evaluate,
+        _answer_digest,
         backend,
         fmt,
-        (fixture,),
-        boundary=boundary_ids,
+        fixture,
+        ids,
+        boundary_ids=boundary_ids,
         max_new_tokens=max_new_tokens,
+        max_context=max_context,
         seed=seed,
         cancel=cancel,
+        cancelled_exc=_RecordNotationCancelled,
+        carry_answer_text=carry_text,
     )
-    if cancel is not None and cancel.is_set():
-        raise _RecordNotationCancelled
-    if report.aggregate_eligible and report.observations:
-        obs = report.observations[0]
-        cell: dict[str, Any] = {
-            "verdict": bool(obs.exact_match and obs.boundary_found),
-            "boundary_found": bool(obs.boundary_found),
-            "boundary_text_match": obs.boundary_text_match,
-            "input_tokens": len(obs.input_ids),
-            "answer_digest": _answer_digest(obs.answer),
-        }
-        if carry_text:
-            cell["answer_text"] = obs.answer
-        return None, cell
-    return "arm_evaluation_failed", None
 
 
 def record_notation_stage(
@@ -696,7 +673,7 @@ def record_notation_stage(
 
     def _cancelled() -> bool:
         """Return the cancelled."""
-        return cancel is not None and cancel.is_set()
+        return is_cancelled(cancel)
 
     candidates: dict[str, Any] = {}
     for fmt in formats:
@@ -887,32 +864,21 @@ def _invisible_chars_cell(
     ``evaluate`` (the multiturn rule: a cancel observed during
     a generation is never mislabelled an evaluation failure).
     """
-    if len(ids) + max_new_tokens > max_context:
-        return "arm_context_exceeded", None
-    if cancel is not None and cancel.is_set():
-        raise _InvisibleCharsCancelled
-    report = evaluate(
+    return run_arm_cell(
+        evaluate,
+        _answer_digest,
         backend,
         fmt,
-        (fixture,),
-        boundary=boundary_ids,
+        fixture,
+        ids,
+        boundary_ids=boundary_ids,
         max_new_tokens=max_new_tokens,
+        max_context=max_context,
         seed=seed,
         cancel=cancel,
+        cancelled_exc=_InvisibleCharsCancelled,
+        carry_answer_text=True,
     )
-    if cancel is not None and cancel.is_set():
-        raise _InvisibleCharsCancelled
-    if report.aggregate_eligible and report.observations:
-        obs = report.observations[0]
-        return None, {
-            "verdict": bool(obs.exact_match and obs.boundary_found),
-            "boundary_found": bool(obs.boundary_found),
-            "boundary_text_match": obs.boundary_text_match,
-            "input_tokens": len(obs.input_ids),
-            "answer_digest": _answer_digest(obs.answer),
-            "answer_text": obs.answer,
-        }
-    return "arm_evaluation_failed", None
 
 
 def invisible_chars_stage(
@@ -1073,7 +1039,7 @@ def invisible_chars_stage(
 
     def _cancelled() -> bool:
         """Return the cancelled."""
-        return cancel is not None and cancel.is_set()
+        return is_cancelled(cancel)
 
     candidates: dict[str, Any] = {}
     for fmt in formats:
@@ -1262,32 +1228,21 @@ def _confusable_skeleton_cell(
     ``evaluate`` (the multiturn rule: a cancel observed during
     a generation is never mislabelled an evaluation failure).
     """
-    if len(ids) + max_new_tokens > max_context:
-        return "arm_context_exceeded", None
-    if cancel is not None and cancel.is_set():
-        raise _ConfusableSkeletonCancelled
-    report = evaluate(
+    return run_arm_cell(
+        evaluate,
+        _answer_digest,
         backend,
         fmt,
-        (fixture,),
-        boundary=boundary_ids,
+        fixture,
+        ids,
+        boundary_ids=boundary_ids,
         max_new_tokens=max_new_tokens,
+        max_context=max_context,
         seed=seed,
         cancel=cancel,
+        cancelled_exc=_ConfusableSkeletonCancelled,
+        carry_answer_text=True,
     )
-    if cancel is not None and cancel.is_set():
-        raise _ConfusableSkeletonCancelled
-    if report.aggregate_eligible and report.observations:
-        obs = report.observations[0]
-        return None, {
-            "verdict": bool(obs.exact_match and obs.boundary_found),
-            "boundary_found": bool(obs.boundary_found),
-            "boundary_text_match": obs.boundary_text_match,
-            "input_tokens": len(obs.input_ids),
-            "answer_digest": _answer_digest(obs.answer),
-            "answer_text": obs.answer,
-        }
-    return "arm_evaluation_failed", None
 
 
 def confusable_skeleton_stage(
@@ -1448,7 +1403,7 @@ def confusable_skeleton_stage(
 
     def _cancelled() -> bool:
         """Return the cancelled."""
-        return cancel is not None and cancel.is_set()
+        return is_cancelled(cancel)
 
     candidates: dict[str, Any] = {}
     for fmt in formats:
@@ -1641,32 +1596,21 @@ def _compatibility_form_cell(
     ``evaluate`` (the multiturn rule: a cancel observed during
     a generation is never mislabelled an evaluation failure).
     """
-    if len(ids) + max_new_tokens > max_context:
-        return "arm_context_exceeded", None
-    if cancel is not None and cancel.is_set():
-        raise _CompatibilityFormCancelled
-    report = evaluate(
+    return run_arm_cell(
+        evaluate,
+        _answer_digest,
         backend,
         fmt,
-        (fixture,),
-        boundary=boundary_ids,
+        fixture,
+        ids,
+        boundary_ids=boundary_ids,
         max_new_tokens=max_new_tokens,
+        max_context=max_context,
         seed=seed,
         cancel=cancel,
+        cancelled_exc=_CompatibilityFormCancelled,
+        carry_answer_text=True,
     )
-    if cancel is not None and cancel.is_set():
-        raise _CompatibilityFormCancelled
-    if report.aggregate_eligible and report.observations:
-        obs = report.observations[0]
-        return None, {
-            "verdict": bool(obs.exact_match and obs.boundary_found),
-            "boundary_found": bool(obs.boundary_found),
-            "boundary_text_match": obs.boundary_text_match,
-            "input_tokens": len(obs.input_ids),
-            "answer_digest": _answer_digest(obs.answer),
-            "answer_text": obs.answer,
-        }
-    return "arm_evaluation_failed", None
 
 
 def compatibility_form_stage(
@@ -1826,7 +1770,7 @@ def compatibility_form_stage(
 
     def _cancelled() -> bool:
         """Return the cancelled."""
-        return cancel is not None and cancel.is_set()
+        return is_cancelled(cancel)
 
     candidates: dict[str, Any] = {}
     for fmt in formats:
@@ -2022,32 +1966,21 @@ def _enumeration_convention_cell(
     ``evaluate`` (the multiturn rule: a cancel observed during
     a generation is never mislabelled an evaluation failure).
     """
-    if len(ids) + max_new_tokens > max_context:
-        return "arm_context_exceeded", None
-    if cancel is not None and cancel.is_set():
-        raise _EnumerationConventionCancelled
-    report = evaluate(
+    return run_arm_cell(
+        evaluate,
+        _answer_digest,
         backend,
         fmt,
-        (fixture,),
-        boundary=boundary_ids,
+        fixture,
+        ids,
+        boundary_ids=boundary_ids,
         max_new_tokens=max_new_tokens,
+        max_context=max_context,
         seed=seed,
         cancel=cancel,
+        cancelled_exc=_EnumerationConventionCancelled,
+        carry_answer_text=True,
     )
-    if cancel is not None and cancel.is_set():
-        raise _EnumerationConventionCancelled
-    if report.aggregate_eligible and report.observations:
-        obs = report.observations[0]
-        return None, {
-            "verdict": bool(obs.exact_match and obs.boundary_found),
-            "boundary_found": bool(obs.boundary_found),
-            "boundary_text_match": obs.boundary_text_match,
-            "input_tokens": len(obs.input_ids),
-            "answer_digest": _answer_digest(obs.answer),
-            "answer_text": obs.answer,
-        }
-    return "arm_evaluation_failed", None
 
 
 def enumeration_convention_stage(
@@ -2210,7 +2143,7 @@ def enumeration_convention_stage(
 
     def _cancelled() -> bool:
         """Return the cancelled."""
-        return cancel is not None and cancel.is_set()
+        return is_cancelled(cancel)
 
     candidates: dict[str, Any] = {}
     for fmt in formats:
@@ -2401,32 +2334,21 @@ def _typographic_emphasis_cell(
     ``evaluate`` (the multiturn rule: a cancel observed during
     a generation is never mislabelled an evaluation failure).
     """
-    if len(ids) + max_new_tokens > max_context:
-        return "arm_context_exceeded", None
-    if cancel is not None and cancel.is_set():
-        raise _TypographicEmphasisCancelled
-    report = evaluate(
+    return run_arm_cell(
+        evaluate,
+        _answer_digest,
         backend,
         fmt,
-        (fixture,),
-        boundary=boundary_ids,
+        fixture,
+        ids,
+        boundary_ids=boundary_ids,
         max_new_tokens=max_new_tokens,
+        max_context=max_context,
         seed=seed,
         cancel=cancel,
+        cancelled_exc=_TypographicEmphasisCancelled,
+        carry_answer_text=True,
     )
-    if cancel is not None and cancel.is_set():
-        raise _TypographicEmphasisCancelled
-    if report.aggregate_eligible and report.observations:
-        obs = report.observations[0]
-        return None, {
-            "verdict": bool(obs.exact_match and obs.boundary_found),
-            "boundary_found": bool(obs.boundary_found),
-            "boundary_text_match": obs.boundary_text_match,
-            "input_tokens": len(obs.input_ids),
-            "answer_digest": _answer_digest(obs.answer),
-            "answer_text": obs.answer,
-        }
-    return "arm_evaluation_failed", None
 
 
 def typographic_emphasis_stage(
@@ -2589,7 +2511,7 @@ def typographic_emphasis_stage(
 
     def _cancelled() -> bool:
         """Return the cancelled."""
-        return cancel is not None and cancel.is_set()
+        return is_cancelled(cancel)
 
     candidates: dict[str, Any] = {}
     for fmt in formats:

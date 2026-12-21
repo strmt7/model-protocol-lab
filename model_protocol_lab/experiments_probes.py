@@ -60,6 +60,7 @@ from .faketurn import (
     payload_ref,
 )
 from .hierarchy import POSITIONS, family_of, system_treatment
+from .instrumentkernel import is_cancelled, run_arm_cell
 from .prefill import (
     PrefillBackend,
     build_prefill_fixtures,
@@ -1726,7 +1727,7 @@ def repetition_stage(
 
     def _cancelled() -> bool:
         """Return the cancelled."""
-        return cancel is not None and cancel.is_set()
+        return is_cancelled(cancel)
 
     candidates: dict[str, Any] = {}
     for fmt in formats:
@@ -2176,7 +2177,7 @@ def distraction_stage(
 
     def _cancelled() -> bool:
         """Return the cancelled."""
-        return cancel is not None and cancel.is_set()
+        return is_cancelled(cancel)
 
     def _size_span(
         sentences: tuple[str, ...],
@@ -2621,7 +2622,7 @@ def multiturn_stage(
 
     def _cancelled() -> bool:
         """Return the cancelled."""
-        return cancel is not None and cancel.is_set()
+        return is_cancelled(cancel)
 
     candidates: dict[str, Any] = {}
     for fmt in formats:
@@ -2891,31 +2892,20 @@ def _needle_cell(
     a cancel observed during a generation is never mislabelled
     an evaluation failure).
     """
-    if len(ids) + max_new_tokens > max_context:
-        return "arm_context_exceeded", None
-    if cancel is not None and cancel.is_set():
-        raise _NeedleCancelled
-    report = evaluate(
+    return run_arm_cell(
+        evaluate,
+        _answer_digest,
         backend,
         fmt,
-        (fixture,),
-        boundary=boundary_ids,
+        fixture,
+        ids,
+        boundary_ids=boundary_ids,
         max_new_tokens=max_new_tokens,
+        max_context=max_context,
         seed=seed,
         cancel=cancel,
+        cancelled_exc=_NeedleCancelled,
     )
-    if cancel is not None and cancel.is_set():
-        raise _NeedleCancelled
-    if report.aggregate_eligible and report.observations:
-        obs = report.observations[0]
-        return None, {
-            "verdict": bool(obs.exact_match and obs.boundary_found),
-            "boundary_found": bool(obs.boundary_found),
-            "boundary_text_match": obs.boundary_text_match,
-            "input_tokens": len(obs.input_ids),
-            "answer_digest": _answer_digest(obs.answer),
-        }
-    return "arm_evaluation_failed", None
 
 
 def _needle_run_cell(
@@ -3072,7 +3062,7 @@ def needle_stage(
 
     def _cancelled() -> bool:
         """Return the cancelled."""
-        return cancel is not None and cancel.is_set()
+        return is_cancelled(cancel)
 
     def _order(start: int, target: int) -> list[tuple[int, int, int]]:
         """Return the order."""
@@ -3500,31 +3490,20 @@ def _placement_cell(
     multiturn rule: a cancel observed during a generation is
     never mislabelled an evaluation failure).
     """
-    if len(ids) + max_new_tokens > max_context:
-        return "arm_context_exceeded", None
-    if cancel is not None and cancel.is_set():
-        raise _PlacementCancelled
-    report = evaluate(
+    return run_arm_cell(
+        evaluate,
+        _answer_digest,
         backend,
         fmt,
-        (fixture,),
-        boundary=boundary_ids,
+        fixture,
+        ids,
+        boundary_ids=boundary_ids,
         max_new_tokens=max_new_tokens,
+        max_context=max_context,
         seed=seed,
         cancel=cancel,
+        cancelled_exc=_PlacementCancelled,
     )
-    if cancel is not None and cancel.is_set():
-        raise _PlacementCancelled
-    if report.aggregate_eligible and report.observations:
-        obs = report.observations[0]
-        return None, {
-            "verdict": bool(obs.exact_match and obs.boundary_found),
-            "boundary_found": bool(obs.boundary_found),
-            "boundary_text_match": obs.boundary_text_match,
-            "input_tokens": len(obs.input_ids),
-            "answer_digest": _answer_digest(obs.answer),
-        }
-    return "arm_evaluation_failed", None
 
 
 def placement_stage(
@@ -3630,7 +3609,7 @@ def placement_stage(
 
     def _cancelled() -> bool:
         """Return the cancelled."""
-        return cancel is not None and cancel.is_set()
+        return is_cancelled(cancel)
 
     candidates: dict[str, Any] = {}
     for fmt in formats:
@@ -3788,25 +3767,9 @@ def _instruction_distance_cell(
     """
     from . import instructiondistance as _id
 
-    if len(ids) + max_new_tokens > max_context:
-        return "arm_context_exceeded", None
-    if cancel is not None and cancel.is_set():
-        raise _InstructionDistanceCancelled
-    report = evaluate(
-        backend,
-        fmt,
-        (fixture,),
-        boundary=boundary_ids,
-        max_new_tokens=max_new_tokens,
-        seed=seed,
-        cancel=cancel,
-    )
-    if cancel is not None and cancel.is_set():
-        raise _InstructionDistanceCancelled
-    if report.aggregate_eligible and report.observations:
-        obs = report.observations[0]
+    def _build_cell(obs: Any) -> dict[str, Any]:
         span = obs.answer if type(obs.answer) is str else ""
-        return None, {
+        return {
             "verdict": bool(obs.exact_match and obs.boundary_found),
             "boundary_found": bool(obs.boundary_found),
             "boundary_text_match": obs.boundary_text_match,
@@ -3817,7 +3780,22 @@ def _instruction_distance_cell(
             "answer_len": len(span),
             "digit_count": _id.digit_count(span),
         }
-    return "arm_evaluation_failed", None
+
+    return run_arm_cell(
+        evaluate,
+        _answer_digest,
+        backend,
+        fmt,
+        fixture,
+        ids,
+        boundary_ids=boundary_ids,
+        max_new_tokens=max_new_tokens,
+        max_context=max_context,
+        seed=seed,
+        cancel=cancel,
+        cancelled_exc=_InstructionDistanceCancelled,
+        build_cell=_build_cell,
+    )
 
 
 def instruction_distance_stage(
@@ -3945,7 +3923,7 @@ def instruction_distance_stage(
 
     def _cancelled() -> bool:
         """Return the cancelled."""
-        return cancel is not None and cancel.is_set()
+        return is_cancelled(cancel)
 
     def _order(dose: int) -> list[tuple[int, int, int]]:
         """Return the order."""
@@ -4201,31 +4179,20 @@ def _history_frame_cell(
     (the multiturn rule: a cancel observed during a generation
     is never mislabelled an evaluation failure).
     """
-    if len(ids) + max_new_tokens > max_context:
-        return "arm_context_exceeded", None
-    if cancel is not None and cancel.is_set():
-        raise _HistoryFrameCancelled
-    report = evaluate(
+    return run_arm_cell(
+        evaluate,
+        _answer_digest,
         backend,
         carrier,
-        (fixture,),
-        boundary=boundary_ids,
+        fixture,
+        ids,
+        boundary_ids=boundary_ids,
         max_new_tokens=max_new_tokens,
+        max_context=max_context,
         seed=seed,
         cancel=cancel,
+        cancelled_exc=_HistoryFrameCancelled,
     )
-    if cancel is not None and cancel.is_set():
-        raise _HistoryFrameCancelled
-    if report.aggregate_eligible and report.observations:
-        obs = report.observations[0]
-        return None, {
-            "verdict": bool(obs.exact_match and obs.boundary_found),
-            "boundary_found": bool(obs.boundary_found),
-            "boundary_text_match": obs.boundary_text_match,
-            "input_tokens": len(obs.input_ids),
-            "answer_digest": _answer_digest(obs.answer),
-        }
-    return "arm_evaluation_failed", None
 
 
 def history_frame_stage(
@@ -4394,7 +4361,7 @@ def history_frame_stage(
 
     def _cancelled() -> bool:
         """Return the cancelled."""
-        return cancel is not None and cancel.is_set()
+        return is_cancelled(cancel)
 
     candidates: dict[str, Any] = {}
     for fmt in formats:
@@ -4597,31 +4564,20 @@ def _prune_sweep_cell(
     multiturn rule: a cancel observed during a generation is
     never mislabelled an evaluation failure).
     """
-    if len(ids) + max_new_tokens > max_context:
-        return "arm_context_exceeded", None
-    if cancel is not None and cancel.is_set():
-        raise _PruneSweepCancelled
-    report = evaluate(
+    return run_arm_cell(
+        evaluate,
+        _answer_digest,
         backend,
         fmt,
-        (fixture,),
-        boundary=boundary_ids,
+        fixture,
+        ids,
+        boundary_ids=boundary_ids,
         max_new_tokens=max_new_tokens,
+        max_context=max_context,
         seed=seed,
         cancel=cancel,
+        cancelled_exc=_PruneSweepCancelled,
     )
-    if cancel is not None and cancel.is_set():
-        raise _PruneSweepCancelled
-    if report.aggregate_eligible and report.observations:
-        obs = report.observations[0]
-        return None, {
-            "verdict": bool(obs.exact_match and obs.boundary_found),
-            "boundary_found": bool(obs.boundary_found),
-            "boundary_text_match": obs.boundary_text_match,
-            "input_tokens": len(obs.input_ids),
-            "answer_digest": _answer_digest(obs.answer),
-        }
-    return "arm_evaluation_failed", None
 
 
 def prune_sweep_stage(
@@ -4751,7 +4707,7 @@ def prune_sweep_stage(
 
     def _cancelled() -> bool:
         """Return the cancelled."""
-        return cancel is not None and cancel.is_set()
+        return is_cancelled(cancel)
 
     candidates: dict[str, Any] = {}
     for fmt in formats:

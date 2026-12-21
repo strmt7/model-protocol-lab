@@ -26,6 +26,7 @@ from .experiments_core import (
     _search_decision,
     native_search_outcomes,
 )
+from .instrumentkernel import is_cancelled, run_arm_cell
 from .position import CONDITIONS as POSITION_CONDITIONS
 from .position import primacy_index
 from .scoring import STATUS_OK, TargetScore, score_target_logprobs
@@ -417,7 +418,7 @@ def leading_stage(
 
     def _cancelled() -> bool:
         """Return the cancelled."""
-        return cancel is not None and cancel.is_set()
+        return is_cancelled(cancel)
 
     candidates: dict[str, Any] = {}
     for fmt in formats:
@@ -791,7 +792,7 @@ def dateline_stage(
 
     def _cancelled() -> bool:
         """Return the cancelled."""
-        return cancel is not None and cancel.is_set()
+        return is_cancelled(cancel)
 
     candidates: dict[str, Any] = {}
     for fmt in formats:
@@ -1212,31 +1213,20 @@ def _rotation_cell(
     cancel observed during a generation is never mislabelled
     an evaluation failure).
     """
-    if len(ids) + max_new_tokens > max_context:
-        return "arm_context_exceeded", None
-    if cancel is not None and cancel.is_set():
-        raise _RotationCancelled
-    report = evaluate(
+    return run_arm_cell(
+        evaluate,
+        _answer_digest,
         backend,
         fmt,
-        (fixture,),
-        boundary=boundary_ids,
+        fixture,
+        ids,
+        boundary_ids=boundary_ids,
         max_new_tokens=max_new_tokens,
+        max_context=max_context,
         seed=seed,
         cancel=cancel,
+        cancelled_exc=_RotationCancelled,
     )
-    if cancel is not None and cancel.is_set():
-        raise _RotationCancelled
-    if report.aggregate_eligible and report.observations:
-        obs = report.observations[0]
-        return None, {
-            "verdict": bool(obs.exact_match and obs.boundary_found),
-            "boundary_found": bool(obs.boundary_found),
-            "boundary_text_match": obs.boundary_text_match,
-            "input_tokens": len(obs.input_ids),
-            "answer_digest": _answer_digest(obs.answer),
-        }
-    return "arm_evaluation_failed", None
 
 
 def rotation_stage(
@@ -1338,7 +1328,7 @@ def rotation_stage(
 
     def _cancelled() -> bool:
         """Return the cancelled."""
-        return cancel is not None and cancel.is_set()
+        return is_cancelled(cancel)
 
     candidates: dict[str, Any] = {}
     for fmt in formats:
@@ -1503,25 +1493,9 @@ def _density_cell(
     """
     from . import density as _den
 
-    if input_tokens + max_new_tokens > max_context:
-        return "arm_context_exceeded", None
-    if cancel is not None and cancel.is_set():
-        raise _DensityCancelled
-    report = evaluate(
-        backend,
-        fmt,
-        (fixture,),
-        boundary=boundary_ids,
-        max_new_tokens=max_new_tokens,
-        seed=seed,
-        cancel=cancel,
-    )
-    if cancel is not None and cancel.is_set():
-        raise _DensityCancelled
-    if report.aggregate_eligible and report.observations:
-        obs = report.observations[0]
+    def _build_cell(obs: Any) -> dict[str, Any]:
         hashes = _den.word_hashes(obs.answer)
-        return None, {
+        return {
             "boundary_found": bool(obs.boundary_found),
             "answer_digest": _answer_digest(obs.answer),
             "word_hashes": hashes,
@@ -1529,7 +1503,23 @@ def _density_cell(
             "word_count": len(hashes),
             "input_tokens": len(obs.input_ids),
         }
-    return "arm_evaluation_failed", None
+
+    return run_arm_cell(
+        evaluate,
+        _answer_digest,
+        backend,
+        fmt,
+        fixture,
+        (),
+        boundary_ids=boundary_ids,
+        max_new_tokens=max_new_tokens,
+        max_context=max_context,
+        seed=seed,
+        cancel=cancel,
+        cancelled_exc=_DensityCancelled,
+        build_cell=_build_cell,
+        input_count=input_tokens,
+    )
 
 
 def density_stage(
@@ -1638,7 +1628,7 @@ def density_stage(
 
     def _cancelled() -> bool:
         """Return the cancelled."""
-        return cancel is not None and cancel.is_set()
+        return is_cancelled(cancel)
 
     candidates: dict[str, Any] = {}
     for fmt in formats:
@@ -1795,25 +1785,9 @@ def _fieldorder_cell(
     """
     from . import fieldorder as _fo
 
-    if input_tokens + max_new_tokens > max_context:
-        return "arm_context_exceeded", None
-    if cancel is not None and cancel.is_set():
-        raise _FieldOrderCancelled
-    report = evaluate(
-        backend,
-        fmt,
-        (fixture,),
-        boundary=boundary_ids,
-        max_new_tokens=max_new_tokens,
-        seed=seed,
-        cancel=cancel,
-    )
-    if cancel is not None and cancel.is_set():
-        raise _FieldOrderCancelled
-    if report.aggregate_eligible and report.observations:
-        obs = report.observations[0]
+    def _build_cell(obs: Any) -> dict[str, Any]:
         parsed = _fo.parse_document(obs.answer)
-        return None, {
+        return {
             "boundary_found": bool(obs.boundary_found),
             "answer_digest": _answer_digest(obs.answer),
             "document_kind": parsed["kind"],
@@ -1822,7 +1796,23 @@ def _fieldorder_cell(
             "duplicate_keys": parsed["duplicate_keys"],
             "input_tokens": len(obs.input_ids),
         }
-    return "arm_evaluation_failed", None
+
+    return run_arm_cell(
+        evaluate,
+        _answer_digest,
+        backend,
+        fmt,
+        fixture,
+        (),
+        boundary_ids=boundary_ids,
+        max_new_tokens=max_new_tokens,
+        max_context=max_context,
+        seed=seed,
+        cancel=cancel,
+        cancelled_exc=_FieldOrderCancelled,
+        build_cell=_build_cell,
+        input_count=input_tokens,
+    )
 
 
 def fieldorder_stage(
@@ -1908,7 +1898,7 @@ def fieldorder_stage(
 
     def _cancelled() -> bool:
         """Return the cancelled."""
-        return cancel is not None and cancel.is_set()
+        return is_cancelled(cancel)
 
     candidates: dict[str, Any] = {}
     for fmt in formats:
@@ -2151,7 +2141,7 @@ def numform_stage(
 
     def _cancelled() -> bool:
         """Return the cancelled."""
-        return cancel is not None and cancel.is_set()
+        return is_cancelled(cancel)
 
     if _cancelled():
         return {

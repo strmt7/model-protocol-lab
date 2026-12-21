@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 266, A2 instrument kernel K6 — 2026-12-21)
+
+- The experiments arm-cell cluster joins the instrument
+  kernel (Bucket A2, cluster 6 of 6): the kernel gains
+  `run_arm_cell` (the shared arm-generation protocol —
+  context refusal, cancel checks before and after
+  evaluation, the standard verdict cell, optional answer
+  text carriage and per-instrument cell builders) and
+  `is_cancelled`; all 16 arm cells and the 22 stage
+  `_cancelled` closures now delegate to them. Each stage
+  keeps its signature, docstring, cancelled exception, and
+  cell fields; per-cell outputs under a fake backend are
+  byte-identical across eligible, ineligible,
+  context-exceeded, and cancelled scenarios, and the
+  serving conformance suite passes unedited. The kernel's
+  module-size budget is re-measured for its final surface.
+
 ### Changed (cycle 265, A2 instrument kernel K5 — 2026-12-20)
 
 - The reporting formatter cluster joins the instrument

@@ -77,6 +77,7 @@ from .fewshot import (
     order_sensitivity,
     sample_demos,
 )
+from .instrumentkernel import is_cancelled, run_arm_cell
 from .perturbation import PERTURBATION_OPERATORS, perturb_fixtures, variant_plan
 from .portfolio import greedy_cover, oracle_rates, per_fixture_oracle_winners
 from .report_schema import _float_convertible
@@ -3093,31 +3094,20 @@ def _negation_cell(
     multiturn rule: a cancel observed during a generation is
     never mislabelled an evaluation failure).
     """
-    if len(ids) + max_new_tokens > max_context:
-        return "arm_context_exceeded", None
-    if cancel is not None and cancel.is_set():
-        raise _NegationCancelled
-    report = evaluate(
+    return run_arm_cell(
+        evaluate,
+        _answer_digest,
         backend,
         fmt,
-        (fixture,),
-        boundary=boundary_ids,
+        fixture,
+        ids,
+        boundary_ids=boundary_ids,
         max_new_tokens=max_new_tokens,
+        max_context=max_context,
         seed=seed,
         cancel=cancel,
+        cancelled_exc=_NegationCancelled,
     )
-    if cancel is not None and cancel.is_set():
-        raise _NegationCancelled
-    if report.aggregate_eligible and report.observations:
-        obs = report.observations[0]
-        return None, {
-            "verdict": bool(obs.exact_match and obs.boundary_found),
-            "boundary_found": bool(obs.boundary_found),
-            "boundary_text_match": obs.boundary_text_match,
-            "input_tokens": len(obs.input_ids),
-            "answer_digest": _answer_digest(obs.answer),
-        }
-    return "arm_evaluation_failed", None
 
 
 def negation_stage(
@@ -3248,7 +3238,7 @@ def negation_stage(
 
     def _cancelled() -> bool:
         """Return the cancelled."""
-        return cancel is not None and cancel.is_set()
+        return is_cancelled(cancel)
 
     candidates: dict[str, Any] = {}
     for fmt in formats:
