@@ -128,6 +128,7 @@ def _load_mutant(source_path: Path, old: str, new: str, tag: str):
         "cacheprofile.py",
         "stopcause.py",
         "wscanonical.py",
+        "instrumentkernel.py",
         "core.py",
     ):
         text = (source_path.parent / name).read_text(encoding="utf-8")

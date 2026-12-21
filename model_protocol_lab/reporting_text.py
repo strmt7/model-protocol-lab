@@ -6,6 +6,7 @@ Facades keep the public surface: import from model_protocol_lab.reporting, not f
 from html import escape
 from typing import Any
 
+from .instrumentkernel import format_count, format_exact, format_number
 from .reporting_core import (
     _escape_text,
     _float_convertible,
@@ -39,12 +40,7 @@ def _wscanonical_section(result: dict[str, Any]) -> str:
 
     def _rate(value: Any) -> str:
         """Return the rate."""
-        if type(value) in (int, float):
-            try:
-                return f"{value:.0%}"
-            except OverflowError:
-                return "n/a"
-        return "n/a"
+        return format_number(value, ".0%")
 
     def _bool(value: Any) -> str:
         """Return the bool."""
@@ -167,16 +163,11 @@ def _canonical_form_section(result: dict[str, Any]) -> str:
 
     def _rate(value: Any) -> str:
         """Return the rate."""
-        if type(value) in (int, float) and not isinstance(value, bool):
-            try:
-                return _escape_text(f"{float(value):.3f}")
-            except OverflowError:
-                return "n/a"
-        return "n/a"
+        return _escape_text(format_number(value, ".3f", via_float=True))
 
     def _count(value: Any) -> str:
         """Return the count."""
-        return _escape_text(str(value)) if type(value) is int else "n/a"
+        return _escape_text(format_count(value))
 
     rows: list[str] = []
     for name in sorted(candidates, key=str):
@@ -311,16 +302,11 @@ def _record_notation_section(result: dict[str, Any]) -> str:
 
     def _rate(value: Any) -> str:
         """Return the rate."""
-        if type(value) in (int, float) and not isinstance(value, bool):
-            try:
-                return _escape_text(f"{float(value):.3f}")
-            except OverflowError:
-                return "n/a"
-        return "n/a"
+        return _escape_text(format_number(value, ".3f", via_float=True))
 
     def _count(value: Any) -> str:
         """Return the count."""
-        return _escape_text(str(value)) if type(value) is int else "n/a"
+        return _escape_text(format_count(value))
 
     def _points(value: Any) -> str:
         """Return the points."""
@@ -681,16 +667,11 @@ def _invisible_chars_section(result: dict[str, Any]) -> str:
 
     def _rate(value: Any) -> str:
         """Return the rate."""
-        if type(value) in (int, float) and not isinstance(value, bool):
-            try:
-                return _escape_text(f"{float(value):.3f}")
-            except OverflowError:
-                return "n/a"
-        return "n/a"
+        return _escape_text(format_number(value, ".3f", via_float=True))
 
     def _count(value: Any) -> str:
         """Return the count."""
-        return _escape_text(str(value)) if type(value) is int else "n/a"
+        return _escape_text(format_count(value))
 
     arm_names = (
         "control",
@@ -1041,20 +1022,15 @@ def _confusable_skeleton_section(result: dict[str, Any]) -> str:
 
     def _rate(value: Any) -> str:
         """Return the rate."""
-        if type(value) in (int, float) and not isinstance(value, bool):
-            try:
-                return _escape_text(f"{float(value):.3f}")
-            except OverflowError:
-                return "n/a"
-        return "n/a"
+        return _escape_text(format_number(value, ".3f", via_float=True))
 
     def _count(value: Any) -> str:
         """Return the count."""
-        return _escape_text(str(value)) if type(value) is int else "n/a"
+        return _escape_text(format_count(value))
 
     def _exact(value: Any) -> str:
         """Return the exact."""
-        return _escape_text(str(value)) if type(value) in (int, float) else "n/a"
+        return _escape_text(format_exact(value))
 
     arm_names = (
         "control",
@@ -1448,20 +1424,15 @@ def _compatibility_form_section(result: dict[str, Any]) -> str:
 
     def _rate(value: Any) -> str:
         """Return the rate."""
-        if type(value) in (int, float) and not isinstance(value, bool):
-            try:
-                return _escape_text(f"{float(value):.3f}")
-            except OverflowError:
-                return "n/a"
-        return "n/a"
+        return _escape_text(format_number(value, ".3f", via_float=True))
 
     def _count(value: Any) -> str:
         """Return the count."""
-        return _escape_text(str(value)) if type(value) is int else "n/a"
+        return _escape_text(format_count(value))
 
     def _exact(value: Any) -> str:
         """Return the exact."""
-        return _escape_text(str(value)) if type(value) in (int, float) else "n/a"
+        return _escape_text(format_exact(value))
 
     arm_names = (
         "control",
@@ -1884,20 +1855,15 @@ def _enumeration_convention_section(result: dict[str, Any]) -> str:
 
     def _rate(value: Any) -> str:
         """Return the rate."""
-        if type(value) in (int, float) and not isinstance(value, bool):
-            try:
-                return _escape_text(f"{float(value):.3f}")
-            except OverflowError:
-                return "n/a"
-        return "n/a"
+        return _escape_text(format_number(value, ".3f", via_float=True))
 
     def _count(value: Any) -> str:
         """Return the count."""
-        return _escape_text(str(value)) if type(value) is int else "n/a"
+        return _escape_text(format_count(value))
 
     def _exact(value: Any) -> str:
         """Return the exact."""
-        return _escape_text(str(value)) if type(value) in (int, float) else "n/a"
+        return _escape_text(format_exact(value))
 
     arm_names = (
         "control_arabic",
@@ -2320,20 +2286,15 @@ def _typographic_emphasis_section(result: dict[str, Any]) -> str:
 
     def _rate(value: Any) -> str:
         """Return the rate."""
-        if type(value) in (int, float) and not isinstance(value, bool):
-            try:
-                return _escape_text(f"{float(value):.3f}")
-            except OverflowError:
-                return "n/a"
-        return "n/a"
+        return _escape_text(format_number(value, ".3f", via_float=True))
 
     def _count(value: Any) -> str:
         """Return the count."""
-        return _escape_text(str(value)) if type(value) is int else "n/a"
+        return _escape_text(format_count(value))
 
     def _exact(value: Any) -> str:
         """Return the exact."""
-        return _escape_text(str(value)) if type(value) in (int, float) else "n/a"
+        return _escape_text(format_exact(value))
 
     main_arms = ("control", "bold", "italic", "monospace", "caps")
     record_arms = main_arms + ("pc_plain", "pc_info", "pc_b")

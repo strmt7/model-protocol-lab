@@ -1589,6 +1589,7 @@ class TestMutantSensitivity(unittest.TestCase):
                 "cacheprofile.py",
                 "stopcause.py",
                 "wscanonical.py",
+                "instrumentkernel.py",
                 "core.py",
             )
         }

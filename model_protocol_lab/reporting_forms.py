@@ -6,6 +6,7 @@ Facades keep the public surface: import from model_protocol_lab.reporting, not f
 from html import escape
 from typing import Any
 
+from .instrumentkernel import format_count, format_name, format_number
 from .reporting_core import (
     _escape_text,
     _float_convertible,
@@ -36,25 +37,15 @@ def _position_section(result: dict[str, Any]) -> str:
 
     def _name(value: Any) -> str:
         """Return the name."""
-        return "(none)" if value is None else str(value)
+        return format_name(value)
 
     def _rate(value: Any) -> str:
         """Return the rate."""
-        if type(value) in (int, float):
-            try:
-                return f"{value:.0%}"
-            except OverflowError:
-                return "n/a"
-        return "n/a"
+        return format_number(value, ".0%")
 
     def _index(value: Any) -> str:
         """Return the index."""
-        if type(value) in (int, float):
-            try:
-                return f"{value:+.2f}"
-            except OverflowError:
-                return "n/a"
-        return "n/a"
+        return format_number(value, "+.2f")
 
     verdict_lines = []
     for key in sorted(per_condition, key=str):
@@ -234,16 +225,11 @@ def _leading_section(result: dict[str, Any]) -> str:
 
     def _rate(value: Any) -> str:
         """Return the rate."""
-        if type(value) in (int, float) and not isinstance(value, bool):
-            try:
-                return escape(f"{float(value):.3f}")
-            except OverflowError:
-                return "n/a"
-        return "n/a"
+        return escape(format_number(value, ".3f", via_float=True))
 
     def _count(value: Any) -> str:
         """Return the count."""
-        return escape(str(value)) if type(value) is int else "n/a"
+        return escape(format_count(value))
 
     conditions = probe.get("conditions")
     withheld_keys: list[str] = []
@@ -465,16 +451,11 @@ def _numform_section(result: dict[str, Any]) -> str:
 
     def _rate(value: Any) -> str:
         """Return the rate."""
-        if type(value) in (int, float) and not isinstance(value, bool):
-            try:
-                return escape(f"{float(value):.3f}")
-            except OverflowError:
-                return "n/a"
-        return "n/a"
+        return escape(format_number(value, ".3f", via_float=True))
 
     def _count(value: Any) -> str:
         """Return the count."""
-        return escape(str(value)) if type(value) is int else "n/a"
+        return escape(format_count(value))
 
     grouping = probe.get("grouping")
     grouping_line = ""
@@ -642,16 +623,11 @@ def _dateline_section(result: dict[str, Any]) -> str:
 
     def _rate(value: Any) -> str:
         """Return the rate."""
-        if type(value) in (int, float) and not isinstance(value, bool):
-            try:
-                return escape(f"{float(value):.3f}")
-            except OverflowError:
-                return "n/a"
-        return "n/a"
+        return escape(format_number(value, ".3f", via_float=True))
 
     def _count(value: Any) -> str:
         """Return the count."""
-        return escape(str(value)) if type(value) is int else "n/a"
+        return escape(format_count(value))
 
     n_search = probe.get("n_search_fixtures")
     n_multi = probe.get("n_multi_turn_fixtures")
@@ -846,16 +822,11 @@ def _rotation_section(result: dict[str, Any]) -> str:
 
     def _rate(value: Any) -> str:
         """Return the rate."""
-        if type(value) in (int, float) and not isinstance(value, bool):
-            try:
-                return _escape_text(f"{float(value):.3f}")
-            except OverflowError:
-                return "n/a"
-        return "n/a"
+        return _escape_text(format_number(value, ".3f", via_float=True))
 
     def _count(value: Any) -> str:
         """Return the count."""
-        return _escape_text(str(value)) if type(value) is int else "n/a"
+        return _escape_text(format_count(value))
 
     rows: list[str] = []
     for name in sorted(candidates, key=str):
@@ -1049,34 +1020,19 @@ def _density_section(result: dict[str, Any]) -> str:
 
     def _rate(value: Any) -> str:
         """Return the rate."""
-        if type(value) in (int, float) and not isinstance(value, bool):
-            try:
-                return escape(f"{float(value):.3f}")
-            except OverflowError:
-                return "n/a"
-        return "n/a"
+        return escape(format_number(value, ".3f", via_float=True))
 
     def _pvalue(value: Any) -> str:
         """Return the pvalue."""
-        if type(value) in (int, float) and not isinstance(value, bool):
-            try:
-                return escape(f"{float(value):.3g}")
-            except OverflowError:
-                return "n/a"
-        return "n/a"
+        return escape(format_number(value, ".3g", via_float=True))
 
     def _mean(value: Any) -> str:
         """Return the mean."""
-        if type(value) in (int, float) and not isinstance(value, bool):
-            try:
-                return escape(f"{float(value):.1f}")
-            except OverflowError:
-                return "n/a"
-        return "n/a"
+        return escape(format_number(value, ".1f", via_float=True))
 
     def _count(value: Any) -> str:
         """Return the count."""
-        return escape(str(value)) if type(value) is int else "n/a"
+        return escape(format_count(value))
 
     rows: list[str] = []
     for name in sorted(candidates, key=str):
@@ -1329,25 +1285,15 @@ def _field_order_section(result: dict[str, Any]) -> str:
 
     def _rate(value: Any) -> str:
         """Return the rate."""
-        if type(value) in (int, float) and not isinstance(value, bool):
-            try:
-                return _escape_text(f"{float(value):.3f}")
-            except OverflowError:
-                return "n/a"
-        return "n/a"
+        return _escape_text(format_number(value, ".3f", via_float=True))
 
     def _pvalue(value: Any) -> str:
         """Return the pvalue."""
-        if type(value) in (int, float) and not isinstance(value, bool):
-            try:
-                return _escape_text(f"{float(value):.3g}")
-            except OverflowError:
-                return "n/a"
-        return "n/a"
+        return _escape_text(format_number(value, ".3g", via_float=True))
 
     def _count(value: Any) -> str:
         """Return the count."""
-        return _escape_text(str(value)) if type(value) is int else "n/a"
+        return _escape_text(format_count(value))
 
     rows: list[str] = []
     for name in sorted(candidates, key=str):
@@ -1577,16 +1523,11 @@ def _choiceaudit_section(result: dict[str, Any]) -> str:
 
     def _rate(value: Any) -> str:
         """Return the rate."""
-        if type(value) in (int, float) and not isinstance(value, bool):
-            try:
-                return escape(f"{float(value):.3f}")
-            except OverflowError:
-                return "n/a"
-        return "n/a"
+        return escape(format_number(value, ".3f", via_float=True))
 
     def _count(value: Any) -> str:
         """Return the count."""
-        return escape(str(value)) if type(value) is int else "n/a"
+        return escape(format_count(value))
 
     rows: list[str] = []
     for name in sorted(candidates, key=str):
@@ -1781,25 +1722,15 @@ def _precision_section(result: dict[str, Any]) -> str:
 
     def _rate(value: Any) -> str:
         """Return the rate."""
-        if type(value) in (int, float) and not isinstance(value, bool):
-            try:
-                return escape(f"{float(value):.3f}")
-            except OverflowError:
-                return "n/a"
-        return "n/a"
+        return escape(format_number(value, ".3f", via_float=True))
 
     def _count(value: Any) -> str:
         """Return the count."""
-        return escape(str(value)) if type(value) is int else "n/a"
+        return escape(format_count(value))
 
     def _delta(value: Any) -> str:
         """Return the delta."""
-        if type(value) in (int, float) and not isinstance(value, bool):
-            try:
-                return escape(f"{float(value):+.3f}")
-            except OverflowError:
-                return "n/a"
-        return "n/a"
+        return escape(format_number(value, "+.3f", via_float=True))
 
     def _passed(value: Any) -> str:
         """Return the passed."""
@@ -1986,25 +1917,15 @@ def _confidence_section(result: dict[str, Any]) -> str:
 
     def _rate(value: Any) -> str:
         """Return the rate."""
-        if type(value) in (int, float) and not isinstance(value, bool):
-            try:
-                return escape(f"{float(value):.3f}")
-            except OverflowError:
-                return "n/a"
-        return "n/a"
+        return escape(format_number(value, ".3f", via_float=True))
 
     def _num(value: Any) -> str:
         """Return the num."""
-        if type(value) in (int, float) and not isinstance(value, bool):
-            try:
-                return escape(f"{float(value):.1f}")
-            except OverflowError:
-                return "n/a"
-        return "n/a"
+        return escape(format_number(value, ".1f", via_float=True))
 
     def _count(value: Any) -> str:
         """Return the count."""
-        return escape(str(value)) if type(value) is int else "n/a"
+        return escape(format_count(value))
 
     def _block_lines(block: Any, label: str) -> list[str]:
         """Return the block lines."""

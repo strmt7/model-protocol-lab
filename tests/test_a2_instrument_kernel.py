@@ -225,3 +225,50 @@ class ProducerHardeningTests(unittest.TestCase):
         self.assertIsNone(canonicalform._cell(record2, "k"))
         record3 = {"cells": {"k": {"verdict": True}}}
         self.assertEqual(canonicalform._cell(record3, "k"), {"verdict": True})
+
+
+class FormatterPinTests(unittest.TestCase):
+    """K5 formatter pins (spec: reporting nested formatters).
+
+    Expected strings are the reporting sites' recorded outputs:
+    exact int/float values format with the site's spec, every
+    other value (bool included) reads "n/a", overflowing
+    magnitudes read "n/a", and percent sites scale by 100.
+    """
+
+    def test_format_number_guards_and_specs(self) -> None:
+        self.assertEqual(k.format_number(0.1234, ".0%"), "12%")
+        self.assertEqual(k.format_number(-0.25, "+.2f"), "-0.25")
+        self.assertEqual(k.format_number(3, ".3f", via_float=True), "3.000")
+        self.assertEqual(k.format_number(True, ".0%"), "n/a")
+        self.assertEqual(k.format_number(None, ".0%"), "n/a")
+        self.assertEqual(k.format_number("x", ".3f"), "n/a")
+        self.assertEqual(k.format_number(10**400, ".3f"), "n/a")
+        self.assertEqual(k.format_number(10**400, ".3f", via_float=True), "n/a")
+        self.assertEqual(k.format_number(float("inf"), ".3f"), "inf")
+        self.assertEqual(k.format_number(float("nan"), ".3f"), "nan")
+
+    def test_format_number_scale(self) -> None:
+        self.assertEqual(k.format_number(0.5, ".2f", via_float=True, scale=100.0), "50.00")
+        self.assertEqual(k.format_number(0.5, ".2f", via_float=True), "0.50")
+
+    def test_format_count_exact_int_only(self) -> None:
+        self.assertEqual(k.format_count(10**30), "1000000000000000000000000000000")
+        self.assertEqual(k.format_count(True), "n/a")
+        self.assertEqual(k.format_count(1.5), "n/a")
+        self.assertEqual(k.format_count(None), "n/a")
+
+    def test_format_name_none_marker(self) -> None:
+        self.assertEqual(k.format_name(None), "(none)")
+        self.assertEqual(k.format_name(0), "0")
+        self.assertEqual(k.format_name(False), "False")
+
+    def test_format_exact_and_as_float(self) -> None:
+        self.assertEqual(k.format_exact(1.5), "1.5")
+        self.assertEqual(k.format_exact(7), "7")
+        self.assertEqual(k.format_exact(True), "n/a")
+        self.assertEqual(k.format_exact("x"), "n/a")
+        self.assertEqual(k.as_float(3), 3.0)
+        self.assertIsNone(k.as_float(10**400))
+        self.assertIsNone(k.as_float(True))
+        self.assertIsNone(k.as_float("x"))

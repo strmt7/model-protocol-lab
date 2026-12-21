@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 265, A2 instrument kernel K5 — 2026-12-20)
+
+- The reporting formatter cluster joins the instrument
+  kernel (Bucket A2, cluster 5 of 6): the kernel gains
+  `format_number` (exact int/float guard, overflow reads
+  `n/a`, optional float coercion and percent scaling),
+  `format_count`, `format_name`, `format_exact`, and
+  `as_float`, and 98 nested formatter definitions across
+  the reporting family now delegate to them, keeping each
+  site's format spec and HTML escaping. Every site's output
+  is byte-identical over an adversarial value battery
+  (bools, overflow magnitudes, infinities, NaN), the sample
+  report regenerates byte-identical, and the reporting
+  mutation harnesses copy the kernel alongside the family.
+  The kernel's module-size budget is re-measured for its
+  new formatter surface.
+
 ### Changed (cycle 264, A2 instrument kernel K4 — 2026-12-20)
 
 - The cell family joins the instrument kernel (Bucket A2,

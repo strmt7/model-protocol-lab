@@ -43,8 +43,9 @@ FAMILY_BUDGETS: dict[str, tuple[int, int]] = {
     "diffreports_runlevel": (5952, 7244),
     # A2 kernel (cycle 261): measured def-lines at landing; the
     # budget follows the same x 1.15 + 400 formula so the kernel
-    # cannot silently become a monolith.
-    "instrumentkernel": (180, 607),
+    # cannot silently become a monolith. Re-measured at cycle
+    # 265 when the formatter cluster joined the kernel.
+    "instrumentkernel": (216, 648),
 }
 # Facade budgets: lines measured at split time + 300, rounded to the
 # nearest 50 (reporting: 311 -> 600; experiments: 719 -> 1000;

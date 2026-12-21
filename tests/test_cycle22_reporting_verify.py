@@ -753,6 +753,7 @@ _REPORTING_FAMILY = (
     # be visible to this census too.
     "reporting_dispatch.py",
     "frontiermath.py",
+    "instrumentkernel.py",
 )
 
 

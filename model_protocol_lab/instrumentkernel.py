@@ -265,3 +265,49 @@ def selection_over(
     if len(passers) > 1:
         return {"decision": "ambiguous", "winner": None}
     return {"decision": "no_candidate", "winner": None}
+
+
+def format_number(value: Any, spec: str, *, via_float: bool = False, scale: float = 1.0) -> str:
+    """Format a recorded number, or ``"n/a"`` when it is not one.
+
+    Only exact ``int``/``float`` values format (``bool`` reads
+    ``"n/a"``); an overflowing magnitude reads ``"n/a"``.
+    ``via_float`` coerces through ``float`` first (the reporting
+    sites that historically formatted ``float(value)``); the
+    direct form formats the value itself, which differs for
+    integers beyond float precision. ``scale`` multiplies the
+    coerced float before formatting (percent sites).
+    """
+    if type(value) in (int, float):
+        try:
+            if via_float:
+                return f"{float(value) * scale:{spec}}"
+            return f"{value:{spec}}"
+        except OverflowError:
+            return "n/a"
+    return "n/a"
+
+
+def format_count(value: Any) -> str:
+    """An exact int as decimal text, else ``"n/a"``."""
+    return str(value) if type(value) is int else "n/a"
+
+
+def format_name(value: Any) -> str:
+    """A recorded name, or ``"(none)"`` when absent."""
+    return "(none)" if value is None else str(value)
+
+
+def format_exact(value: Any) -> str:
+    """An exact int/float as text, else ``"n/a"``."""
+    return str(value) if type(value) in (int, float) else "n/a"
+
+
+def as_float(value: Any) -> float | None:
+    """An exact int/float as a float, else None (overflow too)."""
+    if type(value) in (int, float):
+        try:
+            return float(value)
+        except OverflowError:
+            return None
+    return None
