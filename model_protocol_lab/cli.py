@@ -1479,6 +1479,86 @@ def _run_aliasing_probe(result: Any) -> None:
         }
 
 
+def _run_native_search_probe(
+    backend: Any,
+    formats: Any,
+    result: dict[str, Any],
+    cases: Any,
+    stage_name: str,
+    analysis_name: str | None,
+    section: str,
+    detail: str,
+    *,
+    boundary: Any,
+    boundary_map: Any,
+    max_new_tokens: int,
+    max_context: int = 0,
+    seed: int,
+    cancel: Any,
+) -> None:
+    """Run one native-search-guarded probe; never raises.
+
+    Shared scaffold for the F3 family: a failed, cancelled, or
+    truncated native search gates the probe to zero generations
+    (``native_search_incomplete``) because the treated arms would
+    have nothing sound to compare against. Stage and analysis
+    resolve by name on the experiments module at call time. A
+    ``None`` analysis name selects the stage-only form, whose
+    stage receives the whole result and returns the section.
+    """
+    try:
+        from . import experiments
+
+        search = result.get("search")
+        if (
+            result.get("decision") in ("failed", "cancelled")
+            or type(search) is not list
+            or len(search) != len(formats)
+        ):
+            result[section] = {
+                "available": False,
+                "detail": "native_search_incomplete",
+            }
+            return
+        if analysis_name is None:
+            result[section] = getattr(experiments, stage_name)(
+                backend,
+                formats,
+                cases,
+                result,
+                boundary=boundary,
+                boundary_map=boundary_map,
+                max_new_tokens=max_new_tokens,
+                seed=seed,
+                cancel=cancel,
+            )
+            return
+        names = tuple(fmt.name for fmt in formats)
+        stage = getattr(experiments, stage_name)(
+            backend,
+            formats,
+            cases,
+            search,
+            boundary=boundary,
+            boundary_map=boundary_map,
+            max_new_tokens=max_new_tokens,
+            max_context=max_context,
+            seed=seed,
+            cancel=cancel,
+        )
+        result[section] = getattr(experiments, analysis_name)(
+            stage,
+            result.get("decision"),
+            result.get("selected_candidate"),
+            names,
+        )
+    except Exception:  # noqa: BLE001 -- probe degrades, run stands
+        result[section] = {
+            "available": False,
+            "detail": detail,
+        }
+
+
 def _run_repeat_probe(
     backend: Any,
     formats: Any,
@@ -1500,44 +1580,22 @@ def _run_repeat_probe(
     run's cancel event is threaded dispatch -> wrapper -> stage ->
     evaluate, so SIGINT/SIGTERM stop the stage cooperatively.
     """
-    try:
-        from .experiments import repetition_analysis, repetition_stage
-
-        search = result.get("search")
-        names = tuple(fmt.name for fmt in formats)
-        if (
-            result.get("decision") in ("failed", "cancelled")
-            or type(search) is not list
-            or len(search) != len(formats)
-        ):
-            result["repetition"] = {
-                "available": False,
-                "detail": "native_search_incomplete",
-            }
-            return
-        stage = repetition_stage(
-            backend,
-            formats,
-            cases,
-            search,
-            boundary=boundary,
-            boundary_map=boundary_map,
-            max_new_tokens=max_new_tokens,
-            max_context=max_context,
-            seed=seed,
-            cancel=cancel,
-        )
-        result["repetition"] = repetition_analysis(
-            stage,
-            result.get("decision"),
-            result.get("selected_candidate"),
-            names,
-        )
-    except Exception:  # noqa: BLE001 -- repetition must not fail the run
-        result["repetition"] = {
-            "available": False,
-            "detail": "repetition_unavailable",
-        }
+    _run_native_search_probe(
+        backend,
+        formats,
+        result,
+        cases,
+        "repetition_stage",
+        "repetition_analysis",
+        "repetition",
+        "repetition_unavailable",
+        boundary=boundary,
+        boundary_map=boundary_map,
+        max_new_tokens=max_new_tokens,
+        max_context=max_context,
+        seed=seed,
+        cancel=cancel,
+    )
 
 
 def _run_distract_probe(
@@ -1561,44 +1619,22 @@ def _run_distract_probe(
     wrapper -> stage -> evaluate, so SIGINT/SIGTERM stop the
     stage cooperatively.
     """
-    try:
-        from .experiments import distraction_analysis, distraction_stage
-
-        search = result.get("search")
-        names = tuple(fmt.name for fmt in formats)
-        if (
-            result.get("decision") in ("failed", "cancelled")
-            or type(search) is not list
-            or len(search) != len(formats)
-        ):
-            result["distraction"] = {
-                "available": False,
-                "detail": "native_search_incomplete",
-            }
-            return
-        stage = distraction_stage(
-            backend,
-            formats,
-            cases,
-            search,
-            boundary=boundary,
-            boundary_map=boundary_map,
-            max_new_tokens=max_new_tokens,
-            max_context=max_context,
-            seed=seed,
-            cancel=cancel,
-        )
-        result["distraction"] = distraction_analysis(
-            stage,
-            result.get("decision"),
-            result.get("selected_candidate"),
-            names,
-        )
-    except Exception:  # noqa: BLE001 -- distraction must not fail the run
-        result["distraction"] = {
-            "available": False,
-            "detail": "distraction_unavailable",
-        }
+    _run_native_search_probe(
+        backend,
+        formats,
+        result,
+        cases,
+        "distraction_stage",
+        "distraction_analysis",
+        "distraction",
+        "distraction_unavailable",
+        boundary=boundary,
+        boundary_map=boundary_map,
+        max_new_tokens=max_new_tokens,
+        max_context=max_context,
+        seed=seed,
+        cancel=cancel,
+    )
 
 
 def _run_leading_probe(
@@ -1622,44 +1658,22 @@ def _run_leading_probe(
     wrapper -> stage -> evaluate, so SIGINT/SIGTERM stop the
     stage cooperatively.
     """
-    try:
-        from .experiments import leading_analysis, leading_stage
-
-        search = result.get("search")
-        names = tuple(fmt.name for fmt in formats)
-        if (
-            result.get("decision") in ("failed", "cancelled")
-            or type(search) is not list
-            or len(search) != len(formats)
-        ):
-            result["leading"] = {
-                "available": False,
-                "detail": "native_search_incomplete",
-            }
-            return
-        stage = leading_stage(
-            backend,
-            formats,
-            cases,
-            search,
-            boundary=boundary,
-            boundary_map=boundary_map,
-            max_new_tokens=max_new_tokens,
-            max_context=max_context,
-            seed=seed,
-            cancel=cancel,
-        )
-        result["leading"] = leading_analysis(
-            stage,
-            result.get("decision"),
-            result.get("selected_candidate"),
-            names,
-        )
-    except Exception:  # noqa: BLE001 -- leading must not fail the run
-        result["leading"] = {
-            "available": False,
-            "detail": "leading_unavailable",
-        }
+    _run_native_search_probe(
+        backend,
+        formats,
+        result,
+        cases,
+        "leading_stage",
+        "leading_analysis",
+        "leading",
+        "leading_unavailable",
+        boundary=boundary,
+        boundary_map=boundary_map,
+        max_new_tokens=max_new_tokens,
+        max_context=max_context,
+        seed=seed,
+        cancel=cancel,
+    )
 
 
 def _run_stage_analysis_probe(
@@ -2508,36 +2522,21 @@ def _run_confidence_probe(
     the run's own backend, boundaries, budget, and seed.
     Informational only; never touches selection.
     """
-    try:
-        from .experiments import confidence_stage
-
-        search = result.get("search")
-        if (
-            result.get("decision") in ("failed", "cancelled")
-            or type(search) is not list
-            or len(search) != len(formats)
-        ):
-            result["confidence"] = {
-                "available": False,
-                "detail": "native_search_incomplete",
-            }
-            return
-        result["confidence"] = confidence_stage(
-            backend,
-            formats,
-            cases,
-            result,
-            boundary=boundary,
-            boundary_map=boundary_map,
-            max_new_tokens=max_new_tokens,
-            seed=seed,
-            cancel=cancel,
-        )
-    except Exception:  # noqa: BLE001 -- confidence probe must not fail the run
-        result["confidence"] = {
-            "available": False,
-            "detail": "confidence_unavailable",
-        }
+    _run_native_search_probe(
+        backend,
+        formats,
+        result,
+        cases,
+        "confidence_stage",
+        None,
+        "confidence",
+        "confidence_unavailable",
+        boundary=boundary,
+        boundary_map=boundary_map,
+        max_new_tokens=max_new_tokens,
+        seed=seed,
+        cancel=cancel,
+    )
 
 
 def _run_needle_probe(
@@ -2600,44 +2599,22 @@ def _run_dateline_probe(
     wrapper -> stage -> evaluate, so SIGINT/SIGTERM stop the
     stage cooperatively.
     """
-    try:
-        from .experiments import dateline_analysis, dateline_stage
-
-        search = result.get("search")
-        names = tuple(fmt.name for fmt in formats)
-        if (
-            result.get("decision") in ("failed", "cancelled")
-            or type(search) is not list
-            or len(search) != len(formats)
-        ):
-            result["dateline"] = {
-                "available": False,
-                "detail": "native_search_incomplete",
-            }
-            return
-        stage = dateline_stage(
-            backend,
-            formats,
-            cases,
-            search,
-            boundary=boundary,
-            boundary_map=boundary_map,
-            max_new_tokens=max_new_tokens,
-            max_context=max_context,
-            seed=seed,
-            cancel=cancel,
-        )
-        result["dateline"] = dateline_analysis(
-            stage,
-            result.get("decision"),
-            result.get("selected_candidate"),
-            names,
-        )
-    except Exception:  # noqa: BLE001 -- dateline must not fail the run
-        result["dateline"] = {
-            "available": False,
-            "detail": "dateline_unavailable",
-        }
+    _run_native_search_probe(
+        backend,
+        formats,
+        result,
+        cases,
+        "dateline_stage",
+        "dateline_analysis",
+        "dateline",
+        "dateline_unavailable",
+        boundary=boundary,
+        boundary_map=boundary_map,
+        max_new_tokens=max_new_tokens,
+        max_context=max_context,
+        seed=seed,
+        cancel=cancel,
+    )
 
 
 def _run_numform_probe(

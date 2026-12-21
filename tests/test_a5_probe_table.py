@@ -368,5 +368,118 @@ class TestDispatchHookBranches(unittest.TestCase):
         self.assertEqual(result["density"], {"available": False, "detail": "density_unavailable"})
 
 
+class TestNativeSearchScaffoldContract(unittest.TestCase):
+    """F3 delegations keep the native-search guard semantics (A5 P3)."""
+
+    def _result(self, decision="compatible_on_fixture_set"):
+        return {
+            "search": [dict(_ENTRY)],
+            "decision": decision,
+            "selected_candidate": "chatml",
+        }
+
+    def test_guard_blocks_failed_search(self) -> None:
+        pool = _fake_pool()
+        result = self._result(decision="failed")
+        cli_module._run_repeat_probe(
+            pool["backend"],
+            pool["formats"],
+            result,
+            pool["cases"],
+            boundary=pool["boundary"],
+            boundary_map=None,
+            max_new_tokens=8,
+            max_context=4096,
+            seed=0,
+            cancel=None,
+        )
+        self.assertEqual(
+            result["repetition"],
+            {"available": False, "detail": "native_search_incomplete"},
+        )
+
+    def test_guard_blocks_malformed_search(self) -> None:
+        pool = _fake_pool()
+        result = self._result()
+        result["search"] = "not-a-list"
+        cli_module._run_repeat_probe(
+            pool["backend"],
+            pool["formats"],
+            result,
+            pool["cases"],
+            boundary=pool["boundary"],
+            boundary_map=None,
+            max_new_tokens=8,
+            max_context=4096,
+            seed=0,
+            cancel=None,
+        )
+        self.assertEqual(
+            result["repetition"],
+            {"available": False, "detail": "native_search_incomplete"},
+        )
+
+    def test_analysis_receives_stage_decision_selected(self) -> None:
+        pool = _fake_pool()
+        result = self._result()
+        stage_marker = object()
+        seen: dict = {}
+
+        def fake_stage(*args, **kwargs):
+            seen["stage_args"] = args
+            return stage_marker
+
+        def fake_analysis(stage, decision, selected, names):
+            seen["analysis"] = (stage, decision, selected, names)
+            return {"available": True}
+
+        with (
+            mock.patch.object(experiments, "repetition_stage", fake_stage),
+            mock.patch.object(experiments, "repetition_analysis", fake_analysis),
+        ):
+            cli_module._run_repeat_probe(
+                pool["backend"],
+                pool["formats"],
+                result,
+                pool["cases"],
+                boundary=pool["boundary"],
+                boundary_map=None,
+                max_new_tokens=8,
+                max_context=4096,
+                seed=0,
+                cancel=None,
+            )
+        stage, decision, selected, names = seen["analysis"]
+        self.assertIs(stage, stage_marker)
+        self.assertEqual(decision, "compatible_on_fixture_set")
+        self.assertEqual(selected, "chatml")
+        self.assertEqual(names, ("chatml",))
+        self.assertEqual(result["repetition"], {"available": True})
+
+    def test_stage_only_receives_result(self) -> None:
+        pool = _fake_pool()
+        result = self._result()
+        seen: dict = {}
+
+        def fake_stage(backend, formats, cases, res, **kwargs):
+            seen["res"] = res
+            return {"available": True, "from": "stage"}
+
+        with mock.patch.object(experiments, "confidence_stage", fake_stage):
+            cli_module._run_confidence_probe(
+                pool["backend"],
+                pool["formats"],
+                result,
+                pool["cases"],
+                boundary=pool["boundary"],
+                boundary_map=None,
+                max_new_tokens=8,
+                seed=0,
+                cancel=None,
+            )
+        self.assertIs(seen["res"], result)
+        self.assertEqual(result["confidence"], {"available": True, "from": "stage"})
+
+
 if __name__ == "__main__":
     unittest.main()

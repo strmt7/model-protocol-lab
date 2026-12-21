@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 269, A5 native-search guard scaffold — 2026-12-21)
+
+- The native-search guard family shares one scaffold
+  (Bucket A5, phase 2 cluster 2): repetition, distraction,
+  leading, and dateline delegate to
+  `_run_native_search_probe`, which owns the
+  failed/cancelled/truncated-search guard
+  (`native_search_incomplete`) exactly once; confidence
+  uses its stage-only form. Choice-audit and precision
+  carry section-var cancel semantics and convert with the
+  F4 customs adjudication. A contract pin proves the guard
+  blocks failed and malformed searches, the analysis
+  receives stage/decision/selected in order, and the
+  stage-only form receives the whole result. Console-wrapper
+  branch pins cover stdout non-closed-pipe re-raises, stderr
+  flush-first closed-pipe discard, and stream attribute
+  delegation. Help surfaces, behaviour battery, and the
+  sample report are unchanged.
+
 ### Changed (cycle 268, A5 F1 probe scaffold — 2026-12-21)
 
 - The 16 canonical stage+analysis probes now share one

@@ -307,6 +307,50 @@ class ConsoleWrapperTests(unittest.TestCase):
         with self.assertRaises(cli._StdoutClosed):
             wrapper.flush()
 
+    def test_stdout_other_oserror_reraises(self):
+        import errno
+
+        from model_protocol_lab import cli
+
+        wrapper = cli._ConsoleStdout(self._dead_stream(OSError(errno.ENOSPC, "full")))
+        with self.assertRaises(OSError) as write_error:
+            wrapper.write("payload")
+        self.assertEqual(write_error.exception.errno, errno.ENOSPC)
+        with self.assertRaises(OSError) as flush_error:
+            wrapper.flush()
+        self.assertEqual(flush_error.exception.errno, errno.ENOSPC)
+
+    def test_stderr_flush_closed_pipe_discards(self):
+        import errno
+        from unittest import mock
+
+        from model_protocol_lab import cli
+
+        wrapper = cli._ConsoleStderr(self._dead_stream(OSError(errno.EPIPE, "gone")))
+        with mock.patch.object(cli.platform_caps, "discard_closed_output") as discard:
+            wrapper.flush()
+            discard.assert_called_once()
+            self.assertEqual(wrapper.write("later"), len("later"))
+
+    def test_console_wrappers_delegate_unknown_attributes(self):
+        from model_protocol_lab import cli
+
+        class Stream:
+            marker = "delegated"
+
+            def write(self, text):
+                return len(text)
+
+            def flush(self):
+                return None
+
+        stdout = cli._ConsoleStdout(Stream())
+        stderr = cli._ConsoleStderr(Stream())
+        self.assertEqual(stdout.marker, "delegated")
+        self.assertEqual(stderr.marker, "delegated")
+        self.assertEqual(stdout.write("abc"), 3)
+        self.assertEqual(stderr.write("abcd"), 4)
+
     def test_console_main_flushes_stderr_on_system_exit(self):
         """argparse exits through SystemExit: console_main still
         flushes the stderr wrapper before re-raising."""
