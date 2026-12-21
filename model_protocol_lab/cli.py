@@ -1662,6 +1662,52 @@ def _run_leading_probe(
         }
 
 
+def _run_stage_analysis_probe(
+    backend: Any,
+    formats: Any,
+    result: dict[str, Any],
+    stage_name: str,
+    analysis_name: str,
+    section: str,
+    detail: str,
+    *,
+    boundary: Any,
+    boundary_map: Any,
+    max_new_tokens: int,
+    max_context: int,
+    seed: int,
+    cancel: Any,
+) -> None:
+    """Run one canonical stage+analysis probe; never raises.
+
+    Shared scaffold for the F1 probe family: the stage and
+    analysis are resolved by name on the experiments module at
+    call time, so the lazy-import discipline and test stubbing
+    of ``experiments.<name>`` keep working exactly as the
+    per-probe lazy imports did.
+    """
+    try:
+        from . import experiments
+
+        names = tuple(fmt.name for fmt in formats)
+        stage = getattr(experiments, stage_name)(
+            backend,
+            formats,
+            boundary=boundary,
+            boundary_map=boundary_map,
+            max_new_tokens=max_new_tokens,
+            max_context=max_context,
+            seed=seed,
+            cancel=cancel,
+        )
+        result[section] = getattr(experiments, analysis_name)(stage, names)
+    except Exception:  # noqa: BLE001 -- probe degrades, run stands
+        result[section] = {
+            "available": False,
+            "detail": detail,
+        }
+
+
 def _run_multiturn_probe(
     backend: Any,
     formats: Any,
@@ -1684,26 +1730,21 @@ def _run_multiturn_probe(
     -> stage -> evaluate, so SIGINT/SIGTERM stop the stage
     cooperatively.
     """
-    try:
-        from .experiments import multiturn_analysis, multiturn_stage
-
-        names = tuple(fmt.name for fmt in formats)
-        stage = multiturn_stage(
-            backend,
-            formats,
-            boundary=boundary,
-            boundary_map=boundary_map,
-            max_new_tokens=max_new_tokens,
-            max_context=max_context,
-            seed=seed,
-            cancel=cancel,
-        )
-        result["multiturn"] = multiturn_analysis(stage, names)
-    except Exception:  # noqa: BLE001 -- multiturn must not fail the run
-        result["multiturn"] = {
-            "available": False,
-            "detail": "multiturn_unavailable",
-        }
+    _run_stage_analysis_probe(
+        backend,
+        formats,
+        result,
+        "multiturn_stage",
+        "multiturn_analysis",
+        "multiturn",
+        "multiturn_unavailable",
+        boundary=boundary,
+        boundary_map=boundary_map,
+        max_new_tokens=max_new_tokens,
+        max_context=max_context,
+        seed=seed,
+        cancel=cancel,
+    )
 
 
 def _run_placement_probe(
@@ -1727,26 +1768,21 @@ def _run_placement_probe(
     dispatch -> wrapper -> stage -> evaluate, so SIGINT/
     SIGTERM stop the stage cooperatively.
     """
-    try:
-        from .experiments import placement_analysis, placement_stage
-
-        names = tuple(fmt.name for fmt in formats)
-        stage = placement_stage(
-            backend,
-            formats,
-            boundary=boundary,
-            boundary_map=boundary_map,
-            max_new_tokens=max_new_tokens,
-            max_context=max_context,
-            seed=seed,
-            cancel=cancel,
-        )
-        result["placement"] = placement_analysis(stage, names)
-    except Exception:  # noqa: BLE001 -- placement must not fail the run
-        result["placement"] = {
-            "available": False,
-            "detail": "placement_unavailable",
-        }
+    _run_stage_analysis_probe(
+        backend,
+        formats,
+        result,
+        "placement_stage",
+        "placement_analysis",
+        "placement",
+        "placement_unavailable",
+        boundary=boundary,
+        boundary_map=boundary_map,
+        max_new_tokens=max_new_tokens,
+        max_context=max_context,
+        seed=seed,
+        cancel=cancel,
+    )
 
 
 def _run_canonical_form_probe(
@@ -1770,26 +1806,21 @@ def _run_canonical_form_probe(
     dispatch -> wrapper -> stage -> evaluate, so SIGINT/
     SIGTERM stop the stage cooperatively.
     """
-    try:
-        from .experiments import canonicalform_analysis, canonicalform_stage
-
-        names = tuple(fmt.name for fmt in formats)
-        stage = canonicalform_stage(
-            backend,
-            formats,
-            boundary=boundary,
-            boundary_map=boundary_map,
-            max_new_tokens=max_new_tokens,
-            max_context=max_context,
-            seed=seed,
-            cancel=cancel,
-        )
-        result["canonical_form"] = canonicalform_analysis(stage, names)
-    except Exception:  # noqa: BLE001 -- canonical-form must not fail the run
-        result["canonical_form"] = {
-            "available": False,
-            "detail": "canonical_form_unavailable",
-        }
+    _run_stage_analysis_probe(
+        backend,
+        formats,
+        result,
+        "canonicalform_stage",
+        "canonicalform_analysis",
+        "canonical_form",
+        "canonical_form_unavailable",
+        boundary=boundary,
+        boundary_map=boundary_map,
+        max_new_tokens=max_new_tokens,
+        max_context=max_context,
+        seed=seed,
+        cancel=cancel,
+    )
 
 
 def _run_negation_probe(
@@ -1813,26 +1844,21 @@ def _run_negation_probe(
     dispatch -> wrapper -> stage -> evaluate, so SIGINT/
     SIGTERM stop the stage cooperatively.
     """
-    try:
-        from .experiments import negation_analysis, negation_stage
-
-        names = tuple(fmt.name for fmt in formats)
-        stage = negation_stage(
-            backend,
-            formats,
-            boundary=boundary,
-            boundary_map=boundary_map,
-            max_new_tokens=max_new_tokens,
-            max_context=max_context,
-            seed=seed,
-            cancel=cancel,
-        )
-        result["negation"] = negation_analysis(stage, names)
-    except Exception:  # noqa: BLE001 -- negation must not fail the run
-        result["negation"] = {
-            "available": False,
-            "detail": "negation_unavailable",
-        }
+    _run_stage_analysis_probe(
+        backend,
+        formats,
+        result,
+        "negation_stage",
+        "negation_analysis",
+        "negation",
+        "negation_unavailable",
+        boundary=boundary,
+        boundary_map=boundary_map,
+        max_new_tokens=max_new_tokens,
+        max_context=max_context,
+        seed=seed,
+        cancel=cancel,
+    )
 
 
 def _run_instruction_distance_probe(
@@ -1856,26 +1882,21 @@ def _run_instruction_distance_probe(
     dispatch -> wrapper -> stage -> evaluate, so SIGINT/
     SIGTERM stop the stage cooperatively.
     """
-    try:
-        from .experiments import instruction_distance_analysis, instruction_distance_stage
-
-        names = tuple(fmt.name for fmt in formats)
-        stage = instruction_distance_stage(
-            backend,
-            formats,
-            boundary=boundary,
-            boundary_map=boundary_map,
-            max_new_tokens=max_new_tokens,
-            max_context=max_context,
-            seed=seed,
-            cancel=cancel,
-        )
-        result["instruction_distance"] = instruction_distance_analysis(stage, names)
-    except Exception:  # noqa: BLE001 -- instruction-distance must not fail the run
-        result["instruction_distance"] = {
-            "available": False,
-            "detail": "instruction_distance_unavailable",
-        }
+    _run_stage_analysis_probe(
+        backend,
+        formats,
+        result,
+        "instruction_distance_stage",
+        "instruction_distance_analysis",
+        "instruction_distance",
+        "instruction_distance_unavailable",
+        boundary=boundary,
+        boundary_map=boundary_map,
+        max_new_tokens=max_new_tokens,
+        max_context=max_context,
+        seed=seed,
+        cancel=cancel,
+    )
 
 
 def _run_history_frame_probe(
@@ -1950,26 +1971,21 @@ def _run_prune_sweep_probe(
     dispatch -> wrapper -> stage -> evaluate, so SIGINT/
     SIGTERM stop the stage cooperatively.
     """
-    try:
-        from .experiments import prune_sweep_analysis, prune_sweep_stage
-
-        names = tuple(fmt.name for fmt in formats)
-        stage = prune_sweep_stage(
-            backend,
-            formats,
-            boundary=boundary,
-            boundary_map=boundary_map,
-            max_new_tokens=max_new_tokens,
-            max_context=max_context,
-            seed=seed,
-            cancel=cancel,
-        )
-        result["prune_sweep"] = prune_sweep_analysis(stage, names)
-    except Exception:  # noqa: BLE001 -- prune-sweep must not fail the run
-        result["prune_sweep"] = {
-            "available": False,
-            "detail": "prune_unavailable",
-        }
+    _run_stage_analysis_probe(
+        backend,
+        formats,
+        result,
+        "prune_sweep_stage",
+        "prune_sweep_analysis",
+        "prune_sweep",
+        "prune_unavailable",
+        boundary=boundary,
+        boundary_map=boundary_map,
+        max_new_tokens=max_new_tokens,
+        max_context=max_context,
+        seed=seed,
+        cancel=cancel,
+    )
 
 
 def _run_record_notation_probe(
@@ -1993,26 +2009,21 @@ def _run_record_notation_probe(
     dispatch -> wrapper -> stage -> evaluate, so SIGINT/SIGTERM
     stop the stage cooperatively.
     """
-    try:
-        from .experiments import record_notation_analysis, record_notation_stage
-
-        names = tuple(fmt.name for fmt in formats)
-        stage = record_notation_stage(
-            backend,
-            formats,
-            boundary=boundary,
-            boundary_map=boundary_map,
-            max_new_tokens=max_new_tokens,
-            max_context=max_context,
-            seed=seed,
-            cancel=cancel,
-        )
-        result["record_notation"] = record_notation_analysis(stage, names)
-    except Exception:  # noqa: BLE001 -- record-notation must not fail the run
-        result["record_notation"] = {
-            "available": False,
-            "detail": "record_notation_unavailable",
-        }
+    _run_stage_analysis_probe(
+        backend,
+        formats,
+        result,
+        "record_notation_stage",
+        "record_notation_analysis",
+        "record_notation",
+        "record_notation_unavailable",
+        boundary=boundary,
+        boundary_map=boundary_map,
+        max_new_tokens=max_new_tokens,
+        max_context=max_context,
+        seed=seed,
+        cancel=cancel,
+    )
 
 
 def _run_invisible_chars_probe(
@@ -2036,26 +2047,21 @@ def _run_invisible_chars_probe(
     dispatch -> wrapper -> stage -> evaluate, so SIGINT/
     SIGTERM stop the stage cooperatively.
     """
-    try:
-        from .experiments import invisible_chars_analysis, invisible_chars_stage
-
-        names = tuple(fmt.name for fmt in formats)
-        stage = invisible_chars_stage(
-            backend,
-            formats,
-            boundary=boundary,
-            boundary_map=boundary_map,
-            max_new_tokens=max_new_tokens,
-            max_context=max_context,
-            seed=seed,
-            cancel=cancel,
-        )
-        result["invisible_chars"] = invisible_chars_analysis(stage, names)
-    except Exception:  # noqa: BLE001 -- invisible-chars must not fail the run
-        result["invisible_chars"] = {
-            "available": False,
-            "detail": "invisible_chars_unavailable",
-        }
+    _run_stage_analysis_probe(
+        backend,
+        formats,
+        result,
+        "invisible_chars_stage",
+        "invisible_chars_analysis",
+        "invisible_chars",
+        "invisible_chars_unavailable",
+        boundary=boundary,
+        boundary_map=boundary_map,
+        max_new_tokens=max_new_tokens,
+        max_context=max_context,
+        seed=seed,
+        cancel=cancel,
+    )
 
 
 def _run_confusable_skeleton_probe(
@@ -2079,26 +2085,21 @@ def _run_confusable_skeleton_probe(
     dispatch -> wrapper -> stage -> evaluate, so SIGINT/
     SIGTERM stop the stage cooperatively.
     """
-    try:
-        from .experiments import confusable_skeleton_analysis, confusable_skeleton_stage
-
-        names = tuple(fmt.name for fmt in formats)
-        stage = confusable_skeleton_stage(
-            backend,
-            formats,
-            boundary=boundary,
-            boundary_map=boundary_map,
-            max_new_tokens=max_new_tokens,
-            max_context=max_context,
-            seed=seed,
-            cancel=cancel,
-        )
-        result["confusable_skeleton"] = confusable_skeleton_analysis(stage, names)
-    except Exception:  # noqa: BLE001 -- confusable-skeleton must not fail the run
-        result["confusable_skeleton"] = {
-            "available": False,
-            "detail": "confusable_skeleton_unavailable",
-        }
+    _run_stage_analysis_probe(
+        backend,
+        formats,
+        result,
+        "confusable_skeleton_stage",
+        "confusable_skeleton_analysis",
+        "confusable_skeleton",
+        "confusable_skeleton_unavailable",
+        boundary=boundary,
+        boundary_map=boundary_map,
+        max_new_tokens=max_new_tokens,
+        max_context=max_context,
+        seed=seed,
+        cancel=cancel,
+    )
 
 
 def _run_compatibility_form_probe(
@@ -2122,26 +2123,21 @@ def _run_compatibility_form_probe(
     dispatch -> wrapper -> stage -> evaluate, so SIGINT/
     SIGTERM stop the stage cooperatively.
     """
-    try:
-        from .experiments import compatibility_form_analysis, compatibility_form_stage
-
-        names = tuple(fmt.name for fmt in formats)
-        stage = compatibility_form_stage(
-            backend,
-            formats,
-            boundary=boundary,
-            boundary_map=boundary_map,
-            max_new_tokens=max_new_tokens,
-            max_context=max_context,
-            seed=seed,
-            cancel=cancel,
-        )
-        result["compatibility_form"] = compatibility_form_analysis(stage, names)
-    except Exception:  # noqa: BLE001 -- compatibility-form must not fail the run
-        result["compatibility_form"] = {
-            "available": False,
-            "detail": "compatibility_form_unavailable",
-        }
+    _run_stage_analysis_probe(
+        backend,
+        formats,
+        result,
+        "compatibility_form_stage",
+        "compatibility_form_analysis",
+        "compatibility_form",
+        "compatibility_form_unavailable",
+        boundary=boundary,
+        boundary_map=boundary_map,
+        max_new_tokens=max_new_tokens,
+        max_context=max_context,
+        seed=seed,
+        cancel=cancel,
+    )
 
 
 def _run_enumeration_convention_probe(
@@ -2165,26 +2161,21 @@ def _run_enumeration_convention_probe(
     dispatch -> wrapper -> stage -> evaluate, so SIGINT/
     SIGTERM stop the stage cooperatively.
     """
-    try:
-        from .experiments import enumeration_convention_analysis, enumeration_convention_stage
-
-        names = tuple(fmt.name for fmt in formats)
-        stage = enumeration_convention_stage(
-            backend,
-            formats,
-            boundary=boundary,
-            boundary_map=boundary_map,
-            max_new_tokens=max_new_tokens,
-            max_context=max_context,
-            seed=seed,
-            cancel=cancel,
-        )
-        result["enumeration_convention"] = enumeration_convention_analysis(stage, names)
-    except Exception:  # noqa: BLE001 -- enumeration-convention must not fail the run
-        result["enumeration_convention"] = {
-            "available": False,
-            "detail": "enumeration_convention_unavailable",
-        }
+    _run_stage_analysis_probe(
+        backend,
+        formats,
+        result,
+        "enumeration_convention_stage",
+        "enumeration_convention_analysis",
+        "enumeration_convention",
+        "enumeration_convention_unavailable",
+        boundary=boundary,
+        boundary_map=boundary_map,
+        max_new_tokens=max_new_tokens,
+        max_context=max_context,
+        seed=seed,
+        cancel=cancel,
+    )
 
 
 def _run_typographic_emphasis_probe(
@@ -2208,26 +2199,21 @@ def _run_typographic_emphasis_probe(
     dispatch -> wrapper -> stage -> evaluate, so SIGINT/
     SIGTERM stop the stage cooperatively.
     """
-    try:
-        from .experiments import typographic_emphasis_analysis, typographic_emphasis_stage
-
-        names = tuple(fmt.name for fmt in formats)
-        stage = typographic_emphasis_stage(
-            backend,
-            formats,
-            boundary=boundary,
-            boundary_map=boundary_map,
-            max_new_tokens=max_new_tokens,
-            max_context=max_context,
-            seed=seed,
-            cancel=cancel,
-        )
-        result["typographic_emphasis"] = typographic_emphasis_analysis(stage, names)
-    except Exception:  # noqa: BLE001 -- typographic-emphasis must not fail the run
-        result["typographic_emphasis"] = {
-            "available": False,
-            "detail": "typographic_emphasis_unavailable",
-        }
+    _run_stage_analysis_probe(
+        backend,
+        formats,
+        result,
+        "typographic_emphasis_stage",
+        "typographic_emphasis_analysis",
+        "typographic_emphasis",
+        "typographic_emphasis_unavailable",
+        boundary=boundary,
+        boundary_map=boundary_map,
+        max_new_tokens=max_new_tokens,
+        max_context=max_context,
+        seed=seed,
+        cancel=cancel,
+    )
 
 
 def _run_rotation_probe(
@@ -2251,26 +2237,21 @@ def _run_rotation_probe(
     dispatch -> wrapper -> stage -> evaluate, so SIGINT/
     SIGTERM stop the stage cooperatively.
     """
-    try:
-        from .experiments import rotation_analysis, rotation_stage
-
-        names = tuple(fmt.name for fmt in formats)
-        stage = rotation_stage(
-            backend,
-            formats,
-            boundary=boundary,
-            boundary_map=boundary_map,
-            max_new_tokens=max_new_tokens,
-            max_context=max_context,
-            seed=seed,
-            cancel=cancel,
-        )
-        result["rotation"] = rotation_analysis(stage, names)
-    except Exception:  # noqa: BLE001 -- rotation must not fail the run
-        result["rotation"] = {
-            "available": False,
-            "detail": "rotation_unavailable",
-        }
+    _run_stage_analysis_probe(
+        backend,
+        formats,
+        result,
+        "rotation_stage",
+        "rotation_analysis",
+        "rotation",
+        "rotation_unavailable",
+        boundary=boundary,
+        boundary_map=boundary_map,
+        max_new_tokens=max_new_tokens,
+        max_context=max_context,
+        seed=seed,
+        cancel=cancel,
+    )
 
 
 def _run_density_probe(
@@ -2294,26 +2275,21 @@ def _run_density_probe(
     dispatch -> wrapper -> stage -> evaluate, so SIGINT/
     SIGTERM stop the stage cooperatively.
     """
-    try:
-        from .experiments import density_analysis, density_stage
-
-        names = tuple(fmt.name for fmt in formats)
-        stage = density_stage(
-            backend,
-            formats,
-            boundary=boundary,
-            boundary_map=boundary_map,
-            max_new_tokens=max_new_tokens,
-            max_context=max_context,
-            seed=seed,
-            cancel=cancel,
-        )
-        result["density"] = density_analysis(stage, names)
-    except Exception:  # noqa: BLE001 -- density must not fail the run
-        result["density"] = {
-            "available": False,
-            "detail": "density_unavailable",
-        }
+    _run_stage_analysis_probe(
+        backend,
+        formats,
+        result,
+        "density_stage",
+        "density_analysis",
+        "density",
+        "density_unavailable",
+        boundary=boundary,
+        boundary_map=boundary_map,
+        max_new_tokens=max_new_tokens,
+        max_context=max_context,
+        seed=seed,
+        cancel=cancel,
+    )
 
 
 def _run_fieldorder_probe(
@@ -2586,26 +2562,21 @@ def _run_needle_probe(
     -> stage -> evaluate, so SIGINT/SIGTERM stop the stage
     cooperatively.
     """
-    try:
-        from .experiments import needle_analysis, needle_stage
-
-        names = tuple(fmt.name for fmt in formats)
-        stage = needle_stage(
-            backend,
-            formats,
-            boundary=boundary,
-            boundary_map=boundary_map,
-            max_new_tokens=max_new_tokens,
-            max_context=max_context,
-            seed=seed,
-            cancel=cancel,
-        )
-        result["needle"] = needle_analysis(stage, names)
-    except Exception:  # noqa: BLE001 -- needle must not fail the run
-        result["needle"] = {
-            "available": False,
-            "detail": "needle_unavailable",
-        }
+    _run_stage_analysis_probe(
+        backend,
+        formats,
+        result,
+        "needle_stage",
+        "needle_analysis",
+        "needle",
+        "needle_unavailable",
+        boundary=boundary,
+        boundary_map=boundary_map,
+        max_new_tokens=max_new_tokens,
+        max_context=max_context,
+        seed=seed,
+        cancel=cancel,
+    )
 
 
 def _run_dateline_probe(
@@ -2691,26 +2662,21 @@ def _run_numform_probe(
     stage -> evaluate, so SIGINT/SIGTERM stop the stage
     cooperatively.
     """
-    try:
-        from .experiments import numform_analysis, numform_stage
-
-        names = tuple(fmt.name for fmt in formats)
-        stage = numform_stage(
-            backend,
-            formats,
-            boundary=boundary,
-            boundary_map=boundary_map,
-            max_new_tokens=max_new_tokens,
-            max_context=max_context,
-            seed=seed,
-            cancel=cancel,
-        )
-        result["numform"] = numform_analysis(stage, names)
-    except Exception:  # noqa: BLE001 -- numform must not fail the run
-        result["numform"] = {
-            "available": False,
-            "detail": "numform_unavailable",
-        }
+    _run_stage_analysis_probe(
+        backend,
+        formats,
+        result,
+        "numform_stage",
+        "numform_analysis",
+        "numform",
+        "numform_unavailable",
+        boundary=boundary,
+        boundary_map=boundary_map,
+        max_new_tokens=max_new_tokens,
+        max_context=max_context,
+        seed=seed,
+        cancel=cancel,
+    )
 
 
 def _run_cache_profile_probe(

@@ -209,5 +209,164 @@ def _experiments_names(helper) -> list[str]:
     return names
 
 
+class TestStageAnalysisScaffoldContract(unittest.TestCase):
+    """F1 delegations wire stage -> analysis in that order (A5 P2).
+
+    The pairing drive cannot distinguish a swapped stage/analysis
+    pair (both doubles raise or both return sentinels), so this
+    contract uses distinguishable doubles: the stage returns a
+    marker object, the analysis records its first argument, and
+    the delegation must hand the analysis exactly the stage's
+    output and store the analysis's return under its section.
+    """
+
+    def _delegation_names(self, helper) -> tuple[str, str] | None:
+        import ast
+
+        src = inspect.getsource(helper)
+        for node in ast.walk(ast.parse(src)):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "_run_stage_analysis_probe"
+            ):
+                stage = getattr(node.args[3], "value", "")
+                analysis = getattr(node.args[4], "value", "")
+                return str(stage), str(analysis)
+        return None
+
+    def test_stage_output_feeds_analysis(self) -> None:
+        pool = _fake_pool()
+        checked = 0
+        for spec in cli_module._PROBE_TABLE:
+            if spec.dest is None:
+                continue
+            helper = getattr(cli_module, spec.helper)
+            names = self._delegation_names(helper)
+            if names is None:
+                continue
+            stage_name, analysis_name = names
+            with self.subTest(dest=spec.dest):
+                self.assertTrue(stage_name.endswith("_stage"), stage_name)
+                self.assertTrue(analysis_name.endswith("_analysis"), analysis_name)
+                stage_marker = object()
+                seen: dict = {}
+
+                def fake_stage(*args, _seen=seen, _marker=stage_marker, **kwargs):
+                    _seen["stage_kwargs"] = kwargs
+                    return _marker
+
+                def fake_analysis(stage, names_arg, _seen=seen):
+                    _seen["analysis_stage"] = stage
+                    _seen["analysis_names"] = names_arg
+                    return {"available": True, "from": "analysis"}
+
+                result: dict = {}
+                boundary_map_marker = {"chatml": (198,)}
+                row_pool = dict(pool, result=result, boundary_map=boundary_map_marker)
+                params = inspect.signature(helper).parameters
+                kwargs = {k: row_pool[k] for k in params if k in row_pool}
+                with (
+                    mock.patch.object(experiments, stage_name, fake_stage),
+                    mock.patch.object(experiments, analysis_name, fake_analysis),
+                ):
+                    helper(**kwargs)
+                self.assertIs(seen.get("analysis_stage"), stage_marker)
+                self.assertEqual(result.get(spec.section), {"available": True, "from": "analysis"})
+                self.assertEqual(seen["stage_kwargs"].get("boundary"), (198,))
+                self.assertIs(seen["stage_kwargs"].get("boundary_map"), boundary_map_marker)
+                checked += 1
+        self.assertGreaterEqual(checked, 16)
+
+
+class TestDispatchHookBranches(unittest.TestCase):
+    """Hook/prepare branch behaviour of the dispatch table (A5 P1/P2)."""
+
+    def test_prepare_precision_cancelled_skips_backend(self) -> None:
+        import threading
+
+        cancel = threading.Event()
+        cancel.set()
+        pool = {"args": mock.Mock(), "cancel": cancel, "cache_options": {}}
+        cli_module._prepare_precision(pool)
+        self.assertIsNone(pool["bf16_backend"])
+
+    def test_prepare_precision_backend_failure_degrades(self) -> None:
+        import threading
+
+        from model_protocol_lab import backends
+
+        pool = {
+            "args": mock.Mock(model="m", device="cpu", max_context=64),
+            "cancel": threading.Event(),
+            "cache_options": {},
+        }
+        with mock.patch.object(backends, "LocalHFBackend", side_effect=RuntimeError("boom")):
+            cli_module._prepare_precision(pool)
+        self.assertIsNone(pool["bf16_backend"])
+
+    def test_held_out_floor_ineligible_decision_marker(self) -> None:
+        pool = {
+            "result": {"decision": "no_candidate", "held_out": {"observations": []}},
+            "args": mock.Mock(max_new_tokens=8),
+        }
+        cli_module._inline_held_out_budget_floor(pool)
+        self.assertEqual(
+            pool["result"]["held_out_budget_floor"],
+            {"available": False, "detail": "held_out_incomplete"},
+        )
+
+    def test_held_out_floor_failure_marker(self) -> None:
+        pool = {
+            "result": {
+                "decision": "compatible_on_fixture_set",
+                "held_out": {"observations": [{"x": 1}]},
+                "selected_boundary_token_ids": [198],
+            },
+            "args": mock.Mock(max_new_tokens=8),
+        }
+        with mock.patch.object(
+            experiments, "held_out_budget_floor", side_effect=RuntimeError("boom")
+        ):
+            cli_module._inline_held_out_budget_floor(pool)
+        self.assertEqual(
+            pool["result"]["held_out_budget_floor"],
+            {"available": False, "detail": "held_out_floor_unavailable"},
+        )
+
+    def test_boundary_audit_failure_marker(self) -> None:
+        from model_protocol_lab import boundary_audit
+
+        pool = {"result": {"search": []}, "backend": mock.Mock()}
+        with mock.patch.object(
+            boundary_audit, "audit_search_observations", side_effect=RuntimeError("boom")
+        ):
+            cli_module._inline_boundary_audit(pool)
+        self.assertEqual(
+            pool["result"]["boundary_audit"],
+            {"available": False, "detail": "boundary_audit_unavailable"},
+        )
+
+    def test_scaffold_analysis_failure_marker(self) -> None:
+        pool = _fake_pool()
+        result: dict = {}
+        with (
+            mock.patch.object(experiments, "density_stage", return_value=object()),
+            mock.patch.object(experiments, "density_analysis", side_effect=RuntimeError("boom")),
+        ):
+            cli_module._run_density_probe(
+                pool["backend"],
+                pool["formats"],
+                result,
+                boundary=pool["boundary"],
+                boundary_map=None,
+                max_new_tokens=8,
+                max_context=4096,
+                seed=0,
+                cancel=None,
+            )
+        self.assertEqual(result["density"], {"available": False, "detail": "density_unavailable"})
+
+
 if __name__ == "__main__":
     unittest.main()

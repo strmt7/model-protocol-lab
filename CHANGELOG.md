@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 268, A5 F1 probe scaffold — 2026-12-21)
+
+- The 16 canonical stage+analysis probes now share one
+  scaffold (Bucket A5, phase 2 cluster 1): each helper keeps
+  its signature and docstring and delegates to
+  `_run_stage_analysis_probe`, which resolves the stage and
+  analysis by name on the experiments module at call time —
+  the lazy-import discipline and test stubbing of
+  `experiments.<name>` work exactly as the per-probe lazy
+  imports did. The duplicated try/except marker bodies
+  collapse from sixteen copies to one (package noqa census
+  253 → 238). A scaffold-contract pin proves the stage's
+  output feeds the analysis for every delegation, after
+  mutant proof showed the pairing drive alone cannot
+  distinguish a swapped stage/analysis pair. Help surfaces,
+  behaviour battery, and the sample report are unchanged.
+
 ### Changed (cycle 267, A5 CLI probe dispatch table — 2026-12-21)
 
 - The 48 opt-in probe stages of `run` are now dispatched
