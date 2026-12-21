@@ -6,6 +6,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 271, A5 profile scaffold — 2026-12-21)
+
+- The profile/post-hoc family shares one scaffold
+  (Bucket A5, phase 2 cluster 4): stop cause, refusals,
+  scorer lens, aliasing, verbosity, cache profile,
+  confidentiality, and answer collision delegate to
+  `_run_profile_probe`, which owns the unavailable marker
+  exactly once. Probe closures keep each profile's joins
+  and observation walks; the verbosity and cache-profile
+  shape guards are unchanged. A contract pin proves
+  success storage, failure markers, the scorer-lens
+  expected join, the verbosity/cache observation walks,
+  cache block-size plumbing, and stop-stage arguments.
+  The A3 taxonomy census entries for the two
+  search-entries guards follow their raises into the
+  named closures. Help surfaces, behaviour battery, and
+  the sample report are unchanged.
+
 ### Changed (cycle 270, A5 cancel-pair scaffold — 2026-12-21)
 
 - The cancel-pair family shares one scaffold (Bucket A5,

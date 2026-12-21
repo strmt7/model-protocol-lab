@@ -175,8 +175,8 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**11,243 tests** with the hashed `dev-hf` lock (re-measured
-2026-12-21 after cycle 270 added the A5 cancel-pair contract pins
+**11,251 tests** with the hashed `dev-hf` lock (re-measured
+2026-12-21 after cycle 271 added the A5 profile contract pins
 and console-wrapper branch pins
 suite).
 

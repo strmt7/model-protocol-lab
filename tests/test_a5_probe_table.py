@@ -691,5 +691,159 @@ class TestCancelPairScaffoldContract(unittest.TestCase):
         self.assertEqual(result["choice_audit"], {"available": False, "detail": "cancelled"})
 
 
+class TestProfileScaffoldContract(unittest.TestCase):
+    """F5 delegations keep profile/post-hoc semantics (A5 P5)."""
+
+    def test_profile_success_stores_value(self) -> None:
+        result: dict = {}
+        with mock.patch.object(
+            experiments, "refusal_profile", return_value={"available": True}
+        ) as profile:
+            cli_module._run_refusals_probe(result)
+        profile.assert_called_once_with(result)
+        self.assertEqual(result["refusals"], {"available": True})
+
+    def test_profile_failure_marker(self) -> None:
+        result: dict = {}
+        with mock.patch.object(experiments, "refusal_profile", side_effect=RuntimeError("boom")):
+            cli_module._run_refusals_probe(result)
+        self.assertEqual(result["refusals"], {"available": False, "detail": "refusals_unavailable"})
+
+    def test_scorerlens_joins_expected_by_fixture(self) -> None:
+        pool = _fake_pool()
+        result: dict = {}
+        seen: dict = {}
+
+        def fake_profile(res, expected_by_fixture):
+            seen["expected"] = expected_by_fixture
+            return {"available": True}
+
+        with mock.patch.object(experiments, "scorerlens_profile", fake_profile):
+            cli_module._run_scorerlens_probe(result, search_fixtures=pool["search_fixtures"])
+        self.assertEqual(seen["expected"], {"f1": "yo"})
+        self.assertEqual(result["scorerlens"], {"available": True})
+
+    def test_verbosity_missing_search_marker(self) -> None:
+        pool = _fake_pool()
+        result = {"search": "not-a-list"}
+        cli_module._run_verbosity_probe(
+            result,
+            pool["formats"],
+            backend=pool["backend"],
+            search_fixtures=pool["search_fixtures"],
+            max_new_tokens=8,
+        )
+        self.assertEqual(
+            result["verbosity"], {"available": False, "detail": "verbosity_unavailable"}
+        )
+
+    def test_verbosity_walk_filters_non_dict_observations(self) -> None:
+        pool = _fake_pool()
+        result = {
+            "search": [
+                "not-a-dict",
+                {"observations": "not-a-list"},
+                {"observations": [{"fixture_id": "f1"}, "junk", {"fixture_id": "f2"}]},
+            ]
+        }
+        seen: dict = {}
+
+        def fake_stage(**kwargs):
+            seen["observations"] = kwargs["observations"]
+            seen["expected"] = kwargs["expected_by_fixture"]
+            return {"stage": True}
+
+        def fake_profile(names, stage):
+            seen["profile"] = (names, stage)
+            return {"available": True}
+
+        with (
+            mock.patch.object(experiments, "verbosity_stage", fake_stage),
+            mock.patch.object(experiments, "verbosity_profile", fake_profile),
+        ):
+            cli_module._run_verbosity_probe(
+                result,
+                pool["formats"],
+                backend=pool["backend"],
+                search_fixtures=pool["search_fixtures"],
+                max_new_tokens=8,
+            )
+        self.assertEqual(seen["observations"], [{"fixture_id": "f1"}, {"fixture_id": "f2"}])
+        self.assertEqual(seen["expected"], {"f1": "yo"})
+        self.assertEqual(seen["profile"], (("chatml",), {"stage": True}))
+        self.assertEqual(result["verbosity"], {"available": True})
+
+    def test_cache_profile_passes_block_size_and_walk(self) -> None:
+        pool = _fake_pool()
+        result = {"search": [{"observations": [{"fixture_id": "f1"}, 7]}]}
+        seen: dict = {}
+
+        def fake_stage(**kwargs):
+            seen["stage_kwargs"] = kwargs
+            return {"stage": True}
+
+        def fake_profile(names, stage):
+            seen["profile"] = (names, stage)
+            return {"available": True}
+
+        with (
+            mock.patch.object(experiments, "cache_profile_stage", fake_stage),
+            mock.patch.object(experiments, "cache_profile_profile", fake_profile),
+        ):
+            cli_module._run_cache_profile_probe(result, pool["formats"], block_size=32)
+        self.assertEqual(seen["stage_kwargs"]["block_size"], 32)
+        self.assertEqual(seen["stage_kwargs"]["observations"], [{"fixture_id": "f1"}])
+        self.assertEqual(seen["profile"], (("chatml",), {"stage": True}))
+        self.assertEqual(result["cache_profile"], {"available": True})
+
+    def test_warn_contamination_budget_line_with_pairs(self) -> None:
+        import io
+        from contextlib import redirect_stderr
+
+        contamination = {
+            "worst_tier": "high",
+            "budget_exhausted": True,
+            "pairs": [
+                {
+                    "held_out": "h1",
+                    "search": "s1",
+                    "ratio": 0.9,
+                    "jaccard": 0.8,
+                    "tier": "high",
+                }
+            ],
+        }
+        buf = io.StringIO()
+        with redirect_stderr(buf):
+            cli_module._warn_contamination("run", contamination)
+        out = buf.getvalue()
+        self.assertIn("sweep stopped at its time budget", out)
+        self.assertIn("held_out h1 ~ search s1", out)
+
+    def test_stop_stage_receives_cases_tuple_and_boundary(self) -> None:
+        pool = _fake_pool()
+        result: dict = {}
+        seen: dict = {}
+
+        def fake_stage(res, cases, **kwargs):
+            seen["cases"] = cases
+            seen["kwargs"] = kwargs
+            return {"available": True}
+
+        with mock.patch.object(experiments, "stop_stage", fake_stage):
+            cli_module._run_stop_probe(
+                pool["backend"],
+                result,
+                pool["cases"],
+                boundary=pool["boundary"],
+                boundary_map=None,
+                eos_id=2,
+                token_bytes=None,
+            )
+        self.assertEqual(seen["cases"], tuple(pool["cases"]))
+        self.assertEqual(seen["kwargs"]["boundary"], (198,))
+        self.assertEqual(result["stop_cause"], {"available": True})
+
+
 if __name__ == "__main__":
     unittest.main()

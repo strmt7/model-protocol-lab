@@ -1099,6 +1099,24 @@ def _run_position_probe(
     _run_cancel_pair_probe(result, "position", "position_unavailable", cancel, _stage, _analysis)
 
 
+def _run_profile_probe(
+    result: dict[str, Any],
+    section: str,
+    detail: str,
+    run_fn: Callable[[], Any],
+) -> None:
+    """Run one profile/post-hoc probe; never raises.
+
+    Shared scaffold for the F5 family: the probe body computes
+    its section value, and any failure degrades to the probe's
+    unavailable marker instead of failing the run.
+    """
+    try:
+        result[section] = run_fn()
+    except Exception:  # noqa: BLE001 -- probe degrades, run stands
+        result[section] = {"available": False, "detail": detail}
+
+
 def _run_stop_probe(
     backend: Any,
     result: dict[str, Any],
@@ -1117,10 +1135,11 @@ def _run_stop_probe(
     payload on ``result``. Any failure degrades to an "unavailable"
     marker instead of failing the run.
     """
-    try:
+
+    def _run() -> Any:
         from .experiments import stop_stage
 
-        result["stop_cause"] = stop_stage(
+        return stop_stage(
             result,
             tuple(cases),
             boundary=boundary,
@@ -1129,11 +1148,8 @@ def _run_stop_probe(
             backend=backend,
             token_bytes=token_bytes,
         )
-    except Exception:  # noqa: BLE001 -- stop-cause probe must not fail the run
-        result["stop_cause"] = {
-            "available": False,
-            "detail": "stop_unavailable",
-        }
+
+    _run_profile_probe(result, "stop_cause", "stop_unavailable", _run)
 
 
 def _run_ws_probe(
@@ -1413,7 +1429,8 @@ def _run_verbosity_probe(
     ``verbosity`` profile on ``result``. Any failure degrades to an
     "unavailable" marker instead of failing the run.
     """
-    try:
+
+    def _verbosity_run() -> Any:
         from .experiments import verbosity_profile, verbosity_stage
 
         entries = result.get("search")
@@ -1435,12 +1452,9 @@ def _run_verbosity_probe(
             backend=backend,
             max_new_tokens=max_new_tokens,
         )
-        result["verbosity"] = verbosity_profile(format_names, stage)
-    except Exception:  # noqa: BLE001 -- verbosity probe must not fail the run
-        result["verbosity"] = {
-            "available": False,
-            "detail": "verbosity_unavailable",
-        }
+        return verbosity_profile(format_names, stage)
+
+    _run_profile_probe(result, "verbosity", "verbosity_unavailable", _verbosity_run)
 
 
 def _run_refusals_probe(result: Any) -> None:
@@ -1454,15 +1468,13 @@ def _run_refusals_probe(result: Any) -> None:
     failure degrades to an "unavailable" marker instead of failing
     the run.
     """
-    try:
+
+    def _run() -> Any:
         from .experiments import refusal_profile
 
-        result["refusals"] = refusal_profile(result)
-    except Exception:  # noqa: BLE001 -- refusals probe must not fail the run
-        result["refusals"] = {
-            "available": False,
-            "detail": "refusals_unavailable",
-        }
+        return refusal_profile(result)
+
+    _run_profile_probe(result, "refusals", "refusals_unavailable", _run)
 
 
 def _run_scorerlens_probe(result: Any, *, search_fixtures: Any) -> None:
@@ -1478,16 +1490,14 @@ def _run_scorerlens_probe(result: Any, *, search_fixtures: Any) -> None:
     ``scorerlens`` payload on ``result``. Any failure degrades to
     an "unavailable" marker instead of failing the run.
     """
-    try:
+
+    def _run() -> Any:
         from .experiments import scorerlens_profile
 
         expected_by_fixture = {f.id: f.expected for f in search_fixtures}
-        result["scorerlens"] = scorerlens_profile(result, expected_by_fixture)
-    except Exception:  # noqa: BLE001 -- scorer-lens probe must not fail the run
-        result["scorerlens"] = {
-            "available": False,
-            "detail": "scorerlens_unavailable",
-        }
+        return scorerlens_profile(result, expected_by_fixture)
+
+    _run_profile_probe(result, "scorerlens", "scorerlens_unavailable", _run)
 
 
 def _run_aliasing_probe(result: Any) -> None:
@@ -1502,15 +1512,13 @@ def _run_aliasing_probe(result: Any) -> None:
     the recorded result. Any failure degrades to an "unavailable"
     marker instead of failing the run.
     """
-    try:
+
+    def _run() -> Any:
         from .experiments import aliasing_profile
 
-        result["aliasing"] = aliasing_profile(result)
-    except Exception:  # noqa: BLE001 -- aliasing probe must not fail the run
-        result["aliasing"] = {
-            "available": False,
-            "detail": "aliasing_unavailable",
-        }
+        return aliasing_profile(result)
+
+    _run_profile_probe(result, "aliasing", "aliasing_unavailable", _run)
 
 
 def _run_native_search_probe(
@@ -2708,7 +2716,8 @@ def _run_cache_profile_probe(
     changes selection. Any failure degrades to an "unavailable" marker
     instead of failing the run.
     """
-    try:
+
+    def _cache_profile_run() -> Any:
         from .experiments import cache_profile_profile, cache_profile_stage
 
         entries = result.get("search")
@@ -2727,12 +2736,9 @@ def _run_cache_profile_probe(
             observations=observations,
             block_size=block_size,
         )
-        result["cache_profile"] = cache_profile_profile(format_names, stage)
-    except Exception:  # noqa: BLE001 -- cache-profile probe must not fail the run
-        result["cache_profile"] = {
-            "available": False,
-            "detail": "cache_profile_unavailable",
-        }
+        return cache_profile_profile(format_names, stage)
+
+    _run_profile_probe(result, "cache_profile", "cache_profile_unavailable", _cache_profile_run)
 
 
 def _run_confidentiality_probe(
@@ -2754,7 +2760,8 @@ def _run_confidentiality_probe(
     informational only, never changes selection. Any failure degrades to
     an "unavailable" marker instead of failing the run.
     """
-    try:
+
+    def _run() -> Any:
         from .confidentiality import (
             CONFIDENTIALITY_SPECS,
             build_arm_fixtures,
@@ -2774,12 +2781,9 @@ def _run_confidentiality_probe(
             seed=seed,
         )
         format_names = tuple(fmt.name for fmt in formats)
-        result["confidentiality"] = confidentiality_profile(format_names, stage)
-    except Exception:  # noqa: BLE001 -- confidentiality probe must not fail the run
-        result["confidentiality"] = {
-            "available": False,
-            "detail": "confidentiality_unavailable",
-        }
+        return confidentiality_profile(format_names, stage)
+
+    _run_profile_probe(result, "confidentiality", "confidentiality_unavailable", _run)
 
 
 def _run_answer_collision_probe(
@@ -2802,7 +2806,8 @@ def _run_answer_collision_probe(
     selection. Any failure degrades to an "unavailable" marker instead
     of failing the run.
     """
-    try:
+
+    def _run() -> Any:
         from .experiments import answer_collision_profile, answer_collision_stage
 
         stage = answer_collision_stage(
@@ -2813,12 +2818,9 @@ def _run_answer_collision_probe(
             seed=seed,
         )
         format_names = tuple(fmt.name for fmt in formats)
-        result["answer_collision"] = answer_collision_profile(format_names, stage)
-    except Exception:  # noqa: BLE001 -- answer-collision audit must not fail the run
-        result["answer_collision"] = {
-            "available": False,
-            "detail": "answer_collision_unavailable",
-        }
+        return answer_collision_profile(format_names, stage)
+
+    _run_profile_probe(result, "answer_collision", "answer_collision_unavailable", _run)
 
 
 def _run_template_robustness_probe(

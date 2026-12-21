@@ -7403,13 +7403,13 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "InvalidInputError",
         ),
         (
-            "_run_verbosity_probe",
+            "_verbosity_run",
             "literal",
             "result has no search entries",
             "ProtocolViolationError",
         ),
         (
-            "_run_cache_profile_probe",
+            "_cache_profile_run",
             "literal",
             "result has no search entries",
             "ProtocolViolationError",
