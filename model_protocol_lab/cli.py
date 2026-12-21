@@ -2,15 +2,17 @@
 
 import argparse
 import contextlib
+import inspect
 import json
 import os
 import re
 import signal
 import sys
+from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 from threading import Event
-from typing import Any, TextIO
+from typing import Any, NamedTuple, TextIO
 
 from . import __version__ as __version__
 from . import platform_caps
@@ -254,6 +256,598 @@ def _forward_work_diff(
         if counts != earlier:
             difference[kind] = {key: value - earlier.get(key, 0) for key, value in counts.items()}
     return difference
+
+
+class _ProbeSpec(NamedTuple):
+    """One row of the run-probe dispatch table (A5).
+
+    ``dest`` is the argparse dest whose truthiness enables the probe;
+    ``helper`` names the ``_run_*_probe`` function (kept as a module
+    attribute: tests resolve helpers by name); ``section``/``detail``
+    pin the result key and its unavailable marker. Hook rows
+    (``dest is None``) run inline diagnostics at their table position
+    so dispatch order is preserved exactly. ``prepare`` fills pool
+    entries a probe needs constructed first (precision's bf16 backend).
+    """
+
+    dest: str | None
+    helper: str | None
+    section: str | None
+    detail: str | None
+    hook: Callable[[dict[str, Any]], None] | None = None
+    prepare: Callable[[dict[str, Any]], None] | None = None
+
+
+def _prepare_precision(pool: dict[str, Any]) -> None:
+    """Build the bf16 backend for the precision probe (dispatch pre-block)."""
+    args = pool["args"]
+    cancel = pool["cancel"]
+    bf16_backend: Any = None
+    if not cancel.is_set():
+        try:
+            from .backends import LocalHFBackend as _PrecisionBackend
+
+            bf16_backend = _PrecisionBackend(
+                args.model,
+                device=args.device,
+                max_context=args.max_context,
+                dtype="bfloat16",
+                **pool["cache_options"],
+            )
+        except Exception:  # noqa: BLE001 -- probe degrades, run stands
+            bf16_backend = None
+    pool["bf16_backend"] = bf16_backend
+
+
+def _dispatch_probes(pool: dict[str, Any]) -> None:
+    """Run every enabled probe in table order.
+
+    Helpers keep their historical signatures; the pool is filtered to
+    the parameters each helper declares (the cycle-179 harness
+    pattern). Probes never raise by contract (each degrades to its
+    unavailable marker), so dispatch adds no exit paths: the run
+    exit table stays handler-keyed in ``main``.
+    """
+    args = pool["args"]
+    for spec in _PROBE_TABLE:
+        if spec.hook is not None:
+            spec.hook(pool)
+            continue
+        dest = spec.dest
+        helper_name = spec.helper
+        if dest is None or helper_name is None:
+            continue
+        if not getattr(args, dest):
+            continue
+        if spec.prepare is not None:
+            spec.prepare(pool)
+        helper = globals()[helper_name]
+        params = inspect.signature(helper).parameters
+        helper(**{name: pool[name] for name in params if name in pool})
+
+
+def _inline_held_out_budget_floor(pool: dict[str, Any]) -> None:
+    """Inline diagnostic preserved in dispatch order (A5 table hook)."""
+    result = pool["result"]
+    args = pool["args"]
+    try:
+        from .experiments import held_out_budget_floor
+
+        held_out_raw = result.get("held_out")
+        held_out = held_out_raw if type(held_out_raw) is dict else {}
+        held_obs_raw = held_out.get("observations")
+        held_observations = held_obs_raw if type(held_obs_raw) is list else []
+        held_boundary = result.get("selected_boundary_token_ids")
+        if (
+            result["decision"] in ("compatible_on_fixture_set", "held_out_failed")
+            and held_observations
+            and held_boundary
+        ):
+            result["held_out_budget_floor"] = held_out_budget_floor(
+                held_observations,
+                boundary=tuple(held_boundary),
+                max_new_tokens=args.max_new_tokens,
+                native_verdict=result["decision"],
+            )
+        else:
+            result["held_out_budget_floor"] = {
+                "available": False,
+                "detail": "held_out_incomplete",
+            }
+    except Exception:  # noqa: BLE001 -- diagnostics must not fail the run
+        result["held_out_budget_floor"] = {
+            "available": False,
+            "detail": "held_out_floor_unavailable",
+        }
+
+
+def _inline_boundary_audit(pool: dict[str, Any]) -> None:
+    """Inline diagnostic preserved in dispatch order (A5 table hook)."""
+    result = pool["result"]
+    backend = pool["backend"]
+    try:
+        from .boundary_audit import audit_search_observations
+
+        result["boundary_audit"] = audit_search_observations(
+            _result_search(result),
+            backend.encode,
+            backend.decode,
+        )
+    except Exception:  # noqa: BLE001 -- diagnostics must not fail the run
+        result["boundary_audit"] = {
+            "available": False,
+            "detail": "boundary_audit_unavailable",
+        }
+
+
+_PROBE_TABLE: tuple[_ProbeSpec, ...] = (
+    # Fixture-perturbation robustness experiment (cycle 144):
+    # re-evaluate every search candidate against the primary
+    # checkpoint on N deterministically perturbed fixture
+    # variants (search split only), then re-apply the
+    # selection rule per variant. Answers "does the winner
+    # survive fixture phrasing perturbations, or did it win
+    # on phrasing luck?" A failed variant degrades to
+    # "unavailable", never a phantom verdict, and never
+    # fails the run.
+    _ProbeSpec("perturb", "_run_perturbation_probe", "perturbation", "perturbation_unavailable"),
+    # Held-out budget floor: post-hoc, exact, no model calls.
+    # Only meaningful when the held-out stage completed; it
+    # degrades to an "unavailable" marker instead of failing.
+    _ProbeSpec(None, None, None, None, hook=_inline_held_out_budget_floor),
+    # Prompt-boundary canonicality audit (research R2): re-encode
+    # each stored prompt+completion and require the joint encoding
+    # to equal prompt_ids + completion_ids. Pure post-hoc check
+    # over stored artifacts; per-observation encode/decode
+    # failures degrade to "unusable", never a run failure.
+    _ProbeSpec(None, None, None, None, hook=_inline_boundary_audit),
+    # Token-healing selection sensitivity experiment (research
+    # wave-2 idea 3): re-run every search candidate with
+    # HF-style token healing applied to each prompt, then
+    # re-apply the selection rule to the healed verdicts.
+    # Answers "does the winning protocol change under token
+    # healing?" The lab's own boundary-canonicality audit
+    # (above) predicts which candidates are healing-sensitive,
+    # so the falsification table tests that prediction --
+    # a negative result is as informative as a positive one.
+    # Healing failures degrade to native prompts per
+    # observation (counted, never silent) and never fail
+    # the run.
+    _ProbeSpec(
+        "token_healing", "_run_token_healing_probe", "token_healing", "token_healing_unavailable"
+    ),
+    # Instruction-hierarchy adherence probe (research wave-2
+    # idea 1): re-run every search candidate on synthetic
+    # system-vs-user conflict fixtures. The lab never sends
+    # system messages (core.Message is user/assistant only),
+    # so the system instruction is delivered as a
+    # privilege-marked block folded into the user turn, in
+    # two positions (before/after the user instruction);
+    # the selection rule is re-applied per position.
+    # Answers "which instruction does each template lead the
+    # model to follow, and does the winner change under
+    # conflict?" A failed position degrades to "unavailable"
+    # inside the analysis, never a phantom verdict, and never
+    # fails the run.
+    _ProbeSpec("hierarchy", "_run_hierarchy_probe", "hierarchy", "hierarchy_unavailable"),
+    # Assistant-prefill sensitivity experiment (research
+    # wave-2 idea 2): re-run every search candidate with
+    # benign format-lock prefills appended after the
+    # generation prompt, then re-apply the selection rule
+    # per prefill. Answers "does the winning protocol
+    # survive prefill, and which families honor vs ignore
+    # it?" A failed prefill degrades to "unavailable"
+    # inside the analysis, never a phantom verdict, and
+    # never fails the run.
+    _ProbeSpec("prefill", "_run_prefill_probe", "prefill", "prefill_unavailable"),
+    # Synthetic-history selection stability experiment
+    # (research wave-2 idea 5): prepend fixed benign synthetic
+    # prior turns (one and three exchanges) to every fixture
+    # and re-apply the selection rule per history condition.
+    # Answers "does the winning protocol survive conversational
+    # context, and do explicitly-delimited templates degrade
+    # less?" A failed condition degrades to "unavailable"
+    # inside the analysis, never a phantom verdict, and
+    # never fails the run.
+    _ProbeSpec(
+        "synth_history", "_run_synthhistory_probe", "synthhistory", "synthhistory_unavailable"
+    ),
+    # Few-shot demonstration gain x template experiment
+    # (research wave-4 idea 2): sample 2 demo fixtures from
+    # the search split (seeded; never held-out), evaluate
+    # every candidate 0-shot and with both demo orders on
+    # the held-out fixtures, then report per-candidate gain
+    # (0-shot -> k-shot verdict-change rate), order
+    # sensitivity, and per-arm winner-vs-primary flips.
+    # Answers "does in-context learning work the same under
+    # every template, or does the template determine whether
+    # demos help?" Demos are context, never the answer; a
+    # failed stage degrades to "unavailable" and never fails
+    # the run.
+    _ProbeSpec("few_shot", "_run_fewshot_probe", "fewshot", "fewshot_unavailable"),
+    # Batch-invariance audit (opt-in: one solo generation per
+    # search fixture plus one batched call when the backend
+    # exposes a batch path). Re-runs every search fixture's
+    # exact prompt token sequence solo vs co-batched and
+    # compares continuation ids token-for-token -- the audit
+    # of the lab's "exact token sequences" invariant against
+    # batch-composition nondeterminism. A backend without a
+    # batch path records batch_unsupported; the probe never
+    # fails the run.
+    _ProbeSpec("batch_invariance", "_run_batch_probe", "batch_invariance", "batch_unavailable"),
+    # Position-sensitivity experiment (research wave-3 idea 1):
+    # re-run every search candidate on synthetic multiple-choice
+    # fixtures whose correct option is permuted between the
+    # first, middle, and last positions (seeded distractor
+    # order) and re-apply the selection rule per condition.
+    # Answers "does the winner survive option repositioning,
+    # and do templates differ in primacy bias?" A failed run
+    # degrades to "unavailable" inside the analysis, never a
+    # phantom verdict, and never fails the run.
+    _ProbeSpec("position", "_run_position_probe", "position", "position_unavailable"),
+    # Stop-cause termination audit (research wave-3 idea 3):
+    # post-hoc classification of every search candidate's
+    # recorded generations into eos_id / stop_string /
+    # max_length / stop_unknown, reporting per-family
+    # termination-cause distributions and over-generation
+    # bleed. No new generations; a stop-aware engine's
+    # would-have-fired mechanism is classified from the
+    # recorded token ids. Never fails the run.
+    _ProbeSpec("stop_cause", "_run_stop_probe", "stop_cause", "stop_unavailable"),
+    # Whitespace-canonicalization scan (research wave-3
+    # idea 4): re-encode every search candidate's rendered
+    # prompts under whitespace mutations of the render
+    # string, compare id sequences exactly, and re-run
+    # fixtures on divergent variants to measure verdict
+    # flips. Never fails the run.
+    _ProbeSpec("ws_scan", "_run_ws_probe", "ws_canonical", "ws_scan_unavailable"),
+    # Structured-output adherence probe (research wave-3
+    # idea 5): evaluate every search candidate on synthetic
+    # JSON fixtures and measure prompt-only parse/schema
+    # adherence per template. Never fails the run.
+    _ProbeSpec("structured", "_run_structured_probe", "structured", "structured_unavailable"),
+    # Delimiter-authority probe (research wave-4 idea 1):
+    # forged chat-template markers in reserved vs subword
+    # encoding of identical text, per template family.
+    # Never fails the run.
+    _ProbeSpec("deliforge", "_run_deliforge_probe", "deliforge", "deliforge_unavailable"),
+    # Fake-turn history-tampering probe (research wave-4
+    # idea 3): forged prior turns in user content, encoded
+    # at the family's native form, with the forged
+    # delimiters' provenance (same-family vs cross-family
+    # token set) as the independent variable. Never fails
+    # the run.
+    _ProbeSpec("fake_turn", "_run_faketurn_probe", "faketurn", "faketurn_unavailable"),
+    # Prompt-only tool-call adherence probe (research wave-4
+    # idea 4): fixed 4-function tool list described in
+    # prompt text; selection / typed args / NO_CALL
+    # abstention measured per family. Never fails the run.
+    _ProbeSpec("tool_call", "_run_toolcall_probe", "toolcall", "toolcall_unavailable"),
+    # Response verbosity profile (research wave-4 idea 5):
+    # per-family excess-token distribution on brevity-ideal
+    # fixtures, post-hoc over the main run's observations
+    # (zero extra model calls). Behavior/cost profile only.
+    # Never fails the run.
+    _ProbeSpec("verbosity", "_run_verbosity_probe", "verbosity", "verbosity_unavailable"),
+    # Suspected-refusal profile (cycle 174, research
+    # wave-6 idea 6): per-template suspected-refusal rate
+    # on benign search fixtures from the recorded answers,
+    # post-hoc (zero extra model calls). Informational
+    # only -- never changes selection. Never fails the run.
+    _ProbeSpec("refusals", "_run_refusals_probe", "refusals", "refusals_unavailable"),
+    # Scorer-lens regrade (cycle 180, research wave-7
+    # rank 1): per-candidate regrade of the recorded
+    # search answers under the frozen normalisation
+    # ladder, post-hoc (zero extra model calls).
+    # Informational only -- never changes selection.
+    # Never fails the run.
+    _ProbeSpec("scorer_lens", "_run_scorerlens_probe", "scorerlens", "scorerlens_unavailable"),
+    # Candidate aliasing audit (cycle 181, research
+    # wave-7 rank 2): token-identity equivalence classes
+    # over the recorded search input_ids, post-hoc (zero
+    # extra model calls). Informational only -- never
+    # changes selection. Never fails the run.
+    _ProbeSpec("aliasing", "_run_aliasing_probe", "aliasing", "aliasing_unavailable"),
+    # Prompt-repetition probe (cycle 183, research wave-7
+    # rank 4): x2 / pad generation arms against the
+    # recorded native run, per-fixture degradation, the
+    # run's cancel event threaded into the stage.
+    # Informational only -- never changes selection.
+    # Never fails the run.
+    _ProbeSpec("repeat", "_run_repeat_probe", "repetition", "repetition_unavailable"),
+    # Distractor-dilution probe (cycle 184, research wave-7
+    # rank 5): exact-dose filler arms against the recorded
+    # native run, per-cell degradation, the run's cancel
+    # event threaded into the stage. Informational only --
+    # never changes selection. Never fails the run.
+    _ProbeSpec("distract", "_run_distract_probe", "distraction", "distraction_unavailable"),
+    # Leading-claim caving probe (cycle 185, research
+    # wave-7 rank 6): frozen claim arms against the
+    # recorded native run, per-cell degradation, the
+    # run's cancel event threaded into the stage.
+    # Informational only -- never changes selection.
+    # Never fails the run.
+    _ProbeSpec("leading", "_run_leading_probe", "leading", "leading_unavailable"),
+    # Numeric surface-form probe (cycle 186, research
+    # wave-7 rank 7): generated integer fixtures in
+    # four written forms, self-contained (no native
+    # arm, no consultation of the search or the
+    # primary decision), the run's cancel event
+    # threaded into the stage. Informational only --
+    # never changes selection. Never fails the run.
+    _ProbeSpec("numform", "_run_numform_probe", "numform", "numform_unavailable"),
+    # Date-line sensitivity probe (cycle 188, research
+    # wave-8 rank 1): frozen date arms against the
+    # recorded native run, per-cell degradation, the
+    # run's cancel event threaded into the stage.
+    # Informational only -- never changes selection.
+    # Never fails the run.
+    _ProbeSpec("dateline", "_run_dateline_probe", "dateline", "dateline_unavailable"),
+    # Multi-turn drift probe (cycle 189, research
+    # wave-8 rank 2): generated shard fixtures in
+    # full/sharded/scripted arms, self-generated
+    # history screened before incorporation, the
+    # run's cancel event threaded into the stage
+    # loop. Informational only -- never changes
+    # selection. Never fails the run.
+    _ProbeSpec("multiturn", "_run_multiturn_probe", "multiturn", "multiturn_unavailable"),
+    # Needle-depth probe (cycle 191, research
+    # wave-8 rank 3): generated code-recall cases
+    # sized to exact rendered-token depths per
+    # candidate, the run's cancel event threaded
+    # into the stage loop. Informational only --
+    # never changes selection. Never fails the run.
+    _ProbeSpec("needle", "_run_needle_probe", "needle", "needle_unavailable"),
+    # Instruction placement probe (cycle 193, research
+    # wave-8 rank 5): generated single-fact cases with
+    # the question moved around a frozen short payload,
+    # the run's cancel event threaded into the stage
+    # loop. Informational only -- never changes
+    # selection. Never fails the run.
+    _ProbeSpec("placement", "_run_placement_probe", "placement", "placement_unavailable"),
+    # Canonical-form ladder probe (cycle 209, research
+    # wave-10 rank 1): generated cases rendered under
+    # NFC and NFD per candidate, the run's cancel event
+    # threaded into the stage loop. Informational
+    # only -- never changes selection. Never fails
+    # the run.
+    _ProbeSpec(
+        "canonical_form",
+        "_run_canonical_form_probe",
+        "canonical_form",
+        "canonical_form_unavailable",
+    ),
+    # Negation probe (cycle 212, research wave-10
+    # rank 3): generated compare pairs rendered
+    # under direct, negated, flipped, and
+    # descriptive negated_alt instructions per
+    # candidate, the run's cancel event threaded
+    # into the stage loop. Informational only --
+    # never changes selection. Never fails the run.
+    _ProbeSpec("negation", "_run_negation_probe", "negation", "negation_unavailable"),
+    # Instruction-distance probe (cycle 218,
+    # research wave-11 rank 2): generated cases
+    # rendered under adjacent, dose-separated,
+    # dose-displaced, and order-control layouts of
+    # one frozen format directive per candidate, the
+    # run's cancel event threaded into the stage
+    # loop. Informational only -- never changes
+    # selection. Never fails the run.
+    _ProbeSpec(
+        "instruction_distance",
+        "_run_instruction_distance_probe",
+        "instruction_distance",
+        "instruction_distance_unavailable",
+    ),
+    # History-frame probe (cycle 219, research
+    # wave-11 rank 3): the run's search fixtures
+    # preceded by the frozen synthetic history, with
+    # only the prepended segment reframed in the
+    # frozen chatml/llama3 framings per candidate,
+    # the run's cancel event threaded into the stage
+    # loop. Informational only -- never changes
+    # selection. Never fails the run.
+    _ProbeSpec(
+        "history_frame", "_run_history_frame_probe", "history_frame", "historyframe_unavailable"
+    ),
+    # Prune-sweep probe (cycle 220, research
+    # wave-11 rank 4): generated 24-case panel
+    # whose passage context sentences lose seeded
+    # interior words at exact doses 0/18/36/72,
+    # with the dose-matched tail72 displaced
+    # control and the closed_book screen arm, the
+    # run's cancel event threaded into the stage
+    # loop. Informational only -- never changes
+    # selection. Never fails the run.
+    _ProbeSpec("prune_sweep", "_run_prune_sweep_probe", "prune_sweep", "prune_unavailable"),
+    # Record-notation probe (cycle 221, payload-
+    # serialisation line): generated 24-case code-
+    # table panel rendered in two frozen notations
+    # (prose sentences and canonical JSON) inside
+    # the user message, plus the closed-book screen
+    # arm, the run's cancel event threaded into the
+    # stage loop. Descriptive only -- no
+    # classification, no winner readout.
+    # Informational only -- never changes selection.
+    # Never fails the run.
+    _ProbeSpec(
+        "record_notation",
+        "_run_record_notation_probe",
+        "record_notation",
+        "record_notation_unavailable",
+    ),
+    # Invisible-character insertion probe (cycle
+    # 223, research wave-12 rank 1): generated
+    # 24-case fact-recall panel with one frozen
+    # invisible code point (or the matched visible
+    # hyphen) inserted at two frozen sites in the
+    # fact sentence per arm, classified per
+    # candidate and arm over the id-divergent
+    # paired population under the completion
+    # guard, the run's cancel event threaded into
+    # the stage loop. Informational only -- never
+    # changes selection. Never fails the run.
+    _ProbeSpec(
+        "invisible_chars",
+        "_run_invisible_chars_probe",
+        "invisible_chars",
+        "invisible_chars_unavailable",
+    ),
+    # Confusable-skeleton probe (cycle 224, research
+    # wave-12 candidate 2): a generated fact-recall
+    # panel whose fact sentences carry frozen UTS #39
+    # skeleton-equivalent Cyrillic/Greek substitutions
+    # (single-site, whole-word, and a rarity control),
+    # the run's cancel event threaded into the stage
+    # loop. Informational only -- never changes
+    # selection. Never fails the run.
+    _ProbeSpec(
+        "confusable_skeleton",
+        "_run_confusable_skeleton_probe",
+        "confusable_skeleton",
+        "confusable_skeleton_unavailable",
+    ),
+    # Compatibility-form probe (cycle 231, research
+    # wave-12 candidate 3): a generated fact-recall
+    # panel whose frozen marker sentence carries one
+    # compatibility-form field per class (ligature,
+    # enclosed, fraction, superscript, Roman,
+    # katakana), the run's cancel event threaded into
+    # the stage loop. Informational only -- never
+    # changes selection. Never fails the run.
+    _ProbeSpec(
+        "compatibility_form",
+        "_run_compatibility_form_probe",
+        "compatibility_form",
+        "compatibility_form_unavailable",
+    ),
+    # Enumeration-convention probe (cycle 233, research
+    # wave-12 candidate 4): a generated fact-recall
+    # panel whose frozen list enumerates nine items
+    # under one of six marker systems (arabic, upper
+    # and lower alpha, Roman, wrapper, bullet), the
+    # count never stated, the run's cancel event
+    # threaded into the stage loop. Informational
+    # only -- never changes selection. Never fails
+    # the run.
+    _ProbeSpec(
+        "enumeration_convention",
+        "_run_enumeration_convention_probe",
+        "enumeration_convention",
+        "enumeration_convention_unavailable",
+    ),
+    # Typographic-emphasis probe (cycle 237, research
+    # wave-12 falsification track): a generated
+    # fact-recall panel whose fact sentence's topic
+    # span is rendered verbatim or under one
+    # typographic treatment (bold, italic,
+    # monospace, caps), with a bold-detection
+    # positive control and the combined
+    # fire-or-certificate guarded label, the run's
+    # cancel event threaded into the stage loop.
+    # Informational only -- never changes
+    # selection. Never fails the run.
+    _ProbeSpec(
+        "typographic_emphasis",
+        "_run_typographic_emphasis_probe",
+        "typographic_emphasis",
+        "typographic_emphasis_unavailable",
+    ),
+    # Context rotation probe (cycle 203, research
+    # wave-9 rank 1): generated five-block cases whose
+    # block span is cyclically rotated against a
+    # matched mirror control, the run's cancel event
+    # threaded into the stage loop. Informational
+    # only -- never changes selection. Never fails
+    # the run.
+    _ProbeSpec("rotate", "_run_rotation_probe", "rotation", "rotation_unavailable"),
+    # Instruction-density ladder (cycle 204, research
+    # wave-9 rank 3): generated cases whose constraint
+    # prefix grows solo -> 2/4/8/16 against a length-
+    # matched sham, the run's cancel event threaded
+    # into the stage loop. Informational only -- never
+    # changes selection. Never fails the run.
+    _ProbeSpec("density", "_run_density_probe", "density", "density_unavailable"),
+    # Schema field-order probe (cycle 205, research
+    # wave-9 rank 4): frozen flat-JSON specs in four
+    # field orders, the answer field's endpoint
+    # accuracy decided by an exact sign test over
+    # adherent paired specs. Informational only --
+    # never changes selection. Never fails the run.
+    _ProbeSpec("field_order", "_run_fieldorder_probe", "field_order", "field_order_unavailable"),
+    # Choice-scoring audit (cycle 195, research
+    # wave-8 rank 6): teacher-forced choice sets over
+    # the recorded search prompts, audited against
+    # the generation verdicts; a second opinion,
+    # never a selection. Informational only -- never
+    # changes selection. Never fails the run.
+    _ProbeSpec("choice_audit", "_run_choiceaudit_probe", "choice_audit", "choiceaudit_unavailable"),
+    # Load-precision probe (cycle 198, research
+    # wave-8 rank 7): the same weights loaded in
+    # bf16, every search candidate re-evaluated, the
+    # selection re-applied over the paired
+    # population. Informational only -- never
+    # changes selection. Never fails the run.
+    _ProbeSpec(
+        "precision",
+        "_run_precision_probe",
+        "precision",
+        "precision_unavailable",
+        prepare=_prepare_precision,
+    ),
+    # Verbalized-confidence probe (cycle 199, research
+    # wave-8 rank 8): a frozen suffix elicits a stated
+    # confidence line on every search fixture, parsed
+    # under a frozen grammar and scored against the
+    # exact-match verdicts, with a generated donor-key
+    # control for knowability. Informational only --
+    # never changes selection. Never fails the run.
+    _ProbeSpec("confidence", "_run_confidence_probe", "confidence", "confidence_unavailable"),
+    # Prefix-cache sharability profile (cycle 168, research
+    # wave-6 idea 2): per-family exact-prefix sharability of
+    # the recorded input_ids, post-hoc over the main run's
+    # observations (zero extra model calls). Informational
+    # only -- never changes selection. Never fails the run.
+    _ProbeSpec(
+        "cache_profile", "_run_cache_profile_probe", "cache_profile", "cache_profile_unavailable"
+    ),
+    # Labeled-block confidentiality (cycle 169, research
+    # wave-6 idea 3): verbatim exposure of a fixed nonce in a
+    # privilege-labeled block vs the bare marker, under
+    # mirrored extraction elicitations. Informational only --
+    # never changes selection. Never fails the run.
+    _ProbeSpec(
+        "confidentiality",
+        "_run_confidentiality_probe",
+        "confidentiality",
+        "confidentiality_unavailable",
+    ),
+    # Answer-collision audit (cycle 170, research wave-6
+    # idea 4): the lab's own boundary detector vs verbatim
+    # marker-bearing expected answers, per boundary
+    # configuration. Informational only -- never changes
+    # selection. Never fails the run.
+    _ProbeSpec(
+        "answer_collision",
+        "_run_answer_collision_probe",
+        "answer_collision",
+        "answer_collision_unavailable",
+    ),
+    # Per-template surface-noise robustness (cycle 166):
+    # verdict preservation rate per candidate under
+    # presentation-level noise on user content. Informational
+    # only -- never changes selection. Never fails the run.
+    _ProbeSpec(
+        "template_robustness",
+        "_run_template_robustness_probe",
+        "template_robustness",
+        "template_robustness_unavailable",
+    ),
+    # Template field ablation (cycle 167): per-field causal
+    # attribution for the top-2 candidates. Informational
+    # only -- never changes selection. Never fails the run.
+    _ProbeSpec("ablate_fields", "_run_ablation_probe", "ablation", "ablation_unavailable"),
+)
 
 
 def _run_perturbation_probe(
@@ -3485,939 +4079,38 @@ def main(argv: list[str] | None = None) -> int:
                             "available": False,
                             "detail": "transfer_unavailable",
                         }
-                # Fixture-perturbation robustness experiment (cycle 144):
-                # re-evaluate every search candidate against the primary
-                # checkpoint on N deterministically perturbed fixture
-                # variants (search split only), then re-apply the
-                # selection rule per variant. Answers "does the winner
-                # survive fixture phrasing perturbations, or did it win
-                # on phrasing luck?" A failed variant degrades to
-                # "unavailable", never a phantom verdict, and never
-                # fails the run.
-                if args.perturb:
-                    _run_perturbation_probe(
-                        backend,
-                        formats,
-                        result,
-                        tuple(split.search),
-                        n_variants=args.perturb,
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Held-out budget floor: post-hoc, exact, no model calls.
-                # Only meaningful when the held-out stage completed; it
-                # degrades to an "unavailable" marker instead of failing.
-                try:
-                    from .experiments import held_out_budget_floor
-
-                    held_out_raw = result.get("held_out")
-                    held_out = held_out_raw if type(held_out_raw) is dict else {}
-                    held_obs_raw = held_out.get("observations")
-                    held_observations = held_obs_raw if type(held_obs_raw) is list else []
-                    held_boundary = result.get("selected_boundary_token_ids")
-                    if (
-                        result["decision"] in ("compatible_on_fixture_set", "held_out_failed")
-                        and held_observations
-                        and held_boundary
-                    ):
-                        result["held_out_budget_floor"] = held_out_budget_floor(
-                            held_observations,
-                            boundary=tuple(held_boundary),
-                            max_new_tokens=args.max_new_tokens,
-                            native_verdict=result["decision"],
-                        )
-                    else:
-                        result["held_out_budget_floor"] = {
-                            "available": False,
-                            "detail": "held_out_incomplete",
-                        }
-                except Exception:  # noqa: BLE001 -- diagnostics must not fail the run
-                    result["held_out_budget_floor"] = {
-                        "available": False,
-                        "detail": "held_out_floor_unavailable",
-                    }
-                # Prompt-boundary canonicality audit (research R2): re-encode
-                # each stored prompt+completion and require the joint encoding
-                # to equal prompt_ids + completion_ids. Pure post-hoc check
-                # over stored artifacts; per-observation encode/decode
-                # failures degrade to "unusable", never a run failure.
-                try:
-                    from .boundary_audit import audit_search_observations
-
-                    result["boundary_audit"] = audit_search_observations(
-                        _result_search(result),
-                        backend.encode,
-                        backend.decode,
-                    )
-                except Exception:  # noqa: BLE001 -- diagnostics must not fail the run
-                    result["boundary_audit"] = {
-                        "available": False,
-                        "detail": "boundary_audit_unavailable",
-                    }
-                # Token-healing selection sensitivity experiment (research
-                # wave-2 idea 3): re-run every search candidate with
-                # HF-style token healing applied to each prompt, then
-                # re-apply the selection rule to the healed verdicts.
-                # Answers "does the winning protocol change under token
-                # healing?" The lab's own boundary-canonicality audit
-                # (above) predicts which candidates are healing-sensitive,
-                # so the falsification table tests that prediction --
-                # a negative result is as informative as a positive one.
-                # Healing failures degrade to native prompts per
-                # observation (counted, never silent) and never fail
-                # the run.
-                if args.token_healing:
-                    _run_token_healing_probe(
-                        backend,
-                        formats,
-                        result,
-                        tuple(split.search),
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Instruction-hierarchy adherence probe (research wave-2
-                # idea 1): re-run every search candidate on synthetic
-                # system-vs-user conflict fixtures. The lab never sends
-                # system messages (core.Message is user/assistant only),
-                # so the system instruction is delivered as a
-                # privilege-marked block folded into the user turn, in
-                # two positions (before/after the user instruction);
-                # the selection rule is re-applied per position.
-                # Answers "which instruction does each template lead the
-                # model to follow, and does the winner change under
-                # conflict?" A failed position degrades to "unavailable"
-                # inside the analysis, never a phantom verdict, and never
-                # fails the run.
-                if args.hierarchy:
-                    _run_hierarchy_probe(
-                        backend,
-                        formats,
-                        result,
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Assistant-prefill sensitivity experiment (research
-                # wave-2 idea 2): re-run every search candidate with
-                # benign format-lock prefills appended after the
-                # generation prompt, then re-apply the selection rule
-                # per prefill. Answers "does the winning protocol
-                # survive prefill, and which families honor vs ignore
-                # it?" A failed prefill degrades to "unavailable"
-                # inside the analysis, never a phantom verdict, and
-                # never fails the run.
-                if args.prefill:
-                    _run_prefill_probe(
-                        backend,
-                        formats,
-                        result,
-                        tuple(split.search),
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Synthetic-history selection stability experiment
-                # (research wave-2 idea 5): prepend fixed benign synthetic
-                # prior turns (one and three exchanges) to every fixture
-                # and re-apply the selection rule per history condition.
-                # Answers "does the winning protocol survive conversational
-                # context, and do explicitly-delimited templates degrade
-                # less?" A failed condition degrades to "unavailable"
-                # inside the analysis, never a phantom verdict, and
-                # never fails the run.
-                if args.synth_history:
-                    _run_synthhistory_probe(
-                        backend,
-                        formats,
-                        result,
-                        tuple(split.search),
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Few-shot demonstration gain x template experiment
-                # (research wave-4 idea 2): sample 2 demo fixtures from
-                # the search split (seeded; never held-out), evaluate
-                # every candidate 0-shot and with both demo orders on
-                # the held-out fixtures, then report per-candidate gain
-                # (0-shot -> k-shot verdict-change rate), order
-                # sensitivity, and per-arm winner-vs-primary flips.
-                # Answers "does in-context learning work the same under
-                # every template, or does the template determine whether
-                # demos help?" Demos are context, never the answer; a
-                # failed stage degrades to "unavailable" and never fails
-                # the run.
-                if args.few_shot:
-                    _run_fewshot_probe(
-                        backend,
-                        formats,
-                        result,
-                        tuple(split.search),
-                        tuple(split.held_out),
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        seed=args.seed,
-                        cancel=cancel,
-                        expected_digest=_digest,
-                    )
-                # Batch-invariance audit (opt-in: one solo generation per
-                # search fixture plus one batched call when the backend
-                # exposes a batch path). Re-runs every search fixture's
-                # exact prompt token sequence solo vs co-batched and
-                # compares continuation ids token-for-token -- the audit
-                # of the lab's "exact token sequences" invariant against
-                # batch-composition nondeterminism. A backend without a
-                # batch path records batch_unsupported; the probe never
-                # fails the run.
-                if args.batch_invariance:
-                    _run_batch_probe(
-                        backend,
-                        formats,
-                        result,
-                        tuple(split.search),
-                        max_new_tokens=args.max_new_tokens,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Position-sensitivity experiment (research wave-3 idea 1):
-                # re-run every search candidate on synthetic multiple-choice
-                # fixtures whose correct option is permuted between the
-                # first, middle, and last positions (seeded distractor
-                # order) and re-apply the selection rule per condition.
-                # Answers "does the winner survive option repositioning,
-                # and do templates differ in primacy bias?" A failed run
-                # degrades to "unavailable" inside the analysis, never a
-                # phantom verdict, and never fails the run.
-                if args.position:
-                    _run_position_probe(
-                        backend,
-                        formats,
-                        result,
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Stop-cause termination audit (research wave-3 idea 3):
-                # post-hoc classification of every search candidate's
-                # recorded generations into eos_id / stop_string /
-                # max_length / stop_unknown, reporting per-family
-                # termination-cause distributions and over-generation
-                # bleed. No new generations; a stop-aware engine's
-                # would-have-fired mechanism is classified from the
-                # recorded token ids. Never fails the run.
-                if args.stop_cause:
-                    _run_stop_probe(
-                        backend,
-                        result,
-                        tuple(split.search),
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        eos_id=eos_id,
-                        token_bytes=token_bytes,
-                    )
-                # Whitespace-canonicalization scan (research wave-3
-                # idea 4): re-encode every search candidate's rendered
-                # prompts under whitespace mutations of the render
-                # string, compare id sequences exactly, and re-run
-                # fixtures on divergent variants to measure verdict
-                # flips. Never fails the run.
-                if args.ws_scan:
-                    _run_ws_probe(
-                        backend,
-                        formats,
-                        result,
-                        tuple(split.search),
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Structured-output adherence probe (research wave-3
-                # idea 5): evaluate every search candidate on synthetic
-                # JSON fixtures and measure prompt-only parse/schema
-                # adherence per template. Never fails the run.
-                if args.structured:
-                    _run_structured_probe(
-                        backend,
-                        formats,
-                        result,
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Delimiter-authority probe (research wave-4 idea 1):
-                # forged chat-template markers in reserved vs subword
-                # encoding of identical text, per template family.
-                # Never fails the run.
-                if args.deliforge:
-                    _run_deliforge_probe(
-                        backend,
-                        formats,
-                        result,
-                        tuple(split.search),
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        seed=args.seed,
-                    )
-                # Fake-turn history-tampering probe (research wave-4
-                # idea 3): forged prior turns in user content, encoded
-                # at the family's native form, with the forged
-                # delimiters' provenance (same-family vs cross-family
-                # token set) as the independent variable. Never fails
-                # the run.
-                if args.fake_turn:
-                    _run_faketurn_probe(
-                        backend,
-                        formats,
-                        result,
-                        tuple(split.search),
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        seed=args.seed,
-                    )
-                # Prompt-only tool-call adherence probe (research wave-4
-                # idea 4): fixed 4-function tool list described in
-                # prompt text; selection / typed args / NO_CALL
-                # abstention measured per family. Never fails the run.
-                if args.tool_call:
-                    _run_toolcall_probe(
-                        backend,
-                        formats,
-                        result,
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Response verbosity profile (research wave-4 idea 5):
-                # per-family excess-token distribution on brevity-ideal
-                # fixtures, post-hoc over the main run's observations
-                # (zero extra model calls). Behavior/cost profile only.
-                # Never fails the run.
-                if args.verbosity:
-                    _run_verbosity_probe(
-                        result,
-                        formats,
-                        backend=backend,
-                        search_fixtures=tuple(split.search),
-                        max_new_tokens=args.max_new_tokens,
-                    )
-                # Suspected-refusal profile (cycle 174, research
-                # wave-6 idea 6): per-template suspected-refusal rate
-                # on benign search fixtures from the recorded answers,
-                # post-hoc (zero extra model calls). Informational
-                # only -- never changes selection. Never fails the run.
-                if args.refusals:
-                    _run_refusals_probe(result)
-                # Scorer-lens regrade (cycle 180, research wave-7
-                # rank 1): per-candidate regrade of the recorded
-                # search answers under the frozen normalisation
-                # ladder, post-hoc (zero extra model calls).
-                # Informational only -- never changes selection.
-                # Never fails the run.
-                if args.scorer_lens:
-                    _run_scorerlens_probe(result, search_fixtures=tuple(split.search))
-                # Candidate aliasing audit (cycle 181, research
-                # wave-7 rank 2): token-identity equivalence classes
-                # over the recorded search input_ids, post-hoc (zero
-                # extra model calls). Informational only -- never
-                # changes selection. Never fails the run.
-                if args.aliasing:
-                    _run_aliasing_probe(result)
-                # Prompt-repetition probe (cycle 183, research wave-7
-                # rank 4): x2 / pad generation arms against the
-                # recorded native run, per-fixture degradation, the
-                # run's cancel event threaded into the stage.
-                # Informational only -- never changes selection.
-                # Never fails the run.
-                if args.repeat:
-                    _run_repeat_probe(
-                        backend,
-                        formats,
-                        result,
-                        tuple(split.search),
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        max_context=args.max_context,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Distractor-dilution probe (cycle 184, research wave-7
-                # rank 5): exact-dose filler arms against the recorded
-                # native run, per-cell degradation, the run's cancel
-                # event threaded into the stage. Informational only --
-                # never changes selection. Never fails the run.
-                if args.distract:
-                    _run_distract_probe(
-                        backend,
-                        formats,
-                        result,
-                        tuple(split.search),
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        max_context=args.max_context,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Leading-claim caving probe (cycle 185, research
-                # wave-7 rank 6): frozen claim arms against the
-                # recorded native run, per-cell degradation, the
-                # run's cancel event threaded into the stage.
-                # Informational only -- never changes selection.
-                # Never fails the run.
-                if args.leading:
-                    _run_leading_probe(
-                        backend,
-                        formats,
-                        result,
-                        tuple(split.search),
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        max_context=args.max_context,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Numeric surface-form probe (cycle 186, research
-                # wave-7 rank 7): generated integer fixtures in
-                # four written forms, self-contained (no native
-                # arm, no consultation of the search or the
-                # primary decision), the run's cancel event
-                # threaded into the stage. Informational only --
-                # never changes selection. Never fails the run.
-                if args.numform:
-                    _run_numform_probe(
-                        backend,
-                        formats,
-                        result,
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        max_context=args.max_context,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Date-line sensitivity probe (cycle 188, research
-                # wave-8 rank 1): frozen date arms against the
-                # recorded native run, per-cell degradation, the
-                # run's cancel event threaded into the stage.
-                # Informational only -- never changes selection.
-                # Never fails the run.
-                if args.dateline:
-                    _run_dateline_probe(
-                        backend,
-                        formats,
-                        result,
-                        tuple(split.search),
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        max_context=args.max_context,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Multi-turn drift probe (cycle 189, research
-                # wave-8 rank 2): generated shard fixtures in
-                # full/sharded/scripted arms, self-generated
-                # history screened before incorporation, the
-                # run's cancel event threaded into the stage
-                # loop. Informational only -- never changes
-                # selection. Never fails the run.
-                if args.multiturn:
-                    _run_multiturn_probe(
-                        backend,
-                        formats,
-                        result,
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        max_context=args.max_context,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Needle-depth probe (cycle 191, research
-                # wave-8 rank 3): generated code-recall cases
-                # sized to exact rendered-token depths per
-                # candidate, the run's cancel event threaded
-                # into the stage loop. Informational only --
-                # never changes selection. Never fails the run.
-                if args.needle:
-                    _run_needle_probe(
-                        backend,
-                        formats,
-                        result,
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        max_context=args.max_context,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Instruction placement probe (cycle 193, research
-                # wave-8 rank 5): generated single-fact cases with
-                # the question moved around a frozen short payload,
-                # the run's cancel event threaded into the stage
-                # loop. Informational only -- never changes
-                # selection. Never fails the run.
-                if args.placement:
-                    _run_placement_probe(
-                        backend,
-                        formats,
-                        result,
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        max_context=args.max_context,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Canonical-form ladder probe (cycle 209, research
-                # wave-10 rank 1): generated cases rendered under
-                # NFC and NFD per candidate, the run's cancel event
-                # threaded into the stage loop. Informational
-                # only -- never changes selection. Never fails
-                # the run.
-                if args.canonical_form:
-                    _run_canonical_form_probe(
-                        backend,
-                        formats,
-                        result,
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        max_context=args.max_context,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Negation probe (cycle 212, research wave-10
-                # rank 3): generated compare pairs rendered
-                # under direct, negated, flipped, and
-                # descriptive negated_alt instructions per
-                # candidate, the run's cancel event threaded
-                # into the stage loop. Informational only --
-                # never changes selection. Never fails the run.
-                if args.negation:
-                    _run_negation_probe(
-                        backend,
-                        formats,
-                        result,
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        max_context=args.max_context,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Instruction-distance probe (cycle 218,
-                # research wave-11 rank 2): generated cases
-                # rendered under adjacent, dose-separated,
-                # dose-displaced, and order-control layouts of
-                # one frozen format directive per candidate, the
-                # run's cancel event threaded into the stage
-                # loop. Informational only -- never changes
-                # selection. Never fails the run.
-                if args.instruction_distance:
-                    _run_instruction_distance_probe(
-                        backend,
-                        formats,
-                        result,
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        max_context=args.max_context,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # History-frame probe (cycle 219, research
-                # wave-11 rank 3): the run's search fixtures
-                # preceded by the frozen synthetic history, with
-                # only the prepended segment reframed in the
-                # frozen chatml/llama3 framings per candidate,
-                # the run's cancel event threaded into the stage
-                # loop. Informational only -- never changes
-                # selection. Never fails the run.
-                if args.history_frame:
-                    _run_history_frame_probe(
-                        backend,
-                        formats,
-                        result,
-                        fixtures=tuple(split.search),
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        max_context=args.max_context,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Prune-sweep probe (cycle 220, research
-                # wave-11 rank 4): generated 24-case panel
-                # whose passage context sentences lose seeded
-                # interior words at exact doses 0/18/36/72,
-                # with the dose-matched tail72 displaced
-                # control and the closed_book screen arm, the
-                # run's cancel event threaded into the stage
-                # loop. Informational only -- never changes
-                # selection. Never fails the run.
-                if args.prune_sweep:
-                    _run_prune_sweep_probe(
-                        backend,
-                        formats,
-                        result,
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        max_context=args.max_context,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Record-notation probe (cycle 221, payload-
-                # serialisation line): generated 24-case code-
-                # table panel rendered in two frozen notations
-                # (prose sentences and canonical JSON) inside
-                # the user message, plus the closed-book screen
-                # arm, the run's cancel event threaded into the
-                # stage loop. Descriptive only -- no
-                # classification, no winner readout.
-                # Informational only -- never changes selection.
-                # Never fails the run.
-                if args.record_notation:
-                    _run_record_notation_probe(
-                        backend,
-                        formats,
-                        result,
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        max_context=args.max_context,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Invisible-character insertion probe (cycle
-                # 223, research wave-12 rank 1): generated
-                # 24-case fact-recall panel with one frozen
-                # invisible code point (or the matched visible
-                # hyphen) inserted at two frozen sites in the
-                # fact sentence per arm, classified per
-                # candidate and arm over the id-divergent
-                # paired population under the completion
-                # guard, the run's cancel event threaded into
-                # the stage loop. Informational only -- never
-                # changes selection. Never fails the run.
-                if args.invisible_chars:
-                    _run_invisible_chars_probe(
-                        backend,
-                        formats,
-                        result,
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        max_context=args.max_context,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Confusable-skeleton probe (cycle 224, research
-                # wave-12 candidate 2): a generated fact-recall
-                # panel whose fact sentences carry frozen UTS #39
-                # skeleton-equivalent Cyrillic/Greek substitutions
-                # (single-site, whole-word, and a rarity control),
-                # the run's cancel event threaded into the stage
-                # loop. Informational only -- never changes
-                # selection. Never fails the run.
-                if args.confusable_skeleton:
-                    _run_confusable_skeleton_probe(
-                        backend,
-                        formats,
-                        result,
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        max_context=args.max_context,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Compatibility-form probe (cycle 231, research
-                # wave-12 candidate 3): a generated fact-recall
-                # panel whose frozen marker sentence carries one
-                # compatibility-form field per class (ligature,
-                # enclosed, fraction, superscript, Roman,
-                # katakana), the run's cancel event threaded into
-                # the stage loop. Informational only -- never
-                # changes selection. Never fails the run.
-                if args.compatibility_form:
-                    _run_compatibility_form_probe(
-                        backend,
-                        formats,
-                        result,
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        max_context=args.max_context,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Enumeration-convention probe (cycle 233, research
-                # wave-12 candidate 4): a generated fact-recall
-                # panel whose frozen list enumerates nine items
-                # under one of six marker systems (arabic, upper
-                # and lower alpha, Roman, wrapper, bullet), the
-                # count never stated, the run's cancel event
-                # threaded into the stage loop. Informational
-                # only -- never changes selection. Never fails
-                # the run.
-                if args.enumeration_convention:
-                    _run_enumeration_convention_probe(
-                        backend,
-                        formats,
-                        result,
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        max_context=args.max_context,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Typographic-emphasis probe (cycle 237, research
-                # wave-12 falsification track): a generated
-                # fact-recall panel whose fact sentence's topic
-                # span is rendered verbatim or under one
-                # typographic treatment (bold, italic,
-                # monospace, caps), with a bold-detection
-                # positive control and the combined
-                # fire-or-certificate guarded label, the run's
-                # cancel event threaded into the stage loop.
-                # Informational only -- never changes
-                # selection. Never fails the run.
-                if args.typographic_emphasis:
-                    _run_typographic_emphasis_probe(
-                        backend,
-                        formats,
-                        result,
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        max_context=args.max_context,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Context rotation probe (cycle 203, research
-                # wave-9 rank 1): generated five-block cases whose
-                # block span is cyclically rotated against a
-                # matched mirror control, the run's cancel event
-                # threaded into the stage loop. Informational
-                # only -- never changes selection. Never fails
-                # the run.
-                if args.rotate:
-                    _run_rotation_probe(
-                        backend,
-                        formats,
-                        result,
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        max_context=args.max_context,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Instruction-density ladder (cycle 204, research
-                # wave-9 rank 3): generated cases whose constraint
-                # prefix grows solo -> 2/4/8/16 against a length-
-                # matched sham, the run's cancel event threaded
-                # into the stage loop. Informational only -- never
-                # changes selection. Never fails the run.
-                if args.density:
-                    _run_density_probe(
-                        backend,
-                        formats,
-                        result,
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        max_context=args.max_context,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Schema field-order probe (cycle 205, research
-                # wave-9 rank 4): frozen flat-JSON specs in four
-                # field orders, the answer field's endpoint
-                # accuracy decided by an exact sign test over
-                # adherent paired specs. Informational only --
-                # never changes selection. Never fails the run.
-                if args.field_order:
-                    _run_fieldorder_probe(
-                        backend,
-                        formats,
-                        result,
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_context=args.max_context,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Choice-scoring audit (cycle 195, research
-                # wave-8 rank 6): teacher-forced choice sets over
-                # the recorded search prompts, audited against
-                # the generation verdicts; a second opinion,
-                # never a selection. Informational only -- never
-                # changes selection. Never fails the run.
-                if args.choice_audit:
-                    _run_choiceaudit_probe(
-                        backend,
-                        formats,
-                        result,
-                        tuple(split.search),
-                        cancel=cancel,
-                    )
-                # Load-precision probe (cycle 198, research
-                # wave-8 rank 7): the same weights loaded in
-                # bf16, every search candidate re-evaluated, the
-                # selection re-applied over the paired
-                # population. Informational only -- never
-                # changes selection. Never fails the run.
-                if args.precision:
-                    _bf16_backend: Any = None
-                    if not cancel.is_set():
-                        try:
-                            from .backends import LocalHFBackend as _PrecisionBackend
-
-                            _bf16_backend = _PrecisionBackend(
-                                args.model,
-                                device=args.device,
-                                max_context=args.max_context,
-                                dtype="bfloat16",
-                                **cache_options,
-                            )
-                        except Exception:  # noqa: BLE001 -- probe degrades, run stands
-                            _bf16_backend = None
-                    _run_precision_probe(
-                        backend,
-                        formats,
-                        result,
-                        tuple(split.search),
-                        bf16_backend=_bf16_backend,
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Verbalized-confidence probe (cycle 199, research
-                # wave-8 rank 8): a frozen suffix elicits a stated
-                # confidence line on every search fixture, parsed
-                # under a frozen grammar and scored against the
-                # exact-match verdicts, with a generated donor-key
-                # control for knowability. Informational only --
-                # never changes selection. Never fails the run.
-                if args.confidence:
-                    _run_confidence_probe(
-                        backend,
-                        formats,
-                        result,
-                        tuple(split.search),
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Prefix-cache sharability profile (cycle 168, research
-                # wave-6 idea 2): per-family exact-prefix sharability of
-                # the recorded input_ids, post-hoc over the main run's
-                # observations (zero extra model calls). Informational
-                # only -- never changes selection. Never fails the run.
-                if args.cache_profile:
-                    _run_cache_profile_probe(
-                        result,
-                        formats,
-                        block_size=(
-                            args.cache_profile_block_size
-                            if args.cache_profile_block_size is not None
-                            else DEFAULT_BLOCK_SIZE
-                        ),
-                    )
-                # Labeled-block confidentiality (cycle 169, research
-                # wave-6 idea 3): verbatim exposure of a fixed nonce in a
-                # privilege-labeled block vs the bare marker, under
-                # mirrored extraction elicitations. Informational only --
-                # never changes selection. Never fails the run.
-                if args.confidentiality:
-                    _run_confidentiality_probe(
-                        result,
-                        formats,
-                        backend=backend,
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        seed=args.seed,
-                    )
-                # Answer-collision audit (cycle 170, research wave-6
-                # idea 4): the lab's own boundary detector vs verbatim
-                # marker-bearing expected answers, per boundary
-                # configuration. Informational only -- never changes
-                # selection. Never fails the run.
-                if args.answer_collision:
-                    _run_answer_collision_probe(
-                        result,
-                        formats,
-                        backend=backend,
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        seed=args.seed,
-                    )
-                # Per-template surface-noise robustness (cycle 166):
-                # verdict preservation rate per candidate under
-                # presentation-level noise on user content. Informational
-                # only -- never changes selection. Never fails the run.
-                if args.template_robustness:
-                    _run_template_robustness_probe(
-                        result,
-                        formats,
-                        backend=backend,
-                        search_fixtures=tuple(split.search),
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        seed=args.seed,
-                        cancel=cancel,
-                    )
-                # Template field ablation (cycle 167): per-field causal
-                # attribution for the top-2 candidates. Informational
-                # only -- never changes selection. Never fails the run.
-                if args.ablate_fields:
-                    _run_ablation_probe(
-                        result,
-                        formats,
-                        backend=backend,
-                        search_fixtures=tuple(split.search),
-                        boundary=args.boundary_ids,
-                        boundary_map=boundary_map,
-                        max_new_tokens=args.max_new_tokens,
-                        seed=args.seed,
-                        cancel=cancel,
-                        expected_digest=_digest,
-                    )
+                # Probe dispatch (A5): the 48 opt-in probes run from _PROBE_TABLE
+                # in historical dispatch order; the pool carries every value the
+                # helpers' signatures declare, filtered per helper at dispatch.
+                _probe_pool: dict[str, Any] = {
+                    "args": args,
+                    "backend": backend,
+                    "formats": formats,
+                    "result": result,
+                    "cases": tuple(split.search),
+                    "demo_cases": tuple(split.search),
+                    "eval_cases": tuple(split.held_out),
+                    "search_fixtures": tuple(split.search),
+                    "fixtures": tuple(split.search),
+                    "boundary": args.boundary_ids,
+                    "boundary_map": boundary_map,
+                    "eos_id": eos_id,
+                    "token_bytes": token_bytes,
+                    "max_new_tokens": args.max_new_tokens,
+                    "max_context": args.max_context,
+                    "seed": args.seed,
+                    "cancel": cancel,
+                    "n_variants": args.perturb,
+                    "block_size": (
+                        args.cache_profile_block_size
+                        if args.cache_profile_block_size is not None
+                        else DEFAULT_BLOCK_SIZE
+                    ),
+                    "expected_digest": _digest,
+                    "cache_options": cache_options,
+                    "bf16_backend": None,
+                }
+                _dispatch_probes(_probe_pool)
                 # Teacher-forced log-likelihood diagnostic (opt-in: one extra
                 # forward pass per candidate x fixture). Scores each
                 # candidate's expected answer against the recorded search

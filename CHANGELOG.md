@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 267, A5 CLI probe dispatch table — 2026-12-21)
+
+- The 48 opt-in probe stages of `run` are now dispatched
+  from one table (Bucket A5, phase 1 of 2): `_PROBE_TABLE`
+  carries each probe's flag, helper, result section, and
+  unavailable detail in historical dispatch order, with the
+  two interleaved inline diagnostics (`held_out_budget_floor`,
+  `boundary_audit`) as hook rows at their exact positions and
+  precision's bf16 construction as a prepare hook. Helpers
+  keep their names and signatures byte-for-byte, so the
+  handler-keyed exit table, all 17 help surfaces, and the
+  sample report are unchanged; `main()` shrinks from 1,840
+  to 939 lines. A new pin suite proves the table is in
+  bijection with the registry's probe flags, pins the
+  dispatch order literally, and drives every row to its
+  section and marker; the cycle-162 faketurn dispatch pin
+  now asserts the table row (same intent: flag declared and
+  dispatched). Registering a new probe is one table row plus
+  one helper, and forgetting the row now fails the
+  completeness pin.
+
 ### Changed (cycle 266, A2 instrument kernel K6 — 2026-12-21)
 
 - The experiments arm-cell cluster joins the instrument

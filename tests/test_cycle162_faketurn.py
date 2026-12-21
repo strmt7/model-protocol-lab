@@ -1257,7 +1257,10 @@ class FaketurnCliTests(unittest.TestCase):
         declaration = Path(cli_parser.__file__).read_text(encoding="utf-8")
         dispatch = Path(cli_mod.__file__).read_text(encoding="utf-8")
         self.assertIn('"--fake-turn"', declaration)
-        self.assertIn("if args.fake_turn:", dispatch)
+        self.assertIn(
+            '_ProbeSpec("fake_turn", "_run_faketurn_probe", "faketurn", "faketurn_unavailable")',
+            dispatch,
+        )
 
 
 # ---------------------------------------------------------------------------

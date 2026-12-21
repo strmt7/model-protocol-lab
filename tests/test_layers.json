@@ -144,6 +144,7 @@
     "base": [
       "test_a2_instrument_kernel.py",
       "test_a3_error_taxonomy.py",
+      "test_a5_probe_table.py",
       "test_adapter_integration.py",
       "test_backend_assets.py",
       "test_ci_portability_guard.py",
@@ -449,10 +450,10 @@
     ]
   },
   "module_counts": {
-    "base": 287,
+    "base": 288,
     "hf": 12,
     "posix": 1,
-    "total": 300
+    "total": 301
   },
   "posix_classes": {
     "test_cycle132_security_findings.py": [
