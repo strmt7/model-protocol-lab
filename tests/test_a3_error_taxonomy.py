@@ -7397,7 +7397,7 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
     ),
     "cli.py": (
         (
-            "_run_perturbation_probe",
+            "_stage",
             "literal",
             "--perturb must be an integer between 1 and 8",
             "InvalidInputError",

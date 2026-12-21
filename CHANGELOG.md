@@ -6,6 +6,29 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 270, A5 cancel-pair scaffold — 2026-12-21)
+
+- The cancel-pair family shares one scaffold (Bucket A5,
+  phase 2 cluster 3): perturbation, token healing,
+  hierarchy, position, whitespace canonicalization,
+  structured output, tool calls, template robustness,
+  field ablation, synthetic history, and few-shot delegate
+  to `_run_cancel_pair_probe`. The scaffold owns the
+  pre-stage cancel check, the post-stage cancel check,
+  loop-member sentinel handling, and the unavailable
+  marker exactly once; stage closures keep each probe's
+  imports, spec building, and loops, and analysis closures
+  keep each probe's analysis arguments. A contract pin
+  proves pre-cancelled probes skip their stage, a cancel
+  landing during the stage withholds the analysis, loop
+  sentinels withhold analysis, stage output feeds the
+  analysis, and stage/analysis failures degrade to the
+  probe marker. The A3 taxonomy census entry for the
+  perturbation validation site follows the raise into its
+  stage closure (same message, same family). Help
+  surfaces, behaviour battery, and the sample report are
+  unchanged.
+
 ### Changed (cycle 269, A5 native-search guard scaffold — 2026-12-21)
 
 - The native-search guard family shares one scaffold

@@ -481,5 +481,215 @@ class TestNativeSearchScaffoldContract(unittest.TestCase):
         self.assertEqual(result["confidence"], {"available": True, "from": "stage"})
 
 
+class TestCancelPairScaffoldContract(unittest.TestCase):
+    """F2 delegations keep cancel-pair semantics (A5 P4)."""
+
+    def _result(self):
+        return {
+            "search": [dict(_ENTRY)],
+            "decision": "compatible_on_fixture_set",
+            "selected_candidate": "chatml",
+        }
+
+    def _call_perturbation(self, result, cancel, n_variants=2):
+        pool = _fake_pool()
+        cli_module._run_perturbation_probe(
+            pool["backend"],
+            pool["formats"],
+            result,
+            pool["cases"],
+            n_variants=n_variants,
+            boundary=pool["boundary"],
+            boundary_map=None,
+            max_new_tokens=8,
+            seed=0,
+            cancel=cancel,
+        )
+
+    def test_pre_cancelled_marker_skips_stage(self) -> None:
+        import threading
+
+        cancel = threading.Event()
+        cancel.set()
+        result = self._result()
+        with mock.patch.object(experiments, "perturbation_stage") as stage:
+            self._call_perturbation(result, cancel)
+        stage.assert_not_called()
+        self.assertEqual(result["perturbation"], {"available": False, "detail": "cancelled"})
+
+    def test_post_stage_cancel_withholds_analysis(self) -> None:
+        import threading
+
+        cancel = threading.Event()
+        result = self._result()
+        stage_marker = object()
+
+        def fake_stage(*args, **kwargs):
+            cancel.set()
+            return stage_marker
+
+        with (
+            mock.patch.object(experiments, "perturbation_stage", fake_stage),
+            mock.patch.object(experiments, "perturbation_robustness") as analysis,
+        ):
+            self._call_perturbation(result, cancel)
+        analysis.assert_not_called()
+        self.assertEqual(result["perturbation"], {"available": False, "detail": "cancelled"})
+
+    def test_stage_output_feeds_analysis(self) -> None:
+        result = self._result()
+        stage_marker = object()
+        seen: dict = {}
+
+        def fake_analysis(selected, decision, names, stage):
+            seen["args"] = (selected, decision, names, stage)
+            return {"available": True, "from": "analysis"}
+
+        with (
+            mock.patch.object(experiments, "perturbation_stage", return_value=stage_marker),
+            mock.patch.object(experiments, "perturbation_robustness", fake_analysis),
+        ):
+            self._call_perturbation(result, None)
+        selected, decision, names, stage = seen["args"]
+        self.assertEqual(selected, "chatml")
+        self.assertEqual(decision, "compatible_on_fixture_set")
+        self.assertEqual(names, ("chatml",))
+        self.assertIs(stage, stage_marker)
+        self.assertEqual(result["perturbation"], {"available": True, "from": "analysis"})
+
+    def test_stage_failure_marker(self) -> None:
+        result = self._result()
+        with mock.patch.object(experiments, "perturbation_stage", side_effect=RuntimeError("boom")):
+            self._call_perturbation(result, None)
+        self.assertEqual(
+            result["perturbation"], {"available": False, "detail": "perturbation_unavailable"}
+        )
+
+    def test_analysis_failure_marker(self) -> None:
+        result = self._result()
+        with (
+            mock.patch.object(experiments, "perturbation_stage", return_value=object()),
+            mock.patch.object(
+                experiments, "perturbation_robustness", side_effect=RuntimeError("boom")
+            ),
+        ):
+            self._call_perturbation(result, None)
+        self.assertEqual(
+            result["perturbation"], {"available": False, "detail": "perturbation_unavailable"}
+        )
+
+    def test_invalid_perturb_variants_marker(self) -> None:
+        result = self._result()
+        with mock.patch.object(experiments, "perturbation_stage") as stage:
+            self._call_perturbation(result, None, n_variants=9)
+        stage.assert_not_called()
+        self.assertEqual(
+            result["perturbation"], {"available": False, "detail": "perturbation_unavailable"}
+        )
+
+    def test_loop_sentinel_withholds_analysis(self) -> None:
+        import threading
+
+        cancel = threading.Event()
+        pool = _fake_pool()
+        result = self._result()
+        calls: list = []
+
+        def fake_stage(*args, **kwargs):
+            calls.append(kwargs.get("position"))
+            cancel.set()
+            return {"available": True}
+
+        with (
+            mock.patch.object(experiments, "hierarchy_stage", fake_stage),
+            mock.patch.object(experiments, "hierarchy_adherence") as analysis,
+        ):
+            cli_module._run_hierarchy_probe(
+                pool["backend"],
+                pool["formats"],
+                result,
+                boundary=pool["boundary"],
+                boundary_map=None,
+                max_new_tokens=8,
+                seed=0,
+                cancel=cancel,
+            )
+        self.assertEqual(len(calls), 1)
+        analysis.assert_not_called()
+        self.assertEqual(result["hierarchy"], {"available": False, "detail": "cancelled"})
+
+    def test_sentinel_return_withholds_analysis_without_cancel(self) -> None:
+        result: dict = {}
+        calls: list = []
+
+        def stage_fn():
+            return cli_module._PROBE_CANCELLED
+
+        def analysis_fn(stage):
+            calls.append(stage)
+            return {"available": True}
+
+        cli_module._run_cancel_pair_probe(
+            result, "probe", "probe_unavailable", None, stage_fn, analysis_fn
+        )
+        self.assertEqual(calls, [])
+        self.assertNotIn("probe", result)
+
+    def test_fewshot_baseline_requires_named_held_out(self) -> None:
+        pool = _fake_pool()
+        fixtures = tuple(pool["eval_cases"])
+        self.assertIsNone(
+            cli_module._live_fewshot_baseline(
+                {"configuration_digest": "digest"}, fixtures, "digest"
+            )
+        )
+        self.assertIsNone(
+            cli_module._live_fewshot_baseline(
+                {
+                    "configuration_digest": "digest",
+                    "selected_candidate": "chatml",
+                    "held_out": [],
+                },
+                fixtures,
+                "digest",
+            )
+        )
+
+    def test_choiceaudit_pre_cancelled_marker_skips_stage(self) -> None:
+        import threading
+
+        cancel = threading.Event()
+        cancel.set()
+        pool = _fake_pool()
+        result = self._result()
+        with mock.patch.object(experiments, "choiceaudit_stage") as stage:
+            cli_module._run_choiceaudit_probe(
+                pool["backend"], pool["formats"], result, pool["cases"], cancel=cancel
+            )
+        stage.assert_not_called()
+        self.assertEqual(result["choice_audit"], {"available": False, "detail": "cancelled"})
+
+    def test_choiceaudit_post_stage_cancel_withholds_analysis(self) -> None:
+        import threading
+
+        cancel = threading.Event()
+        pool = _fake_pool()
+        result = self._result()
+
+        def fake_stage(*args, **kwargs):
+            cancel.set()
+            return {"available": True}
+
+        with (
+            mock.patch.object(experiments, "choiceaudit_stage", fake_stage),
+            mock.patch.object(experiments, "choiceaudit_analysis") as analysis,
+        ):
+            cli_module._run_choiceaudit_probe(
+                pool["backend"], pool["formats"], result, pool["cases"], cancel=cancel
+            )
+        analysis.assert_not_called()
+        self.assertEqual(result["choice_audit"], {"available": False, "detail": "cancelled"})
+
+
 if __name__ == "__main__":
     unittest.main()

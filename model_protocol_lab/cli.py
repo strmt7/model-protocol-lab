@@ -850,6 +850,38 @@ _PROBE_TABLE: tuple[_ProbeSpec, ...] = (
 )
 
 
+_PROBE_CANCELLED = object()
+
+
+def _run_cancel_pair_probe(
+    result: dict[str, Any],
+    section: str,
+    detail: str,
+    cancel: Event | None,
+    stage_fn: Callable[[], Any],
+    analysis_fn: Callable[[Any], Any],
+) -> None:
+    """Run one cancel-pair probe; never raises.
+
+    Shared scaffold for the F2 family: a cancelled probe attaches
+    its cancelled marker and withholds partial results. The stage
+    closure runs first; a ``_PROBE_CANCELLED`` return (a loop
+    member's internal cancel check) or a set cancel event after
+    the stage withholds the analysis exactly as the per-probe
+    post-stage checks did. Any other failure degrades to the
+    probe's unavailable marker.
+    """
+    if _probe_cancelled(result, section, cancel):
+        return
+    try:
+        stage = stage_fn()
+        if stage is _PROBE_CANCELLED or _probe_cancelled(result, section, cancel):
+            return
+        result[section] = analysis_fn(stage)
+    except Exception:  # noqa: BLE001 -- probe degrades, run stands
+        result[section] = {"available": False, "detail": detail}
+
+
 def _run_perturbation_probe(
     backend: Any,
     formats: Any,
@@ -864,15 +896,14 @@ def _run_perturbation_probe(
     cancel: Event | None = None,
 ) -> None:
     """Measure selection stability on deterministically perturbed search fixtures."""
-    if _probe_cancelled(result, "perturbation", cancel):
-        return
-    try:
-        from .experiments import perturbation_robustness, perturbation_stage
+
+    def _stage() -> Any:
+        from .experiments import perturbation_stage
         from .perturbation import PERTURBATION_OPERATORS
 
         if type(n_variants) is not int or not 1 <= n_variants <= 8:
             raise InvalidInputError("--perturb must be an integer between 1 and 8")
-        stage = perturbation_stage(
+        return perturbation_stage(
             backend,
             formats,
             cases,
@@ -884,16 +915,20 @@ def _run_perturbation_probe(
             max_new_tokens=max_new_tokens,
             cancel=cancel,
         )
-        if _probe_cancelled(result, "perturbation", cancel):
-            return
-        result["perturbation"] = perturbation_robustness(
+
+    def _analysis(stage: Any) -> Any:
+        from .experiments import perturbation_robustness
+
+        return perturbation_robustness(
             result.get("selected_candidate"),
             result["decision"],
             tuple(fmt.name for fmt in formats),
             stage,
         )
-    except Exception:  # noqa: BLE001 -- perturbation must not fail the run
-        result["perturbation"] = {"available": False, "detail": "perturbation_unavailable"}
+
+    _run_cancel_pair_probe(
+        result, "perturbation", "perturbation_unavailable", cancel, _stage, _analysis
+    )
 
 
 def _run_token_healing_probe(
@@ -909,13 +944,11 @@ def _run_token_healing_probe(
     cancel: Event | None = None,
 ) -> None:
     """Compare token-healed generation with the recorded native search."""
-    if _probe_cancelled(result, "token_healing", cancel):
-        return
-    try:
-        from .experiments import healing_delta, healing_stage, native_search_outcomes
 
-        names = tuple(fmt.name for fmt in formats)
-        stage = healing_stage(
+    def _stage() -> Any:
+        from .experiments import healing_stage
+
+        return healing_stage(
             backend,
             formats,
             cases,
@@ -925,9 +958,12 @@ def _run_token_healing_probe(
             seed=seed,
             cancel=cancel,
         )
-        if _probe_cancelled(result, "token_healing", cancel):
-            return
-        result["token_healing"] = healing_delta(
+
+    def _analysis(stage: Any) -> Any:
+        from .experiments import healing_delta, native_search_outcomes
+
+        names = tuple(fmt.name for fmt in formats)
+        return healing_delta(
             result.get("selected_candidate"),
             result["decision"],
             names,
@@ -935,8 +971,10 @@ def _run_token_healing_probe(
             stage,
             result.get("boundary_audit"),
         )
-    except Exception:  # noqa: BLE001 -- healing must not fail the run
-        result["token_healing"] = {"available": False, "detail": "token_healing_unavailable"}
+
+    _run_cancel_pair_probe(
+        result, "token_healing", "token_healing_unavailable", cancel, _stage, _analysis
+    )
 
 
 def _run_hierarchy_probe(
@@ -957,10 +995,9 @@ def _run_hierarchy_probe(
     ``hierarchy`` analysis payload on ``result``. Any failure degrades
     to an "unavailable" marker instead of failing the run.
     """
-    if _probe_cancelled(result, "hierarchy", cancel):
-        return
-    try:
-        from .experiments import hierarchy_adherence, hierarchy_stage
+
+    def _stage() -> Any:
+        from .experiments import hierarchy_stage
         from .hierarchy import (
             CONFLICT_SPECS,
             POSITIONS,
@@ -985,18 +1022,20 @@ def _run_hierarchy_probe(
                 cancel=cancel,
             )
             if _probe_cancelled(result, "hierarchy", cancel):
-                return
-        result["hierarchy"] = hierarchy_adherence(
+                return _PROBE_CANCELLED
+        return stages
+
+    def _analysis(stage: Any) -> Any:
+        from .experiments import hierarchy_adherence
+
+        return hierarchy_adherence(
             result.get("selected_candidate"),
             result["decision"],
             tuple(fmt.name for fmt in formats),
-            stages,
+            stage,
         )
-    except Exception:  # noqa: BLE001 -- hierarchy must not fail the run
-        result["hierarchy"] = {
-            "available": False,
-            "detail": "hierarchy_unavailable",
-        }
+
+    _run_cancel_pair_probe(result, "hierarchy", "hierarchy_unavailable", cancel, _stage, _analysis)
 
 
 def _run_position_probe(
@@ -1018,10 +1057,9 @@ def _run_position_probe(
     the ``position`` analysis payload on ``result``. Any failure
     degrades to an "unavailable" marker instead of failing the run.
     """
-    if _probe_cancelled(result, "position", cancel):
-        return
-    try:
-        from .experiments import position_sensitivity, position_stage
+
+    def _stage() -> Any:
+        from .experiments import position_stage
         from .position import (
             CONDITIONS,
             POSITION_SPECS,
@@ -1045,18 +1083,20 @@ def _run_position_probe(
                 cancel=cancel,
             )
             if _probe_cancelled(result, "position", cancel):
-                return
-        result["position"] = position_sensitivity(
+                return _PROBE_CANCELLED
+        return stages
+
+    def _analysis(stage: Any) -> Any:
+        from .experiments import position_sensitivity
+
+        return position_sensitivity(
             result.get("selected_candidate"),
             result["decision"],
             tuple(fmt.name for fmt in formats),
-            stages,
+            stage,
         )
-    except Exception:  # noqa: BLE001 -- position probe must not fail the run
-        result["position"] = {
-            "available": False,
-            "detail": "position_unavailable",
-        }
+
+    _run_cancel_pair_probe(result, "position", "position_unavailable", cancel, _stage, _analysis)
 
 
 def _run_stop_probe(
@@ -1117,19 +1157,12 @@ def _run_ws_probe(
     analysis payload on ``result``. Any failure degrades to an
     "unavailable" marker instead of failing the run.
     """
-    if _probe_cancelled(result, "ws_canonical", cancel):
-        return
-    try:
-        from .experiments import (
-            native_search_input_ids,
-            native_search_outcomes,
-            ws_canonicalization,
-            ws_stage,
-        )
+
+    def _stage() -> Any:
+        from .experiments import ws_stage
         from .wscanonical import MUTATIONS
 
-        format_names = tuple(fmt.name for fmt in formats)
-        stage = ws_stage(
+        return ws_stage(
             backend,
             formats,
             tuple(cases),
@@ -1140,19 +1173,23 @@ def _run_ws_probe(
             seed=seed,
             cancel=cancel,
         )
-        if _probe_cancelled(result, "ws_canonical", cancel):
-            return
-        result["ws_canonical"] = ws_canonicalization(
+
+    def _analysis(stage: Any) -> Any:
+        from .experiments import (
+            native_search_input_ids,
+            native_search_outcomes,
+            ws_canonicalization,
+        )
+
+        format_names = tuple(fmt.name for fmt in formats)
+        return ws_canonicalization(
             native_search_outcomes(_result_search(result), format_names),
             native_search_input_ids(_result_search(result), format_names),
             stage,
             format_names,
         )
-    except Exception:  # noqa: BLE001 -- ws-scan probe must not fail the run
-        result["ws_canonical"] = {
-            "available": False,
-            "detail": "ws_scan_unavailable",
-        }
+
+    _run_cancel_pair_probe(result, "ws_canonical", "ws_scan_unavailable", cancel, _stage, _analysis)
 
 
 def _run_structured_probe(
@@ -1173,10 +1210,9 @@ def _run_structured_probe(
     analysis payload on ``result``. Any failure degrades to an
     "unavailable" marker instead of failing the run.
     """
-    if _probe_cancelled(result, "structured", cancel):
-        return
-    try:
-        from .experiments import structured_adherence, structured_stage
+
+    def _stage() -> Any:
+        from .experiments import structured_stage
         from .structured import (
             STRUCTURED_SPECS,
             build_structured_fixtures,
@@ -1187,7 +1223,7 @@ def _run_structured_probe(
         specs = validate_structured_specs(STRUCTURED_SPECS)
         fixtures = build_structured_fixtures(specs)
         schemas = schema_map(specs)
-        stage = structured_stage(
+        return structured_stage(
             backend,
             formats,
             fixtures,
@@ -1198,17 +1234,18 @@ def _run_structured_probe(
             seed=seed,
             cancel=cancel,
         )
-        if _probe_cancelled(result, "structured", cancel):
-            return
-        result["structured"] = structured_adherence(
+
+    def _analysis(stage: Any) -> Any:
+        from .experiments import structured_adherence
+
+        return structured_adherence(
             tuple(fmt.name for fmt in formats),
             stage,
         )
-    except Exception:  # noqa: BLE001 -- structured probe must not fail the run
-        result["structured"] = {
-            "available": False,
-            "detail": "structured_unavailable",
-        }
+
+    _run_cancel_pair_probe(
+        result, "structured", "structured_unavailable", cancel, _stage, _analysis
+    )
 
 
 def _run_deliforge_probe(
@@ -1322,10 +1359,9 @@ def _run_toolcall_probe(
     adherence analysis on ``result``. Any failure degrades to an
     "unavailable" marker instead of failing the run.
     """
-    if _probe_cancelled(result, "toolcall", cancel):
-        return
-    try:
-        from .experiments import toolcall_adherence, toolcall_stage
+
+    def _stage() -> Any:
+        from .experiments import toolcall_stage
         from .toolcall import (
             TOOLCALL_QUERIES,
             build_toolcall_fixtures,
@@ -1334,13 +1370,12 @@ def _run_toolcall_probe(
         )
 
         queries = validate_toolcall_queries(TOOLCALL_QUERIES)
-        format_names = tuple(fmt.name for fmt in formats)
         # Floor the token budget: the longest canonical call is 79
         # characters, and real tokenizers may split JSON punctuation,
         # so the probe must not let an unrelated budget parameter
         # truncate calls into parse_failed (that would confound the
         # measurement with the budget).
-        stage = toolcall_stage(
+        return toolcall_stage(
             backend,
             formats,
             build_toolcall_fixtures(queries),
@@ -1351,14 +1386,13 @@ def _run_toolcall_probe(
             seed=seed,
             cancel=cancel,
         )
-        if _probe_cancelled(result, "toolcall", cancel):
-            return
-        result["toolcall"] = toolcall_adherence(format_names, stage)
-    except Exception:  # noqa: BLE001 -- toolcall probe must not fail the run
-        result["toolcall"] = {
-            "available": False,
-            "detail": "toolcall_unavailable",
-        }
+
+    def _analysis(stage: Any) -> Any:
+        from .experiments import toolcall_adherence
+
+        return toolcall_adherence(tuple(fmt.name for fmt in formats), stage)
+
+    _run_cancel_pair_probe(result, "toolcall", "toolcall_unavailable", cancel, _stage, _analysis)
 
 
 def _run_verbosity_probe(
@@ -2809,12 +2843,11 @@ def _run_template_robustness_probe(
     winner selection. Any failure degrades to an "unavailable" marker instead
     of failing the run.
     """
-    if _probe_cancelled(result, "template_robustness", cancel):
-        return
-    try:
+
+    def _stage() -> Any:
         from .experiments import template_robustness_stage
 
-        stage = template_robustness_stage(
+        return template_robustness_stage(
             tuple(formats),
             tuple(search_fixtures),
             backend,
@@ -2824,18 +2857,22 @@ def _run_template_robustness_probe(
             seed=seed,
             cancel=cancel,
         )
-        if _probe_cancelled(result, "template_robustness", cancel):
-            return
-        result["template_robustness"] = {
+
+    def _analysis(stage: Any) -> Any:
+        return {
             "available": True,
             "candidates": stage["candidates"],
             "protocol_fingerprint": stage["protocol"].get("template_robustness_code_sha256"),
         }
-    except Exception:  # noqa: BLE001 -- robustness probe must not fail the run
-        result["template_robustness"] = {
-            "available": False,
-            "detail": "template_robustness_unavailable",
-        }
+
+    _run_cancel_pair_probe(
+        result,
+        "template_robustness",
+        "template_robustness_unavailable",
+        cancel,
+        _stage,
+        _analysis,
+    )
 
 
 def _run_ablation_probe(
@@ -2861,9 +2898,8 @@ def _run_ablation_probe(
     selection. Any failure degrades to an "unavailable" marker instead of
     failing the run.
     """
-    if _probe_cancelled(result, "ablation", cancel):
-        return
-    try:
+
+    def _stage() -> Any:
         from .experiments import ablation_stage, native_search_outcomes
 
         fixtures = tuple(search_fixtures)
@@ -2893,7 +2929,7 @@ def _run_ablation_probe(
             if all(tuple(outcomes[name]["per_fixture"]) == fixture_ids for name in names):
                 baseline = {name: tuple(outcomes[name]["per_fixture"].values()) for name in names}
 
-        stage = ablation_stage(
+        return ablation_stage(
             tuple(formats),
             fixtures,
             backend,
@@ -2904,18 +2940,15 @@ def _run_ablation_probe(
             cancel=cancel,
             _search_verdicts=baseline,
         )
-        if _probe_cancelled(result, "ablation", cancel):
-            return
-        result["ablation"] = {
+
+    def _analysis(stage: Any) -> Any:
+        return {
             "available": True,
             "candidates": stage["candidates"],
             "n_focus": stage["n_focus"],
         }
-    except Exception:  # noqa: BLE001 -- ablation probe must not fail the run
-        result["ablation"] = {
-            "available": False,
-            "detail": "ablation_unavailable",
-        }
+
+    _run_cancel_pair_probe(result, "ablation", "ablation_unavailable", cancel, _stage, _analysis)
 
 
 def _run_prefill_probe(
@@ -3017,10 +3050,9 @@ def _run_synthhistory_probe(
     payload on ``result``. Any failure degrades to an "unavailable"
     marker instead of failing the run.
     """
-    if _probe_cancelled(result, "synthhistory", cancel):
-        return
-    try:
-        from .experiments import synthhistory_stability, synthhistory_stage
+
+    def _stage() -> Any:
+        from .experiments import synthhistory_stage
         from .synthhistory import CONDITIONS, build_history_fixtures
 
         stages: dict[str, Any] = {}
@@ -3038,18 +3070,22 @@ def _run_synthhistory_probe(
                 cancel=cancel,
             )
             if _probe_cancelled(result, "synthhistory", cancel):
-                return
-        result["synthhistory"] = synthhistory_stability(
+                return _PROBE_CANCELLED
+        return stages
+
+    def _analysis(stage: Any) -> Any:
+        from .experiments import synthhistory_stability
+
+        return synthhistory_stability(
             result.get("selected_candidate"),
             result["decision"],
             tuple(fmt.name for fmt in formats),
-            stages,
+            stage,
         )
-    except Exception:  # noqa: BLE001 -- synthhistory must not fail the run
-        result["synthhistory"] = {
-            "available": False,
-            "detail": "synthhistory_unavailable",
-        }
+
+    _run_cancel_pair_probe(
+        result, "synthhistory", "synthhistory_unavailable", cancel, _stage, _analysis
+    )
 
 
 def _live_fewshot_baseline(
@@ -3112,13 +3148,12 @@ def _run_fewshot_probe(
     ``result``. Any failure degrades to an "unavailable" marker instead
     of failing the run.
     """
-    if _probe_cancelled(result, "fewshot", cancel):
-        return
-    try:
-        from .experiments import fewshot_gain, fewshot_stage
+
+    def _stage() -> Any:
+        from .experiments import fewshot_stage
 
         fixtures = tuple(eval_cases)
-        stage = fewshot_stage(
+        return fewshot_stage(
             backend,
             formats,
             tuple(demo_cases),
@@ -3130,19 +3165,18 @@ def _run_fewshot_probe(
             cancel=cancel,
             _held_out_baseline=_live_fewshot_baseline(result, fixtures, expected_digest),
         )
-        if _probe_cancelled(result, "fewshot", cancel):
-            return
-        result["fewshot"] = fewshot_gain(
+
+    def _analysis(stage: Any) -> Any:
+        from .experiments import fewshot_gain
+
+        return fewshot_gain(
             result.get("selected_candidate"),
             result["decision"],
             tuple(fmt.name for fmt in formats),
             stage,
         )
-    except Exception:  # noqa: BLE001 -- fewshot must not fail the run
-        result["fewshot"] = {
-            "available": False,
-            "detail": "fewshot_unavailable",
-        }
+
+    _run_cancel_pair_probe(result, "fewshot", "fewshot_unavailable", cancel, _stage, _analysis)
 
 
 def _encode_probe_prompt(backend: Any, reference: Any, case: Any) -> tuple[int, ...] | None:
