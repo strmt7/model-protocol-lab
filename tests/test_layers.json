@@ -313,6 +313,7 @@
       "test_cycle253_report_robustness.py",
       "test_cycle25_doctor_assets_verify.py",
       "test_cycle274_specials_parity.py",
+      "test_cycle275_probe_cancel.py",
       "test_cycle27_diffreports_verify.py",
       "test_cycle28_docstring_contract.py",
       "test_cycle29_fixtures_verify.py",
@@ -454,10 +455,10 @@
     ]
   },
   "module_counts": {
-    "base": 289,
+    "base": 290,
     "hf": 12,
     "posix": 1,
-    "total": 302
+    "total": 303
   },
   "posix_classes": {
     "test_cycle132_security_findings.py": [

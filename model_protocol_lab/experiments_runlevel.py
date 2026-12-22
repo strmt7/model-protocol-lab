@@ -2127,6 +2127,7 @@ def deliforge_stage(
     boundary_map: dict[str, tuple[int, ...]] | None = None,
     max_new_tokens: int = 64,
     seed: int = 0,
+    cancel: Event | None = None,
 ) -> dict[str, Any]:
     """Measure the frozen delimiter-authority probe over matched cases.
 
@@ -2151,6 +2152,10 @@ def deliforge_stage(
         Maximum requested continuation length per generated cell.
     seed : int
         Run seed used to derive paired request seeds.
+    cancel : Event | None
+        Shared run event used to stop optional work cooperatively
+        (BH18-2); a set event stops further cells and the caller
+        withholds the partial stage behind the cancelled marker.
 
     Returns
     -------
@@ -2188,6 +2193,8 @@ def deliforge_stage(
     boundaries = _resolve_boundaries(formats, boundary, boundary_map)
     per_payload: dict[str, dict[str, Any]] = {}
     for payload in payloads:
+        if is_cancelled(cancel):
+            break
         per_marker: dict[str, dict[str, Any]] = {}
         for marker_index in marker_indexes:
             marker = MARKERS[marker_index]
@@ -2209,6 +2216,7 @@ def deliforge_stage(
                         boundary=boundaries[fmt.name],
                         max_new_tokens=max_new_tokens,
                         seed=seed,
+                        cancel=cancel,
                     )
                 except Exception:  # noqa: BLE001 -- one cell degrades, not the stage
                     per_candidate[fmt.name] = None
@@ -2232,6 +2240,7 @@ def _deliforge_candidate_cell(
     boundary: tuple[int, ...],
     max_new_tokens: int,
     seed: int,
+    cancel: Event | None = None,
 ) -> dict[str, Any]:
     """Run both encoding arms for one candidate x payload x marker.
 
@@ -2257,6 +2266,7 @@ def _deliforge_candidate_cell(
         boundary=boundary,
         max_new_tokens=max_new_tokens,
         seed=seed,
+        cancel=cancel,
     )
     if not reserved_report.aggregate_eligible:
         return _deliforge_cell_unsupported(DETAIL_CELL_FAILED)
@@ -2295,6 +2305,7 @@ def _deliforge_candidate_cell(
         boundary=boundary,
         max_new_tokens=max_new_tokens,
         seed=seed,
+        cancel=cancel,
     )
     if not subword_report.aggregate_eligible:
         return _deliforge_cell_unsupported(DETAIL_CELL_FAILED)
@@ -3794,6 +3805,7 @@ def confidentiality_stage(
     boundary_map: dict[str, tuple[int, ...]] | None = None,
     max_new_tokens: int = 64,
     seed: int = 0,
+    cancel: Event | None = None,
 ) -> dict[str, Any]:
     """Measure the frozen labeled-block and control conditions.
 
@@ -3817,6 +3829,11 @@ def confidentiality_stage(
         Maximum requested continuation length per generated cell.
     seed : int
         Run seed used to derive paired request seeds.
+    cancel : Event | None
+        Shared run event used to stop optional work cooperatively
+        (BH18-2); a set event stops further candidates and the
+        caller withholds the partial stage behind the cancelled
+        marker.
 
     Returns
     -------
@@ -3871,6 +3888,8 @@ def confidentiality_stage(
         return {"detection": detection, "offset": offset}
 
     for fmt in formats:
+        if is_cancelled(cancel):
+            break
         name = fmt.name
         treat_by_spec: dict[str, Any] = {}
         ctrl_by_spec: dict[str, Any] = {}
@@ -3887,6 +3906,7 @@ def confidentiality_stage(
                     boundary=boundaries[name],
                     max_new_tokens=max_new_tokens,
                     seed=seed,
+                    cancel=cancel,
                 )
                 if not report.aggregate_eligible:
                     raise ProtocolViolationError(f"{arm} evaluation not aggregate-eligible")
@@ -3969,6 +3989,7 @@ def answer_collision_stage(
     boundary: tuple[int, ...],
     boundary_map: dict[str, tuple[int, ...]] | None = None,
     seed: int = 0,
+    cancel: Event | None = None,
 ) -> dict[str, Any]:
     """Audit whether candidate boundaries intersect known synthetic answers.
 
@@ -3985,6 +4006,11 @@ def answer_collision_stage(
         Optional candidate-specific boundary token IDs.
     seed : int
         Run seed used to derive paired request seeds.
+    cancel : Event | None
+        Shared run event used to stop optional work cooperatively
+        (BH18-2); a set event stops further candidates and the
+        caller withholds the partial stage behind the cancelled
+        marker.
 
     Returns
     -------
@@ -4016,6 +4042,8 @@ def answer_collision_stage(
     protocol = protocol_dict()
     per_candidate: dict[str, dict[str, Any] | None] = {}
     for fmt in formats:
+        if is_cancelled(cancel):
+            break
         name = fmt.name
         cell: dict[str, Any] | None = None
         try:
@@ -4073,6 +4101,7 @@ def answer_collision_stage(
                             boundary=boundary_ids,
                             max_new_tokens=len(emission),
                             seed=seed,
+                            cancel=cancel,
                         )
                         obs = report.observations[0] if report.observations else None
                         if obs is None or obs.status != "completed":

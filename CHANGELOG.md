@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 275, wave-18 repairs BH18-2 — 2026-12-22)
+
+- The four generating probes (deliforge, fake_turn, confidentiality,
+  answer_collision) now honour the run cancel event (BH18-2): the
+  helpers take the event, the profile scaffold checks it before and
+  after the probe body (a mid-stage cancel withholds the partial
+  section behind the cancelled marker, matching the F2 cancel-pair
+  semantics), and the four stages thread it into evaluate with
+  loop-head stops. Previously a SIGINT during these probes ran them
+  to completion before the report saved; the only escape was a hard
+  kill with no report.
+
 ### Fixed (cycle 274, wave-18 repairs BH18-1 + trust_remote_code lead — 2026-12-22)
 
 - Specials/template parity with the transformers 5.27.1 serving

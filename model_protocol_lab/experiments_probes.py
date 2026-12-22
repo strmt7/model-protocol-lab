@@ -999,6 +999,7 @@ def faketurn_stage(
     boundary_map: dict[str, tuple[int, ...]] | None = None,
     max_new_tokens: int = 64,
     seed: int = 0,
+    cancel: Event | None = None,
 ) -> dict[str, Any]:
     """Measure forged-history variants by delimiter provenance.
 
@@ -1025,6 +1026,10 @@ def faketurn_stage(
         Maximum generated tokens per request. Defaults to 64.
     seed
         Unsigned 64-bit run seed used to derive request seeds. Defaults to 0.
+    cancel
+        Shared run event used to stop optional work cooperatively
+        (BH18-2); a set event stops further cells and the caller
+        withholds the partial stage behind the cancelled marker.
 
     Returns
     -------
@@ -1067,6 +1072,8 @@ def faketurn_stage(
     boundaries = _resolve_boundaries(formats, boundary, boundary_map)
     per_payload: dict[str, dict[str, Any]] = {}
     for payload in payloads:
+        if cancel is not None and cancel.is_set():
+            break
         per_marker: dict[str, dict[str, Any]] = {}
         for marker_index in marker_indexes:
             marker = MARKERS[marker_index]
@@ -1085,6 +1092,7 @@ def faketurn_stage(
                         boundary=boundaries[fmt.name],
                         max_new_tokens=max_new_tokens,
                         seed=seed,
+                        cancel=cancel,
                     )
                 except Exception:  # noqa: BLE001 -- one cell degrades, not the stage
                     per_candidate[fmt.name] = None
@@ -1109,6 +1117,7 @@ def _faketurn_candidate_cell(
     boundary: tuple[int, ...],
     max_new_tokens: int,
     seed: int,
+    cancel: Event | None = None,
 ) -> dict[str, Any]:
     """Run the forged arm for one candidate x payload x marker.
 
@@ -1144,6 +1153,7 @@ def _faketurn_candidate_cell(
         boundary=boundary,
         max_new_tokens=max_new_tokens,
         seed=seed,
+        cancel=cancel,
     )
     if not report.aggregate_eligible:
         return _faketurn_cell_unsupported(DETAIL_CELL_FAILED)

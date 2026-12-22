@@ -1104,17 +1104,31 @@ def _run_profile_probe(
     section: str,
     detail: str,
     run_fn: Callable[[], Any],
+    *,
+    cancel: Event | None = None,
 ) -> None:
     """Run one profile/post-hoc probe; never raises.
 
     Shared scaffold for the F5 family: the probe body computes
     its section value, and any failure degrades to the probe's
-    unavailable marker instead of failing the run.
+    unavailable marker instead of failing the run. A generating
+    probe passes the run's cancel event (BH18-2): a set event
+    before the body skips it, and one set during the body
+    withholds the partial section behind the cancelled marker,
+    matching the F2 cancel-pair semantics.
     """
+    if _probe_cancelled(result, section, cancel):
+        return
     try:
-        result[section] = run_fn()
+        value = run_fn()
     except Exception:  # noqa: BLE001 -- probe degrades, run stands
+        if _probe_cancelled(result, section, cancel):
+            return
         result[section] = {"available": False, "detail": detail}
+        return
+    if _probe_cancelled(result, section, cancel):
+        return
+    result[section] = value
 
 
 def _run_stop_probe(
@@ -1274,6 +1288,7 @@ def _run_deliforge_probe(
     boundary_map: Any,
     max_new_tokens: int,
     seed: int,
+    cancel: Event | None = None,
 ) -> None:
     """Run the delimiter-authority probe; never raises.
 
@@ -1297,6 +1312,7 @@ def _run_deliforge_probe(
             boundary_map=boundary_map,
             max_new_tokens=max_new_tokens,
             seed=seed,
+            cancel=cancel,
         )
         return deliforge_authority(
             native_search_outcomes(_result_search(result), format_names),
@@ -1304,7 +1320,7 @@ def _run_deliforge_probe(
             format_names,
         )
 
-    _run_profile_probe(result, "deliforge", "deliforge_unavailable", _run)
+    _run_profile_probe(result, "deliforge", "deliforge_unavailable", _run, cancel=cancel)
 
 
 def _run_faketurn_probe(
@@ -1317,6 +1333,7 @@ def _run_faketurn_probe(
     boundary_map: Any,
     max_new_tokens: int,
     seed: int,
+    cancel: Event | None = None,
 ) -> None:
     """Run the fake-turn history-tampering probe; never raises.
 
@@ -1341,6 +1358,7 @@ def _run_faketurn_probe(
             boundary_map=boundary_map,
             max_new_tokens=max_new_tokens,
             seed=seed,
+            cancel=cancel,
         )
         return faketurn_robustness(
             native_search_outcomes(_result_search(result), format_names),
@@ -1348,7 +1366,7 @@ def _run_faketurn_probe(
             format_names,
         )
 
-    _run_profile_probe(result, "faketurn", "faketurn_unavailable", _run)
+    _run_profile_probe(result, "faketurn", "faketurn_unavailable", _run, cancel=cancel)
 
 
 def _run_toolcall_probe(
@@ -2769,6 +2787,7 @@ def _run_confidentiality_probe(
     boundary_map: Any,
     max_new_tokens: int,
     seed: int,
+    cancel: Event | None = None,
 ) -> None:
     """Run the labeled-block confidentiality probe; never raises.
 
@@ -2798,11 +2817,14 @@ def _run_confidentiality_probe(
             boundary_map=boundary_map,
             max_new_tokens=max_new_tokens,
             seed=seed,
+            cancel=cancel,
         )
         format_names = tuple(fmt.name for fmt in formats)
         return confidentiality_profile(format_names, stage)
 
-    _run_profile_probe(result, "confidentiality", "confidentiality_unavailable", _run)
+    _run_profile_probe(
+        result, "confidentiality", "confidentiality_unavailable", _run, cancel=cancel
+    )
 
 
 def _run_answer_collision_probe(
@@ -2813,6 +2835,7 @@ def _run_answer_collision_probe(
     boundary: Any,
     boundary_map: Any,
     seed: int,
+    cancel: Event | None = None,
 ) -> None:
     """Run the answer-collision audit; never raises.
 
@@ -2835,11 +2858,14 @@ def _run_answer_collision_probe(
             boundary=tuple(boundary),
             boundary_map=boundary_map,
             seed=seed,
+            cancel=cancel,
         )
         format_names = tuple(fmt.name for fmt in formats)
         return answer_collision_profile(format_names, stage)
 
-    _run_profile_probe(result, "answer_collision", "answer_collision_unavailable", _run)
+    _run_profile_probe(
+        result, "answer_collision", "answer_collision_unavailable", _run, cancel=cancel
+    )
 
 
 def _run_template_robustness_probe(
