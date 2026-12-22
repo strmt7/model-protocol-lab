@@ -155,9 +155,13 @@ def cell_verdict(cell: dict[str, Any] | None) -> bool:
 
 
 def cell_detail(record: dict[str, Any], key: str) -> str:
-    """Return ``record["cell_details"][key]`` when it is a string."""
+    """Return ``record["cell_details"][key]`` when it is a string.
+
+    Exact-dict only, matching :func:`cell_get` and the diff
+    mirrors: a dict subclass is not a producer record (BH18-3).
+    """
     details = record.get("cell_details")
-    if not isinstance(details, dict):
+    if type(details) is not dict:
         return ""
     detail = details.get(key, "")
     return detail if type(detail) is str else ""

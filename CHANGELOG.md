@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 276, wave-18 repairs BH18-3/4/10 — 2026-12-22)
+
+- Pin discrimination restored where wave 18 proved mutants walked
+  through. The kernel pin file now pins the non-ASCII byte forms of
+  both canonical JSON serializations (an `ensure_ascii` flip
+  silently changed fingerprint bytes), the `classify_headline`
+  incomplete-count boundary at exactly `max_incomplete`, the
+  `digest_ids` int-coercion wire format, both `cell_detail`
+  subclass checks (the kernel now requires an exact dict, matching
+  `cell_get` and the diff mirrors), and `run_arm_cell`'s
+  first-observation cell. The A3 taxonomy pin counts bare-name and
+  `builtins.` raise forms, scans every package module for evasive
+  raise forms (alias bindings, instance variables, dynamic
+  `type(...)` construction, attribute spellings), and its census
+  denominator covers every module carrying a tracked site —
+  including `instrumentkernel.py`, whose classification was
+  previously unpinned. Every surviving mutant named in the wave-18
+  report is re-applied and killed by a named test.
+
 ### Fixed (cycle 275, wave-18 repairs BH18-2 — 2026-12-22)
 
 - The four generating probes (deliforge, fake_turn, confidentiality,

@@ -71,6 +71,35 @@ class DigestPinTests(unittest.TestCase):
         )
         self.assertEqual(k.canonical_json({"b": 1, "a": 2}), '{"a":2,"b":1}')
 
+    def test_canonical_forms_escape_non_ascii(self) -> None:
+        # BH18-3: ensure_ascii is part of both wire formats; an
+        # ASCII-only pin payload cannot see the flip, and non-ASCII
+        # fingerprint bytes would silently change.
+        self.assertEqual(k.canonical_json({"a": "café"}), '{"a":"caf\\u00e9"}')
+        self.assertEqual(
+            k.fingerprint_of({"a": "café"}),
+            "410e2e39ce4a02ec23ccbd66fd03fc148b0fa2e42237bace88aa64d7b06d54aa",
+        )
+        self.assertEqual(
+            k.canonical_json_unsorted([{"b": "café", "a": 2}]), '[{"b":"caf\\u00e9","a":2}]'
+        )
+        self.assertEqual(
+            k.fingerprint_of_unsorted([{"b": "café", "a": 2}]),
+            "2f75cf64d0f33e3695e6d3543bc84cf6408154c0e09346030a36d658ffe521b4",
+        )
+
+    def test_digest_ids_int_coercion_is_pinned(self) -> None:
+        # BH18-3: the adjudicated majority-producer coercion
+        # (int() per element) is part of the wire format.
+        self.assertEqual(
+            k.digest_ids((True, 2)),
+            "17f8af97ad4a7f7639a4c9171d5185cbafb85462877a4746c21bdb0a4f940ca0",
+        )
+        self.assertEqual(
+            k.digest_ids((1.9,)),
+            "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b",
+        )
+
     def test_fingerprint_of_unsorted_preserves_insertion_order(self) -> None:
         # Spec byte form: compact ASCII JSON of [{"b":1,"a":2}] with
         # producer insertion order kept (generated-row grounds bind
@@ -117,6 +146,19 @@ class RecordHelperPinTests(unittest.TestCase):
         self.assertEqual(k.cell_detail({}, "a"), "")
         self.assertEqual(k.cell_detail({"cell_details": []}, "a"), "")
 
+    def test_cell_detail_exact_dict_and_exact_str_only(self) -> None:
+        # BH18-3: both subclass checks discriminate — a dict
+        # subclass is not a producer record (cell_get parity), and
+        # a str subclass is not a producer detail.
+        class SubDict(dict):
+            pass
+
+        class SubStr(str):
+            pass
+
+        self.assertEqual(k.cell_detail({"cell_details": SubDict({"a": "note"})}, "a"), "")
+        self.assertEqual(k.cell_detail({"cell_details": {"a": SubStr("note")}}, "a"), "")
+
     def test_rate_none_iff_zero_denominator(self) -> None:
         self.assertEqual(k.rate(1, 4), 0.25)
         self.assertIsNone(k.rate(0, 0))
@@ -145,6 +187,11 @@ class RecordHelperPinTests(unittest.TestCase):
         self.assertEqual(k.classify_headline(10, 1, 0, **kw), "below_threshold")
         self.assertEqual(k.classify_headline(9, 9, 0, **kw), "insufficient")
         self.assertEqual(k.classify_headline(12, 0, 7, **kw), "insufficient")
+        # BH18-3: the incomplete boundary itself — at exactly
+        # max_incomplete the guard does not trip (strict >); a >=
+        # mutant flips this discordant headline to insufficient.
+        self.assertEqual(k.classify_headline(12, 6, 6, **kw), "discordant_asymmetric")
+        self.assertEqual(k.classify_headline(12, 0, 6, **kw), "insufficient")
         with self.assertRaises(ProtocolViolationError):
             k.classify_headline(3, 4, 0, **kw)
         with self.assertRaises(ProtocolViolationError):
@@ -374,6 +421,17 @@ class ArmCellPinTests(unittest.TestCase):
         detail, cell = self._run(lambda *a, **kw: _FakeReport(observations=[obs]))
         self.assertFalse(cell["verdict"])
         self.assertFalse(cell["boundary_found"])
+
+    def test_first_observation_becomes_the_cell(self) -> None:
+        # BH18-3: observations[0], not [-1] — a two-observation
+        # report discriminates the index.
+        first, second = _FakeObs(), _FakeObs()
+        second.answer = "the other answer"
+        second.boundary_found = False
+        detail, cell = self._run(lambda *a, **kw: _FakeReport(observations=[first, second]))
+        self.assertIsNone(detail)
+        self.assertEqual(cell["answer_digest"], "digest:the answer")
+        self.assertTrue(cell["verdict"])
 
     def test_build_cell_and_input_count(self) -> None:
         detail, cell = self._run(

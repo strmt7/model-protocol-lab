@@ -7803,6 +7803,17 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "InvalidInputError",
         ),
     ),
+    # BH18-10: the kernel module postdates A3; its one family site
+    # joins the census so the classification is pinned, not merely
+    # mitigated by test_a2's assertRaises.
+    "instrumentkernel.py": (
+        (
+            "classify_headline",
+            "literal",
+            "invalid_discordance_counts",
+            "ProtocolViolationError",
+        ),
+    ),
 }
 # END EXPECTED
 
@@ -7908,28 +7919,113 @@ def _live_sites(module: str) -> list[tuple[str, str, str, str]]:
                 "_ContractError": "ProtocolViolationError",
                 "_ManifestDuplicateField": "AdmissionError",
             }
+            tracked = set(FAMILIES) | {"ValueError", "LabValueError"} | set(reparented)
+            function = stack[-1] if stack else "<module>"
             if (
                 isinstance(exc, ast.Call)
                 and isinstance(exc.func, ast.Name)
-                and (
-                    exc.func.id in FAMILIES
-                    or exc.func.id == "ValueError"
-                    or exc.func.id in reparented
-                )
+                and exc.func.id in tracked
+            ):
+                kind, msg = _msg_of(exc)
+                sites.append((function, kind, msg[:200], reparented.get(exc.func.id, exc.func.id)))
+            elif isinstance(exc, ast.Name) and exc.id in tracked:
+                # BH18-4: `raise LabValueError` (no call) is the direct
+                # base raise the shape test claims to forbid; count it
+                # so the census mismatch kills it.
+                sites.append((function, "bare-name", "", reparented.get(exc.id, exc.id)))
+            elif (
+                isinstance(exc, ast.Call)
+                and isinstance(exc.func, ast.Attribute)
+                and isinstance(exc.func.value, ast.Name)
+                and exc.func.value.id == "builtins"
+                and exc.func.attr in tracked
             ):
                 kind, msg = _msg_of(exc)
                 sites.append(
-                    (
-                        stack[-1] if stack else "<module>",
-                        kind,
-                        msg[:200],
-                        reparented.get(exc.func.id, exc.func.id),
-                    )
+                    (function, kind, msg[:200], reparented.get(exc.func.attr, exc.func.attr))
                 )
             self.generic_visit(node)
 
     Visitor().visit(tree)
     return sites
+
+
+def _evasive_raises(module: str) -> list[tuple[int, str]]:
+    """Raise forms that evade the census (BH18-4), as (lineno, form).
+
+    Alias bindings (``E = ValueError`` then ``raise E(...)``),
+    instance variables (``e = Family(...); raise e``), and dynamic
+    ``type(...)`` construction can all smuggle an unclassified
+    ValueError-family raise past the call-to-Name census. The scan
+    is flow-insensitive per module: any name ever bound to a tracked
+    class (or to an instance of one) is tainted, and raising a
+    tainted name — called or bare — is evasive. Legitimate code
+    raises families by their imported names, which the census
+    counts; taint therefore has no false positives in this tree.
+    """
+    tree = ast.parse((PKG / module).read_text(encoding="utf-8"))
+    tracked = set(FAMILIES) | {"ValueError", "LabValueError"}
+    tainted: set[str] = set()
+    evasive: list[tuple[int, str]] = []
+
+    def _tracked_ref(node: ast.expr) -> bool:
+        if isinstance(node, ast.Name):
+            return node.id in tracked or node.id in tainted
+        return (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "builtins"
+            and node.attr in tracked
+        )
+
+    # Two passes: collect taint from every assignment, then judge
+    # raises (flow-insensitive; order in the file does not matter).
+    for node in ast.walk(tree):
+        targets: list[ast.expr] = []
+        value: ast.expr | None = None
+        if isinstance(node, ast.Assign):
+            targets, value = list(node.targets), node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets, value = [node.target], node.value
+        if value is None:
+            continue
+        instance = isinstance(value, ast.Call) and _tracked_ref(value.func)
+        if _tracked_ref(value) or instance:
+            for target in targets:
+                if isinstance(target, ast.Name) and target.id not in tracked:
+                    tainted.add(target.id)
+    # Import aliases of tracked classes (``from builtins import
+    # ValueError as VE``) taint their local name the same way.
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "builtins":
+            for alias in node.names:
+                if alias.name in tracked and alias.asname:
+                    tainted.add(alias.asname)
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Raise) or node.exc is None:
+            continue
+        exc = node.exc
+        if isinstance(exc, ast.Name) and exc.id in tainted:
+            evasive.append((node.lineno, f"raise tainted name {exc.id}"))
+        elif isinstance(exc, ast.Call):
+            if isinstance(exc.func, ast.Name) and exc.func.id in tainted:
+                evasive.append((node.lineno, f"raise tainted call {exc.func.id}(...)"))
+            elif isinstance(exc.func, ast.Attribute) and exc.func.attr in tracked:
+                # ``raise builtins.ValueError(...)`` is counted by the
+                # census; any other module-attribute spelling of a
+                # tracked class (aliased builtins import included)
+                # evades it.
+                if not (isinstance(exc.func.value, ast.Name) and exc.func.value.id == "builtins"):
+                    evasive.append(
+                        (node.lineno, f"raise attribute form {ast.unparse(exc.func)}(...)")
+                    )
+            elif (
+                isinstance(exc.func, ast.Call)
+                and isinstance(exc.func.func, ast.Name)
+                and exc.func.func.id == "type"
+            ):
+                evasive.append((node.lineno, "raise type(...)(...) dynamic class"))
+    return evasive
 
 
 def _handler_catches_valueerror(module: str, function: str) -> bool:
@@ -8470,6 +8566,33 @@ class TaxonomyShapeTests(unittest.TestCase):
             set(),
             "every converted family needs a runtime spot check",
         )
+
+    def test_no_evasive_raise_forms_anywhere(self) -> None:
+        """BH18-4: alias/instance/dynamic raises cannot evade the census."""
+        offenders = {}
+        for path in sorted(PKG.glob("*.py")):
+            evasive = _evasive_raises(path.name)
+            if evasive:
+                offenders[path.name] = evasive
+        self.assertEqual(offenders, {}, "evasive ValueError-family raise forms remain")
+
+    def test_census_covers_every_module_with_sites(self) -> None:
+        """BH18-10: EXPECTED denominator covers the whole package.
+
+        Every module carrying a tracked raise site is in EXPECTED,
+        so a future module's classification is pinned by
+        construction, and the live total equals the census total.
+        """
+        uncovered = []
+        live_total = 0
+        for path in sorted(PKG.glob("*.py")):
+            sites = _live_sites(path.name)
+            live_total += len(sites)
+            if sites and path.name not in EXPECTED:
+                uncovered.append(path.name)
+        self.assertEqual(uncovered, [], "modules with unpinned raise sites")
+        self.assertEqual(live_total, sum(len(v) for v in EXPECTED.values()))
+        self.assertGreater(live_total, 0)
 
     def test_runtime_spot_checks(self) -> None:
         """Representative sites raise the exact subclass, message intact."""
