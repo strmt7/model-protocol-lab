@@ -34,7 +34,10 @@ All notable changes to this project are documented here. The format follows
   codeql-action moves to v4.39.6 (SHA verified against the
   tag) and ruff to 0.17.7 across pre-commit, pylock, and
   the dev locks (one coupled version). Hash-truth manifest
-  refreshed in the same push.
+  refreshed in the same push. A follow-up push lands
+  docutils 0.23.1 in the build lock (GHSA-c3cf-rq9c-2hg9);
+  the pillow GHSA-rr9w-vmjp-9cg9 alert stands open with no
+  patched release (13.0.0 is latest).
 
 ### Changed (cycle 272, A5 section-variable scaffold — 2026-12-21)
 
