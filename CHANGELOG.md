@@ -6,6 +6,30 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 272, A5 section-variable scaffold — 2026-12-21)
+
+- The last probe families join the table-drive
+  (Bucket A5, phase 2 cluster 5): choice audit, precision,
+  prefill, and batch invariance delegate to
+  `_run_section_var_probe`, which owns the pre-cancel
+  check, the failure marker, and the store-only-if-not-
+  cancelled rule exactly once. Guard markers
+  (`native_search_incomplete`, `precision_unavailable`)
+  are stored by the probe body itself; prefill keeps its
+  pre-seeded marker semantics through the scaffold's
+  `preseed` mode; loop cancellations return the shared
+  cancelled sentinel. The near-F1 four (delimiter forge,
+  fake turn, history frame, field order) delegate to the
+  profile scaffold with their stage/analysis joins
+  unchanged, including field order's fixed protocol
+  budget and history frame's primary readout. A contract
+  pin proves pre-cancel skips, guard markers, post-stage
+  and final cancel withholding, the pre-seed survival,
+  the no-prompts marker, and the near-F1 joins. Help
+  surfaces, behaviour battery, and the sample report are
+  unchanged. This completes Bucket A5: all 48 probes now
+  run through the dispatch table and shared scaffolds.
+
 ### Changed (cycle 271, A5 profile scaffold — 2026-12-21)
 
 - The profile/post-hoc family shares one scaffold

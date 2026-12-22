@@ -1284,7 +1284,8 @@ def _run_deliforge_probe(
     ``result``. Any failure degrades to an "unavailable" marker
     instead of failing the run.
     """
-    try:
+
+    def _run() -> Any:
         from .experiments import deliforge_authority, deliforge_stage, native_search_outcomes
 
         format_names = tuple(fmt.name for fmt in formats)
@@ -1297,16 +1298,13 @@ def _run_deliforge_probe(
             max_new_tokens=max_new_tokens,
             seed=seed,
         )
-        result["deliforge"] = deliforge_authority(
+        return deliforge_authority(
             native_search_outcomes(_result_search(result), format_names),
             stage,
             format_names,
         )
-    except Exception:  # noqa: BLE001 -- deliforge probe must not fail the run
-        result["deliforge"] = {
-            "available": False,
-            "detail": "deliforge_unavailable",
-        }
+
+    _run_profile_probe(result, "deliforge", "deliforge_unavailable", _run)
 
 
 def _run_faketurn_probe(
@@ -1330,7 +1328,8 @@ def _run_faketurn_probe(
     ``result``. Any failure degrades to an "unavailable" marker
     instead of failing the run.
     """
-    try:
+
+    def _run() -> Any:
         from .experiments import faketurn_robustness, faketurn_stage, native_search_outcomes
 
         format_names = tuple(fmt.name for fmt in formats)
@@ -1343,16 +1342,13 @@ def _run_faketurn_probe(
             max_new_tokens=max_new_tokens,
             seed=seed,
         )
-        result["faketurn"] = faketurn_robustness(
+        return faketurn_robustness(
             native_search_outcomes(_result_search(result), format_names),
             stage,
             format_names,
         )
-    except Exception:  # noqa: BLE001 -- faketurn probe must not fail the run
-        result["faketurn"] = {
-            "available": False,
-            "detail": "faketurn_unavailable",
-        }
+
+    _run_profile_probe(result, "faketurn", "faketurn_unavailable", _run)
 
 
 def _run_toolcall_probe(
@@ -1979,7 +1975,8 @@ def _run_history_frame_probe(
     dispatch -> wrapper -> stage -> evaluate, so SIGINT/
     SIGTERM stop the stage cooperatively.
     """
-    try:
+
+    def _run() -> Any:
         from .experiments import history_frame_analysis, history_frame_stage
 
         names = tuple(fmt.name for fmt in formats)
@@ -1998,12 +1995,9 @@ def _run_history_frame_probe(
             "decision": result.get("decision"),
             "winner": result.get("selected_candidate"),
         }
-        result["history_frame"] = history_frame_analysis(stage, names, primary)
-    except Exception:  # noqa: BLE001 -- history-frame must not fail the run
-        result["history_frame"] = {
-            "available": False,
-            "detail": "historyframe_unavailable",
-        }
+        return history_frame_analysis(stage, names, primary)
+
+    _run_profile_probe(result, "history_frame", "historyframe_unavailable", _run)
 
 
 def _run_prune_sweep_probe(
@@ -2369,7 +2363,8 @@ def _run_fieldorder_probe(
     cancel event is threaded dispatch -> wrapper -> stage ->
     evaluate, so SIGINT/SIGTERM stop the stage cooperatively.
     """
-    try:
+
+    def _run() -> Any:
         from . import fieldorder as _fo
         from .experiments import fieldorder_analysis, fieldorder_stage
 
@@ -2384,12 +2379,50 @@ def _run_fieldorder_probe(
             seed=seed,
             cancel=cancel,
         )
-        result["field_order"] = fieldorder_analysis(stage, names)
-    except Exception:  # noqa: BLE001 -- field-order must not fail the run
-        result["field_order"] = {
-            "available": False,
-            "detail": "field_order_unavailable",
-        }
+        return fieldorder_analysis(stage, names)
+
+    _run_profile_probe(result, "field_order", "field_order_unavailable", _run)
+
+
+_PROBE_STORED = object()
+
+
+def _run_section_var_probe(
+    result: dict[str, Any],
+    section: str,
+    detail: str,
+    cancel: Event | None,
+    run_fn: Callable[[], Any],
+    *,
+    preseed: bool = False,
+) -> None:
+    """Run one section-variable probe; never raises.
+
+    Shared scaffold for the F4 customs: a pre-cancel check
+    records cancellation and skips the body; the body returns
+    its section value, ``_PROBE_CANCELLED`` when a mid-body
+    cancel check already recorded cancellation, or
+    ``_PROBE_STORED`` when it stored a guard marker itself.
+    Failures degrade to the probe's unavailable marker (or,
+    with ``preseed``, leave the pre-seeded marker standing
+    unless cancellation overwrites it), and the value is
+    stored only when the run was not cancelled meanwhile.
+    """
+    if _probe_cancelled(result, section, cancel):
+        return
+    if preseed:
+        result[section] = {"available": False, "detail": detail}
+    try:
+        value = run_fn()
+    except Exception:  # noqa: BLE001 -- probe must not fail the run
+        if preseed:
+            _probe_cancelled(result, section, cancel)
+            return
+        value = {"available": False, "detail": detail}
+    if value is _PROBE_CANCELLED or value is _PROBE_STORED:
+        return
+    if not _probe_cancelled(result, section, cancel):
+        result[section] = value
 
 
 def _run_choiceaudit_probe(
@@ -2420,10 +2453,8 @@ def _run_choiceaudit_probe(
     None
         The report receives the comparison or an unavailable detail.
     """
-    section = "choice_audit"
-    if _probe_cancelled(result, section, cancel):
-        return
-    try:
+
+    def _run() -> Any:
         from .experiments import choiceaudit_analysis, choiceaudit_stage
 
         search = result.get("search")
@@ -2433,27 +2464,22 @@ def _run_choiceaudit_probe(
             or type(search) is not list
             or len(search) != len(formats)
         ):
-            result[section] = {
+            result["choice_audit"] = {
                 "available": False,
                 "detail": "native_search_incomplete",
             }
-            return
+            return _PROBE_STORED
         stage = choiceaudit_stage(backend, formats, cases, search, cancel=cancel)
-        if _probe_cancelled(result, section, cancel):
-            return
-        comparison = choiceaudit_analysis(
+        if _probe_cancelled(result, "choice_audit", cancel):
+            return _PROBE_CANCELLED
+        return choiceaudit_analysis(
             stage,
             result.get("decision"),
             result.get("selected_candidate"),
             names,
         )
-    except Exception:  # noqa: BLE001 -- choice audit must not fail the run
-        comparison = {
-            "available": False,
-            "detail": "choiceaudit_unavailable",
-        }
-    if not _probe_cancelled(result, section, cancel):
-        result[section] = comparison
+
+    _run_section_var_probe(result, "choice_audit", "choiceaudit_unavailable", cancel, _run)
 
 
 def _run_precision_probe(
@@ -2499,10 +2525,8 @@ def _run_precision_probe(
     None
         The report receives the comparison or an unavailable detail.
     """
-    section = "precision"
-    if _probe_cancelled(result, section, cancel):
-        return
-    try:
+
+    def _run() -> Any:
         from .experiments import precision_stage
 
         search = result.get("search")
@@ -2511,18 +2535,18 @@ def _run_precision_probe(
             or type(search) is not list
             or len(search) != len(formats)
         ):
-            result[section] = {
+            result["precision"] = {
                 "available": False,
                 "detail": "native_search_incomplete",
             }
-            return
+            return _PROBE_STORED
         if bf16_backend is None:
-            result[section] = {
+            result["precision"] = {
                 "available": False,
                 "detail": "precision_unavailable",
             }
-            return
-        comparison = precision_stage(
+            return _PROBE_STORED
+        return precision_stage(
             backend,
             bf16_backend,
             formats,
@@ -2534,13 +2558,8 @@ def _run_precision_probe(
             seed=seed,
             cancel=cancel,
         )
-    except Exception:  # noqa: BLE001 -- precision probe must not fail the run
-        comparison = {
-            "available": False,
-            "detail": "precision_unavailable",
-        }
-    if not _probe_cancelled(result, section, cancel):
-        result[section] = comparison
+
+    _run_section_var_probe(result, "precision", "precision_unavailable", cancel, _run)
 
 
 def _run_confidence_probe(
@@ -2993,19 +3012,16 @@ def _run_prefill_probe(
     None
         The report receives the comparison or an unavailable detail.
     """
-    section = "prefill"
-    if _probe_cancelled(result, section, cancel):
-        return
-    result[section] = {"available": False, "detail": "prefill_unavailable"}
-    try:
+
+    def _run() -> Any:
         from .experiments import prefill_adherence, prefill_stage
         from .prefill import PREFILL_SPECS, validate_prefill_specs
 
         specs = validate_prefill_specs(PREFILL_SPECS)
         stages: dict[str, Any] = {}
         for spec in specs:
-            if _probe_cancelled(result, section, cancel):
-                return
+            if _probe_cancelled(result, "prefill", cancel):
+                return _PROBE_CANCELLED
             stages[spec["id"]] = prefill_stage(
                 backend,
                 formats,
@@ -3017,19 +3033,16 @@ def _run_prefill_probe(
                 seed=seed,
                 cancel=cancel,
             )
-        if _probe_cancelled(result, section, cancel):
-            return
-        comparison = prefill_adherence(
+        if _probe_cancelled(result, "prefill", cancel):
+            return _PROBE_CANCELLED
+        return prefill_adherence(
             result.get("selected_candidate"),
             result["decision"],
             tuple(fmt.name for fmt in formats),
             stages,
         )
-    except Exception:  # noqa: BLE001 -- prefill must not fail the run
-        _probe_cancelled(result, section, cancel)
-        return
-    if not _probe_cancelled(result, section, cancel):
-        result[section] = comparison
+
+    _run_section_var_probe(result, "prefill", "prefill_unavailable", cancel, _run, preseed=True)
 
 
 def _run_synthhistory_probe(
@@ -3251,36 +3264,31 @@ def _run_batch_probe(
     None
         The report receives a verdict or a fixed unavailable detail.
     """
-    section = "batch_invariance"
-    if _probe_cancelled(result, section, cancel):
-        return
-    try:
+
+    def _run() -> Any:
         from .experiments import batch_stage
 
         reference = formats[0]
         prompts: dict[str, tuple[int, ...]] = {}
         for case in cases:
-            if _probe_cancelled(result, section, cancel):
-                return
+            if _probe_cancelled(result, "batch_invariance", cancel):
+                return _PROBE_CANCELLED
             encoded = _encode_probe_prompt(backend, reference, case)
             if encoded is not None:
                 prompts[case.id] = encoded
-        if _probe_cancelled(result, section, cancel):
-            return
+        if _probe_cancelled(result, "batch_invariance", cancel):
+            return _PROBE_CANCELLED
         if prompts:
-            stage = batch_stage(
+            return batch_stage(
                 backend,
                 prompts,
                 max_new_tokens=max_new_tokens,
                 seed=seed,
                 cancel=cancel,
             )
-        else:
-            stage = {"available": False, "detail": "no_prompts"}
-    except Exception:  # noqa: BLE001 -- batch-invariance must not fail the run
-        stage = {"available": False, "detail": "batch_unavailable"}
-    if not _probe_cancelled(result, section, cancel):
-        result[section] = stage
+        return {"available": False, "detail": "no_prompts"}
+
+    _run_section_var_probe(result, "batch_invariance", "batch_unavailable", cancel, _run)
 
 
 def _run_surface_noise_diff(args: Any) -> int:

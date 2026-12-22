@@ -845,5 +845,230 @@ class TestProfileScaffoldContract(unittest.TestCase):
         self.assertEqual(result["stop_cause"], {"available": True})
 
 
+class TestSectionVarScaffoldContract(unittest.TestCase):
+    """F4 customs + near-F1 delegations keep their semantics (A5 P6)."""
+
+    def test_pre_cancel_skips_body_and_records_cancelled(self) -> None:
+        import threading
+
+        pool = _fake_pool()
+        cancel = threading.Event()
+        cancel.set()
+        result = {"search": [{}], "decision": "no_candidate"}
+        with mock.patch.object(experiments, "choiceaudit_stage") as stage:
+            cli_module._run_choiceaudit_probe(
+                pool["backend"], pool["formats"], result, pool["cases"], cancel=cancel
+            )
+        stage.assert_not_called()
+        self.assertEqual(result["choice_audit"], {"available": False, "detail": "cancelled"})
+
+    def test_guard_marker_stored(self) -> None:
+        pool = _fake_pool()
+        result = {"search": [], "decision": "no_candidate"}
+        cli_module._run_choiceaudit_probe(
+            pool["backend"], pool["formats"], result, pool["cases"], cancel=None
+        )
+        self.assertEqual(
+            result["choice_audit"],
+            {"available": False, "detail": "native_search_incomplete"},
+        )
+
+    def test_post_stage_cancel_withholds_analysis(self) -> None:
+        import threading
+
+        pool = _fake_pool()
+        cancel = threading.Event()
+        result = {"search": [{}], "decision": "no_candidate"}
+
+        def stage_then_cancel(*args, **kwargs):
+            cancel.set()
+            return {"stage": True}
+
+        with (
+            mock.patch.object(experiments, "choiceaudit_stage", stage_then_cancel),
+            mock.patch.object(experiments, "choiceaudit_analysis") as analysis,
+        ):
+            cli_module._run_choiceaudit_probe(
+                pool["backend"], pool["formats"], result, pool["cases"], cancel=cancel
+            )
+        analysis.assert_not_called()
+        self.assertEqual(result["choice_audit"], {"available": False, "detail": "cancelled"})
+
+    def test_final_check_withholds_store(self) -> None:
+        import threading
+
+        pool = _fake_pool()
+        cancel = threading.Event()
+        result = {"search": [{}], "decision": "no_candidate"}
+
+        def analysis_then_cancel(*args, **kwargs):
+            cancel.set()
+            return {"available": True}
+
+        with (
+            mock.patch.object(experiments, "choiceaudit_stage", return_value={"stage": True}),
+            mock.patch.object(experiments, "choiceaudit_analysis", analysis_then_cancel),
+        ):
+            cli_module._run_choiceaudit_probe(
+                pool["backend"], pool["formats"], result, pool["cases"], cancel=cancel
+            )
+        self.assertEqual(result["choice_audit"], {"available": False, "detail": "cancelled"})
+
+    def test_precision_bf16_none_marker(self) -> None:
+        pool = _fake_pool()
+        result = {"search": [{}], "decision": "no_candidate"}
+        cli_module._run_precision_probe(
+            pool["backend"],
+            pool["formats"],
+            result,
+            pool["cases"],
+            bf16_backend=None,
+            boundary=pool["boundary"],
+            boundary_map=None,
+            max_new_tokens=8,
+            seed=1,
+            cancel=None,
+        )
+        self.assertEqual(
+            result["precision"], {"available": False, "detail": "precision_unavailable"}
+        )
+
+    def test_prefill_preseed_survives_exception(self) -> None:
+        pool = _fake_pool()
+        result = {"decision": "no_candidate", "selected_candidate": None}
+        with mock.patch.object(experiments, "prefill_stage", side_effect=RuntimeError("boom")):
+            cli_module._run_prefill_probe(
+                pool["backend"],
+                pool["formats"],
+                result,
+                pool["cases"],
+                boundary=pool["boundary"],
+                boundary_map=None,
+                max_new_tokens=8,
+                seed=1,
+                cancel=None,
+            )
+        self.assertEqual(result["prefill"], {"available": False, "detail": "prefill_unavailable"})
+
+    def test_batch_no_prompts_marker(self) -> None:
+        pool = _fake_pool()
+        result: dict = {}
+        with mock.patch.object(cli_module, "_encode_probe_prompt", return_value=None):
+            cli_module._run_batch_probe(
+                pool["backend"],
+                pool["formats"],
+                result,
+                pool["cases"],
+                max_new_tokens=8,
+                seed=1,
+                cancel=None,
+            )
+        self.assertEqual(result["batch_invariance"], {"available": False, "detail": "no_prompts"})
+
+    def test_batch_loop_cancel_records_cancelled(self) -> None:
+        import threading
+
+        pool = _fake_pool()
+        cancel = threading.Event()
+        cancel.set()
+        result: dict = {}
+        cli_module._run_batch_probe(
+            pool["backend"],
+            pool["formats"],
+            result,
+            pool["cases"],
+            max_new_tokens=8,
+            seed=1,
+            cancel=cancel,
+        )
+        self.assertEqual(result["batch_invariance"], {"available": False, "detail": "cancelled"})
+
+    def test_deliforge_native_outcomes_feed_authority(self) -> None:
+        pool = _fake_pool()
+        result = {"search": [dict(_ENTRY)]}
+        seen: dict = {}
+
+        def fake_authority(outcomes, stage, names):
+            seen["args"] = (outcomes, stage, names)
+            return {"available": True}
+
+        with (
+            mock.patch.object(experiments, "deliforge_stage", return_value={"stage": True}),
+            mock.patch.object(experiments, "native_search_outcomes", return_value={"n": 1}),
+            mock.patch.object(experiments, "deliforge_authority", fake_authority),
+        ):
+            cli_module._run_deliforge_probe(
+                pool["backend"],
+                pool["formats"],
+                result,
+                pool["cases"],
+                boundary=pool["boundary"],
+                boundary_map=None,
+                max_new_tokens=8,
+                seed=1,
+            )
+        self.assertEqual(seen["args"], ({"n": 1}, {"stage": True}, ("chatml",)))
+        self.assertEqual(result["deliforge"], {"available": True})
+
+    def test_fieldorder_uses_protocol_budget(self) -> None:
+        from model_protocol_lab import fieldorder as _fo
+
+        pool = _fake_pool()
+        result: dict = {}
+        seen: dict = {}
+
+        def fake_stage(*args, **kwargs):
+            seen["max_new_tokens"] = kwargs["max_new_tokens"]
+            return {"stage": True}
+
+        with (
+            mock.patch.object(experiments, "fieldorder_stage", fake_stage),
+            mock.patch.object(experiments, "fieldorder_analysis", return_value={"available": True}),
+        ):
+            cli_module._run_fieldorder_probe(
+                pool["backend"],
+                pool["formats"],
+                result,
+                boundary=pool["boundary"],
+                boundary_map=None,
+                max_context=64,
+                seed=1,
+                cancel=None,
+            )
+        self.assertEqual(seen["max_new_tokens"], _fo.MAX_NEW_TOKENS)
+        self.assertEqual(result["field_order"], {"available": True})
+
+    def test_history_frame_primary_readout(self) -> None:
+        pool = _fake_pool()
+        result = {"decision": "compatible_on_fixture_set", "selected_candidate": "chatml"}
+        seen: dict = {}
+
+        def fake_analysis(stage, names, primary):
+            seen["primary"] = primary
+            return {"available": True}
+
+        with (
+            mock.patch.object(experiments, "history_frame_stage", return_value={"stage": True}),
+            mock.patch.object(experiments, "history_frame_analysis", fake_analysis),
+        ):
+            cli_module._run_history_frame_probe(
+                pool["backend"],
+                pool["formats"],
+                result,
+                fixtures=pool["search_fixtures"],
+                boundary=pool["boundary"],
+                boundary_map=None,
+                max_new_tokens=8,
+                max_context=64,
+                seed=1,
+                cancel=None,
+            )
+        self.assertEqual(
+            seen["primary"],
+            {"decision": "compatible_on_fixture_set", "winner": "chatml"},
+        )
+        self.assertEqual(result["history_frame"], {"available": True})
+
+
 if __name__ == "__main__":
     unittest.main()
