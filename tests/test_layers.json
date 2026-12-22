@@ -58,6 +58,9 @@
       "tokenizers",
       "transformers"
     ],
+    "test_cycle274_specials_parity.py": [
+      "transformers"
+    ],
     "test_cycle34_experiments_verify.py": [
       "torch"
     ],
@@ -309,6 +312,7 @@
       "test_cycle252_lock_truth_enforcement.py",
       "test_cycle253_report_robustness.py",
       "test_cycle25_doctor_assets_verify.py",
+      "test_cycle274_specials_parity.py",
       "test_cycle27_diffreports_verify.py",
       "test_cycle28_docstring_contract.py",
       "test_cycle29_fixtures_verify.py",
@@ -450,10 +454,10 @@
     ]
   },
   "module_counts": {
-    "base": 288,
+    "base": 289,
     "hf": 12,
     "posix": 1,
-    "total": 301
+    "total": 302
   },
   "posix_classes": {
     "test_cycle132_security_findings.py": [

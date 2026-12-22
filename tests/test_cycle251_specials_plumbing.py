@@ -443,18 +443,25 @@ class DeclarationShapeBranchTests(unittest.TestCase):
                     declared_specials_from_docs(config_doc, map_doc)
                 self.assertEqual(str(ctx.exception), "special_tokens_unplumbable")
 
-    def test_map_null_role_falls_back_to_config(self):
+    def test_map_null_role_overrides_config(self):
+        # BH18-1 correction: serving lets a null map role override
+        # the config declaration (the pre-fix fallback rendered an
+        # eos serving never produces), and a surviving extra list
+        # drops the map additional list.
         from model_protocol_lab.render_worker import declared_specials_from_docs
 
-        roles, extra = declared_specials_from_docs(
+        declared = declared_specials_from_docs(
             {"eos_token": "[CFG]", "extra_special_tokens": ["[X]"]},
             {"eos_token": None, "additional_special_tokens": ["[X]", "[Y]"]},
         )
-        self.assertEqual(roles["eos_token"], "[CFG]")
-        self.assertEqual(extra, ["[X]", "[Y]"])
+        self.assertIsNone(declared.roles["eos_token"])
+        self.assertEqual(declared.extra, ["[X]"])
 
     def test_plumb_post_condition_verified(self):
-        from model_protocol_lab.render_worker import plumb_declared_specials
+        from model_protocol_lab.render_worker import (
+            DeclaredSpecials,
+            plumb_declared_specials,
+        )
 
         class Stubborn:
             def __init__(self):
@@ -470,7 +477,15 @@ class DeclarationShapeBranchTests(unittest.TestCase):
                     object.__setattr__(self, name, value)
 
         with self.assertRaises(ValueError) as ctx:
-            plumb_declared_specials(Stubborn(), {"eos_token": "[EOS]"}, [])
+            plumb_declared_specials(
+                Stubborn(),
+                DeclaredSpecials(
+                    roles={"eos_token": "[EOS]"},
+                    extra=[],
+                    model_specific=[],
+                    added_tokens=[],
+                ),
+            )
         self.assertEqual(str(ctx.exception), "special_tokens_unplumbable")
 
         class NoExtra:
@@ -481,7 +496,10 @@ class DeclarationShapeBranchTests(unittest.TestCase):
                 return 0
 
         with self.assertRaises(ValueError) as ctx:
-            plumb_declared_specials(NoExtra(), {}, ["[EXTRA]"])
+            plumb_declared_specials(
+                NoExtra(),
+                DeclaredSpecials(roles={}, extra=["[EXTRA]"], model_specific=[], added_tokens=[]),
+            )
         self.assertEqual(str(ctx.exception), "special_tokens_unplumbable")
 
     def test_jinja_unreadable_and_too_large(self):
@@ -505,7 +523,10 @@ class DeclarationShapeBranchTests(unittest.TestCase):
         self.assertEqual(out["status"], "unavailable")
         self.assertEqual(out["detail"], "tokenizer_config_unreadable")
 
-    def test_blank_jinja_falls_back_to_config(self):
+    def test_blank_jinja_is_verbatim_not_config_fallback(self):
+        # BH18-1 correction: serving renders a whitespace
+        # chat_template.jinja verbatim; the pre-fix fallback
+        # rendered the config template serving never produces.
         with tempfile.TemporaryDirectory() as tmp:
             root = _write_checkpoint(
                 Path(tmp) / "ckpt",
@@ -516,7 +537,7 @@ class DeclarationShapeBranchTests(unittest.TestCase):
             out = tok.apply_chat_template(
                 [{"role": "user", "content": "hello"}], tokenize=False, add_generation_prompt=False
             )
-        self.assertTrue(out.startswith("CFG"))
+        self.assertEqual(out, "   ")
 
     def test_symlinked_config_fails_closed(self):
         import os

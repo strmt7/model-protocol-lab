@@ -3986,8 +3986,13 @@ def _load_hf_tokenizer(model_dir: Path) -> Any:
     on disk."""
     from transformers import AutoTokenizer
 
-    return AutoTokenizer.from_pretrained(  # nosec B615 -- local_files_only, no download occurs
-        str(model_dir), local_files_only=True
+    # trust_remote_code=False is explicit: without it, a checkpoint
+    # declaring auto_map/tokenizer_class makes transformers prompt
+    # to run checkpoint code (BH18 lead) -- the lab never executes
+    # checkpoint code, and the prompt is a hang surface in
+    # automation. token=None keeps ambient credentials out.
+    return AutoTokenizer.from_pretrained(  # nosec B615 -- local only, no remote code
+        str(model_dir), local_files_only=True, trust_remote_code=False, token=None
     )
 
 

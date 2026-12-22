@@ -1243,13 +1243,27 @@ class TemplateConformanceTests(_TmpTestCase, unittest.TestCase):
         self.assertEqual(result["diffs"], [])
 
     def test_no_chat_template_declared(self) -> None:
-        """Test no chat template in config."""
-        for config in ({}, {"chat_template": ""}, {"chat_template": "   "}, {"chat_template": 42}):
+        """Test no chat template in config.
+
+        BH18-1: only an absent or explicit-null declaration reads
+        no_template_declared (serving parity). A blank string is a
+        declared template serving renders verbatim, so the firewall
+        denies it; a non-string declaration is unreadable. Neither
+        may masquerade as absence and skip the scan.
+        """
+        cases = (
+            ({}, "no_template_declared", "no_chat_template_declared"),
+            ({"chat_template": None}, "no_template_declared", "no_chat_template_declared"),
+            ({"chat_template": ""}, "denied", "template_firewall_denied"),
+            ({"chat_template": "   "}, "denied", "template_firewall_denied"),
+            ({"chat_template": 42}, "unavailable", "chat_template_unreadable"),
+        )
+        for config, status, detail in cases:
             with self.subTest(config=config):
                 root = self.ckpt(raw_files={"tokenizer_config.json": json.dumps(config).encode()})
                 result = doctor_mod.template_conformance(root, *self._formats_cases())
-                self.assertEqual(result["status"], "no_template_declared")
-                self.assertEqual(result["detail"], "no_chat_template_declared")
+                self.assertEqual(result["status"], status)
+                self.assertEqual(result["detail"], detail)
 
     def test_oversized_template_unavailable(self) -> None:
         """Test oversized template unavailable."""

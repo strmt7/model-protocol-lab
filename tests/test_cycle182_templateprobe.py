@@ -542,7 +542,10 @@ class DriverTests(unittest.TestCase):
                 encoding="utf-8",
             )
             section = template_probe_section(root)
-        self.assertEqual(section["status"], "no_template")
+        # BH18-1: a declared named template with no default is
+        # unavailable (chat_template_no_default), never no_template:
+        # serving declares templates here and refuses to render.
+        self.assertEqual(section["status"], "unavailable")
 
     def test_allowed_but_unloadable_maps_to_tokenizer_load_failed(self):
         """Test allowed but unloadable maps to tokenizer load failed."""

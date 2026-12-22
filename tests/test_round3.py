@@ -312,12 +312,17 @@ class TemplateConformanceTests(unittest.TestCase):
         self.assertEqual(outcome["status"], "no_template_declared")
         self.assertEqual(outcome["detail"], "no_chat_template_declared")
 
-    def test_blank_template_reports_no_template_declared(self):
-        """Test blank template reports no template declared."""
+    def test_blank_template_is_denied_not_absent(self):
+        """Test blank template is denied, not absent (BH18-1).
+
+        Serving renders a whitespace template verbatim; reporting
+        no_template_declared would skip the firewall scan.
+        """
         with TemporaryDirectory() as tmp:
             write_template_model_dir(Path(tmp), template="   ")
             outcome = template_conformance(tmp, (CATALOG["llama3"],), (llama_case("hi"),))
-        self.assertEqual(outcome["status"], "no_template_declared")
+        self.assertEqual(outcome["status"], "denied")
+        self.assertEqual(outcome["detail"], "template_firewall_denied")
 
     def test_missing_model_dir_is_unavailable_not_a_crash(self):
         """Test missing model dir is unavailable not a crash."""

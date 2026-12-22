@@ -1628,10 +1628,15 @@ class LocalHFBackend:
                     return None
                 return _read_json(_member(root, name))
 
-            declared_roles, _declared_extra = declared_specials_from_docs(
-                _declaration_doc("tokenizer_config.json"),
-                _declaration_doc("special_tokens_map.json"),
+            _config_doc = _declaration_doc("tokenizer_config.json")
+            # Serving skips special_tokens_map.json entirely when
+            # the config carries added_tokens_decoder (BH18-1).
+            _map_doc = (
+                None
+                if _config_doc is not None and "added_tokens_decoder" in _config_doc
+                else _declaration_doc("special_tokens_map.json")
             )
+            declared_roles = declared_specials_from_docs(_config_doc, _map_doc).roles
             declared_eos = declared_roles.get("eos_token")
             if type(declared_eos) is str and declared_eos:
                 # Vocabulary membership, not convert_tokens_to_ids:

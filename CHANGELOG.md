@@ -6,6 +6,28 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 274, wave-18 repairs BH18-1 + trust_remote_code lead — 2026-12-22)
+
+- Specials/template parity with the transformers 5.27.1 serving
+  load completed (BH18-1): additional_special_tokens in
+  tokenizer_config and extra_special_tokens in
+  special_tokens_map now register with serving list precedence
+  (extra lists merge config-then-map; additional converts only
+  when no extra list survives); a null role in the map overrides
+  the config declaration; empty/whitespace chat templates render
+  verbatim instead of falling back or reading as absent;
+  dict/list-form chat_template resolves its default entry (a
+  defaultless declaration reports chat_template_no_default, never
+  no template, so the firewall scans the real default);
+  added_tokens_decoder entries register in declared-id order
+  (and their presence makes the map unread, as in serving);
+  model-specific *_token declarations and the dict form of
+  extra_special_tokens register in serving order. Two cycle-251
+  tests that pinned the divergent behaviour are corrected with
+  the serving spec cited. The vLLM arm's tokenizer load now pins
+  trust_remote_code=False and token=None explicitly: without the
+  pin an auto_map checkpoint prompts to run checkpoint code.
+
 ### Changed (cycle 273, dependency window #59-#68 — 2026-12-22)
 
 - transformers 5.24.1 -> 5.27.1 in the dev-hf and cocoindex

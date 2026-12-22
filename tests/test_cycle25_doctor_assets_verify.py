@@ -389,8 +389,17 @@ def oracle_template_conformance_status(model_path: str | Path) -> tuple[str, str
         except ValueError:
             return ("unavailable", "tokenizer_config_unreadable")
         template = config_doc.get("chat_template")
-        if type(template) is not str or not template.strip():
+        if template is None:
             return ("no_template_declared", "no_chat_template_declared")
+        if type(template) is not str:
+            # BH18-1: a declared non-string template is unreadable,
+            # never absent (serving raises at render).
+            return ("unavailable", "chat_template_unreadable")
+        if not template.strip():
+            # BH18-1: serving renders a blank template verbatim; the
+            # firewall denies it (no assistant boundary), it is not
+            # an absent declaration.
+            return ("denied", "template_firewall_denied")
         if len(template) > _TEMPLATE_CAP:
             return ("unavailable", "chat_template_too_large")
         from transformers import PreTrainedTokenizerFast  # noqa: F401 -- presence probe
@@ -1348,12 +1357,12 @@ class TemplateConformanceDifferentialTests(unittest.TestCase):
             (
                 "blank-template",
                 {"chat_template": "   "},
-                ("no_template_declared", "no_chat_template_declared"),
+                ("denied", "template_firewall_denied"),
             ),
             (
                 "non-string-template",
                 {"chat_template": 123},
-                ("no_template_declared", "no_chat_template_declared"),
+                ("unavailable", "chat_template_unreadable"),
             ),
             (
                 "oversized-template",

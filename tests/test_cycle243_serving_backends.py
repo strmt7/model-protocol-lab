@@ -5564,7 +5564,12 @@ class CliStackValidationTests(ServingBackendsTestBase):
         # The product hands over str(path): the platform spelling of
         # the same path, not a POSIX literal (RR-18 follow-up).
         self.assertEqual(calls["path"], str(Path("/ckpt")))
-        self.assertEqual(calls["kwargs"], {"local_files_only": True})
+        # BH18 lead: trust_remote_code=False is pinned explicitly --
+        # without it an auto_map checkpoint prompts to run code.
+        self.assertEqual(
+            calls["kwargs"],
+            {"local_files_only": True, "trust_remote_code": False, "token": None},
+        )
 
     def test_vllm_arm_rejections_construct_nothing(self) -> None:
         saved = _fake_vllm_module({})

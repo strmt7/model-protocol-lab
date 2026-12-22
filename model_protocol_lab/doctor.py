@@ -42,6 +42,7 @@ from .core import (
 from .datasets import load_dataset
 from .fixtures import _extract_special_tokens, audit_special_token_literals
 from .render_worker import (
+    DeclaredSpecials,
     RenderSession,
     WorkerUnavailable,
     declared_specials_from_docs,
@@ -124,33 +125,98 @@ def _optional_json_doc(root: Path, name: str) -> dict[str, Any] | None:
         raise StackUnavailableError("tokenizer_config_unreadable") from None
 
 
-def _resolve_declared_specials(root: Path) -> tuple[dict[str, str | None], list[str]]:
+def _resolve_declared_specials(root: Path) -> DeclaredSpecials:
     """Declared specials from tokenizer_config + special_tokens_map.
 
-    Raises ``ValueError`` with a fixed code
+    Raises ``StackUnavailableError`` with a fixed code
     (``tokenizer_config_unreadable`` / ``special_tokens_unplumbable``)
-    on any present-but-invalid declaration surface.
+    on any present-but-invalid declaration surface. A config
+    carrying ``added_tokens_decoder`` makes the serving load skip
+    ``special_tokens_map.json`` entirely, so the map is not even
+    read then (BH18-1).
     """
     config_doc = _optional_json_doc(root, "tokenizer_config.json")
+    if config_doc is not None and "added_tokens_decoder" in config_doc:
+        return declared_specials_from_docs(config_doc, None)
     map_doc = _optional_json_doc(root, "special_tokens_map.json")
     return declared_specials_from_docs(config_doc, map_doc)
+
+
+def _template_from_config_value(value: Any) -> tuple[str | None, str]:
+    """The default template of a config ``chat_template`` value.
+
+    Serving accepts a string (verbatim, empty/whitespace included),
+    a dict of named templates, and the legacy list of
+    ``{"name", "template"}`` dicts; renders use the ``default``
+    entry and refuse when none exists (execute-verified, BH18-1).
+    A declared-but-defaultless template is
+    ``chat_template_no_default``, never ``no_chat_template_declared``:
+    reporting absence would skip the firewall/conformance scan of a
+    checkpoint that does declare templates.
+    """
+    if value is None:
+        # Serving treats an explicit null as no template declared
+        # (execute-verified, BH18-1).
+        return None, "no_chat_template_declared"
+    if type(value) is str:
+        if len(value) > _CHAT_TEMPLATE_MAX_CHARS:
+            return None, "chat_template_too_large"
+        return value, ""
+    named: dict[str, Any] | None = None
+    if type(value) is dict:
+        named = value
+    elif type(value) is list:
+        named = {}
+        for entry in value:
+            if (
+                type(entry) is not dict
+                or type(entry.get("name")) is not str
+                or "template" not in entry
+            ):
+                return None, "chat_template_unreadable"
+            named[entry["name"]] = entry["template"]
+    if named is not None:
+        if "default" not in named:
+            return None, "chat_template_no_default"
+        default = named["default"]
+        if type(default) is not str:
+            return None, "chat_template_unreadable"
+        if len(default) > _CHAT_TEMPLATE_MAX_CHARS:
+            return None, "chat_template_too_large"
+        return default, ""
+    return None, "chat_template_unreadable"
 
 
 def _resolve_chat_template(root: Path) -> tuple[str | None, str]:
     """The checkpoint's chat template and its declaration detail.
 
-    A standalone ``chat_template.jinja`` wins over the
-    ``tokenizer_config.json`` string (execute-verified against the
-    serving load, BH17-31); the file is read through the member
-    discipline with a bounded strict-UTF-8 read. Returns
-    ``(template, "")`` or ``(None, detail)`` where detail is
-    ``no_chat_template_declared``, ``chat_template_too_large`` or
-    ``chat_template_unreadable``. A present-but-invalid
-    tokenizer_config raises ``tokenizer_config_unreadable``.
+    Template files win over the config value (execute-verified
+    against the serving load, BH17-31): ``chat_template.jinja`` is
+    the default template verbatim (empty/whitespace included,
+    BH18-1), and any ``chat_template_<name>.jinja`` sibling makes
+    the declaration a named set whose default is that file or
+    absent. The config value may be a string, a dict of named
+    templates, or the legacy list form; renders use ``default``.
+    Returns ``(template, "")`` or ``(None, detail)`` where detail is
+    ``no_chat_template_declared``, ``chat_template_no_default``,
+    ``chat_template_too_large`` or ``chat_template_unreadable``. A
+    present-but-invalid tokenizer_config raises
+    ``tokenizer_config_unreadable``.
     """
     config_doc = _optional_json_doc(root, "tokenizer_config.json")
     jinja = root / "chat_template.jinja"
-    if jinja.exists() or jinja.is_symlink():
+    has_default_file = jinja.exists() or jinja.is_symlink()
+    has_named_file = (
+        any(
+            entry.name.startswith("chat_template_")
+            and entry.name.endswith(".jinja")
+            and entry.name != "chat_template.jinja"
+            for entry in root.iterdir()
+        )
+        if root.is_dir()
+        else False
+    )
+    if has_default_file:
         try:
             path = _member(root, "chat_template.jinja")
             with os.fdopen(_open_regular_read(path), "rb") as stream:
@@ -163,14 +229,12 @@ def _resolve_chat_template(root: Path) -> tuple[str | None, str]:
             return None, "chat_template_unreadable"
         if len(text) > _CHAT_TEMPLATE_MAX_CHARS:
             return None, "chat_template_too_large"
-        if text.strip():
-            return text, ""
-    template = config_doc.get("chat_template") if config_doc is not None else None
-    if type(template) is str and template.strip():
-        if len(template) > _CHAT_TEMPLATE_MAX_CHARS:
-            return None, "chat_template_too_large"
-        return template, ""
-    return None, "no_chat_template_declared"
+        return text, ""
+    if has_named_file:
+        return None, "chat_template_no_default"
+    if config_doc is None or "chat_template" not in config_doc:
+        return None, "no_chat_template_declared"
+    return _template_from_config_value(config_doc["chat_template"])
 
 
 #: Fixed-vocabulary codes ``_build_primary_tokenizer`` may raise as
@@ -987,7 +1051,8 @@ def template_conformance(
         root = _directory(model_path)
         try:
             template, detail = _resolve_chat_template(root)
-            roles, extra = _resolve_declared_specials(root)
+            declared = _resolve_declared_specials(root)
+            roles, extra = declared.roles, declared.extra
         except ValueError as exc:
             # A present-but-invalid declaration surface fails closed
             # (BH17-27); it is not "no template declared".
@@ -1029,6 +1094,8 @@ def template_conformance(
             cls_token=roles["cls_token"],
             mask_token=roles["mask_token"],
             extra_special_tokens=tuple(extra),
+            model_specific_special_tokens=tuple(declared.model_specific),
+            added_tokens=tuple(declared.added_tokens),
             budget_s=_RENDER_CPU_BUDGET_S,
         )
         try:
@@ -1177,7 +1244,8 @@ def template_probe_section(
         if template is None:
             section["detail"] = "tokenizer_load_failed"
             return section
-        roles, extra = _resolve_declared_specials(root)
+        declared = _resolve_declared_specials(root)
+        roles, extra = declared.roles, declared.extra
         section["template_sha256"] = hashlib.sha256(template.encode("utf-8")).hexdigest()
         section["sentinel_in_template_source"] = any(
             sentinel in template for sentinel in tp.all_sentinels()
@@ -1198,6 +1266,8 @@ def template_probe_section(
                 cls_token=roles["cls_token"],
                 mask_token=roles["mask_token"],
                 extra_special_tokens=tuple(extra),
+                model_specific_special_tokens=tuple(declared.model_specific),
+                added_tokens=tuple(declared.added_tokens),
                 budget_s=_RENDER_CPU_BUDGET_S,
             )
             session.start()
@@ -1497,8 +1567,7 @@ def _build_primary_tokenizer(root: Path) -> Any:
     # to an unplumbed tokenizer. Measurement encodes use
     # add_special_tokens=False; registered specials match
     # atomically there exactly as they do under serving.
-    roles, extra = _resolve_declared_specials(root)
-    plumb_declared_specials(result, roles, extra)
+    plumb_declared_specials(result, _resolve_declared_specials(root))
     # Serving parity for the template itself: the serving load
     # attaches the declared chat template (config string or
     # standalone .jinja, BH17-31); a bare load leaves it unset, so
