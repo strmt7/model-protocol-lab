@@ -6,6 +6,36 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 273, dependency window #59-#68 — 2026-12-22)
+
+- transformers 5.24.1 -> 5.27.1 in the dev-hf and cocoindex
+  locks, clearing GHSA-p9cj-vqc4-6qf6 / CVE-2026-145808
+  (fixed in 5.25.0) that turned the CI dependency-audit job
+  red. transformers >=5.25 requires kernels unconditionally,
+  so kernels 0.19.3 and its tomlkit 0.15.3 requirement join
+  both locks as new pins; closure proven on the
+  Python 3.11/3.12/3.13 x Linux/Windows marker grid.
+  huggingface_hub 2.6.0 -> 2.7.0 in dev-hf, cocoindex, and
+  crawl4ai. litellm 1.112.2 -> 1.113.4 in the cocoindex
+  lock; cocoindex itself stays at 1.0.26 because pinned
+  cocoindex-code 0.2.44 requires cocoindex<1.1.0. playwright
+  1.65.3 -> 1.66.0 and soupsieve 4.1.4 -> 4.1.5 in the
+  crawl4ai lock (header corrected to the crawl4ai==0.9.5 pin
+  truth). backrefs 8.3.2, idna 3.22, platformdirs 4.14.10,
+  and pymdown-extensions 14.0 in the docs lock. From the
+  torch-runtime group, cuda-bindings 13.5.1 and
+  nvidia-nvjitlink 13.5.79 land; the other fifteen stay
+  blocked by torch 2.16.0's exact CUDA pins, cuda-toolkit
+  13.2.2's exact-prefix component pins, and sympy 1.14.0's
+  mpmath<1.4 cap, each proven by resolver arms. typer
+  0.29.3 stays out of dev-hf (requires pydantic, absent
+  there) and vllm stays at 0.33.0 (0.35.0 caps
+  setuptools<81, still excluding the fixed releases).
+  codeql-action moves to v4.39.6 (SHA verified against the
+  tag) and ruff to 0.17.7 across pre-commit, pylock, and
+  the dev locks (one coupled version). Hash-truth manifest
+  refreshed in the same push.
+
 ### Changed (cycle 272, A5 section-variable scaffold — 2026-12-21)
 
 - The last probe families join the table-drive

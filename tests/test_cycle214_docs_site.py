@@ -108,7 +108,7 @@ class TestDocsToolchain(unittest.TestCase):
         text = (REPO_ROOT / "requirements-docs.txt").read_text(encoding="utf-8")
         self.assertIn("mkdocs==1.6.1", text)
         self.assertIn("mkdocs-material==9.8.2", text)
-        self.assertIn("pymdown-extensions==13.1.2", text)
+        self.assertIn("pymdown-extensions==14.0", text)
 
     def test_wheel_runtime_dependencies_stay_zero(self):
         # The docs toolchain must never leak into the shipped package.

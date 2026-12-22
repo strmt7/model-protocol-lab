@@ -77,9 +77,9 @@ _EXPECTED_ACTIONS = {
     "actions/upload-artifact": ("cf430e030ddbb5b0abf93d22962f4752f3646cd9", "v7.0.2"),
     "actions/upload-pages-artifact": ("fc324d3547104276b827a68afc52ff2a11cc49c9", "v5.0.0"),
     "codecov/codecov-action": ("303a32d7a59b442fa8d48b6a1cc6825c09c847a5", "v7.1.1"),
-    "github/codeql-action/analyze": ("915412ff23e8b7659517e607487dbeae018f2934", "v4.39.5"),
-    "github/codeql-action/init": ("915412ff23e8b7659517e607487dbeae018f2934", "v4.39.5"),
-    "github/codeql-action/upload-sarif": ("915412ff23e8b7659517e607487dbeae018f2934", "v4.39.5"),
+    "github/codeql-action/analyze": ("819595899d1cfe1cc8699600736abce75d59edb3", "v4.39.6"),
+    "github/codeql-action/init": ("819595899d1cfe1cc8699600736abce75d59edb3", "v4.39.6"),
+    "github/codeql-action/upload-sarif": ("819595899d1cfe1cc8699600736abce75d59edb3", "v4.39.6"),
     "ossf/scorecard-action": ("23f22cd43608bae7a1f1fa2603d7314dee9538a5", "v2.6.0"),
     "pypa/gh-action-pypi-publish": ("7245906fb61fa33a13554f9d5fb856fe61758086", "release/v1"),
 }
