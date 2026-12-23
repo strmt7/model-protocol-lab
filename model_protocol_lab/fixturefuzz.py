@@ -9,10 +9,13 @@ coverage-guided and does not evolve: the seed only varies mutator
 parameters (lengths, padding), never which outcome a case expects, so
 a run is byte-for-byte reproducible from its seed.
 
-Fail-closed vocabulary: a case outcome is ``accept``, ``reject`` (any
-``ValueError``), or ``accept_warn`` (CSV only: the loader returns and
-names the fixture in its empty-``expected`` list). A case that escapes
-with anything but ``ValueError`` is a ``crash`` finding; a case whose
+Fail-closed vocabulary: a case outcome is ``accept``, ``reject``, or
+``accept_warn`` (CSV only: the loader returns and names the fixture in
+its empty-``expected`` list). Every reject case pins the exact
+exception family the contract requires (BH18-5): a rejection by the
+wrong family -- or by a foreign ``ValueError`` subclass such as a
+codec leak -- is a finding, never a pass. A case that escapes with
+anything but ``ValueError`` is a ``crash`` finding; a case whose
 outcome differs from the table is a finding, never a pass.
 """
 
@@ -23,12 +26,13 @@ import os
 import sys
 import tempfile
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from . import platform_caps
 from .core import (
+    InternalInvariantError,
     InvalidInputError,
     LabValueError,
     Split,
@@ -49,6 +53,22 @@ TARGETS = ("json", "csv", "json_file", "csv_file")
 OUTCOMES = ("accept", "reject", "accept_warn")
 FILE_KINDS = ("regular", "directory", "missing", "fifo", "symlink")
 _STORED_FIELDS = ("id", "group", "expected", "content", "content_last")
+# Exact exception types a reject case may pin (BH18-5): the lab
+# taxonomy families plus the two interpreter-owned rejections the
+# loaders deliberately let through (JSON syntax, int-digit limit).
+_FAMILY_PINS = frozenset(
+    {
+        "InvalidInputError",
+        "ProtocolViolationError",
+        "StackUnavailableError",
+        "AdmissionError",
+        "BudgetRefusalError",
+        "ResumeIdentityError",
+        "InternalInvariantError",
+        "JSONDecodeError",
+        "ValueError",
+    }
+)
 
 ParseJson = Callable[[str], Split]
 ParseCsv = Callable[[str], "tuple[Split, list[str]]"]
@@ -67,10 +87,16 @@ class FuzzCase:
     comparison is against the decoded value -- JSON escapes resolved,
     CSV quoting removed -- never the raw source bytes.
     ``message_pin`` strengthens a ``reject`` case: the exception must
-    be exactly ``ValueError`` and its message must contain the pin.
-    Pins are used only where the loaders' wording is their own fixed
-    vocabulary; interpreter-owned messages (JSON syntax, nesting)
-    are deliberately unpinned because they vary by version.
+    be exactly ``ValueError`` (or a lab taxonomy family) and its
+    message must contain the pin. Message pins are used only where
+    the loaders' wording is their own fixed vocabulary;
+    interpreter-owned messages (JSON syntax, nesting) are
+    deliberately unpinned because they vary by version.
+    ``family_pin`` names the exact exception type a ``reject`` case
+    requires -- a lab taxonomy family, or the interpreter-owned
+    ``JSONDecodeError`` / plain ``ValueError`` where the rejection
+    is stdlib's own. Every corpus reject case carries one (BH18-5);
+    a wrong-family rejection does not conform.
     """
 
     name: str
@@ -79,6 +105,7 @@ class FuzzCase:
     expected: str
     clause: str
     message_pin: str | None = None
+    family_pin: str | None = None
     stored: tuple[str, int, str, str] | None = None
     counts: tuple[int, int] | None = None
     warn_id: str | None = None
@@ -104,6 +131,10 @@ class FuzzCase:
             raise InvalidInputError(f"{self.name}: accept_warn needs the csv target and a warn_id")
         if self.message_pin is not None and self.expected != "reject":
             raise InvalidInputError(f"{self.name}: message_pin only applies to reject cases")
+        if self.family_pin is not None and (
+            self.expected != "reject" or self.family_pin not in _FAMILY_PINS
+        ):
+            raise InvalidInputError(f"{self.name}: malformed family_pin {self.family_pin!r}")
         if self.stored is not None:
             partition, _index, field, _value = self.stored
             if partition not in ("search", "held_out") or field not in _STORED_FIELDS:
@@ -251,6 +282,8 @@ def corpus_digest(cases: tuple[FuzzCase, ...]) -> str:
         hasher.update(case.expected.encode("utf-8"))
         hasher.update(b"\x00")
         hasher.update((case.message_pin or "").encode("utf-8"))
+        hasher.update(b"\x00")
+        hasher.update((case.family_pin or "").encode("utf-8"))
         hasher.update(b"\x00")
         hasher.update(case.file_kind.encode("utf-8"))
         hasher.update(b"\x00")
@@ -420,6 +453,36 @@ def evaluate_case(
             f"expected {case.expected}, observed {observed}",
         )
     if observed == "reject":
+        if case.family_pin is not None and (exc is None or type(exc).__name__ != case.family_pin):
+            return CaseResult(
+                case.name,
+                case.target,
+                case.expected,
+                observed,
+                False,
+                "family_mismatch",
+                f"expected rejection by {case.family_pin}, "
+                f"got {type(exc).__name__ if exc is not None else 'none'}",
+            )
+        if (
+            case.family_pin is None
+            and case.message_pin is None
+            and exc is not None
+            and type(exc) is not ValueError
+            and not isinstance(exc, LabValueError)
+        ):
+            # Unpinned hand-built case: a foreign ValueError subclass
+            # (codec leak and kin) is never a contract rejection;
+            # lab families and plain ValueError still conform.
+            return CaseResult(
+                case.name,
+                case.target,
+                case.expected,
+                observed,
+                False,
+                "family_mismatch",
+                f"foreign ValueError subclass {type(exc).__name__} is not a contract rejection",
+            )
         if case.message_pin is not None:
             # A3: lab taxonomy subclasses are deliberate refusals, not
             # codec leaks; foreign ValueError subclasses still fail.
@@ -439,6 +502,8 @@ def evaluate_case(
                     f"got {type(exc).__name__}",
                 )
             detail = "rejected with the pinned message"
+        elif case.family_pin is not None:
+            detail = "rejected with the pinned family"
         else:
             detail = "rejected with ValueError"
         return CaseResult(case.name, case.target, case.expected, observed, True, "ok", detail)
@@ -1606,6 +1671,110 @@ def _file_cases() -> list[FuzzCase]:
     return cases
 
 
+# BH18-5: the exact rejection family every corpus reject case
+# requires, adjudicated per clause against the A3 taxonomy
+# (Admission = dataset admission, InvalidInput = caller input,
+# BudgetRefusal = size budget) and verified by execution against
+# the real loaders. Interpreter-owned rejections pin their stdlib
+# type. generate_cases refuses to build a corpus whose reject
+# roster and this table disagree.
+_REJECT_FAMILY_PINS: dict[str, str] = {
+    "json_nfd_twin_id": "InvalidInputError",
+    "json_nfd_twin_group": "InvalidInputError",
+    "json_nfd_twin_messages": "InvalidInputError",
+    "json_ohm_twin_messages": "InvalidInputError",
+    "json_duplicate_id_in_partition": "InvalidInputError",
+    "json_duplicate_id_cross_partition": "InvalidInputError",
+    "json_group_cross_partition": "InvalidInputError",
+    "json_identical_messages_cross_partition": "InvalidInputError",
+    "json_overlong_content": "AdmissionError",
+    "json_overlong_id": "AdmissionError",
+    "json_overlong_group": "AdmissionError",
+    "json_overlong_expected": "AdmissionError",
+    "json_missing_top_key": "AdmissionError",
+    "json_extra_top_key": "AdmissionError",
+    "json_duplicate_key_top": "AdmissionError",
+    "json_duplicate_key_nested": "AdmissionError",
+    "json_duplicate_key_escape_equivalent": "AdmissionError",
+    "json_nan_constant": "AdmissionError",
+    "json_infinity_constant": "AdmissionError",
+    "json_overflow_number": "AdmissionError",
+    "json_huge_int": "ValueError",
+    "json_deep_nesting": "AdmissionError",
+    "json_truncated": "JSONDecodeError",
+    "json_trailing_garbage": "JSONDecodeError",
+    "json_bom_prefix": "JSONDecodeError",
+    "json_empty_document": "JSONDecodeError",
+    "json_whitespace_document": "JSONDecodeError",
+    "json_top_level_list": "AdmissionError",
+    "json_wrong_type_id": "AdmissionError",
+    "json_null_expected": "AdmissionError",
+    "json_float_id": "AdmissionError",
+    "json_fixture_missing_field": "AdmissionError",
+    "json_fixture_extra_field": "AdmissionError",
+    "json_message_extra_field": "AdmissionError",
+    "json_messages_not_list": "AdmissionError",
+    "json_messages_string": "AdmissionError",
+    "json_messages_empty": "AdmissionError",
+    "json_messages_too_many": "AdmissionError",
+    "json_messages_misalternating": "AdmissionError",
+    "json_messages_end_assistant": "AdmissionError",
+    "json_blank_id": "AdmissionError",
+    "json_blank_group_nbsp": "AdmissionError",
+    "json_partition_empty": "AdmissionError",
+    "json_partition_too_many": "AdmissionError",
+    "json_oversize_document": "BudgetRefusalError",
+    "json_raw_control_content": "JSONDecodeError",
+    "json_surrogate_escape_content": "AdmissionError",
+    "json_surrogate_escape_id": "AdmissionError",
+    "json_surrogate_escape_group": "AdmissionError",
+    "json_surrogate_escape_expected": "AdmissionError",
+    "json_surrogate_low_alone": "AdmissionError",
+    "json_raw_surrogate_text": "AdmissionError",
+    "csv_bad_partition": "InvalidInputError",
+    "csv_blank_id": "InvalidInputError",
+    "csv_blank_group": "InvalidInputError",
+    "csv_duplicate_id": "InvalidInputError",
+    "csv_group_cross_partition": "InvalidInputError",
+    "csv_identical_messages_cross_partition": "InvalidInputError",
+    "csv_nfd_twin_id": "InvalidInputError",
+    "csv_bad_header_case": "InvalidInputError",
+    "csv_bom_header": "InvalidInputError",
+    "csv_header_trailing_empty_column": "InvalidInputError",
+    "csv_message_columns_out_of_order": "InvalidInputError",
+    "csv_message_columns_too_many": "InvalidInputError",
+    "csv_message_columns_none": "InvalidInputError",
+    "csv_overlong_cell": "BudgetRefusalError",
+    "csv_overlong_id": "BudgetRefusalError",
+    "csv_overlong_group": "BudgetRefusalError",
+    "csv_overlong_expected": "BudgetRefusalError",
+    "csv_first_message_empty": "InvalidInputError",
+    "csv_gap_then_content": "InvalidInputError",
+    "csv_ends_with_assistant": "InvalidInputError",
+    "csv_too_many_rows": "BudgetRefusalError",
+    "csv_partition_too_many": "BudgetRefusalError",
+    "csv_missing_partition": "InvalidInputError",
+    "csv_field_over_parser_limit": "BudgetRefusalError",
+    "csv_bare_cr_endings": "InvalidInputError",
+    "csv_extra_cells_in_row": "InvalidInputError",
+    "csv_lone_surrogate_cell": "InvalidInputError",
+    "csv_empty_document": "InvalidInputError",
+    "csv_whitespace_only_document": "InvalidInputError",
+    "jfile_invalid_utf8": "AdmissionError",
+    "jfile_cesu_surrogate_bytes": "AdmissionError",
+    "jfile_bom_bytes": "JSONDecodeError",
+    "jfile_oversize": "BudgetRefusalError",
+    "jfile_directory": "InvalidInputError",
+    "jfile_missing": "InvalidInputError",
+    "jfile_fifo": "InvalidInputError",
+    "cfile_invalid_utf8": "AdmissionError",
+    "cfile_oversize": "BudgetRefusalError",
+    "cfile_directory": "InvalidInputError",
+    "cfile_missing": "InvalidInputError",
+    "cfile_fifo": "InvalidInputError",
+}
+
+
 def generate_cases(seed: int = 0) -> tuple[FuzzCase, ...]:
     """Generate the published loader-conformance corpus.
 
@@ -1627,4 +1796,17 @@ def generate_cases(seed: int = 0) -> tuple[FuzzCase, ...]:
     """
     if type(seed) is not int:
         raise InvalidInputError("fixture-fuzz seed must be an int")
-    return tuple(_json_cases(seed) + _csv_cases(seed) + _file_cases())
+    cases = _json_cases(seed) + _csv_cases(seed) + _file_cases()
+    pinned: list[FuzzCase] = []
+    for case in cases:
+        if case.expected != "reject":
+            pinned.append(case)
+            continue
+        family = _REJECT_FAMILY_PINS.get(case.name)
+        if family is None:
+            raise InternalInvariantError(f"{case.name}: reject case has no family pin")
+        pinned.append(replace(case, family_pin=family))
+    stale = set(_REJECT_FAMILY_PINS) - {case.name for case in cases}
+    if stale:
+        raise InternalInvariantError(f"family pins for unknown cases: {sorted(stale)}")
+    return tuple(pinned)

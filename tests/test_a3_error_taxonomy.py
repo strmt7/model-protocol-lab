@@ -7787,6 +7787,12 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
         (
             "__post_init__",
             "fstring",
+            "{}: malformed family_pin {}",
+            "InvalidInputError",
+        ),
+        (
+            "__post_init__",
+            "fstring",
             "{}: malformed stored check {}",
             "InvalidInputError",
         ),
@@ -7801,6 +7807,18 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "literal",
             "fixture-fuzz seed must be an int",
             "InvalidInputError",
+        ),
+        (
+            "generate_cases",
+            "fstring",
+            "{}: reject case has no family pin",
+            "InternalInvariantError",
+        ),
+        (
+            "generate_cases",
+            "fstring",
+            "family pins for unknown cases: {}",
+            "InternalInvariantError",
         ),
     ),
     # BH18-10: the kernel module postdates A3; its one family site

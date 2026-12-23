@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 277, wave-18 repairs BH18-5 — 2026-12-22)
+
+- `fixtures fuzz` reject cases now pin the exact exception family
+  the contract requires. Previously 72 of 93 reject cases conformed
+  on any `ValueError` — a codec leak or a refusal for a different
+  reason than the clause under test read as a pass. Every corpus
+  reject case carries a `family_pin` adjudicated per clause against
+  the error taxonomy (interpreter-owned rejections pin
+  `JSONDecodeError` / plain `ValueError`); a wrong-family rejection
+  is a `family_mismatch` finding, a foreign `ValueError` subclass
+  fails even unpinned, and corpus generation refuses a reject
+  roster that disagrees with the pin table. The corpus digest now
+  covers the family pins.
+
 ### Fixed (cycle 276, wave-18 repairs BH18-3/4/10 — 2026-12-22)
 
 - Pin discrimination restored where wave 18 proved mutants walked

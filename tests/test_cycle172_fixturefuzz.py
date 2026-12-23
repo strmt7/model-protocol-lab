@@ -233,6 +233,71 @@ class ClassificationTests(unittest.TestCase):
         self.assertTrue(result.conform)
         self.assertEqual(result.detail, "rejected with the pinned message")
 
+    def test_family_mismatch_wrong_lab_family(self):
+        # BH18-5: a rejection by the wrong taxonomy family is a
+        # finding, not a pass.
+        def wrong_family(_text):
+            raise InvalidInputError("caller input, not admission")
+
+        case = _case(expected="reject", family_pin="AdmissionError")
+        result = _eval(case, parse_json=wrong_family)
+        self.assertEqual(result.kind, "family_mismatch")
+        self.assertFalse(result.conform)
+
+    def test_family_pin_conforms_on_exact_family(self):
+        def pinned(_text):
+            raise AdmissionError("dataset refused admission")
+
+        case = _case(expected="reject", family_pin="AdmissionError")
+        result = _eval(case, parse_json=pinned)
+        self.assertTrue(result.conform)
+        self.assertEqual(result.detail, "rejected with the pinned family")
+
+    def test_family_mismatch_foreign_subclass_unpinned(self):
+        # BH18-5: even without a pin, a foreign ValueError subclass
+        # (codec leak) is not a contract rejection.
+        def codec(_text):
+            raise UnicodeEncodeError("utf-8", "x", 0, 1, "surrogates not allowed")
+
+        result = _eval(_case(expected="reject"), parse_json=codec)
+        self.assertEqual(result.kind, "family_mismatch")
+        self.assertFalse(result.conform)
+
+    def test_every_corpus_reject_case_is_family_pinned(self):
+        for seed in (0, 1, 7):
+            cases = ff.generate_cases(seed)
+            rejects = [c for c in cases if c.expected == "reject"]
+            self.assertEqual(len(rejects), 93)
+            self.assertTrue(all(c.family_pin for c in rejects))
+            self.assertTrue(all(c.family_pin is None for c in cases if c.expected != "reject"))
+
+    def test_generate_cases_refuses_pin_table_drift(self):
+        # The pin table and the reject roster must agree exactly;
+        # drift in either direction is an internal invariant break.
+        import unittest.mock as mock
+
+        from model_protocol_lab.core import InternalInvariantError
+
+        shrunk = dict(ff._REJECT_FAMILY_PINS)
+        shrunk.pop("json_truncated")
+        with (
+            mock.patch.object(ff, "_REJECT_FAMILY_PINS", shrunk),
+            self.assertRaises(InternalInvariantError),
+        ):
+            ff.generate_cases(0)
+        grown = dict(ff._REJECT_FAMILY_PINS, json_no_such_case="AdmissionError")
+        with (
+            mock.patch.object(ff, "_REJECT_FAMILY_PINS", grown),
+            self.assertRaises(InternalInvariantError),
+        ):
+            ff.generate_cases(0)
+
+    def test_rejects_malformed_family_pin(self):
+        with self.assertRaises(ValueError):
+            _case(expected="reject", family_pin="UnicodeEncodeError")
+        with self.assertRaises(ValueError):
+            _case(expected="accept", family_pin="AdmissionError")
+
     def test_unpinned_reject_conforms_any_wording(self):
         def anywording(_text):
             raise ValueError("wording that belongs to the interpreter")
@@ -495,6 +560,24 @@ class FixtureFuzzMutationGateTests(unittest.TestCase):
         self._run_gate(
             "pin_ignored",
             "case.message_pin not in str(exc)",
+            "False",
+            scenario,
+        )
+
+    def test_mutant_family_pin_ignored_caught(self):
+        def scenario(mod):
+            def wrong_family(_text):
+                raise InvalidInputError("wrong family")
+
+            case = mod.FuzzCase("n", "json", "x", "reject", "c", family_pin="AdmissionError")
+            with tempfile.TemporaryDirectory(prefix="c172_g2b_") as tmp:
+                result = mod.evaluate_case(case, Path(tmp), parse_json=wrong_family)
+            assert result.kind == "family_mismatch", result
+            assert not result.conform
+
+        self._run_gate(
+            "family_pin_ignored",
+            "type(exc).__name__ != case.family_pin",
             "False",
             scenario,
         )

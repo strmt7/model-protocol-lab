@@ -34,7 +34,10 @@ refused with `ValueError`; valid input is accepted exactly as written
 Outcomes:
 
 - `accept` — the loader returns normally.
-- `reject` — the loader raises `ValueError` (any message).
+- `reject` — the loader raises the case's pinned exception family
+  (a lab taxonomy family, or the interpreter-owned
+  `JSONDecodeError` / plain `ValueError` where the rejection is
+  stdlib's own; any message).
 - `accept_warn` — CSV only: the loader returns normally *and* the
   fixture is named in the returned empty-`expected` list (the
   documented vacuous-pass warning channel).
@@ -43,7 +46,9 @@ A case whose observed outcome differs is a **finding**, classified:
 
 - `crash` — a non-`ValueError` exception escaped the loader;
 - `unexpected_accept` / `unexpected_reject` — the outcome flipped;
-- `warning_mismatch` — the warning channel disagreed.
+- `warning_mismatch` — the warning channel disagreed;
+- `family_mismatch` — rejected, but by the wrong exception family
+  (or a foreign `ValueError` subclass such as a codec leak).
 
 ## 2. Corpus
 
@@ -136,7 +141,12 @@ surrogate messages), the case asserts the exception is exactly
 `ValueError` and the message contains the pinned text. Everywhere
 else (JSON syntax errors, nesting) only the `ValueError` class is
 asserted — those messages are the interpreter's and vary by version
-(red-team B3).
+(red-team B3). Since cycle 277 every reject case additionally
+carries a **family pin**: the exact exception type the contract
+requires, adjudicated per clause against the error taxonomy. A
+wrong-family rejection — the loader refusing for a different reason
+than the clause under test — is a `family_mismatch` finding, never
+a pass.
 
 The corpus digest is SHA-256 over the canonical case list (names,
 targets, payloads); it is reported with every run so two runs can be
