@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 278, wave-18 repairs BH18-6/7/13 — 2026-12-23)
+
+- Zero-evidence verdicts closed in the instrument kernel and every
+  mirror. `selection_over` over zero candidates returns `None`
+  (unavailable), not a `no_candidate` decision — in the kernel, the
+  precision copy, all six diff mirrors, and the fuzz oracles.
+  `decompose_pair` requires both answer digests to be the same
+  non-empty string for `boundary_only` (two missing digests are
+  absent evidence, not agreement) and `boundary_found` exactly
+  `True` for `exact_only`; malformed pairs read `mixed`, in the
+  kernel, all seven diff mirrors, and the oracles. The arm-cell
+  contract is total: a `build_cell` returning a non-dict reads
+  `arm_evaluation_failed` (never `(None, None)`), negative counts
+  raise `ProtocolViolationError`, the context-before-cancel order
+  is documented and pinned, and `is_cancelled` requires exactly
+  `True`.
+
 ### Fixed (cycle 277, wave-18 repairs BH18-5 — 2026-12-22)
 
 - `fixtures fuzz` reject cases now pin the exact exception family

@@ -7126,6 +7126,8 @@ def _o_cf_selection_over(
     fixtures: frozenset[str],
 ) -> dict[str, Any] | None:
     """O cf selection over."""
+    if not records_by_candidate:
+        return None
     completed_sets: list[frozenset[str]] = []
     all_pass: dict[str, bool | None] = {}
     for name, records in records_by_candidate.items():
@@ -8250,9 +8252,14 @@ def _o_hf_cell(record: dict, arm: str):
 
 def _o_hf_decompose(own: dict, foreign: dict) -> str:
     """O hf decompose."""
-    if own["answer_digest"] == foreign["answer_digest"]:
+    first_digest = own.get("answer_digest")
+    if (
+        type(first_digest) is str
+        and first_digest != ""
+        and first_digest == foreign.get("answer_digest")
+    ):
         return "boundary_only"
-    if own["boundary_found"] and foreign["boundary_found"]:
+    if own.get("boundary_found") is True and foreign.get("boundary_found") is True:
         return "exact_only"
     return "mixed"
 
@@ -8431,6 +8438,8 @@ def _o_hf_shared(by_candidate: dict) -> frozenset:
 
 def _o_hf_selection_over(by_candidate: dict, arm: str, fixtures: frozenset):
     """O hf selection over."""
+    if not by_candidate:
+        return None
     completed_sets = []
     all_pass: dict[str, Any] = {}
     for name, records in by_candidate.items():
@@ -10177,9 +10186,14 @@ def _o_rn_decompose_cell(cell: dict, expected_digest: str) -> str:
 
 def _o_rn_decompose_pair(prose_cell: dict, json_cell: dict) -> str:
     """O rn decompose pair."""
-    if prose_cell.get("answer_digest") == json_cell.get("answer_digest"):
+    first_digest = prose_cell.get("answer_digest")
+    if (
+        type(first_digest) is str
+        and first_digest != ""
+        and first_digest == json_cell.get("answer_digest")
+    ):
         return "boundary_only"
-    if prose_cell.get("boundary_found") and json_cell.get("boundary_found"):
+    if prose_cell.get("boundary_found") is True and json_cell.get("boundary_found") is True:
         return "exact_only"
     return "mixed"
 
@@ -11128,9 +11142,14 @@ def _o_ic_decompose_cell(cell: dict, expected: str, expected_digest: str, arm: s
 
 def _o_ic_decompose_pair(control_cell: dict, arm_cell: dict) -> str:
     """O ic decompose pair."""
-    if control_cell.get("answer_digest") == arm_cell.get("answer_digest"):
+    first_digest = control_cell.get("answer_digest")
+    if (
+        type(first_digest) is str
+        and first_digest != ""
+        and first_digest == arm_cell.get("answer_digest")
+    ):
         return "boundary_only"
-    if control_cell.get("boundary_found") and arm_cell.get("boundary_found"):
+    if control_cell.get("boundary_found") is True and arm_cell.get("boundary_found") is True:
         return "exact_only"
     return "mixed"
 
@@ -12297,9 +12316,14 @@ def _o_cs_decompose_cell(cell: dict, expected: str, expected_digest: str, arm: s
 
 def _o_cs_decompose_pair(control_cell: dict, arm_cell: dict) -> str:
     """O ic decompose pair."""
-    if control_cell.get("answer_digest") == arm_cell.get("answer_digest"):
+    first_digest = control_cell.get("answer_digest")
+    if (
+        type(first_digest) is str
+        and first_digest != ""
+        and first_digest == arm_cell.get("answer_digest")
+    ):
         return "boundary_only"
-    if control_cell.get("boundary_found") and arm_cell.get("boundary_found"):
+    if control_cell.get("boundary_found") is True and arm_cell.get("boundary_found") is True:
         return "exact_only"
     return "mixed"
 
@@ -13603,9 +13627,14 @@ def _o_cxf_decompose_cell(cell: dict, expected: str, expected_digest: str, arm: 
 
 def _o_cxf_decompose_pair(control_cell: dict, arm_cell: dict) -> str:
     """Cxf decompose pair."""
-    if control_cell.get("answer_digest") == arm_cell.get("answer_digest"):
+    first_digest = control_cell.get("answer_digest")
+    if (
+        type(first_digest) is str
+        and first_digest != ""
+        and first_digest == arm_cell.get("answer_digest")
+    ):
         return "boundary_only"
-    if control_cell.get("boundary_found") and arm_cell.get("boundary_found"):
+    if control_cell.get("boundary_found") is True and arm_cell.get("boundary_found") is True:
         return "exact_only"
     return "mixed"
 
@@ -14760,9 +14789,14 @@ def _o_ec_decompose_cell(
 
 def _o_ec_decompose_pair(control_cell: dict[str, Any], arm_cell: dict[str, Any]) -> str:
     """Mirror of enumerationconvention.decompose_pair."""
-    if control_cell.get("answer_digest") == arm_cell.get("answer_digest"):
+    first_digest = control_cell.get("answer_digest")
+    if (
+        type(first_digest) is str
+        and first_digest != ""
+        and first_digest == arm_cell.get("answer_digest")
+    ):
         return "boundary_only"
-    if control_cell.get("boundary_found") and arm_cell.get("boundary_found"):
+    if control_cell.get("boundary_found") is True and arm_cell.get("boundary_found") is True:
         return "exact_only"
     return "mixed"
 
@@ -15912,9 +15946,14 @@ def _o_te_decompose_cell(
 
 def _o_te_decompose_pair(control_cell: dict[str, Any], arm_cell: dict[str, Any]) -> str:
     """Mirror of typographicemphasis.decompose_pair."""
-    if control_cell.get("answer_digest") == arm_cell.get("answer_digest"):
+    first_digest = control_cell.get("answer_digest")
+    if (
+        type(first_digest) is str
+        and first_digest != ""
+        and first_digest == arm_cell.get("answer_digest")
+    ):
         return "boundary_only"
-    if control_cell.get("boundary_found") and arm_cell.get("boundary_found"):
+    if control_cell.get("boundary_found") is True and arm_cell.get("boundary_found") is True:
         return "exact_only"
     return "mixed"
 

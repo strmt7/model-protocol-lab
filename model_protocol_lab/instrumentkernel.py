@@ -187,10 +187,22 @@ def ids_identical(record: dict[str, Any], control_key: str, arm_key: str) -> boo
 
 
 def decompose_pair(first_cell: dict[str, Any], second_cell: dict[str, Any]) -> str:
-    """Classify a completed pair by answer and boundary evidence."""
-    if first_cell.get("answer_digest") == second_cell.get("answer_digest"):
+    """Classify a completed pair by answer and boundary evidence.
+
+    ``boundary_only`` requires both answer digests to be the same
+    non-empty string: two missing digests are absent evidence, not
+    agreement (BH18-7). ``exact_only`` requires ``boundary_found``
+    to be exactly ``True`` on both cells. Anything else is
+    ``mixed``.
+    """
+    first_digest = first_cell.get("answer_digest")
+    if (
+        type(first_digest) is str
+        and first_digest != ""
+        and first_digest == second_cell.get("answer_digest")
+    ):
         return "boundary_only"
-    if first_cell.get("boundary_found") and second_cell.get("boundary_found"):
+    if first_cell.get("boundary_found") is True and second_cell.get("boundary_found") is True:
         return "exact_only"
     return "mixed"
 
@@ -245,6 +257,10 @@ def selection_over(
     ties read ``ambiguous``, and no passer reads
     ``no_candidate``.
     """
+    if not records_by_candidate:
+        # Zero candidates is zero evidence, not a no_candidate
+        # decision (BH18-6).
+        return None
     completed_sets: list[frozenset[str]] = []
     all_pass: dict[str, bool] = {}
     for name, records in records_by_candidate.items():
@@ -318,8 +334,12 @@ def as_float(value: Any) -> float | None:
 
 
 def is_cancelled(cancel: Any) -> bool:
-    """Whether a stage cancel event is present and set."""
-    return cancel is not None and cancel.is_set()
+    """Whether a stage cancel event is present and set.
+
+    Exactly ``True`` counts: a truthy non-bool ``is_set()`` result
+    is a malformed event, not a cancellation (BH18-13).
+    """
+    return cancel is not None and cancel.is_set() is True
 
 
 def run_arm_cell(
@@ -353,9 +373,17 @@ def run_arm_cell(
     text carried only for decomposition instruments);
     anything else reads ``arm_evaluation_failed``.
     ``input_count`` overrides ``len(ids)`` for stages whose
-    context check uses a pre-measured token count.
+    context check uses a pre-measured token count. Negative
+    counts are a protocol violation, never a smaller budget
+    (BH18-13). The context refusal precedes the cancel check:
+    neither path generates, and the recorded detail names the
+    structural refusal first. A ``build_cell`` that does not
+    return a dict reads as ``arm_evaluation_failed`` — the
+    exactly-one-set contract is never violated by (None, None).
     """
     count = len(ids) if input_count is None else input_count
+    if count < 0 or max_new_tokens < 0 or max_context < 0:
+        raise ProtocolViolationError("invalid_arm_cell_counts")
     if count + max_new_tokens > max_context:
         return "arm_context_exceeded", None
     if is_cancelled(cancel):
@@ -374,7 +402,10 @@ def run_arm_cell(
     if report.aggregate_eligible and report.observations:
         obs = report.observations[0]
         if build_cell is not None:
-            return None, build_cell(obs)
+            built = build_cell(obs)
+            if type(built) is not dict:
+                return "arm_evaluation_failed", None
+            return None, built
         cell: dict[str, Any] = {
             "verdict": bool(obs.exact_match and obs.boundary_found),
             "boundary_found": bool(obs.boundary_found),

@@ -3706,6 +3706,8 @@ def _rotation_selection_over(
     fixtures: frozenset[str],
 ) -> dict[str, Any] | None:
     """Mirror of rotation._selection_over."""
+    if not records_by_candidate:
+        return None
     completed_sets: list[frozenset[str]] = []
     all_pass: dict[str, bool | None] = {}
     for name, records in records_by_candidate.items():
@@ -7322,6 +7324,8 @@ def _precision_selection_over(
     fixtures: frozenset[str],
 ) -> dict[str, Any] | None:
     """Mirror of precision.selection_over (verdicts read from the cells)."""
+    if not candidates:
+        return None
     completed_sets: list[frozenset[str]] = []
     all_pass: dict[str, bool] = {}
     for name in candidates:

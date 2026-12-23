@@ -175,8 +175,8 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**11,322 tests** with the hashed `dev-hf` lock (re-measured
-2026-12-22 after cycle 277 added the fixture-fuzz family-pin
+**11,324 tests** with the hashed `dev-hf` lock (re-measured
+2026-12-23 after cycle 278 added the arm-cell contract
 suite).
 
 Cycle 250 repaired the wave-17 frontier surface

@@ -3629,6 +3629,8 @@ def _needle_selection_over(
     fixtures: frozenset[str],
 ) -> dict[str, Any] | None:
     """Mirror of needle._selection_over."""
+    if not records_by_candidate:
+        return None
     completed_sets: list[frozenset[str]] = []
     all_pass: dict[str, bool | None] = {}
     for name, records in records_by_candidate.items():
@@ -4485,6 +4487,8 @@ def _placement_selection_over(
     fixtures: frozenset[str],
 ) -> dict[str, Any] | None:
     """Mirror of placement._selection_over."""
+    if not records_by_candidate:
+        return None
     completed_sets: list[frozenset[str]] = []
     all_pass: dict[str, bool | None] = {}
     for name, records in records_by_candidate.items():
@@ -5974,9 +5978,14 @@ def _historyframe_cell_get(record: dict[str, Any], key: str) -> dict[str, Any] |
 
 def _historyframe_decompose(own_cell: dict[str, Any], foreign_cell: dict[str, Any]) -> str:
     """Mirror of historyframe.decompose_pair."""
-    if own_cell.get("answer_digest") == foreign_cell.get("answer_digest"):
+    first_digest = own_cell.get("answer_digest")
+    if (
+        type(first_digest) is str
+        and first_digest != ""
+        and first_digest == foreign_cell.get("answer_digest")
+    ):
         return "boundary_only"
-    if own_cell.get("boundary_found") and foreign_cell.get("boundary_found"):
+    if own_cell.get("boundary_found") is True and foreign_cell.get("boundary_found") is True:
         return "exact_only"
     return "mixed"
 
@@ -6183,6 +6192,8 @@ def _historyframe_selection_over(
     fixtures: frozenset[str],
 ) -> dict[str, Any] | None:
     """Mirror of historyframe._selection_over."""
+    if not records_by_candidate:
+        return None
     completed_sets: list[frozenset[str]] = []
     all_pass: dict[str, bool | None] = {}
     for name, records in records_by_candidate.items():

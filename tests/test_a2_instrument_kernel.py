@@ -178,6 +178,16 @@ class RecordHelperPinTests(unittest.TestCase):
         self.assertEqual(k.decompose_pair(a, b), "boundary_only")
         self.assertEqual(k.decompose_pair(a, c), "exact_only")
         self.assertEqual(k.decompose_pair(a, d), "mixed")
+        # BH18-7: absent evidence is not agreement — missing,
+        # empty, or non-string digests never read boundary_only,
+        # and a truthy non-bool boundary_found never exact_only.
+        self.assertEqual(k.decompose_pair({}, {}), "mixed")
+        empty = {"answer_digest": "", "boundary_found": True}
+        self.assertEqual(k.decompose_pair(empty, empty), "exact_only")
+        nonstr = {"answer_digest": 7, "boundary_found": False}
+        self.assertEqual(k.decompose_pair(nonstr, nonstr), "mixed")
+        truthy = {"answer_digest": "y", "boundary_found": 1}
+        self.assertEqual(k.decompose_pair(a, truthy), "mixed")
 
     def test_classify_headline_guard(self) -> None:
         kw = {"min_d": 10, "min_j": 6, "max_incomplete": 6}
@@ -217,6 +227,8 @@ class RecordHelperPinTests(unittest.TestCase):
         differing = {"a": [rec("f1", True)], "b": [rec("f1", True), rec("f2", True)]}
         self.assertIsNone(k.selection_over(differing, "arm", fixtures))
         self.assertIsNone(k.selection_over({"a": []}, "arm", fixtures))
+        # BH18-6: zero candidates is zero evidence, not a decision.
+        self.assertIsNone(k.selection_over({}, "arm", fixtures))
 
 
 if __name__ == "__main__":
@@ -453,3 +465,42 @@ class ArmCellPinTests(unittest.TestCase):
         self.assertFalse(k.is_cancelled(None))
         self.assertFalse(k.is_cancelled(_FakeEvent(False)))
         self.assertTrue(k.is_cancelled(_FakeEvent(True)))
+        # BH18-13: a truthy non-bool is_set() is malformed, not set.
+        self.assertFalse(k.is_cancelled(_FakeEvent(1)))
+
+    def test_selection_mirrors_refuse_zero_candidates(self) -> None:
+        # BH18-6: every diff mirror of selection_over shares the
+        # zero-evidence refusal, not just the kernel.
+        from model_protocol_lab import diffreports, precision
+
+        fixtures = frozenset({"f1"})
+        for name in (
+            "_canonicalform_selection_over",
+            "_rotation_selection_over",
+            "_needle_selection_over",
+            "_placement_selection_over",
+            "_historyframe_selection_over",
+        ):
+            with self.subTest(mirror=name):
+                self.assertIsNone(getattr(diffreports, name)({}, "arm", fixtures))
+        self.assertIsNone(diffreports._precision_selection_over([], [], "fp32", fixtures))
+        self.assertIsNone(precision.selection_over([], [], "fp32", fixtures))
+
+    def test_arm_cell_contract_hardening(self) -> None:
+        # BH18-13: build_cell returning a non-dict never yields
+        # (None, None); negative counts are a protocol violation;
+        # the context refusal precedes the cancel check.
+        detail, cell = self._run(lambda *a, **kw: _FakeReport(), build_cell=lambda obs: None)
+        self.assertEqual(detail, "arm_evaluation_failed")
+        self.assertIsNone(cell)
+        with self.assertRaises(ProtocolViolationError):
+            self._run(lambda *a, **kw: _FakeReport(), input_count=-1)
+        with self.assertRaises(ProtocolViolationError):
+            self._run(lambda *a, **kw: _FakeReport(), max_new_tokens=-1)
+        detail, cell = self._run(
+            lambda *a, **kw: _FakeReport(),
+            max_context=5,
+            cancel=_FakeEvent(True),
+        )
+        self.assertEqual(detail, "arm_context_exceeded")
+        self.assertIsNone(cell)

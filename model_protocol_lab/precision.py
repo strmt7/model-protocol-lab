@@ -233,6 +233,10 @@ def selection_over(
         The selection decision and winner, or ``None`` for an incomplete or mismatched
         population.
     """
+    if not candidates:
+        # Zero candidates is zero evidence, not a no_candidate
+        # decision (BH18-6).
+        return None
     completed_sets: list[frozenset[str]] = []
     all_pass: dict[str, bool] = {}
     for name in candidates:

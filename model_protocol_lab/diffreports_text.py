@@ -640,6 +640,8 @@ def _canonicalform_selection_over(
     fixtures: frozenset[str],
 ) -> dict[str, Any] | None:
     """Mirror of canonicalform._selection_over."""
+    if not records_by_candidate:
+        return None
     completed_sets: list[frozenset[str]] = []
     all_pass: dict[str, bool | None] = {}
     for name, records in records_by_candidate.items():
@@ -1518,9 +1520,14 @@ def _recordnotation_decompose_cell(cell: dict[str, Any], expected_digest: str) -
 
 def _recordnotation_decompose_pair(prose_cell: dict[str, Any], json_cell: dict[str, Any]) -> str:
     """Mirror of recordnotation.decompose_pair."""
-    if prose_cell.get("answer_digest") == json_cell.get("answer_digest"):
+    first_digest = prose_cell.get("answer_digest")
+    if (
+        type(first_digest) is str
+        and first_digest != ""
+        and first_digest == json_cell.get("answer_digest")
+    ):
         return "boundary_only"
-    if prose_cell.get("boundary_found") and json_cell.get("boundary_found"):
+    if prose_cell.get("boundary_found") is True and json_cell.get("boundary_found") is True:
         return "exact_only"
     return "mixed"
 
@@ -2657,9 +2664,14 @@ def _invisiblechars_decompose_cell(
 
 def _invisiblechars_decompose_pair(control_cell: dict[str, Any], arm_cell: dict[str, Any]) -> str:
     """Mirror of invisiblechars.decompose_pair."""
-    if control_cell.get("answer_digest") == arm_cell.get("answer_digest"):
+    first_digest = control_cell.get("answer_digest")
+    if (
+        type(first_digest) is str
+        and first_digest != ""
+        and first_digest == arm_cell.get("answer_digest")
+    ):
         return "boundary_only"
-    if control_cell.get("boundary_found") and arm_cell.get("boundary_found"):
+    if control_cell.get("boundary_found") is True and arm_cell.get("boundary_found") is True:
         return "exact_only"
     return "mixed"
 
@@ -3995,9 +4007,14 @@ def _confusableskeleton_decompose_pair(
     control_cell: dict[str, Any], arm_cell: dict[str, Any]
 ) -> str:
     """Mirror of confusableskeleton.decompose_pair."""
-    if control_cell.get("answer_digest") == arm_cell.get("answer_digest"):
+    first_digest = control_cell.get("answer_digest")
+    if (
+        type(first_digest) is str
+        and first_digest != ""
+        and first_digest == arm_cell.get("answer_digest")
+    ):
         return "boundary_only"
-    if control_cell.get("boundary_found") and arm_cell.get("boundary_found"):
+    if control_cell.get("boundary_found") is True and arm_cell.get("boundary_found") is True:
         return "exact_only"
     return "mixed"
 
@@ -5378,9 +5395,14 @@ def _compatibilityform_decompose_pair(
     control_cell: dict[str, Any], arm_cell: dict[str, Any]
 ) -> str:
     """Mirror of compatibilityform.decompose_pair."""
-    if control_cell.get("answer_digest") == arm_cell.get("answer_digest"):
+    first_digest = control_cell.get("answer_digest")
+    if (
+        type(first_digest) is str
+        and first_digest != ""
+        and first_digest == arm_cell.get("answer_digest")
+    ):
         return "boundary_only"
-    if control_cell.get("boundary_found") and arm_cell.get("boundary_found"):
+    if control_cell.get("boundary_found") is True and arm_cell.get("boundary_found") is True:
         return "exact_only"
     return "mixed"
 
@@ -6703,9 +6725,14 @@ def _enumerationconvention_decompose_pair(
     control_cell: dict[str, Any], arm_cell: dict[str, Any]
 ) -> str:
     """Mirror of enumerationconvention.decompose_pair."""
-    if control_cell.get("answer_digest") == arm_cell.get("answer_digest"):
+    first_digest = control_cell.get("answer_digest")
+    if (
+        type(first_digest) is str
+        and first_digest != ""
+        and first_digest == arm_cell.get("answer_digest")
+    ):
         return "boundary_only"
-    if control_cell.get("boundary_found") and arm_cell.get("boundary_found"):
+    if control_cell.get("boundary_found") is True and arm_cell.get("boundary_found") is True:
         return "exact_only"
     return "mixed"
 
@@ -7962,9 +7989,14 @@ def _typographicemphasis_decompose_pair(
     control_cell: dict[str, Any], arm_cell: dict[str, Any]
 ) -> str:
     """Mirror of typographicemphasis.decompose_pair."""
-    if control_cell.get("answer_digest") == arm_cell.get("answer_digest"):
+    first_digest = control_cell.get("answer_digest")
+    if (
+        type(first_digest) is str
+        and first_digest != ""
+        and first_digest == arm_cell.get("answer_digest")
+    ):
         return "boundary_only"
-    if control_cell.get("boundary_found") and arm_cell.get("boundary_found"):
+    if control_cell.get("boundary_found") is True and arm_cell.get("boundary_found") is True:
         return "exact_only"
     return "mixed"
 

@@ -7831,6 +7831,12 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "invalid_discordance_counts",
             "ProtocolViolationError",
         ),
+        (
+            "run_arm_cell",
+            "literal",
+            "invalid_arm_cell_counts",
+            "ProtocolViolationError",
+        ),
     ),
 }
 # END EXPECTED
