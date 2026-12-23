@@ -1070,5 +1070,82 @@ class TestSectionVarScaffoldContract(unittest.TestCase):
         self.assertEqual(result["history_frame"], {"available": True})
 
 
+class DispatchIsolationTests(unittest.TestCase):
+    """BH18-11: one broken probe never skips the remaining probes."""
+
+    def test_raising_helper_degrades_own_section_and_dispatch_continues(self) -> None:
+        import argparse
+        import threading
+
+        args = argparse.Namespace(
+            **{spec.dest: False for spec in cli_module._PROBE_TABLE if spec.dest}
+        )
+        args.perturb = True
+        args.token_healing = True
+        result: dict = {"decision": "no_candidate"}
+        pool = {
+            "args": args,
+            "result": result,
+            "cancel": threading.Event(),
+            "backend": None,
+        }
+
+        def boom(**_kwargs):
+            raise RuntimeError("contract broken")
+
+        def fine(result):
+            result["token_healing"] = {"available": True}
+
+        with (
+            mock.patch.object(cli_module, "_run_perturbation_probe", boom),
+            mock.patch.object(cli_module, "_run_token_healing_probe", fine),
+        ):
+            cli_module._dispatch_probes(pool)
+        self.assertEqual(
+            result["perturbation"],
+            {"available": False, "detail": "perturbation_unavailable"},
+        )
+        self.assertEqual(result["token_healing"], {"available": True})
+
+    def test_raising_helper_preserves_written_section(self) -> None:
+        import argparse
+        import threading
+
+        args = argparse.Namespace(
+            **{spec.dest: False for spec in cli_module._PROBE_TABLE if spec.dest}
+        )
+        args.perturb = True
+        result: dict = {"decision": "no_candidate"}
+        pool = {"args": args, "result": result, "cancel": threading.Event(), "backend": None}
+
+        def writes_then_raises(result):
+            result["perturbation"] = {"available": True}
+            raise RuntimeError("late failure")
+
+        with mock.patch.object(cli_module, "_run_perturbation_probe", writes_then_raises):
+            cli_module._dispatch_probes(pool)
+        self.assertEqual(result["perturbation"], {"available": True})
+
+    def test_raising_helper_under_cancel_reads_cancelled(self) -> None:
+        import argparse
+        import threading
+
+        args = argparse.Namespace(
+            **{spec.dest: False for spec in cli_module._PROBE_TABLE if spec.dest}
+        )
+        args.perturb = True
+        result: dict = {"decision": "no_candidate"}
+        cancel = threading.Event()
+        cancel.set()
+        pool = {"args": args, "result": result, "cancel": cancel, "backend": None}
+
+        def boom(**_kwargs):
+            raise RuntimeError("cancelled mid-probe")
+
+        with mock.patch.object(cli_module, "_run_perturbation_probe", boom):
+            cli_module._dispatch_probes(pool)
+        self.assertEqual(result["perturbation"], {"available": False, "detail": "cancelled"})
+
+
 if __name__ == "__main__":
     unittest.main()

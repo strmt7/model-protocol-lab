@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 280, wave-18 repairs BH18-9/11/14/15 — 2026-12-23)
+
+- Probe dispatch is per-probe isolated: a helper or prepare that
+  breaks its contract degrades its own section to the unavailable
+  marker (`cancelled` under a set cancel event) and dispatch
+  continues — one broken probe no longer silently skips the rest.
+- Doctor dataset detail names the exact lab error family; a
+  foreign `ValueError` reads as plain `ValueError` whatever its
+  class name claims, and an `OSError` reads as fixed vocabulary
+  (errno and path never serialize).
+- The one accepted producer/mirror sharing (negation
+  aggregate/fingerprint/digest, RR-03) is documented in both
+  modules and anchored by literal golden pins. The oracle
+  harnesses' exception-name normalization (BH18-14) is explicitly
+  accepted: the repaired A3 taxonomy pin is the compensating
+  control for exception identity.
+
 ### Fixed (cycle 279, wave-18 repairs BH18-8/12 — 2026-12-23)
 
 - Lock guards now prove reachability and per-environment

@@ -55,6 +55,12 @@ Binding design pins (docs/NEGATION_DESIGN.md):
   delta and render-id length delta are the reported quantities.
 * Generated cases only, stage-local, never the user's Split.
   Records carry digests only.
+* Mirror exception (BH18-9, RR-03): the diffreports negation
+  validator deliberately shares ``aggregate_candidate``,
+  ``protocol_fingerprint`` and the kernel ``digest_text`` rather
+  than recomputing them; the section shape is independently
+  gated and literal golden pins anchor the shared values. This
+  is the one accepted producer/mirror sharing in the tree.
 """
 
 from __future__ import annotations

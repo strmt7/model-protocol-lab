@@ -1146,8 +1146,27 @@ class ExamineDatasetTests(_TmpTestCase, unittest.TestCase):
         report = doctor_mod.examine_dataset(self.tmpdir / "missing.json")
         self.assertEqual(report["verdict"], "failed")
         self.assertEqual(report["dataset"]["status"], "failed")
-        # Fixed vocabulary: the raw OSError text never reaches the detail.
-        self.assertEqual(report["dataset"]["detail"], "ValueError: Unreadable fixture file")
+        # BH18-15: the detail names the exact lab family; the raw
+        # OSError text never reaches the detail.
+        self.assertEqual(report["dataset"]["detail"], "InvalidInputError: Unreadable fixture file")
+
+    def test_foreign_valueerror_and_oserror_details_are_fixed_vocabulary(self) -> None:
+        """BH18-15: spoofed class names and errno/path never serialize."""
+        from unittest import mock
+
+        class AdmissionError(ValueError):
+            pass
+
+        with mock.patch.object(doctor_mod, "load_dataset", side_effect=AdmissionError("spoofed")):
+            report = doctor_mod.examine_dataset(self.tmpdir / "x.json")
+        self.assertEqual(report["dataset"]["detail"], "ValueError: spoofed")
+        with mock.patch.object(
+            doctor_mod,
+            "load_dataset",
+            side_effect=OSError(13, "Permission denied", "/secret/path.json"),
+        ):
+            report = doctor_mod.examine_dataset(self.tmpdir / "x.json")
+        self.assertEqual(report["dataset"]["detail"], "OSError: unreadable fixture file")
 
     def test_directory_path_failed(self) -> None:
         """Test directory path failed."""

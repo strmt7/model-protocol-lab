@@ -306,7 +306,12 @@ def _dispatch_probes(pool: dict[str, Any]) -> None:
     the parameters each helper declares (the cycle-179 harness
     pattern). Probes never raise by contract (each degrades to its
     unavailable marker), so dispatch adds no exit paths: the run
-    exit table stays handler-keyed in ``main``.
+    exit table stays handler-keyed in ``main``. Isolation is
+    per-probe (BH18-11): a helper or prepare that breaks its
+    contract degrades its own section to the unavailable marker
+    (``cancelled`` when the cancel event is set) and dispatch
+    continues with the remaining probes -- one broken probe never
+    silently skips the rest.
     """
     args = pool["args"]
     for spec in _PROBE_TABLE:
@@ -319,11 +324,18 @@ def _dispatch_probes(pool: dict[str, Any]) -> None:
             continue
         if not getattr(args, dest):
             continue
-        if spec.prepare is not None:
-            spec.prepare(pool)
-        helper = globals()[helper_name]
-        params = inspect.signature(helper).parameters
-        helper(**{name: pool[name] for name in params if name in pool})
+        try:
+            if spec.prepare is not None:
+                spec.prepare(pool)
+            helper = globals()[helper_name]
+            params = inspect.signature(helper).parameters
+            helper(**{name: pool[name] for name in params if name in pool})
+        except Exception:  # noqa: BLE001 -- per-probe isolation (BH18-11)
+            result = pool.get("result")
+            if spec.section is not None and type(result) is dict and spec.section not in result:
+                cancel = pool.get("cancel")
+                detail = "cancelled" if cancel is not None and cancel.is_set() else spec.detail
+                result[spec.section] = {"available": False, "detail": detail}
 
 
 def _inline_held_out_budget_floor(pool: dict[str, Any]) -> None:

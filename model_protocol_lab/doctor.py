@@ -910,13 +910,20 @@ def examine_dataset(path: str | Path) -> dict[str, Any]:
         # a bounded local JSON reader; not huggingface_hub.datasets.
         split = load_dataset(path)  # nosec B615 -- own bounded JSON reader, not HF datasets
     except (OSError, ValueError) as exc:
-        # A3: the detail is a serialized payload field; lab taxonomy
-        # subclasses normalize to the ValueError family name so the
-        # payload bytes stay stable across the taxonomy split.
-        name = "ValueError" if isinstance(exc, LabValueError) else type(exc).__name__
+        # BH18-15: the detail names the exact lab family (the
+        # taxonomy is the diagnostic); a foreign ValueError reads
+        # as plain ValueError whatever its class name claims, and
+        # an OSError reads as fixed vocabulary -- errno and path
+        # never reach the serialized payload.
+        if isinstance(exc, LabValueError):
+            detail = f"{type(exc).__name__}: {exc}"
+        elif isinstance(exc, ValueError):
+            detail = f"ValueError: {exc}"
+        else:
+            detail = "OSError: unreadable fixture file"
         return {
             "verdict": "failed",
-            "dataset": {"status": "failed", "detail": f"{name}: {exc}"},
+            "dataset": {"status": "failed", "detail": detail},
         }
     findings = audit_special_token_literals(split, tuple(CATALOG.values()))
     audit: dict[str, Any] = {

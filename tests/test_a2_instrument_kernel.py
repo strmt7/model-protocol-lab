@@ -486,6 +486,22 @@ class ArmCellPinTests(unittest.TestCase):
         self.assertIsNone(diffreports._precision_selection_over([], [], "fp32", fixtures))
         self.assertIsNone(precision.selection_over([], [], "fp32", fixtures))
 
+    def test_negation_shared_mirror_golden_pins(self) -> None:
+        # BH18-9: the one accepted producer/mirror sharing
+        # (negation aggregate/fingerprint/digest) is anchored by
+        # literal goldens, so a shared-code drift cannot validate
+        # itself silently.
+        from model_protocol_lab import negation
+
+        self.assertEqual(
+            negation.protocol_fingerprint(0, "backend-x"),
+            "a252d419ae25e56ea1e27958047209439d6baae36c8f2cd14f1a19f3a3de1712",
+        )
+        aggregate = negation.aggregate_candidate([])
+        self.assertEqual(aggregate["headline"]["decision"], "insufficient")
+        self.assertEqual(aggregate["n_cases"], 0)
+        self.assertEqual(aggregate["arms"]["direct"]["n_completed"], 0)
+
     def test_arm_cell_contract_hardening(self) -> None:
         # BH18-13: build_cell returning a non-dict never yields
         # (None, None); negative counts are a protocol violation;

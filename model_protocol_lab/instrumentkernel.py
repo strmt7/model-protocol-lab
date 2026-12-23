@@ -7,7 +7,12 @@ Producers import these names so each module keeps its public
 surface; the diffreports mirrors deliberately do NOT import
 this module -- mirror validators recompute independently, and
 sharing this code across that boundary would let a producer
-bug validate itself.
+bug validate itself. One accepted exception (BH18-9, RR-03):
+the negation mirror deliberately shares
+``negation.aggregate_candidate`` / ``protocol_fingerprint`` /
+``digest_text`` (the shape is independently gated, and literal
+golden pins in the kernel pin tests anchor the shared values);
+every other mirror recomputes independently.
 
 This module is a leaf: it imports only the standard library
 (and, for the classification guard, the exception taxonomy in
