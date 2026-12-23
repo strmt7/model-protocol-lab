@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 279, wave-18 repairs BH18-8/12 — 2026-12-23)
+
+- Lock guards now prove reachability and per-environment
+  admissibility. Every pin in every lock must be reachable from
+  the lock's declared roots through recorded Requires-Dist edges
+  (an orphan pin nobody reviewed fails the suite), and closure
+  admissibility is judged per swept environment: in each
+  environment where a dependency applies, some pinned branch must
+  satisfy the specifier and be selected by its own marker there.
+  The new reachability sweep immediately found two real orphans
+  left by upstream dependency drops — `six` in
+  requirements-docs.txt (python-dateutil 4.0.0 dropped it) and
+  `distro` in cocoindex.txt — both removed, hash-truth manifest
+  refreshed (228 releases).
+
 ### Fixed (cycle 278, wave-18 repairs BH18-6/7/13 — 2026-12-23)
 
 - Zero-evidence verdicts closed in the instrument kernel and every

@@ -684,6 +684,123 @@ class TestClosureAndMarkerSweeps(unittest.TestCase):
                             f"{path.name}: no pinned {dep['name']} satisfies "
                             f"{pin['name']}'s specifier {dep['specifier']}",
                         )
+                    # BH18-12: admissibility is per environment. In
+                    # every swept environment where the dependency
+                    # applies, some pinned branch must both satisfy
+                    # the specifier and be selected by its own
+                    # marker there -- a Windows-only branch does not
+                    # cover a Linux requirement.
+                    for env in envs:
+                        if pin["marker"] and not Marker(pin["marker"]).evaluate(env):
+                            continue
+                        if marker is not None and not any(
+                            marker.evaluate({**env, "extra": extra}) for extra in extras
+                        ):
+                            continue
+                        self.assertTrue(
+                            any(
+                                (not branch["marker"] or Marker(branch["marker"]).evaluate(env))
+                                and (
+                                    not dep["specifier"]
+                                    or Version(branch["version"]) in SpecifierSet(dep["specifier"])
+                                )
+                                for branch in by_name[dep["name"]]
+                            ),
+                            f"{path.name}: {pin['name']} requires {dep['name']} "
+                            f"on python {env['python_version']}/{env['sys_platform']} "
+                            "but no pinned branch is selected there",
+                        )
+
+    # BH18-8: the declared roots of each lock -- the packages the
+    # lock exists to install (pyproject extras for the dev locks,
+    # the header-stated tool closures for the rest). Every pin
+    # must be reachable from these roots through recorded
+    # Requires-Dist edges that apply in some swept environment;
+    # an unreachable pin is an orphan nobody reviewed.
+    _LOCK_ROOTS = {
+        "requirements-docs.txt": {"mkdocs-material": set()},
+        "audit.txt": {"bandit": set(), "pip-audit": set()},
+        "build.txt": {"build": set(), "twine": set(), "id": set()},
+        "cocoindex.txt": {"cocoindex-code": {"full"}},
+        "crawl4ai.txt": {"crawl4ai": set(), "playwright": set()},
+        "dev-hf.txt": {
+            "ruff": set(),
+            "mypy": set(),
+            "coverage": set(),
+            "hypothesis": set(),
+            "pytest": set(),
+            "torch": set(),
+            "transformers": set(),
+            "safetensors": set(),
+            "jinja2": set(),
+        },
+        "dev.txt": {
+            "ruff": set(),
+            "mypy": set(),
+            "coverage": set(),
+            "hypothesis": set(),
+            "pytest": set(),
+        },
+        "fuzz.txt": {"atheris": set()},
+        "pip-setuptools.txt": {"pip": set(), "setuptools": set()},
+        "pip.txt": {"pip": set()},
+        "zizmor.txt": {"zizmor": set()},
+    }
+
+    def test_every_pin_reachable_from_declared_roots(self) -> None:
+        """Purpose: No orphan pins ride along unreviewed (BH18-8)
+        Inputs: All locks plus recorded Requires-Dist metadata
+        Outputs: Every pin reachable from the lock's declared roots.
+        """
+        from packaging.markers import Marker
+
+        from tools.lock_hash_truth import LOCK_FILES, parse_lock
+
+        truth = _truth_releases()
+        envs = _target_environments()
+        self.assertEqual(
+            {path.name for path in LOCK_FILES},
+            set(self._LOCK_ROOTS),
+            "every lock needs declared roots",
+        )
+        for path in LOCK_FILES:
+            pins = parse_lock(path)
+            names = {pin["name"] for pin in pins}
+            roots = self._LOCK_ROOTS[path.name]
+            self.assertLessEqual(set(roots), names, f"{path.name}: root not pinned")
+            requested: dict[str, set[str]] = {}
+            for pin in pins:
+                requested.setdefault(pin["name"], set()).update(pin["extras"])
+            for root, extras in roots.items():
+                requested.setdefault(root, set()).update(extras)
+            reachable = set(roots)
+            changed = True
+            while changed:
+                changed = False
+                for pin in pins:
+                    if pin["name"] not in reachable:
+                        continue
+                    record = truth[f"{pin['name']}=={pin['version']}"]
+                    active = {""} | requested.get(pin["name"], set())
+                    for dep in record["requires_dist"]:
+                        marker = Marker(dep["marker"]) if dep["marker"] else None
+                        if marker is not None and not any(
+                            marker.evaluate({**env, "extra": extra})
+                            for env in envs
+                            for extra in active
+                        ):
+                            continue
+                        if dep["name"] in names and dep["name"] not in reachable:
+                            reachable.add(dep["name"])
+                            changed = True
+                        before = len(requested.setdefault(dep["name"], set()))
+                        requested[dep["name"]].update(dep["extras"])
+                        changed = changed or len(requested[dep["name"]]) != before
+            self.assertEqual(
+                names - reachable,
+                set(),
+                f"{path.name}: orphan pins unreachable from declared roots",
+            )
 
     def test_requires_python_admits_selected_interpreters(self) -> None:
         """Purpose: No pin is uninstallable on a matrix interpreter
