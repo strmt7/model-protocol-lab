@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 283, CHANGELOG coherence sweep — 2026-12-23)
+
+- The changelog's own record is made coherent without rewriting
+  history: section order is newest-first throughout (cycles
+  243/244, 233/234, 212/213, 187–190 and the cycle-225 dates were
+  inverted); the cycle-110 entry (2026-10-17) moves from the
+  `[0.1.0a0]` snapshot (2026-10-12) into `[0.2.0]` between cycles
+  111 and 109; the two non-Keep-a-Changelog `Documentation`
+  headings become `Changed`; the semantic-key entry gains its
+  cycle-246 attribution; and cycles 229/230 (DeepSource fix-down
+  waves 1–2, landed 2026-11-02/03 with no changelog entry) are
+  recorded retrospectively in chronological position from the
+  commit record. No entry text is altered by the reordering, no
+  version is rolled, and no release section is dated — the
+  `[Unreleased]` span (173 sections before this entry) still
+  awaits the owner's version decision.
+
 ### Changed (cycle 282, test-integrity item-9 residuals — 2026-12-23)
 
 - One shared hypothesis profile (`tests/_test_conventions.py`):
@@ -2115,7 +2132,7 @@ All notable changes to this project are documented here. The format follows
   kill the corresponding wave-11 mutant. The workflow file
   itself is unchanged.
 
-### Documentation (support matrix + closure records — external-audit W3 closing, 2026-11-14)
+### Changed (support matrix + closure records — external-audit W3 closing, 2026-11-14)
 
 - `docs/STABILITY_CONTRACT.md` gains §1.5.1, the platform
   support matrix: OS × Python × layer, every cell carrying an
@@ -2183,7 +2200,7 @@ All notable changes to this project are documented here. The format follows
   lock's own resolver check is green. The alert auto-closed
   as fixed on the push.
 
-### Documentation (exit-code contract + closure records — external-audit W2 closing, 2026-11-12)
+### Changed (exit-code contract + closure records — external-audit W2 closing, 2026-11-12)
 
 - USAGE §6's exit-code table is corrected to the code (R4
   adjudication D1/D2/D3/D5/D6): `doctor` answers 2 on a
@@ -2501,7 +2518,7 @@ All notable changes to this project are documented here. The format follows
   sympy / playwright / litellm / cocoindex-code make their proposed
   locks uninstallable today).
 
-### Fixed (semantic-key repairs — seven defective frozen grading keys, 2026-11-11)
+### Fixed (cycle 246 — semantic-key repairs — seven defective frozen grading keys, 2026-11-11)
 
 - Seven frozen grading keys whose accepted answers were not uniquely
   entailed by their fixtures — one of them factually wrong — are
@@ -2587,6 +2604,39 @@ All notable changes to this project are documented here. The format follows
   advisories. The hand-maintained Windows colorama
   entry is unchanged, and no alert was dismissed.
 
+### Fixed (cycle 244 — stored-value magnitude validation, bug-hunt wave 8, 2026-11-10)
+
+- The wave-7 disproof lane found six more instances of the
+  stored-payload trust-boundary class — a stored value
+  consumed before its effective type or magnitude was
+  validated — and this cycle closes the class, not just
+  the proven sites. The `boundary_audit`,
+  `selection_robustness`, and `transfer` validators now
+  gate the values inside their per-family / per-axis /
+  per-checkpoint maps to dicts, matching the gates their
+  sibling clauses already carried, so a truthy non-dict
+  entry degrades the side instead of crashing the differ.
+  The `budget_frontier` validator type-gates
+  `fixture_ids` / `pass_steps` before the length and
+  iteration it performs on them, so the validator itself
+  can no longer raise on a truthy scalar. Magnitude: a
+  stored integer too large to convert to float (legal
+  JSON under the loader's digit cap) previously raised
+  `OverflowError` out of differs, the HTML renderer, and
+  the summary renderer; admission for every stored count
+  or measured value a consumer converts now requires
+  float-convertibility — tested by conversion, never by
+  a literal bound, so the exact representable edge
+  (just below 2^1024) still validates — and the
+  codebase's safe-conversion convention in the renderers
+  is completed uniformly, including values composed from
+  admitted operands. On the MCP surface,
+  `surfacenoise.hardening_notes` raises the tool's
+  invalid-input error for a non-convertible flip
+  distance, so an oversized client-supplied distance is
+  answered `-32602`, never the internal-error `-32603`.
+  The loader's contract is unchanged.
+
 ### Added (cycle 243 — R3 build cycle 1: serving-stack backends, llama.cpp arm, 2026-11-09)
 
 - New `exec-backends` subcommand and
@@ -2630,39 +2680,6 @@ All notable changes to this project are documented here. The format follows
   `exec-backends`: 0 (report produced, including a recorded
   probe-gate failure), 2 (invalid input), 1 (no report could
   be produced).
-
-### Fixed (cycle 244 — stored-value magnitude validation, bug-hunt wave 8, 2026-11-10)
-
-- The wave-7 disproof lane found six more instances of the
-  stored-payload trust-boundary class — a stored value
-  consumed before its effective type or magnitude was
-  validated — and this cycle closes the class, not just
-  the proven sites. The `boundary_audit`,
-  `selection_robustness`, and `transfer` validators now
-  gate the values inside their per-family / per-axis /
-  per-checkpoint maps to dicts, matching the gates their
-  sibling clauses already carried, so a truthy non-dict
-  entry degrades the side instead of crashing the differ.
-  The `budget_frontier` validator type-gates
-  `fixture_ids` / `pass_steps` before the length and
-  iteration it performs on them, so the validator itself
-  can no longer raise on a truthy scalar. Magnitude: a
-  stored integer too large to convert to float (legal
-  JSON under the loader's digit cap) previously raised
-  `OverflowError` out of differs, the HTML renderer, and
-  the summary renderer; admission for every stored count
-  or measured value a consumer converts now requires
-  float-convertibility — tested by conversion, never by
-  a literal bound, so the exact representable edge
-  (just below 2^1024) still validates — and the
-  codebase's safe-conversion convention in the renderers
-  is completed uniformly, including values composed from
-  admitted operands. On the MCP surface,
-  `surfacenoise.hardening_notes` raises the tool's
-  invalid-input error for a non-convertible flip
-  distance, so an oversized client-supplied distance is
-  answered `-32602`, never the internal-error `-32603`.
-  The loader's contract is unchanged.
 
 ### Fixed (cycle 242 — DeepSource fix-down, wave 3, 2026-11-09)
 
@@ -2913,31 +2930,6 @@ All notable changes to this project are documented here. The format follows
   their blockers named (host reboots; HF token not yet
   present), not silently dropped.
 
-### Added (cycle 233 — enumeration-convention probe, 2026-11-05)
-
-- An enumeration-convention probe
-  (`run --enumeration-convention`,
-  `model_protocol_lab/enumerationconvention.py`): a
-  generated panel of 24 fact-recall cases (a frozen
-  nine-item list of word-number inspection codes, two
-  neutral carrier sentences, a question) is rendered
-  under six marker systems -- arabic control, upper
-  alpha, lower alpha, Roman, parenthesised wrapper
-  (expected-null), and the index-free bullet
-  (expected-null) -- with the items, order, question,
-  and carriers byte-identical across arms and the count
-  never stated, scored per candidate and arm by the
-  guarded id-divergent classification with the answer
-  decomposition (pass / boundary-only / wrong-value /
-  echo / form-only / non-answer; a wrong value wearing
-  one marker-shaped prefix or suffix counts toward the
-  alarm exactly as a bare one does), the by-position
-  length join, and the operating characteristics
-  printed beside the licence (full contract:
-  `docs/ENUMERATION_DESIGN.md`, wave-12 round 4 built
-  as amended A1-A9). Informational only; never affects
-  selection.
-
 ### Fixed (cycle 234 — test infrastructure and dependency hygiene, 2026-11-05)
 
 - The cycle-231 census test derived its Unicode census from a
@@ -2973,6 +2965,31 @@ All notable changes to this project are documented here. The format follows
   2.15.0's exact `cuda-toolkit==13.2.2` pin and its mpmath bump
   to sympy 1.14.0's `mpmath<1.4` cap, so both wait on a future
   torch-lock regeneration cycle.
+
+### Added (cycle 233 — enumeration-convention probe, 2026-11-05)
+
+- An enumeration-convention probe
+  (`run --enumeration-convention`,
+  `model_protocol_lab/enumerationconvention.py`): a
+  generated panel of 24 fact-recall cases (a frozen
+  nine-item list of word-number inspection codes, two
+  neutral carrier sentences, a question) is rendered
+  under six marker systems -- arabic control, upper
+  alpha, lower alpha, Roman, parenthesised wrapper
+  (expected-null), and the index-free bullet
+  (expected-null) -- with the items, order, question,
+  and carriers byte-identical across arms and the count
+  never stated, scored per candidate and arm by the
+  guarded id-divergent classification with the answer
+  decomposition (pass / boundary-only / wrong-value /
+  echo / form-only / non-answer; a wrong value wearing
+  one marker-shaped prefix or suffix counts toward the
+  alarm exactly as a bare one does), the by-position
+  length join, and the operating characteristics
+  printed beside the licence (full contract:
+  `docs/ENUMERATION_DESIGN.md`, wave-12 round 4 built
+  as amended A1-A9). Informational only; never affects
+  selection.
 
 ### Fixed (cycle 232 — docs truth-repair, R1 of the competitive research program, 2026-11-05)
 
@@ -3093,6 +3110,22 @@ All notable changes to this project are documented here. The format follows
   checks the host field only against the host's own
   reported version (audit F3; the test suite for the
   probe passes under all three interpreters).
+
+### Fixed (cycle 230 — DeepSource fix-down wave 2, 2026-11-03; recorded retrospectively in cycle 283)
+
+- DeepSource wave-2 disposition: 41 findings fixed in code and the
+  remainder dispositioned in `docs/SECURITY.md` (closing commit
+  `ad5d4538`). This entry was missing from the changelog when the
+  cycle landed; it is recorded here in chronological position from
+  the commit record, not reconstructed from memory.
+
+### Fixed (cycle 229 — DeepSource fix-down wave 1, 2026-11-02/03; recorded retrospectively in cycle 283)
+
+- DeepSource fix-down wave 1 across seven pushes (closing commit
+  `ba75023f`): lint/type findings fixed in code (including
+  FLK-E501, PYL-R0124, PYL-W0621 batches). This entry was missing
+  from the changelog when the cycle landed; it is recorded here
+  in chronological position from the commit record.
 
 ### Security (cycle 228 — Dependabot filelock alerts, 2026-11-02)
 
@@ -3469,6 +3502,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [0.2.0] — 2026-10-31
 
+### Fixed (cycle 225 — findings-accounting correction, 2026-10-31)
+
+- Two helper methods in the cycle's own findings-integrity tests
+  that did not use `self` are now static methods (PYL-R0201 — the
+  same honest fix applied to the six methods in the findings
+  push; the final DeepSource capture showed these two new
+  occurrences in the new test file, and they are fixed rather
+  than left standing).
+- The findings ledger in `docs/SECURITY.md` is corrected against
+  that capture: of the 112 occurrences at the cycle's base, 98
+  were fixed in code (not 99) — the confusableskeleton
+  `decompose_cell` decomposition cleared its complexity finding,
+  while `audit_population` was reduced but remains above the
+  analyzer's threshold and stands open (14 standing from the 112,
+  not 13). The same capture flags two further confusableskeleton
+  functions whose code is byte-identical to the previous capture,
+  in which they were not flagged; that is recorded as analyzer
+  threshold variance, not chased.
+
 ### Changed (cycle 225 — findings integrity, 2026-10-30)
 
 - Code-scanning alerts #24/#25 (`py/clear-text-logging-sensitive-data`
@@ -3497,25 +3549,6 @@ All notable changes to this project are documented here. The format follows
   predicate helpers (PY-R1000), and the cycle-223/224 test files
   were brought to the repository's docstring and style standard
   (FLK-D209, PY-D0002, PY-D0003, PYL-R0201, PYL-W0612).
-
-### Fixed (cycle 225 — findings-accounting correction, 2026-10-31)
-
-- Two helper methods in the cycle's own findings-integrity tests
-  that did not use `self` are now static methods (PYL-R0201 — the
-  same honest fix applied to the six methods in the findings
-  push; the final DeepSource capture showed these two new
-  occurrences in the new test file, and they are fixed rather
-  than left standing).
-- The findings ledger in `docs/SECURITY.md` is corrected against
-  that capture: of the 112 occurrences at the cycle's base, 98
-  were fixed in code (not 99) — the confusableskeleton
-  `decompose_cell` decomposition cleared its complexity finding,
-  while `audit_population` was reduced but remains above the
-  analyzer's threshold and stands open (14 standing from the 112,
-  not 13). The same capture flags two further confusableskeleton
-  functions whose code is byte-identical to the previous capture,
-  in which they were not flagged; that is recorded as analyzer
-  threshold variance, not chased.
 
 ### Changed (cycle 225 — toolchain currency, 2026-10-30)
 
@@ -4019,6 +4052,26 @@ All notable changes to this project are documented here. The format follows
   the pinned toolchain, the zero-dependency wheel, and the docs
   workflow.
 
+### Fixed (cycle 213 — canonical-form section missing from the HTML report body, 2026-10-27)
+
+- The canonical-form section of the HTML report now actually
+  renders. Since cycle 209 the section was computed and linked
+  from the report's table of contents, but its HTML was never
+  concatenated into `render_html`'s body, so the TOC link landed
+  nowhere and the section's content never appeared in the
+  rendered report. The fix is the one missing concatenation.
+  A whole-class audit (AST extraction over `render_html` plus
+  renders through the real render path, stubbed and fully
+  populated) proved this was the only instance: every other
+  section is computed, TOC-listed, and concatenated, with its
+  anchor matching the emitted section id. New regression tests
+  in `tests/test_cycle213_toc_body.py` render through
+  `render_html` with the canonical-form payload populated and
+  assert the section body is present, assert exact TOC/body
+  correspondence on a populated render, and guard the invariant
+  at the source level for sections added later; each test was
+  verified to fail when the concatenation is removed.
+
 ### Added (cycle 212 — negation probe, 2026-10-26)
 
 - `model-protocol-lab run --negation`: sixteen generated
@@ -4050,26 +4103,6 @@ All notable changes to this project are documented here. The format follows
   winner readout in v1; token-ID divergence is reported,
   not gated. USAGE §8.55 and
   `docs/NEGATION_DESIGN.md` carry the full contract.
-
-### Fixed (cycle 213 — canonical-form section missing from the HTML report body, 2026-10-27)
-
-- The canonical-form section of the HTML report now actually
-  renders. Since cycle 209 the section was computed and linked
-  from the report's table of contents, but its HTML was never
-  concatenated into `render_html`'s body, so the TOC link landed
-  nowhere and the section's content never appeared in the
-  rendered report. The fix is the one missing concatenation.
-  A whole-class audit (AST extraction over `render_html` plus
-  renders through the real render path, stubbed and fully
-  populated) proved this was the only instance: every other
-  section is computed, TOC-listed, and concatenated, with its
-  anchor matching the emitted section id. New regression tests
-  in `tests/test_cycle213_toc_body.py` render through
-  `render_html` with the canonical-form payload populated and
-  assert the section body is present, assert exact TOC/body
-  correspondence on a populated render, and guard the invariant
-  at the source level for sections added later; each test was
-  verified to fail when the concatenation is removed.
 
 ### Fixed (cycle 211 — Windows defensive-open AttributeError, 2026-10-26)
 
@@ -4776,6 +4809,23 @@ All notable changes to this project are documented here. The format follows
   prior art (Lost in the Middle, NoLiMa, RULER,
   BABILong), credited in `docs/NEEDLE_DESIGN.md`.
 
+### Fixed (cycle 190 — numform validator re-parses the answer, 2026-10-21)
+
+- The `numform` diff validator no longer trusts the
+  stage's stored parse. Records carry the answer text
+  verbatim, bound by `answer_digest == sha256(answer_text)`;
+  the validator re-parses the text under mirrored grammars
+  and requires equality with the stored value, closing an
+  executed forgery (a rewritten `answer_value` with
+  honestly recomputed aggregates validated, in three
+  variants). Compare records are digest-bound only.
+  Payloads written before this cycle are rejected by
+  `diff-reports` (no migration shim, by design). Side
+  effect, documented in `docs/NUMFORM_DESIGN.md`: answer
+  text is byte-accounted, so a checkpoint rambling to a
+  large `--max-new-tokens` can now reach the records cap
+  (`numform_records_too_large`).
+
 ### Added (cycle 189 — multi-turn drift, 2026-10-21)
 
 - `run --multiturn`: true multi-turn drift with
@@ -4824,23 +4874,6 @@ All notable changes to this project are documented here. The format follows
   section with a full-recompute validator holding its own
   literal arm table. Motivated by Sanz-Guerrero et al. 2026
   (arXiv:2609.36931); contract in `docs/DATELINE_DESIGN.md`.
-
-### Fixed (cycle 190 — numform validator re-parses the answer, 2026-10-21)
-
-- The `numform` diff validator no longer trusts the
-  stage's stored parse. Records carry the answer text
-  verbatim, bound by `answer_digest == sha256(answer_text)`;
-  the validator re-parses the text under mirrored grammars
-  and requires equality with the stored value, closing an
-  executed forgery (a rewritten `answer_value` with
-  honestly recomputed aggregates validated, in three
-  variants). Compare records are digest-bound only.
-  Payloads written before this cycle are rejected by
-  `diff-reports` (no migration shim, by design). Side
-  effect, documented in `docs/NUMFORM_DESIGN.md`: answer
-  text is byte-accounted, so a checkpoint rambling to a
-  large `--max-new-tokens` can now reach the records cap
-  (`numform_records_too_large`).
 
 ### Fixed (cycle 187 — wave-8 numform fix round, 2026-10-21)
 
@@ -6631,6 +6664,22 @@ All notable changes to this project are documented here. The format follows
   holds for the base path and for `--mutate` + `--sensitivity-sweep`. Pytest
   4140 → 4141; unittest 4066 → 4067. README/VALIDATION.md counts updated.
 
+### Added (cycle 110 — Hypothesis properties for truncate_text_tail, 2026-10-17)
+
+- New `tests/test_cycle110_truncate_properties.py`: 6 Hypothesis property tests
+  verifying the universal invariants of `model_protocol_lab.core.truncate_text_tail`
+  (mid-token truncation for the boundary sensitivity sweep). For arbitrary Unicode
+  text and cut positions: a non-None result is always a strict prefix; it encodes
+  to exactly len(raw)-drop_bytes bytes; None is returned iff the cut splits a
+  UTF-8 codepoint; cutting at a character boundary never returns None; out-of-range
+  drop_bytes and wrong types raise ValueError. Mutation-tested: 3/3 mutants killed
+  (empty-string-on-split, off-by-one, boundary acceptance). Pytest 4134 → 4140;
+  unittest 4060 → 4066. README/VALIDATION.md counts updated.
+- Documented the cycle-107/108 test_cycle66 CI mystery investigation in
+  docs/RESEARCH_LOG.md: the TestCase conversion passes under every local
+  condition tested (local venv, fresh venv, isolation, full suite, coverage)
+  but fails CI on Python 3.12/3.13. Kept as `_UNITTEST_EXEMPT` pending a
+  CI-environment reproduction.
 ### Added (cycle 109 — Hypothesis properties for Split anti-leakage, 2026-10-17)
 
 - New `tests/test_cycle109_split_properties.py`: 5 Hypothesis property tests
@@ -7655,19 +7704,3 @@ Initial source snapshot: renderer, evaluator, catalog, local HF adapter,
 experiment orchestration, reports, CLI, fixture schema, docs and test source.
 Unexecuted at release of the snapshot.
 
-### Added (cycle 110 — Hypothesis properties for truncate_text_tail, 2026-10-17)
-
-- New `tests/test_cycle110_truncate_properties.py`: 6 Hypothesis property tests
-  verifying the universal invariants of `model_protocol_lab.core.truncate_text_tail`
-  (mid-token truncation for the boundary sensitivity sweep). For arbitrary Unicode
-  text and cut positions: a non-None result is always a strict prefix; it encodes
-  to exactly len(raw)-drop_bytes bytes; None is returned iff the cut splits a
-  UTF-8 codepoint; cutting at a character boundary never returns None; out-of-range
-  drop_bytes and wrong types raise ValueError. Mutation-tested: 3/3 mutants killed
-  (empty-string-on-split, off-by-one, boundary acceptance). Pytest 4134 → 4140;
-  unittest 4060 → 4066. README/VALIDATION.md counts updated.
-- Documented the cycle-107/108 test_cycle66 CI mystery investigation in
-  docs/RESEARCH_LOG.md: the TestCase conversion passes under every local
-  condition tested (local venv, fresh venv, isolation, full suite, coverage)
-  but fails CI on Python 3.12/3.13. Kept as `_UNITTEST_EXEMPT` pending a
-  CI-environment reproduction.
