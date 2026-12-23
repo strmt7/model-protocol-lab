@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (cycle 281, diff-coverage gate — 2026-12-23)
+
+- CI and the local-CI suite lane now enforce diff coverage: at least
+  90% of changed executable `model_protocol_lab` lines plus branch
+  arcs from changed lines must be exercised by the exact suite run.
+  The threshold is measured, not aspirational — cycles 261–280 ranged
+  from 92.3077% to 100% combined (two cycles changed no package
+  lines and report a zero denominator). Missing or malformed diff or
+  coverage evidence fails closed; the local rehearsal accepts
+  `--diff-base` and defaults to the candidate's parent.
+
 ### Fixed (cycle 280, wave-18 repairs BH18-9/11/14/15 — 2026-12-23)
 
 - Probe dispatch is per-probe isolated: a helper or prepare that

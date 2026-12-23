@@ -175,8 +175,8 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**11,330 tests** with the hashed `dev-hf` lock (re-measured
-2026-12-23 after cycle 280 added the dispatch-isolation
+**11,341 tests** with the hashed `dev-hf` lock (re-measured
+2026-12-23 after cycle 281 added the diff-coverage gate
 suite).
 
 Cycle 250 repaired the wave-17 frontier surface
@@ -942,7 +942,7 @@ parent enforces on every platform).
   cross-pin test guards the §6/§15 split.
 - `ruff check model_protocol_lab tests examples` — clean;
   `ruff format --check model_protocol_lab tests examples` — clean
-  (409 files in that CI scope; the repo-root scope counts more.
+  (410 files in that CI scope; the repo-root scope counts more.
   A pin test in `tests/test_cycle178_docs_currency.py` compares
   this count against a live CI-scope run).
 - `mypy model_protocol_lab` — clean (101 source files, measured 2026-12-20).

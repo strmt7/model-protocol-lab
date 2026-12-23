@@ -70,6 +70,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The diff-coverage gate needs the base commit object.
+          fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
@@ -97,6 +99,15 @@ jobs:
         run: |
           coverage json -o "$RUNNER_TEMP/coverage.json"
           python tools/coverage_gate.py "$RUNNER_TEMP/coverage.json"
+      - name: Enforce diff coverage floor
+        env:
+          DIFF_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          base="$DIFF_BASE_SHA"
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
+            base="$(git rev-parse HEAD^)"
+          fi
+          python tools/diff_coverage_gate.py "$RUNNER_TEMP/coverage.json" --base "$base" --head "$GITHUB_SHA"
       - name: coverage xml
         if: always()
         run: coverage xml -o coverage.xml

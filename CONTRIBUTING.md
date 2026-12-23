@@ -106,10 +106,15 @@ coverage_receipt="$(mktemp)"
 trap 'rm -- "$coverage_receipt"' EXIT
 coverage json -o "$coverage_receipt"
 python tools/coverage_gate.py "$coverage_receipt"
+python tools/diff_coverage_gate.py "$coverage_receipt" --base "$(git merge-base HEAD origin/main)"
 ```
 
 The exact coverage gate checks the combined statement and branch
-counts against 95% before rounding.
+counts against 95% before rounding. The diff-coverage gate then
+checks that at least 90% of the changed executable package lines and
+branch arcs from changed lines were exercised; pass the commit your
+change is based on as `--base` (CI uses the pull-request base or the
+push event's previous head). A zero denominator is reported as such.
 `python -m pytest -q` runs the same suite and is fine for iteration,
 but the coverage invocation above is the exact CI command and the one
 whose verdict counts. The full suite is thorough rather than quick

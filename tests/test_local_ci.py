@@ -30,6 +30,7 @@ from tests.test_release_policy import _bundle, _job, _run
 from tools import (
     coverage_gate,
     deepsource_inventory,
+    diff_coverage_gate,
     findings_guard,
     hosted_codeql,
     hosted_native_precision,
@@ -193,7 +194,7 @@ class LocalExecutionTests(unittest.TestCase):
         self.runner = local_ci.Runner(self.source, self.work, SHA, {})
         self.lane = local_ci.Lane("suite", SHA)
 
-    def _invoke_suite(self, coverage):
+    def _invoke_suite(self, coverage, diff_result=None, expect_diff=True):
         (self.work / "coverage.json").write_text(json.dumps(coverage), encoding="utf-8")
         init = self.source / "model_protocol_lab/__init__.py"
         commands = [
@@ -205,18 +206,30 @@ class LocalExecutionTests(unittest.TestCase):
             _process(),
             _process(),
         ]
+        if diff_result is None:
+            diff_result = diff_coverage_gate.DiffCoverage(OTHER, SHA, 9, 10, 0, 0, ())
         with (
             patch.object(local_ci, "_toolchain", return_value=True),
             patch.object(self.runner, "require_clean", return_value=True),
             patch.object(self.runner, "command", side_effect=commands) as observed,
+            patch.object(
+                local_ci.diff_coverage_gate, "evaluate", return_value=diff_result
+            ) as evaluate,
         ):
-            local_ci._suite(self.runner, self.lane)
+            local_ci._suite(self.runner, self.lane, OTHER)
+        if expect_diff:
+            evaluate.assert_called_once()
+            self.assertEqual(evaluate.call_args.args[:3], (self.source, OTHER, SHA))
+        else:
+            evaluate.assert_not_called()
         return observed
 
     def test_display_rounding_cannot_override_the_exact_floor(self):
         calls = self._invoke_suite(_coverage(849))
         self.assertEqual(self.lane.receipt()["status"], "fail")
-        self.assertAlmostEqual(self.lane.evidence[-1]["percent_covered"], 94.9)
+        self.assertAlmostEqual(self.lane.evidence[-2]["percent_covered"], 94.9)
+        self.assertEqual(self.lane.evidence[-1]["check"], "diff coverage floor")
+        self.assertEqual(self.lane.evidence[-1]["status"], "pass")
         self.assertEqual(
             calls.call_args_list[4].args[2],
             [
@@ -237,7 +250,45 @@ class LocalExecutionTests(unittest.TestCase):
     def test_exact_floor_passes_on_executed_counts(self):
         self._invoke_suite(_coverage(850))
         self.assertEqual(self.lane.receipt()["status"], "pass")
-        self.assertEqual(self.lane.evidence[-1]["percent_covered"], 95)
+        self.assertEqual(self.lane.evidence[-2]["percent_covered"], 95)
+        self.assertEqual(self.lane.evidence[-1]["total_units"], 10)
+
+    def test_diff_coverage_failure_blocks_suite_lane(self):
+        self._invoke_suite(
+            _coverage(850),
+            diff_coverage_gate.DiffCoverage(OTHER, SHA, 0, 10, 0, 0, ("x.py:1",)),
+        )
+        self.assertEqual(self.lane.receipt()["status"], "fail")
+        self.assertEqual(self.lane.evidence[-1]["check"], "diff coverage floor")
+        self.assertEqual(self.lane.evidence[-1]["missing"], ["x.py:1"])
+
+    def test_diff_coverage_evidence_error_is_missing_not_pass(self):
+        # Reuse the suite harness, then replace its evaluator outcome by
+        # invoking the lane tail through a second mocked run is overkill;
+        # the evaluator contract itself is pinned in cycle 281. Here the
+        # lane must record missing when evaluation raises.
+        (self.work / "coverage.json").write_text(json.dumps(_coverage(850)), encoding="utf-8")
+        init = self.source / "model_protocol_lab/__init__.py"
+        commands = [
+            _suite_probe(init),
+            _process(),
+            _process(),
+            _process(stdout=b"18 passed, 1 skipped in 4.12s\n"),
+            _process(stderr=b"Ran 19 tests in 4.9s\n\nOK (skipped=1)\n"),
+            _process(),
+            _process(),
+        ]
+        with (
+            patch.object(local_ci, "_toolchain", return_value=True),
+            patch.object(self.runner, "require_clean", return_value=True),
+            patch.object(self.runner, "command", side_effect=commands),
+            patch.object(
+                local_ci.diff_coverage_gate, "evaluate", side_effect=ValueError("bad diff")
+            ),
+        ):
+            local_ci._suite(self.runner, self.lane, OTHER)
+        self.assertEqual(self.lane.receipt()["status"], "missing")
+        self.assertEqual(self.lane.evidence[-1]["check"], "diff coverage floor")
 
     def test_hosted_floor_uses_the_same_exact_counts(self):
         path = self.work / "coverage.json"
@@ -253,7 +304,7 @@ class LocalExecutionTests(unittest.TestCase):
     def test_missing_branches_are_not_coverage_evidence(self):
         payload = _coverage(850)
         payload["totals"]["num_branches"] = 0
-        self._invoke_suite(payload)
+        self._invoke_suite(payload, expect_diff=False)
         self.assertEqual(self.lane.receipt()["status"], "missing")
 
     def test_unittest_subprocess_output_cannot_hide_a_failed_outer_run(self):

@@ -29,6 +29,7 @@ if __package__:
     from . import (
         coverage_gate,
         deepsource_github,
+        diff_coverage_gate,
         findings_guard,
         hosted_codeql,
         hosted_native_precision,
@@ -39,6 +40,7 @@ if __package__:
 else:
     import coverage_gate
     import deepsource_github
+    import diff_coverage_gate
     import findings_guard
     import hosted_codeql
     import hosted_native_precision
@@ -47,7 +49,7 @@ else:
     import sdist_scope
 
 REPOSITORY = release_policy.DEFAULT_REPO
-TOOL_VERSION = 3
+TOOL_VERSION = 4
 LANES = (
     "static",
     "suite",
@@ -429,7 +431,7 @@ def _docs(runner: Runner, lane: Lane) -> None:
     _test_result(lane, "docs test counts", tests, checks.unittest_counts)
 
 
-def _suite(runner: Runner, lane: Lane) -> None:
+def _suite(runner: Runner, lane: Lane, diff_base: str | None = None) -> None:
     if not runner.require_clean(lane) or not _toolchain(
         runner, lane, sys.executable, [LOCK_ROOT / "dev-hf.txt"]
     ):
@@ -522,6 +524,32 @@ def _suite(runner: Runner, lane: Lane) -> None:
         percent_covered=100 * totals.covered / totals.total,
         coverage_sha256=checks.sha256(path),
         **asdict(totals),
+    )
+    try:
+        base = diff_base or _git(runner.source, "rev-parse", f"{runner.sha}^")
+        diff = diff_coverage_gate.evaluate(runner.source, base, runner.sha, path.read_bytes())
+    except (OSError, ValueError, RecursionError):
+        lane.add(
+            "diff coverage floor",
+            "missing",
+            reason="diff or coverage evidence could not be measured",
+        )
+        return
+    lane.add(
+        "diff coverage floor",
+        "pass" if diff.passes else "fail",
+        minimum=diff_coverage_gate.MINIMUM,
+        base=diff.base,
+        head=diff.head,
+        percent_covered=(100 * diff.covered / diff.total) if diff.total else None,
+        covered_lines=diff.covered_lines,
+        executable_lines=diff.executable_lines,
+        covered_branches=diff.covered_branches,
+        branch_arcs=diff.branch_arcs,
+        covered_units=diff.covered,
+        total_units=diff.total,
+        missing=list(diff.missing[:50]),
+        missing_omitted=max(0, len(diff.missing) - 50),
     )
 
 
@@ -1075,6 +1103,7 @@ def _run_readiness(
     sha: str,
     tree: str,
     capture: Path | None,
+    diff_base: str | None = None,
     codeql_archive: Path | None = None,
     diagnostics_dir: Path | None = None,
     native_precision_archive: Path | None = None,
@@ -1112,7 +1141,7 @@ def _run_readiness(
             if runner.require_clean(lanes[key]):
                 action(runner, lanes[key])
         _artifacts(runner, lanes["artifacts"], version)
-        _suite(runner, lanes["suite"])
+        _suite(runner, lanes["suite"], diff_base)
         _remote(runner, lanes, version, capture, codeql_archive, native_precision_archive)
     if source_identity(origin, sha) != tree:
         raise SourceError("checkout source identity changed during the rehearsal")
@@ -1236,6 +1265,10 @@ def main(argv: list[str] | None = None) -> int:
         "--json-out", type=Path, help="also save the readiness receipt to this file"
     )
     parser.add_argument(
+        "--diff-base",
+        help="full lowercase commit SHA bounding diff coverage (default: candidate parent)",
+    )
+    parser.add_argument(
         "--deepsource-inventory",
         type=Path,
         help="directory of a separately collected complete DeepSource inventory for this commit",
@@ -1258,6 +1291,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not SHA_PATTERN.fullmatch(args.sha):
         parser.error("--sha must be a full lowercase 40-character commit SHA")
+    if args.diff_base is not None and not SHA_PATTERN.fullmatch(args.diff_base):
+        parser.error("--diff-base must be a full lowercase 40-character commit SHA")
     if sys.platform != "linux":
         parser.error("the full local release suite is supported on Linux")
     if sys.version_info[:2] not in {(3, 11), (3, 12), (3, 13)}:
@@ -1278,6 +1313,7 @@ def main(argv: list[str] | None = None) -> int:
             args.sha,
             tree,
             args.deepsource_inventory,
+            args.diff_base,
             args.codeql_archive,
             diagnostics,
             args.native_precision_archive,
