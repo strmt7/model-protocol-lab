@@ -26,7 +26,7 @@ import time
 import unittest
 from pathlib import Path
 
-from hypothesis import given, settings
+from hypothesis import given
 from hypothesis import strategies as st
 
 from model_protocol_lab import verify
@@ -43,6 +43,7 @@ from model_protocol_lab.experiments import (
     held_out_budget_floor,
 )
 from model_protocol_lab.reporting import MAX_FRONTIER_STEP_POINTS, margin_trajectory
+from tests._test_conventions import property_settings
 
 _SENTINEL = object()
 
@@ -237,7 +238,7 @@ class TestOracle(unittest.TestCase):
         self.assertEqual(verify.oracle_select_winner(["alpha", "beta"]), ("ambiguous", None))
 
     @given(st.lists(st.text(min_size=1, max_size=12), unique=True, max_size=5))
-    @settings(max_examples=100)
+    @property_settings(max_examples=100)
     def test_oracle_agrees_with_select_winner(self, names: list) -> None:
         """Test oracle agrees with select winner."""
         # N-version cross-check: the independent oracle must agree with the

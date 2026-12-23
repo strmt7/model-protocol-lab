@@ -24,7 +24,7 @@ from pathlib import Path
 from threading import Event
 from typing import Any
 
-from hypothesis import given, settings
+from hypothesis import given
 from hypothesis import strategies as st
 
 from model_protocol_lab import diffreports
@@ -37,6 +37,7 @@ from model_protocol_lab.verbosity import (
     is_brevity_ideal,
     length_distribution,
 )
+from tests._test_conventions import property_settings
 
 
 class VerbosityScriptedBackend:
@@ -601,7 +602,7 @@ class VerbosityPropertyTests(unittest.TestCase):
     """Verbosity property tests."""
 
     @given(st.lists(st.integers(min_value=0, max_value=10**6), max_size=50))
-    @settings(max_examples=100)
+    @property_settings(max_examples=100)
     def test_distribution_properties(self, excesses):
         """Test distribution properties."""
         dist = length_distribution(excesses)
@@ -618,13 +619,13 @@ class VerbosityPropertyTests(unittest.TestCase):
         self.assertEqual(dist["max_excess"], hi)
 
     @given(st.integers(min_value=0, max_value=10**6), st.integers(min_value=0, max_value=10**6))
-    @settings(max_examples=100)
+    @property_settings(max_examples=100)
     def test_excess_clamped(self, generated, minimal):
         """Test excess clamped."""
         self.assertGreaterEqual(excess_tokens(generated, minimal), 0)
 
     @given(st.text())
-    @settings(max_examples=200)
+    @property_settings(max_examples=200)
     def test_brevity_ideal_bounded(self, text):
         """Test brevity ideal bounded."""
         if is_brevity_ideal(text):

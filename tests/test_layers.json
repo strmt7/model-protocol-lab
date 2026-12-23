@@ -316,6 +316,7 @@
       "test_cycle275_probe_cancel.py",
       "test_cycle27_diffreports_verify.py",
       "test_cycle281_diff_coverage_gate.py",
+      "test_cycle282_test_integrity_conventions.py",
       "test_cycle28_docstring_contract.py",
       "test_cycle29_fixtures_verify.py",
       "test_cycle3.py",
@@ -456,10 +457,10 @@
     ]
   },
   "module_counts": {
-    "base": 291,
+    "base": 292,
     "hf": 12,
     "posix": 1,
-    "total": 304
+    "total": 305
   },
   "posix_classes": {
     "test_cycle132_security_findings.py": [

@@ -26,6 +26,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from tests._test_conventions import nonempty_glob
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 # NB: no .resolve() on sys.executable -- the project .venv python is a
 # symlink, and resolving it would escape into the system bin directory.
@@ -420,7 +422,7 @@ class MovementReviewDocsCoherenceTests(unittest.TestCase):
         self.assertIn("| ChatLint |", research)
 
     def test_evidence_records_committed(self):
-        records = sorted((REPO_ROOT / "docs/evidence/2026-11-05-r2-matrix").glob("*.json"))
+        records = sorted(nonempty_glob(REPO_ROOT / "docs/evidence/2026-11-05-r2-matrix", "*.json"))
         self.assertEqual(len(records), 7)
         rcv = self._doc("docs/REAL_CHECKPOINT_VALIDATION.md")
         self.assertIn("docs/evidence/2026-11-05-r2-matrix/", rcv)

@@ -35,6 +35,7 @@ from model_protocol_lab.diffreports import (
 )
 from model_protocol_lab.experiments import dateline_analysis, dateline_stage
 from model_protocol_lab.reporting import render_html
+from tests._test_conventions import nonempty_glob
 
 BOUNDARY_WORD = "endmark"
 
@@ -298,7 +299,7 @@ class TestProtocol(unittest.TestCase):
         # modules; the scan covers the whole family (stronger than
         # the original dateline_stage..numform_stage slice of the
         # monolith, same widening as the reporting scan below).
-        for path in sorted(root.glob("experiments*.py")):
+        for path in sorted(nonempty_glob(root, "experiments*.py")):
             section = path.read_text(encoding="utf-8")
             for token in banned:
                 self.assertNotIn(token, section, f"{token} in {path.name}")
@@ -306,7 +307,7 @@ class TestProtocol(unittest.TestCase):
         # modules; the scan covers the whole family (stronger than
         # the original _dateline_section.._cache_profile_section
         # slice of the monolith).
-        for path in sorted(root.glob("reporting*.py")):
+        for path in sorted(nonempty_glob(root, "reporting*.py")):
             section = path.read_text(encoding="utf-8")
             for token in banned:
                 self.assertNotIn(token, section, f"{token} in {path.name}")

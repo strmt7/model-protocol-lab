@@ -32,6 +32,8 @@ import re
 import unittest
 from pathlib import Path
 
+from tests._test_conventions import nonempty_rglob
+
 ROOT = Path(__file__).resolve().parent.parent
 SELF = "tests/test_w7_marker_census.py"
 TREES = ["model_protocol_lab", "tests", "examples", "tools", "fuzz"]
@@ -64,7 +66,7 @@ def _count_tree(tree: str) -> tuple[dict[str, int], dict[str, dict[str, int]]]:
     totals = dict.fromkeys(PATTERNS, 0)
     per_file: dict[str, dict[str, int]] = {}
     base = ROOT / tree
-    for path in sorted(base.rglob("*.py")):
+    for path in sorted(nonempty_rglob(base, "*.py")):
         if "__pycache__" in path.parts:
             continue
         # as_posix: the pinned census keys are POSIX paths, and the

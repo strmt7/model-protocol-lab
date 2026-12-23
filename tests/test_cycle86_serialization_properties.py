@@ -71,13 +71,14 @@ import unicodedata
 import unittest
 from importlib.metadata import PackageNotFoundError, version
 
-from hypothesis import given, settings
+from hypothesis import given
 from hypothesis import strategies as st
 
 import model_protocol_lab
 from model_protocol_lab.core import Fixture, Message, Split
 from model_protocol_lab.datasets import MAX_MESSAGES, parse_dataset
 from model_protocol_lab.fixtures import split_to_json_text
+from tests._test_conventions import property_settings
 
 # NOTE: st.characters() CAN emit lone surrogates in this hypothesis version
 # (verified by direct probe: 0xdbec, 0xdd70, ... drawn from a 2000-example
@@ -171,13 +172,13 @@ class SerializationPropertiesTests(unittest.TestCase):
     """unittest entry point; pytest runs TestCase classes natively."""
 
     @given(split=_valid_split())
-    @settings(max_examples=40, deadline=5000)
+    @property_settings(max_examples=40)
     def test_roundtrip_identity(self, split):
         """Property: parse_dataset(split_to_json_text(s)) deep-equals s."""
         assert parse_dataset(split_to_json_text(split)) == split
 
     @given(split=_valid_split())
-    @settings(max_examples=40, deadline=5000)
+    @property_settings(max_examples=40)
     def test_byte_framing_and_idempotence(self, split):
         """Property: exactly one trailing newline, valid UTF-8, byte-identical re-emit."""
         text = split_to_json_text(split)
@@ -187,7 +188,7 @@ class SerializationPropertiesTests(unittest.TestCase):
         assert split_to_json_text(parse_dataset(text)) == text
 
     @given(blank=st.sampled_from(["", " ", "  \t "]))
-    @settings(max_examples=10, deadline=5000)
+    @property_settings(max_examples=10)
     def test_rejection_blank_id(self, blank):
         """Property: a blank-id fixture is always refused, never emitted."""
         forged = _forged_fixture(fixture_id=blank, messages=(Message("user", "hi"),))
@@ -204,7 +205,7 @@ class SerializationPropertiesTests(unittest.TestCase):
         field=st.sampled_from(["id", "group", "content", "expected"]),
         surrogate=st.sampled_from(["\ud800", "\udfff", "a\udb00b", "\ud800\udc00"]),
     )
-    @settings(max_examples=16, deadline=5000)
+    @property_settings(max_examples=16)
     def test_rejection_lone_surrogate(self, field, surrogate):
         """Property: a lone surrogate anywhere in the fixture is refused.
 
@@ -226,7 +227,7 @@ class SerializationPropertiesTests(unittest.TestCase):
             split_to_json_text(_rejection_split(forged))
 
     @given(count=st.integers(23, 29).filter(lambda n: n % 2 == 1))
-    @settings(max_examples=25, deadline=5000)
+    @property_settings(max_examples=25)
     def test_rejection_too_many_messages(self, count):
         """Property: >MAX_MESSAGES messages are always refused, never emitted.
 

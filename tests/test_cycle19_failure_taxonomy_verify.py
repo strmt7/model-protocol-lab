@@ -45,6 +45,7 @@ from pathlib import Path
 
 from model_protocol_lab import experiments as real
 from model_protocol_lab.experiments import FAILURE_MODES
+from tests._test_conventions import nonempty_glob
 
 # ---------------------------------------------------------------------------
 # Independent oracle, re-derived from the docstrings of experiments.py.
@@ -751,7 +752,7 @@ def _build_mutant(package_name, replacements):
     # W7-2b: experiments.py is a facade over five family modules;
     # each replacement lands in the family file carrying its anchor,
     # with the exact-occurrence guard counted across the family.
-    fam = {p: p.read_text(encoding="utf-8") for p in sorted(dest.glob("experiments*.py"))}
+    fam = {p: p.read_text(encoding="utf-8") for p in sorted(nonempty_glob(dest, "experiments*.py"))}
     for old, new, expected_count in replacements:
         found = sum(text.count(old) for text in fam.values())
         assert found == expected_count, (package_name, old[:60], found, expected_count)

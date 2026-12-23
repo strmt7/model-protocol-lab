@@ -23,7 +23,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from hypothesis import given, settings
+from hypothesis import given
 from hypothesis import strategies as st
 
 from model_protocol_lab import diffreports
@@ -39,6 +39,7 @@ from model_protocol_lab.stopcause import (
     first_position,
     over_generated_tokens,
 )
+from tests._test_conventions import property_settings
 
 EOS_ID = 999
 BOUNDARY = (124,)  # ord("|")
@@ -358,7 +359,7 @@ class StopcauseHypothesisTests(unittest.TestCase):
     @given(
         st.lists(st.sampled_from(CAUSES), min_size=1, max_size=20),
     )
-    @settings(max_examples=100)
+    @property_settings(max_examples=100)
     def test_rates_always_sum_to_one(self, causes):
         """Test rates always sum to one."""
         self.assertAlmostEqual(sum(cause_rates(causes).values()), 1.0)
@@ -369,7 +370,7 @@ class StopcauseHypothesisTests(unittest.TestCase):
         eos_known=st.booleans(),
         stop_known=st.booleans(),
     )
-    @settings(max_examples=200)
+    @property_settings(max_examples=200)
     def test_classify_never_leaves_vocabulary(self, output_len, cap, eos_known, stop_known):
         """Test classify never leaves vocabulary."""
         eos_first = 0 if eos_known else None
@@ -387,7 +388,7 @@ class StopcauseHypothesisTests(unittest.TestCase):
     @given(
         output_len=st.integers(min_value=1, max_value=64),
     )
-    @settings(max_examples=100)
+    @property_settings(max_examples=100)
     def test_bleed_never_exceeds_output(self, output_len):
         """Test bleed never exceeds output."""
         for eos_first in (None, 0, output_len - 1):
@@ -846,7 +847,7 @@ class StopCauseHypothesisDiffTests(unittest.TestCase):
             max_size=3,
         )
     )
-    @settings(max_examples=100)
+    @property_settings(max_examples=100)
     def test_diff_never_raises_on_rate_maps(self, rates):
         """Test diff never raises on rate maps."""
         old = _stop_payload()

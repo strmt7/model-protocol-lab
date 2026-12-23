@@ -94,6 +94,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from tests._test_conventions import nonempty_glob, nonempty_rglob
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 # NB: no .resolve() on sys.executable -- the project .venv python is a
 # symlink, and resolving it would escape into the system bin directory.
@@ -215,7 +217,7 @@ class ValidationToolchainTests(unittest.TestCase):
         """The type check covers every Python module in the package."""
         proc = run_tool("mypy", "model_protocol_lab", timeout=600)
         self.assertEqual(proc.returncode, 0, proc.stdout[-1000:])
-        modules = sum(1 for _ in (REPO_ROOT / "model_protocol_lab").rglob("*.py"))
+        modules = sum(1 for _ in nonempty_rglob(REPO_ROOT / "model_protocol_lab", "*.py"))
         self.assertRegex(proc.stdout, rf"\bin {modules} source files\b")
 
     def test_bandit_zero_issues_at_any_severity(self):
@@ -485,7 +487,9 @@ class ValidationDocsTests(unittest.TestCase):
         # W7-2b: experiments.py split into a facade + five family
         # modules; the diagnostic's docstring lives in the family.
         pkg = REPO_ROOT / "model_protocol_lab"
-        text = "".join(p.read_text(encoding="utf-8") for p in sorted(pkg.glob("experiments*.py")))
+        text = "".join(
+            p.read_text(encoding="utf-8") for p in sorted(nonempty_glob(pkg, "experiments*.py"))
+        )
         cli_text = (REPO_ROOT / "model_protocol_lab" / "cli.py").read_text(encoding="utf-8")
         self.assertIn("Teacher-forced log-likelihood", cli_text)
         self.assertIn("teacher-forced logprob", text)
@@ -502,7 +506,7 @@ class ValidationHonestyTests(unittest.TestCase):
             self.assertNotIn(dep, tree)
         hits = [
             path
-            for path in REPO_ROOT.rglob("*.py")
+            for path in nonempty_rglob(REPO_ROOT, "*.py")
             if ".venv" not in path.parts
             and path.name != "test_cycle44_validation_audit.py"
             and "selenium" in path.read_text(encoding="utf-8").lower()
@@ -589,7 +593,7 @@ class RealCheckpointRecomputeTests(unittest.TestCase):
         base = REPO_ROOT / "docs/evidence/2026-11-05-r2-matrix"
         return {
             path.stem: json.loads(path.read_text(encoding="utf-8"))
-            for path in sorted(base.glob("*.json"))
+            for path in sorted(nonempty_glob(base, "*.json"))
         }
 
     def _rcv(self):

@@ -176,6 +176,7 @@ from model_protocol_lab import (
     scorerlens,
 )
 from model_protocol_lab.core import Fixture, Format, Generation, Message
+from tests._test_conventions import nonempty_glob
 
 # ---------------------------------------------------------------------------
 # Builders: canonical reports for the adversarial pairs.
@@ -28327,7 +28328,7 @@ def _load_diffreports_mutant(name: str, old_text: str, new_text: str, replacemen
     # modules also resolve call-time relative imports of sibling
     # modules (.registry, .experiments, .negation) inside the
     # scratch package, so every relative import lands on a copy.
-    for path in pkg_root.glob("*.py"):
+    for path in nonempty_glob(pkg_root, "*.py"):
         if path.name not in texts:
             (pkgdir / path.name).write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
     for fname, text in texts.items():

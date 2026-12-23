@@ -66,6 +66,7 @@ from model_protocol_lab.choiceaudit import (
 )
 from model_protocol_lab.core import Fixture, Format, Message
 from model_protocol_lab.experiments import choiceaudit_analysis, choiceaudit_stage
+from tests._test_conventions import nonempty_glob
 
 pytestmark = pytest.mark.hf
 
@@ -1322,7 +1323,7 @@ def _load_scratch_facade(name, replacements):
     pkgdir = workdir / "mutpkg"
     pkgdir.mkdir(parents=True)
     (pkgdir / "__init__.py").write_text("", encoding="utf-8")
-    for path in pkg_root.glob("*.py"):
+    for path in nonempty_glob(pkg_root, "*.py"):
         if path.name not in texts:
             (pkgdir / path.name).write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
     for fname, text in texts.items():

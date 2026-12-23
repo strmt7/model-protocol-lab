@@ -21,7 +21,7 @@ from pathlib import Path
 from threading import Event
 from typing import Any
 
-from hypothesis import given, settings
+from hypothesis import given
 from hypothesis import strategies as st
 
 from model_protocol_lab import diffreports
@@ -40,6 +40,7 @@ from model_protocol_lab.toolcall import (
     validate_tool_def,
     validate_toolcall_queries,
 )
+from tests._test_conventions import property_settings
 
 
 class ToolcallScriptedBackend:
@@ -1028,7 +1029,7 @@ class ToolcallHypothesisTests(unittest.TestCase):
     """Toolcall hypothesis tests."""
 
     @given(st.text())
-    @settings(max_examples=200)
+    @property_settings(max_examples=200)
     def test_classify_never_raises(self, text):
         """Test classify never raises."""
         queries = _queries()
@@ -1040,7 +1041,7 @@ class ToolcallHypothesisTests(unittest.TestCase):
                 self.assertIs(type(result[key]), bool)
 
     @given(st.text(min_size=1, max_size=40))
-    @settings(max_examples=100)
+    @property_settings(max_examples=100)
     def test_canonical_call_round_trips(self, city):
         """Test canonical call round trips."""
         call = {"name": "get_weather", "arguments": {"city": city, "unit": "C"}}
@@ -1054,7 +1055,7 @@ class ToolcallHypothesisTests(unittest.TestCase):
         self.assertEqual(arguments, {"city": city, "unit": "C"})
 
     @given(st.integers(), st.integers())
-    @settings(max_examples=100)
+    @property_settings(max_examples=100)
     def test_int_float_arg_equality(self, a, b):
         """Test int float arg equality."""
         from model_protocol_lab.toolcall import _args_match

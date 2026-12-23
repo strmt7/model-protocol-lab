@@ -18,7 +18,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 from unittest.mock import patch
 
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, given
 from hypothesis import strategies as st
 
 # Note on suppress_health_check=[HealthCheck.differing_executors] below: the
@@ -46,6 +46,7 @@ from model_protocol_lab.datasets import (
 )
 from model_protocol_lab.experiments import run_experiment
 from model_protocol_lab.reporting import _SCRIPT, render_html, save_report
+from tests._test_conventions import property_settings
 from tests.test_core import BASE, GOOD, RAW, FakeBackend, case, ids
 from tests.test_workflows import dataset_object, experiment, split
 
@@ -212,7 +213,7 @@ class BoundaryEdgeTests(unittest.TestCase):
         tokens=st.lists(st.integers(min_value=0, max_value=5), max_size=12),
         stop=st.lists(st.integers(min_value=0, max_value=5), min_size=1, max_size=4),
     )
-    @settings(max_examples=300, suppress_health_check=[HealthCheck.differing_executors])
+    @property_settings(max_examples=300, suppress_health_check=[HealthCheck.differing_executors])
     def test_first_boundary_matches_naive_reference(self, tokens, stop):
         """Test first boundary matches naive reference."""
         tokens_t, stop_t = tuple(tokens), tuple(stop)
@@ -234,7 +235,7 @@ class RenderPropertyTests(unittest.TestCase):
         turn_end=st.text(max_size=8),
         contents=st.lists(st.text(max_size=20), min_size=1, max_size=5),
     )
-    @settings(max_examples=200, suppress_health_check=[HealthCheck.differing_executors])
+    @property_settings(max_examples=200, suppress_health_check=[HealthCheck.differing_executors])
     def test_render_preserves_content_verbatim(
         self, bos, user_prefix, assistant_prefix, turn_end, contents
     ):
@@ -263,7 +264,7 @@ class RenderPropertyTests(unittest.TestCase):
         turn_end=st.text(max_size=6),
         repeat_bos=st.booleans(),
     )
-    @settings(max_examples=200, suppress_health_check=[HealthCheck.differing_executors])
+    @property_settings(max_examples=200, suppress_health_check=[HealthCheck.differing_executors])
     def test_local_repairs_bounded_unique_and_stable(
         self, bos, user_prefix, assistant_prefix, turn_end, repeat_bos
     ):
@@ -807,7 +808,7 @@ class AdversarialLoaderTests(unittest.TestCase):
             max_leaves=15,
         )
     )
-    @settings(max_examples=500, suppress_health_check=[HealthCheck.differing_executors])
+    @property_settings(max_examples=500, suppress_health_check=[HealthCheck.differing_executors])
     def test_loader_never_crashes_on_adversarial_json(self, data):
         """Test loader never crashes on adversarial json."""
 
@@ -846,7 +847,7 @@ class AdversarialLoaderTests(unittest.TestCase):
             ]
         )
     )
-    @settings(suppress_health_check=[HealthCheck.differing_executors])
+    @property_settings(max_examples=100, suppress_health_check=[HealthCheck.differing_executors])
     def test_loader_rejects_garbage_bytes(self, payload):
         """Test loader rejects garbage bytes."""
 

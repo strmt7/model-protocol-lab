@@ -30,6 +30,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from tests._test_conventions import nonempty_glob
+
 PKG = Path(__file__).parent.parent / "model_protocol_lab"
 
 # The 17 modules of the pre-cycle-247 SCC, plus pack/verify (the
@@ -61,7 +63,7 @@ FORMERLY_CYCLIC = (
 
 
 def _module_names() -> set[str]:
-    return {path.stem for path in PKG.glob("*.py")}
+    return {path.stem for path in nonempty_glob(PKG, "*.py")}
 
 
 def _edges(tree: ast.Module, modules: set[str], *, top_level_only: bool) -> set[str]:
@@ -89,7 +91,7 @@ def _edges(tree: ast.Module, modules: set[str], *, top_level_only: bool) -> set[
 def _graph(*, top_level_only: bool) -> dict[str, set[str]]:
     modules = _module_names()
     graph: dict[str, set[str]] = {}
-    for path in sorted(PKG.glob("*.py")):
+    for path in sorted(nonempty_glob(PKG, "*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         graph[path.stem] = _edges(tree, modules, top_level_only=top_level_only)
     return graph

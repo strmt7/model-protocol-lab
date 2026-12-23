@@ -22,7 +22,7 @@ from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 
-from hypothesis import given, settings
+from hypothesis import given
 from hypothesis import strategies as st
 
 from model_protocol_lab import core, diffreports, reporting
@@ -34,6 +34,7 @@ from model_protocol_lab.batchinv import (
     validate_prompt_ids,
 )
 from model_protocol_lab.experiments import batch_stage
+from tests._test_conventions import property_settings
 
 
 def _ref_compare_outputs(solo_ids, batched_ids):
@@ -244,7 +245,7 @@ class BatchinvPropertyTests(unittest.TestCase):
         st.lists(st.integers(min_value=0, max_value=1000), max_size=10),
         st.lists(st.integers(min_value=0, max_value=1000), max_size=10),
     )
-    @settings(max_examples=150)
+    @property_settings(max_examples=150)
     def test_first_divergence_consistent(self, solo, batched):
         """Test first divergence consistent."""
         solo_t, batched_t = tuple(solo), tuple(batched)
@@ -269,7 +270,7 @@ class BatchinvPropertyTests(unittest.TestCase):
             max_size=6,
         )
     )
-    @settings(max_examples=100)
+    @property_settings(max_examples=100)
     def test_identical_maps_zero_divergence(self, mapping):
         """Test identical maps zero divergence."""
         as_tuples = {k: tuple(v) for k, v in mapping.items()}

@@ -54,6 +54,7 @@ from model_protocol_lab import (
 )
 from model_protocol_lab import confusableskeleton as cs
 from model_protocol_lab.core import Format, Generation
+from tests._test_conventions import nonempty_rglob
 
 _SENTINEL = object()
 
@@ -509,7 +510,7 @@ class TestDesignDocCompleteness(unittest.TestCase):
         """
         known = {"HISTORYFRAME_DESIGN.md", "INSTRUCTIONDISTANCE_DESIGN.md"}
         carrying = set()
-        for path in sorted(Path("docs").rglob("*.md")):
+        for path in sorted(nonempty_rglob(Path("docs"), "*.md")):
             if "[truncated" in path.read_text(encoding="utf-8"):
                 carrying.add(path.name)
         self.assertEqual(carrying, known)

@@ -25,6 +25,8 @@ import ast
 import unittest
 from pathlib import Path
 
+from tests._test_conventions import nonempty_glob
+
 TESTS_DIR = Path(__file__).resolve().parent
 _GUARD_NAME = Path(__file__).name
 _VERSIONED_MODULES = ("torch", "transformers")
@@ -113,7 +115,7 @@ class TestNoExactVersionPins(unittest.TestCase):
     def test_no_exact_version_assertions(self) -> None:
         """Test no exact version assertions."""
         hits: list[str] = []
-        for path in sorted(TESTS_DIR.glob("test_*.py")):
+        for path in sorted(nonempty_glob(TESTS_DIR, "test_*.py")):
             if path.name == _GUARD_NAME:
                 continue
             hits.extend(_scan(path))
@@ -164,7 +166,7 @@ class TestNoDocstringSurrogates(unittest.TestCase):
     def test_no_docstring_lone_surrogates(self) -> None:
         """Test no docstring lone surrogates."""
         hits: list[str] = []
-        for path in sorted(TESTS_DIR.glob("test_*.py")):
+        for path in sorted(nonempty_glob(TESTS_DIR, "test_*.py")):
             if path.name == _GUARD_NAME:
                 continue
             hits.extend(_docstring_surrogate_hits(path))
@@ -189,7 +191,7 @@ class TestPublicApiDocstrings(unittest.TestCase):
         """Test all public api has docstrings."""
         pkg = TESTS_DIR.parent / "model_protocol_lab"
         missing: list[str] = []
-        for path in sorted(pkg.glob("*.py")):
+        for path in sorted(nonempty_glob(pkg, "*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for node in tree.body:
                 if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -254,7 +256,7 @@ class TestDualRunnerContribution(unittest.TestCase):
 
         loader = unittest.TestLoader()
         zero: list[str] = []
-        for path in sorted(TESTS_DIR.glob("test_*.py")):
+        for path in sorted(nonempty_glob(TESTS_DIR, "test_*.py")):
             if path.name == "test_ci_portability_guard.py":
                 continue  # self-reference; this file is TestCase by construction
             if path.name in self._UNITTEST_EXEMPT:
@@ -285,7 +287,11 @@ class TestDualRunnerContribution(unittest.TestCase):
             counts, _ = pytest_collect_counts(TESTS_DIR.parent)
         except RuntimeError as exc:
             self.fail(str(exc))
-        zero = [p.name for p in sorted(TESTS_DIR.glob("test_*.py")) if counts.get(p.name, 0) == 0]
+        zero = [
+            p.name
+            for p in sorted(nonempty_glob(TESTS_DIR, "test_*.py"))
+            if counts.get(p.name, 0) == 0
+        ]
         self.assertEqual(
             zero,
             [],

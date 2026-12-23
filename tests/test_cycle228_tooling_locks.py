@@ -33,6 +33,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests._test_conventions import nonempty_glob
 from tools import crawl4ai_tool as crawl_tool
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -89,7 +90,7 @@ class TestEveryLockIsFullyHashed(unittest.TestCase):
         Inputs: tools/requirements/*.txt
         Outputs: Every entry carries at least one --hash line.
         """
-        files = sorted(REQ_DIR.glob("*.txt"))
+        files = sorted(nonempty_glob(REQ_DIR, "*.txt"))
         self.assertGreaterEqual(len(files), 8)
         for path in files:
             entries = _entries(path)

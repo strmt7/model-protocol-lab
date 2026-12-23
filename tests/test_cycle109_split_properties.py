@@ -17,10 +17,11 @@ from __future__ import annotations
 import unicodedata
 import unittest
 
-from hypothesis import HealthCheck, assume, given, settings
+from hypothesis import HealthCheck, assume, given
 from hypothesis import strategies as st
 
 from model_protocol_lab.core import Fixture, Message, Split
+from tests._test_conventions import property_settings
 
 
 def _nfc(value: str) -> str:
@@ -65,7 +66,7 @@ def _simple_fixture(tag: str) -> Fixture:
 
 class SplitNfcProperties(unittest.TestCase):
     @given(pair=_e_nfc_nfd_pair())
-    @settings(max_examples=200, suppress_health_check=[HealthCheck.too_slow])
+    @property_settings(max_examples=200, suppress_health_check=[HealthCheck.too_slow])
     def test_nfc_nfd_id_collision_rejected(self, pair):
         """Byte-different but NFC-equal IDs are always rejected as duplicates."""
         nfc_id, nfd_id = pair
@@ -78,7 +79,7 @@ class SplitNfcProperties(unittest.TestCase):
             Split(search=search_nfc, held_out=held)
 
     @given(pair=_e_nfc_nfd_pair())
-    @settings(max_examples=200, suppress_health_check=[HealthCheck.too_slow])
+    @property_settings(max_examples=200, suppress_health_check=[HealthCheck.too_slow])
     def test_nfc_nfd_group_overlap_rejected(self, pair):
         """NFC-equal groups across the split are always rejected."""
         nfc_group, nfd_group = pair
@@ -89,7 +90,7 @@ class SplitNfcProperties(unittest.TestCase):
             Split(search=search, held_out=held)
 
     @given(pair=_e_nfc_nfd_pair())
-    @settings(max_examples=200, suppress_health_check=[HealthCheck.too_slow])
+    @property_settings(max_examples=200, suppress_health_check=[HealthCheck.too_slow])
     def test_nfc_nfd_message_leakage_rejected(self, pair):
         """NFC-equal message content across the split is always rejected."""
         nfc_text, nfd_text = pair
@@ -100,7 +101,7 @@ class SplitNfcProperties(unittest.TestCase):
             Split(search=search, held_out=held)
 
     @given(pair=_e_nfc_nfd_pair())
-    @settings(max_examples=100, suppress_health_check=[HealthCheck.too_slow])
+    @property_settings(max_examples=100, suppress_health_check=[HealthCheck.too_slow])
     def test_byte_exact_storage_preserved(self, pair):
         """Valid Splits keep the original byte sequences; only comparisons normalize."""
         nfc_id, nfd_id = pair
@@ -116,7 +117,7 @@ class SplitNfcProperties(unittest.TestCase):
     @given(
         ids=st.lists(_nonblank_text, min_size=2, max_size=6, unique=True),
     )
-    @settings(max_examples=200, suppress_health_check=[HealthCheck.too_slow])
+    @property_settings(max_examples=200, suppress_health_check=[HealthCheck.too_slow])
     def test_unique_ids_groups_messages_always_construct(self, ids):
         """Distinct IDs, groups, and messages always build a valid Split."""
         # Ensure NFC-uniqueness too (unique=True is byte-level; NFC could collide).

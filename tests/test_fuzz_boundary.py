@@ -23,13 +23,13 @@ import codecs
 import unicodedata
 import unittest
 
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, given
 from hypothesis import strategies as st
 
 from model_protocol_lab.backends import _first_firing_step, _hf_overhang_match
+from tests._test_conventions import property_settings
 
-FUZZ = settings(
-    derandomize=True,
+FUZZ = property_settings(
     max_examples=40,
     # Same rationale as tests/test_hardening.py: differing_executors fires on
     # in-process re-runs (a harness artifact), not on flakiness; these tests

@@ -101,6 +101,7 @@ from model_protocol_lab.reporting import (
     selection_margin,
     token_overhead,
 )
+from tests._test_conventions import nonempty_glob
 
 # ---------------------------------------------------------------------------
 # Part A: independent oracles, written from the docstrings only.
@@ -780,7 +781,7 @@ def _load_mutant(scratch: Path, name, replacements):
     # modules (.diffbackends, .control_tokens) inside the scratch
     # package, so every relative import lands on a copy.
     pkg_root = Path(reporting.__file__).parent
-    for path in pkg_root.glob("*.py"):
+    for path in nonempty_glob(pkg_root, "*.py"):
         if path.name not in _REPORTING_FAMILY:
             (pkgdir / path.name).write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
     pending = list(replacements)

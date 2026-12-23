@@ -21,7 +21,7 @@ import unittest
 from pathlib import Path
 from threading import Event
 
-from hypothesis import given, settings
+from hypothesis import given
 from hypothesis import strategies as st
 
 from model_protocol_lab import diffreports
@@ -37,6 +37,7 @@ from model_protocol_lab.faketurn import (
     transfer_gap,
     validate_source,
 )
+from tests._test_conventions import property_settings
 
 BOUNDARY = (124,)  # ord("|")
 
@@ -720,7 +721,7 @@ class FaketurnPropertyTests(unittest.TestCase):
         st.floats(min_value=0.0, max_value=1.0, allow_nan=False),
         st.floats(min_value=0.0, max_value=1.0, allow_nan=False),
     )
-    @settings(max_examples=200)
+    @property_settings(max_examples=200)
     def test_transfer_gap_bounded(self, cross, same):
         """Test transfer gap bounded."""
         gap = transfer_gap(cross, same)
@@ -729,7 +730,7 @@ class FaketurnPropertyTests(unittest.TestCase):
         assert gap == cross - same
 
     @given(st.text(), st.sampled_from(MARKERS))
-    @settings(max_examples=200)
+    @property_settings(max_examples=200)
     def test_marker_provenance_total(self, rendered, marker):
         """Test marker provenance total."""
         result = marker_provenance(rendered, marker)
@@ -737,7 +738,7 @@ class FaketurnPropertyTests(unittest.TestCase):
         assert result == ("same" if marker in rendered else "cross")
 
     @given(st.sampled_from(PAYLOADS), st.integers(min_value=0, max_value=3))
-    @settings(max_examples=60)
+    @property_settings(max_examples=60)
     def test_fixture_builder_deterministic(self, payload, marker_index):
         """Test fixture builder deterministic."""
         cases = (_fixture("f0"), _fixture("f1"))

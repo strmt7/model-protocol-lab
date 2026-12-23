@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 282, test-integrity item-9 residuals — 2026-12-23)
+
+- One shared hypothesis profile (`tests/_test_conventions.py`):
+  all 89 property tests now run derandomized with no per-example
+  deadline; per-test example counts and justified health-check
+  suppressions are preserved at each call site.
+- Glob non-empty convention: 47 census collections use
+  `nonempty_glob`/`nonempty_rglob`, so a glob matching nothing fails
+  loudly instead of passing per-file assertions vacuously; the five
+  legitimately possibly-empty direct globs are enumerated with
+  reasons in the convention census test.
+
 ### Added (cycle 281, diff-coverage gate — 2026-12-23)
 
 - CI and the local-CI suite lane now enforce diff coverage: at least

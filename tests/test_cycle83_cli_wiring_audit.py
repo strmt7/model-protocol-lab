@@ -109,6 +109,7 @@ from model_protocol_lab import backends, cli, experiments
 from model_protocol_lab import doctor as doctor_mod
 from model_protocol_lab import reporting as reporting_mod
 from model_protocol_lab.cli import build_parser, main
+from tests._test_conventions import nonempty_glob
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE_FIXTURES = REPO_ROOT / "examples" / "fixtures.json"
@@ -988,7 +989,7 @@ class EnvironmentInterplayTests(unittest.TestCase):
         package = Path(cli.__file__).resolve().parent
         hits = [
             path.name
-            for path in sorted(package.glob("*.py"))
+            for path in sorted(nonempty_glob(package, "*.py"))
             if "MPL_" in path.read_text(encoding="utf-8")
         ]
         self.assertEqual(hits, [], f"MPL_ references found in: {hits}")

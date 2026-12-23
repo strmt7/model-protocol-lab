@@ -39,6 +39,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests._test_conventions import nonempty_glob
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PKG_ROOT = REPO_ROOT / "model_protocol_lab"
 
@@ -79,7 +81,7 @@ class TestNoModuleLevelThirdPartyImports(unittest.TestCase):
         """Test package has no top level third party imports."""
         stdlib = _stdlib_names()
         violations: list[str] = []
-        for path in sorted(PKG_ROOT.glob("*.py")):
+        for path in sorted(nonempty_glob(PKG_ROOT, "*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in tree.body:
                 if isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -126,7 +128,7 @@ class TestNoModuleLevelThirdPartyImports(unittest.TestCase):
         # transformers are imported directly; safetensors is a transitive
         # dependency declared in the hf extra but never imported by name.
         found: set[str] = set()
-        for path in sorted(PKG_ROOT.glob("*.py")):
+        for path in sorted(nonempty_glob(PKG_ROOT, "*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):

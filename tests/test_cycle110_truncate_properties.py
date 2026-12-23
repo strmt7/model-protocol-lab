@@ -25,10 +25,11 @@ by >=1 property test.
 import unittest
 from typing import Any
 
-from hypothesis import assume, given, settings
+from hypothesis import assume, given
 from hypothesis import strategies as st
 
 from model_protocol_lab.core import truncate_text_tail
+from tests._test_conventions import property_settings
 
 
 def _encodable_text(min_size: int) -> Any:
@@ -43,7 +44,7 @@ def _encodable_text(min_size: int) -> Any:
 
 class TestTruncateTextTailProperties(unittest.TestCase):
     @given(data=st.data())
-    @settings(max_examples=200)
+    @property_settings(max_examples=200)
     def test_result_is_prefix_or_none(self, data: Any) -> None:
         """A non-None result is always a strict prefix of the input text."""
         # min_size=2 ensures at least 2 bytes when UTF-8 encoded.
@@ -59,7 +60,7 @@ class TestTruncateTextTailProperties(unittest.TestCase):
             self.assertLess(len(result), len(text))
 
     @given(data=st.data())
-    @settings(max_examples=200)
+    @property_settings(max_examples=200)
     def test_result_byte_length_exact(self, data: Any) -> None:
         """A non-None result encodes to exactly len(raw) - drop_bytes bytes."""
         text = data.draw(_encodable_text(min_size=2), label="text")
@@ -73,7 +74,7 @@ class TestTruncateTextTailProperties(unittest.TestCase):
             )
 
     @given(data=st.data())
-    @settings(max_examples=200)
+    @property_settings(max_examples=200)
     def test_none_implies_split_codepoint(self, data: Any) -> None:
         """None is returned iff the cut splits a UTF-8 codepoint."""
         text = data.draw(_encodable_text(min_size=2), label="text")
@@ -98,7 +99,7 @@ class TestTruncateTextTailProperties(unittest.TestCase):
             )
 
     @given(data=st.data())
-    @settings(max_examples=200)
+    @property_settings(max_examples=200)
     def test_codepoint_boundary_cut_always_succeeds(self, data: Any) -> None:
         """Cutting exactly at a character boundary never returns None."""
         # Build text from whole characters, then cut at a char boundary.
@@ -125,7 +126,7 @@ class TestTruncateTextTailProperties(unittest.TestCase):
         self.assertEqual(result, "".join(chars[:split_at]))
 
     @given(data=st.data())
-    @settings(max_examples=100)
+    @property_settings(max_examples=100)
     def test_out_of_range_drop_bytes_raises(self, data: Any) -> None:
         """drop_bytes outside [1, len(raw)) raises ValueError."""
         text = data.draw(_encodable_text(min_size=1), label="text")

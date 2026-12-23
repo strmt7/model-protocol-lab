@@ -34,6 +34,8 @@ import ast
 import unittest
 from pathlib import Path
 
+from tests._test_conventions import nonempty_glob
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PKG_ROOT = REPO_ROOT / "model_protocol_lab"
 
@@ -41,7 +43,7 @@ PKG_ROOT = REPO_ROOT / "model_protocol_lab"
 def _package_trees() -> list[tuple[Path, ast.Module]]:
     """Parse every package module; return (path, tree) pairs."""
     out: list[tuple[Path, ast.Module]] = []
-    for path in sorted(PKG_ROOT.glob("*.py")):
+    for path in sorted(nonempty_glob(PKG_ROOT, "*.py")):
         out.append((path, ast.parse(path.read_text(encoding="utf-8"), filename=str(path))))
     return out
 

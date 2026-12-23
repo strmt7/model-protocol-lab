@@ -79,7 +79,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, given
 from hypothesis import strategies as st
 
 from model_protocol_lab.core import Fixture, Message, Split
@@ -89,17 +89,16 @@ from model_protocol_lab.datasets import (
     load_dataset,
     parse_dataset,
 )
+from tests._test_conventions import property_settings
 
-FUZZ = settings(
-    derandomize=True,
+FUZZ = property_settings(
     max_examples=30,
     # Same rationale as tests/test_fuzz_boundary.py: differing_executors fires
     # on in-process re-runs (a harness artifact), not on flakiness; these
     # tests are deterministic, so the check is suppressed with justification.
     suppress_health_check=[HealthCheck.differing_executors],
 )
-FILE_FUZZ = settings(
-    derandomize=True,
+FILE_FUZZ = property_settings(
     max_examples=15,
     suppress_health_check=[HealthCheck.differing_executors],
 )

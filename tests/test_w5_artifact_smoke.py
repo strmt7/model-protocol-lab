@@ -37,6 +37,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+from tests._test_conventions import nonempty_rglob
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
@@ -69,7 +71,7 @@ def build_test_wheel(
     dist_info = f"model_protocol_lab-{version}.dist-info"
     members: dict[str, bytes] = {}
     package_dir = REPO_ROOT / "model_protocol_lab"
-    for path in sorted(package_dir.rglob("*")):
+    for path in sorted(nonempty_rglob(package_dir, "*")):
         if not path.is_file() or "__pycache__" in path.parts:
             continue
         if path.suffix not in (".py", ".typed"):

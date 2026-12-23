@@ -18,11 +18,12 @@ import threading
 import unittest
 from pathlib import Path
 
-from hypothesis import given, settings
+from hypothesis import given
 from hypothesis import strategies as st
 
 from model_protocol_lab import surfacenoise as sn
 from model_protocol_lab.core import Fixture, Message
+from tests._test_conventions import nonempty_glob, property_settings
 
 _SENTINEL = object()
 
@@ -110,7 +111,7 @@ class MyersDistanceTests(unittest.TestCase):
         self.assertEqual(sn.token_edit_rate(("a", "b"), ("a", "b")), 0.0)
 
     @given(st.lists(st.integers(0, 30), max_size=10), st.lists(st.integers(0, 30), max_size=10))
-    @settings(max_examples=60)
+    @property_settings(max_examples=60)
     def test_distance_in_unit_interval(self, a, b):
         """Test distance in unit interval."""
         d = sn.token_edit_rate(tuple(a), tuple(b))
@@ -119,7 +120,7 @@ class MyersDistanceTests(unittest.TestCase):
         self.assertEqual(sn.token_edit_rate(tuple(a), tuple(a)), 0.0)
 
     @given(st.lists(st.integers(0, 30), max_size=10), st.lists(st.integers(0, 30), max_size=10))
-    @settings(max_examples=60)
+    @property_settings(max_examples=60)
     def test_distance_symmetric(self, a, b):
         """Test distance symmetric."""
         ta, tb = tuple(a), tuple(b)
@@ -1074,7 +1075,7 @@ def _load_diffreports_family_mutant(name, old_text, new_text):
     # modules also resolve call-time relative imports of sibling
     # modules (.registry, .experiments, .negation) inside the
     # scratch package, so every relative import lands on a copy.
-    for path in pkg_root.glob("*.py"):
+    for path in nonempty_glob(pkg_root, "*.py"):
         if path.name not in texts:
             (pkgdir / path.name).write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
     for fname, text in texts.items():
@@ -1220,7 +1221,7 @@ class HypothesisProperties(unittest.TestCase):
     """Hypothesis properties."""
 
     @given(st.text(min_size=1, max_size=60))
-    @settings(max_examples=50)
+    @property_settings(max_examples=50)
     def test_perturb_text_seeded_deterministic(self, text):
         """Test perturb text seeded deterministic."""
         a = sn.perturb_text(text, "typo", seed=3)
@@ -1228,13 +1229,13 @@ class HypothesisProperties(unittest.TestCase):
         self.assertEqual(a, b)
 
     @given(st.text(min_size=1, max_size=60))
-    @settings(max_examples=50)
+    @property_settings(max_examples=50)
     def test_whitespace_modes_deterministic(self, text):
         """Test whitespace modes deterministic."""
         self.assertEqual(sn.whitespace_modes(text), sn.whitespace_modes(text))
 
     @given(st.text(min_size=0, max_size=40))
-    @settings(max_examples=50)
+    @property_settings(max_examples=50)
     def test_static_lint_never_raises(self, text):
         """Test static lint never raises."""
         lint = sn.static_lint(text)

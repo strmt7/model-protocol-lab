@@ -26,3 +26,6 @@ include tests/CHECKOUT_ONLY
 # declared sdist member (tools/artifact_census.py), the same way
 # the data file above ships with the test that derives from it.
 include tests/_mutation_gate.py
+# The shared test-integrity conventions helper (cycle 282) is
+# imported by shipped property/census tests, so it ships with them.
+include tests/_test_conventions.py

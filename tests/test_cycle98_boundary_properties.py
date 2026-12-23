@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import unittest
 
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, given
 from hypothesis import strategies as st
 
 from model_protocol_lab.core import first_boundary
+from tests._test_conventions import property_settings
 
 _token_ids = st.lists(st.integers(min_value=0, max_value=50000), max_size=40).map(tuple)
 _nonempty_stop = st.lists(st.integers(min_value=0, max_value=50000), min_size=1, max_size=8).map(
@@ -23,7 +24,7 @@ _nonempty_stop = st.lists(st.integers(min_value=0, max_value=50000), min_size=1,
 
 class FirstBoundaryProperties(unittest.TestCase):
     @given(tokens=_token_ids, stop=_nonempty_stop)
-    @settings(max_examples=500, suppress_health_check=[HealthCheck.too_slow])
+    @property_settings(max_examples=500, suppress_health_check=[HealthCheck.too_slow])
     def test_found_index_is_exact_match(self, tokens, stop):
         """If an index is returned, the slice there equals stop exactly."""
         idx = first_boundary(tokens, stop)
@@ -31,7 +32,7 @@ class FirstBoundaryProperties(unittest.TestCase):
             self.assertEqual(tokens[idx : idx + len(stop)], stop)
 
     @given(tokens=_token_ids, stop=_nonempty_stop)
-    @settings(max_examples=500, suppress_health_check=[HealthCheck.too_slow])
+    @property_settings(max_examples=500, suppress_health_check=[HealthCheck.too_slow])
     def test_none_means_absent(self, tokens, stop):
         """None is returned iff stop never occurs as a contiguous slice."""
         idx = first_boundary(tokens, stop)
@@ -39,7 +40,7 @@ class FirstBoundaryProperties(unittest.TestCase):
         self.assertEqual(idx is None, not occurs)
 
     @given(tokens=_token_ids, stop=_nonempty_stop)
-    @settings(max_examples=500, suppress_health_check=[HealthCheck.too_slow])
+    @property_settings(max_examples=500, suppress_health_check=[HealthCheck.too_slow])
     def test_result_is_first_occurrence(self, tokens, stop):
         """The returned index is the *first* occurrence, not just any."""
         idx = first_boundary(tokens, stop)
@@ -48,7 +49,7 @@ class FirstBoundaryProperties(unittest.TestCase):
             self.assertFalse(earlier, f"earlier occurrence missed at {idx}")
 
     @given(tokens=_token_ids, stop=_nonempty_stop)
-    @settings(max_examples=300, suppress_health_check=[HealthCheck.too_slow])
+    @property_settings(max_examples=300, suppress_health_check=[HealthCheck.too_slow])
     def test_index_in_range(self, tokens, stop):
         """A returned index is always a valid slice start."""
         idx = first_boundary(tokens, stop)
@@ -57,13 +58,13 @@ class FirstBoundaryProperties(unittest.TestCase):
             self.assertLessEqual(idx, len(tokens) - len(stop))
 
     @given(tokens=_token_ids)
-    @settings(max_examples=200)
+    @property_settings(max_examples=200)
     def test_empty_stop_raises(self, tokens):
         with self.assertRaises(ValueError):
             first_boundary(tokens, ())
 
     @given(tokens=_token_ids, stop=_nonempty_stop)
-    @settings(max_examples=300, suppress_health_check=[HealthCheck.too_slow])
+    @property_settings(max_examples=300, suppress_health_check=[HealthCheck.too_slow])
     def test_stop_longer_than_tokens_returns_none(self, tokens, stop):
         """A stop longer than the token sequence can never match."""
         if len(stop) > len(tokens):
@@ -74,7 +75,7 @@ class FirstBoundaryProperties(unittest.TestCase):
         stop=_nonempty_stop,
         suffix=_token_ids,
     )
-    @settings(max_examples=300, suppress_health_check=[HealthCheck.too_slow])
+    @property_settings(max_examples=300, suppress_health_check=[HealthCheck.too_slow])
     def test_embedded_stop_found_at_prefix_end(self, prefix, stop, suffix):
         """A stop embedded at a known position is found there or earlier."""
         tokens = prefix + stop + suffix

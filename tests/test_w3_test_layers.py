@@ -51,6 +51,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+from tests._test_conventions import nonempty_glob
+
 TESTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TESTS_DIR.parent
 MANIFEST_PATH = TESTS_DIR / "test_layers.json"
@@ -142,7 +144,7 @@ def _classify(path: Path) -> tuple[set[str], set[str], set[str]]:
 
 def _derive_layers() -> tuple[dict[str, list[str]], dict[str, list[str]]]:
     """Re-derive the partition and func_level map from the live tree."""
-    scanned = {p.name: _classify(p) for p in sorted(TESTS_DIR.glob("test_*.py"))}
+    scanned = {p.name: _classify(p) for p in sorted(nonempty_glob(TESTS_DIR, "test_*.py"))}
     label: dict[str, str] = {}
     for name, (top, _func, _edges) in scanned.items():
         if top & HEAVY:
@@ -194,7 +196,7 @@ class ManifestContractTests(unittest.TestCase):
         """Test partition matches disk and counts."""
         manifest = _load_manifest()
         layers = manifest["layers"]
-        on_disk = {p.name for p in TESTS_DIR.glob("test_*.py")}
+        on_disk = {p.name for p in nonempty_glob(TESTS_DIR, "test_*.py")}
         union = set(layers["base"]) | set(layers["hf"]) | set(layers["posix"])
         self.assertEqual(
             union,

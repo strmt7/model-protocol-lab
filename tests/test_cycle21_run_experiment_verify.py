@@ -1265,6 +1265,10 @@ def run_mutated(mutation_name=None, scenario="majority"):
     """Copy the package to a temp dir, optionally apply one mutation, run the
     scenario driver in a subprocess, return the mismatch list.
     """
+    # Local import: this module is also executed standalone from a
+    # copied tree where the tests package does not exist.
+    from tests._test_conventions import nonempty_glob
+
     with TemporaryDirectory(prefix="mpl_mut_") as tmp:
         mutdir = Path(tmp) / "mutpkg"
         shutil.copytree(REPO_ROOT / "model_protocol_lab", mutdir / "model_protocol_lab")
@@ -1272,7 +1276,7 @@ def run_mutated(mutation_name=None, scenario="majority"):
             old, new, _ = MUTATIONS[mutation_name]
             # W7-2b: experiments.py is a facade over five family
             # modules; the anchor lives in exactly one family file.
-            fam = sorted((mutdir / "model_protocol_lab").glob("experiments*.py"))
+            fam = sorted(nonempty_glob(mutdir / "model_protocol_lab", "experiments*.py"))
             total = sum(p.read_text().count(old) for p in fam)
             if total != 1:
                 raise AssertionError(

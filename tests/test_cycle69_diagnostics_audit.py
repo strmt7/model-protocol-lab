@@ -106,6 +106,7 @@ from model_protocol_lab.experiments import (
     prompt_sensitivity_sweep,
     run_experiment,
 )
+from tests._test_conventions import nonempty_glob
 
 pytestmark = pytest.mark.hf
 
@@ -1684,7 +1685,7 @@ def _write_package_copy(dest: Path, mutate: tuple[str, str] | None) -> Path:
         anchor, replacement = mutate
         # W7-2b: experiments.py is a facade over five family
         # modules; the anchor lives in exactly one family file.
-        fam = sorted((dest / "model_protocol_lab").glob("experiments*.py"))
+        fam = sorted(nonempty_glob(dest / "model_protocol_lab", "experiments*.py"))
         total = sum(p.read_text(encoding="utf-8").count(anchor) for p in fam)
         assert total == 1, f"anchor not unique/found: {anchor!r}"
         for target in fam:

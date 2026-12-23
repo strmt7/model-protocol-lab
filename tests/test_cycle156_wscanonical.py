@@ -22,7 +22,7 @@ import unittest
 from pathlib import Path
 from threading import Event
 
-from hypothesis import given, settings
+from hypothesis import given
 from hypothesis import strategies as st
 
 from model_protocol_lab import diffreports
@@ -43,6 +43,7 @@ from model_protocol_lab.wscanonical import (
     compare_id_sequences,
     validate_mutations,
 )
+from tests._test_conventions import property_settings
 
 BOUNDARY = (124,)  # ord("|")
 
@@ -525,13 +526,13 @@ class WscanonicalHypothesisTests(unittest.TestCase):
     """Wscanonical hypothesis tests."""
 
     @given(st.text(), st.sampled_from(MUTATIONS))
-    @settings(max_examples=200)
+    @property_settings(max_examples=200)
     def test_mutation_is_deterministic(self, text, mutation):
         """Test mutation is deterministic."""
         self.assertEqual(apply_mutation(text, mutation), apply_mutation(text, mutation))
 
     @given(st.text())
-    @settings(max_examples=200)
+    @property_settings(max_examples=200)
     def test_strip_is_left_inverse_of_trailing(self, text):
         """Test strip is left inverse of trailing."""
         # strip_trailing_space undoes trailing_space exactly when the
@@ -543,7 +544,7 @@ class WscanonicalHypothesisTests(unittest.TestCase):
             )
 
     @given(st.lists(st.integers(min_value=0, max_value=50000), max_size=20))
-    @settings(max_examples=200)
+    @property_settings(max_examples=200)
     def test_compare_reflexive(self, ids):
         """Test compare reflexive."""
         self.assertTrue(compare_id_sequences(tuple(ids), tuple(ids)))
@@ -565,7 +566,7 @@ class WscanonicalHypothesisTests(unittest.TestCase):
             unique_by=lambda r: r["mutation"],
         )
     )
-    @settings(max_examples=200)
+    @property_settings(max_examples=200)
     def test_rates_bounded(self, records):
         """Test rates bounded."""
         # Clamp to the valid region; the property is about rate bounds.

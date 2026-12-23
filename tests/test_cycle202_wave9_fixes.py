@@ -28,6 +28,7 @@ from pathlib import Path
 from model_protocol_lab import backends, diffreports, doctor, reporting
 from model_protocol_lab import pack as pk
 from model_protocol_lab.experiments import _backend_fingerprint
+from tests._test_conventions import nonempty_glob
 from tests.test_cycle201_readiness import _mentioned
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -287,7 +288,8 @@ class TestFingerprintGuard(unittest.TestCase):
         # from the family module that defines it).
         pkg = REPO_ROOT / "model_protocol_lab"
         family = {
-            p.name: p.read_text(encoding="utf-8") for p in sorted(pkg.glob("experiments*.py"))
+            p.name: p.read_text(encoding="utf-8")
+            for p in sorted(nonempty_glob(pkg, "experiments*.py"))
         }
         source = "".join(family.values())
         self.assertNotIn("str(backend.fingerprint)", source)

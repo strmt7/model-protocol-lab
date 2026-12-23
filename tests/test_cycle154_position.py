@@ -22,7 +22,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from hypothesis import given, settings
+from hypothesis import given
 from hypothesis import strategies as st
 
 from model_protocol_lab import core
@@ -39,6 +39,7 @@ from model_protocol_lab.position import (
     validate_position_specs,
 )
 from model_protocol_lab.reporting import _position_section
+from tests._test_conventions import property_settings
 
 CANDIDATES = ("alpha", "beta")
 
@@ -332,7 +333,7 @@ class PrimacyIndexTests(unittest.TestCase):
         st.integers(min_value=1, max_value=50),
         st.integers(min_value=1, max_value=50),
     )
-    @settings(max_examples=100)
+    @property_settings(max_examples=100)
     def test_index_bounded(self, n_first, n_last):
         """Test index bounded."""
         for correct_first in (0, n_first // 2, n_first):

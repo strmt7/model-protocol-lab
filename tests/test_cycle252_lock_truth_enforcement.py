@@ -19,6 +19,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests._test_conventions import nonempty_glob
 from tools.lock_hash_truth import (
     EXPECTED_LOCK_FILES,
     LOCK_FILES,
@@ -192,7 +193,7 @@ class RosterAndCoverageTests(unittest.TestCase):
 
     def test_lock_roster_is_exact(self) -> None:
         """BH17-35 plant P35: an added lock file breaks the roster."""
-        on_disk = {f"tools/requirements/{p.name}" for p in REQ_DIR.glob("*.txt")}
+        on_disk = {f"tools/requirements/{p.name}" for p in nonempty_glob(REQ_DIR, "*.txt")}
         on_disk.add("requirements-docs.txt")
         self.assertEqual(set(EXPECTED_LOCK_FILES), on_disk)
         self.assertEqual(

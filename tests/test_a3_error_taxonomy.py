@@ -53,6 +53,7 @@ from model_protocol_lab.servingbackends import (
     _checked_token_ids,
     load_records_artifact,
 )
+from tests._test_conventions import nonempty_glob
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PKG = REPO_ROOT / "model_protocol_lab"
@@ -8530,7 +8531,7 @@ class TaxonomyShapeTests(unittest.TestCase):
         self.assertTrue(issubclass(_ContractError, ProtocolViolationError))
         # The base itself is never raised directly anywhere in the package.
         offenders = []
-        for path in sorted(PKG.glob("*.py")):
+        for path in sorted(nonempty_glob(PKG, "*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
                 if (
@@ -8556,7 +8557,7 @@ class TaxonomyShapeTests(unittest.TestCase):
         # C6 completeness: no module in the package raises bare
         # ValueError anymore, converted or not.
         offenders = []
-        for path in sorted(PKG.glob("*.py")):
+        for path in sorted(nonempty_glob(PKG, "*.py")):
             bare = [site for site in _live_sites(path.name) if site[3] == "ValueError"]
             if bare:
                 offenders.append(path.name)
@@ -8594,7 +8595,7 @@ class TaxonomyShapeTests(unittest.TestCase):
     def test_no_evasive_raise_forms_anywhere(self) -> None:
         """BH18-4: alias/instance/dynamic raises cannot evade the census."""
         offenders = {}
-        for path in sorted(PKG.glob("*.py")):
+        for path in sorted(nonempty_glob(PKG, "*.py")):
             evasive = _evasive_raises(path.name)
             if evasive:
                 offenders[path.name] = evasive
@@ -8609,7 +8610,7 @@ class TaxonomyShapeTests(unittest.TestCase):
         """
         uncovered = []
         live_total = 0
-        for path in sorted(PKG.glob("*.py")):
+        for path in sorted(nonempty_glob(PKG, "*.py")):
             sites = _live_sites(path.name)
             live_total += len(sites)
             if sites and path.name not in EXPECTED:

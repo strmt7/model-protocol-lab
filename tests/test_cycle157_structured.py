@@ -25,7 +25,7 @@ from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 
-from hypothesis import given, settings
+from hypothesis import given
 from hypothesis import strategies as st
 
 from model_protocol_lab import diffreports, experiments_probes, structured
@@ -48,6 +48,7 @@ from model_protocol_lab.structured import (
     validate_schema_def,
     validate_structured_specs,
 )
+from tests._test_conventions import property_settings
 
 _SENTINEL = object()
 
@@ -1374,7 +1375,7 @@ class StructuredHypothesisTests(unittest.TestCase):
     """Structured hypothesis tests."""
 
     @given(st.lists(st.sampled_from(list(OUTCOMES)), max_size=20))
-    @settings(max_examples=100)
+    @property_settings(max_examples=100)
     def test_adherence_rates_bounded(self, outcomes):
         """Test adherence rates bounded."""
         agg = candidate_adherence(outcomes)
@@ -1387,7 +1388,7 @@ class StructuredHypothesisTests(unittest.TestCase):
                 self.assertIsNone(rate)
 
     @given(st.lists(st.sampled_from(list(OUTCOMES)), max_size=20))
-    @settings(max_examples=100)
+    @property_settings(max_examples=100)
     def test_adherent_implies_parse(self, outcomes):
         """Test adherent implies parse."""
         agg = candidate_adherence(outcomes)
@@ -1397,14 +1398,14 @@ class StructuredHypothesisTests(unittest.TestCase):
         self.assertLessEqual(agg["n_evaluable"], agg["n"])
 
     @given(st.text(max_size=200))
-    @settings(max_examples=100)
+    @property_settings(max_examples=100)
     def test_classify_never_raises(self, text):
         """Test classify never raises."""
         result = classify_response(text, _SCHEMAS["structured/route-alert"])
         self.assertIn(result["outcome"], OUTCOMES)
 
     @given(st.text(max_size=50), st.text(max_size=50))
-    @settings(max_examples=50)
+    @property_settings(max_examples=50)
     def test_describe_schema_deterministic(self, name_a, name_b):
         """Test describe schema deterministic."""
         schema = {
@@ -1421,7 +1422,7 @@ class StructuredHypothesisTests(unittest.TestCase):
         st.none(),
         st.floats(),
     )
-    @settings(max_examples=100)
+    @property_settings(max_examples=100)
     def test_check_schema_total_on_scalars(self, value, _b, _n, _f):
         """Test check schema total on scalars."""
         schema = {

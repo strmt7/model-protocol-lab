@@ -42,6 +42,8 @@ import tomllib
 import unittest
 from pathlib import Path
 
+from tests._test_conventions import nonempty_glob
+
 ROOT = Path(__file__).resolve().parent.parent
 TESTS_DIR = ROOT / "tests"
 
@@ -107,7 +109,7 @@ def _module_level_third_party_imports() -> dict[str, set[str]]:
     """Map test module name -> module-level third-party import roots."""
     stdlib = sys.stdlib_module_names
     found: dict[str, set[str]] = {}
-    for path in sorted(TESTS_DIR.glob("test_*.py")):
+    for path in sorted(nonempty_glob(TESTS_DIR, "test_*.py")):
         tree = ast.parse(path.read_bytes())
         roots: set[str] = set()
         for node in tree.body:

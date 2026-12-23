@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from hypothesis import given, settings
+from hypothesis import given
 from hypothesis import strategies as st
 
 from model_protocol_lab import diffreports
@@ -28,6 +28,7 @@ from model_protocol_lab.portfolio import (
     validate_passing,
 )
 from model_protocol_lab.reporting import _portfolio_section
+from tests._test_conventions import property_settings
 
 
 def _case(fixture_id, expected="A"):
@@ -254,7 +255,7 @@ class PortfolioProperties(unittest.TestCase):
             max_size=4,
         )
     )
-    @settings(max_examples=120)
+    @property_settings(max_examples=120)
     def test_gap_nonnegative_for_every_winner(self, raw):
         """Test gap nonnegative for every winner."""
         passing = validate_passing(raw, FIXTURES)
@@ -270,7 +271,7 @@ class PortfolioProperties(unittest.TestCase):
             max_size=4,
         )
     )
-    @settings(max_examples=120)
+    @property_settings(max_examples=120)
     def test_portfolio_covers_every_solvable_fixture(self, raw):
         """Test portfolio covers every solvable fixture."""
         passing = validate_passing(raw, FIXTURES)
@@ -289,7 +290,7 @@ class PortfolioProperties(unittest.TestCase):
             max_size=4,
         )
     )
-    @settings(max_examples=60)
+    @property_settings(max_examples=60)
     def test_oracle_winners_match_passing_sets(self, raw):
         """Test oracle winners match passing sets."""
         passing = validate_passing(raw, FIXTURES)

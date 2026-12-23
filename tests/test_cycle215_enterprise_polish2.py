@@ -14,6 +14,8 @@ import re
 import unittest
 from pathlib import Path
 
+from tests._test_conventions import nonempty_glob
+
 _SENTINEL = object()
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -124,7 +126,7 @@ class TestZizmorLane(unittest.TestCase):
         """No zizmor suppression config exists anywhere in the repo."""
         self.assertFalse((REPO_ROOT / "zizmor.yml").exists())
         self.assertFalse((REPO_ROOT / ".github" / "zizmor.yml").exists())
-        for path in sorted(WORKFLOWS.glob("*.yml")):
+        for path in sorted(nonempty_glob(WORKFLOWS, "*.yml")):
             self.assertNotIn("zizmor: ignore", path.read_text(encoding="utf-8"), path.name)
 
 
@@ -133,7 +135,7 @@ class TestWorkflowPermissionScoping(unittest.TestCase):
 
     def test_no_top_level_write_grants_anywhere(self):
         """No workflow grants write permissions at the top level."""
-        for path in sorted(WORKFLOWS.glob("*.yml")):
+        for path in sorted(nonempty_glob(WORKFLOWS, "*.yml")):
             doc = _load_yaml(path)
             for scope, level in (doc.get("permissions") or {}).items():
                 self.assertEqual(level, "read", f"{path.name}: {scope}")

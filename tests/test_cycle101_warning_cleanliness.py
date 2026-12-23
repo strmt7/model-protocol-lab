@@ -19,6 +19,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from tests._test_conventions import nonempty_glob
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PKG = REPO_ROOT / "model_protocol_lab"
 
@@ -40,7 +42,7 @@ class WarningCleanlinessTests(unittest.TestCase):
 
     def test_all_modules_import_warnfree(self):
         """Test all modules import warnfree."""
-        mods = sorted(p.stem for p in PKG.glob("*.py") if p.name != "__init__.py")
+        mods = sorted(p.stem for p in nonempty_glob(PKG, "*.py") if p.name != "__init__.py")
         self.assertGreater(len(mods), 10)
         imports = "; ".join(f"import model_protocol_lab.{m}" for m in mods)
         proc = _run_warnfree(f"import model_protocol_lab; {imports}; print('ok')")

@@ -56,13 +56,11 @@ from pathlib import Path
 
 from packaging.markers import Marker, default_environment
 
+from tests._test_conventions import nonempty_glob
 from tools.lock_hash_truth import LOCK_FILES, parse_lock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-WORKFLOWS = sorted(
-    list((REPO_ROOT / ".github" / "workflows").glob("*.yml"))
-    + list((REPO_ROOT / ".github" / "workflows").glob("*.yaml"))
-)
+WORKFLOWS = nonempty_glob(REPO_ROOT / ".github" / "workflows", "*.yml", "*.yaml")
 
 # Reviewed action pins: action -> (commit SHA, version comment).
 # A bump updates this map deliberately; a swapped SHA or a
@@ -210,7 +208,7 @@ class WorkflowPinningTests(unittest.TestCase):
 
     def test_dockerfile_images_pinned_by_digest(self):
         """Container images must carry a digest, not just a tag."""
-        for path in REPO_ROOT.glob(".clusterfuzzlite/Dockerfile"):
+        for path in nonempty_glob(REPO_ROOT, ".clusterfuzzlite/Dockerfile"):
             for line in path.read_text(encoding="utf-8").splitlines():
                 if line.startswith("FROM "):
                     self.assertIn("@sha256:", line, f"{path}: unpinned image: {line}")

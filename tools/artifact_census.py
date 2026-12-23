@@ -30,8 +30,9 @@ checks classes, not a frozen member list):
   dist-info directory.
 - Sdist: members are the nine named root files, the package files,
   the six regenerated egg-info files, the ``test_*.py`` modules,
-  and the four named non-module test files
-  (``tests/_mutation_gate.py``, ``tests/data/UnicodeData.txt``,
+  and the five named non-module test files
+  (``tests/_mutation_gate.py``, ``tests/_test_conventions.py``,
+  ``tests/data/UnicodeData.txt``,
   ``tests/CHECKOUT_ONLY``, ``tests/test_layers.json``). No
   ``docs/``, ``examples/``, ``tools/``, ``.github/``, ``site/``, or
   any other checkout content. Setuptools ships only the
@@ -106,6 +107,7 @@ _EGG_INFO_FILES = (
 )
 _TEST_FILES = (
     "tests/_mutation_gate.py",
+    "tests/_test_conventions.py",
     "tests/data/UnicodeData.txt",
     "tests/CHECKOUT_ONLY",
     "tests/test_layers.json",

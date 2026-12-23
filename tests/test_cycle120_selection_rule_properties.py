@@ -32,11 +32,12 @@ by >=1 property test.
 import unittest
 from typing import Any
 
-from hypothesis import given, settings
+from hypothesis import given
 from hypothesis import strategies as st
 
 from model_protocol_lab.core import Format
 from model_protocol_lab.experiments import _select_winner
+from tests._test_conventions import property_settings
 
 _DECISIONS = frozenset({"selected", "ambiguous", "no_candidate", "cancelled"})
 
@@ -60,7 +61,7 @@ def _winner_lists() -> Any:
 
 class TestSelectWinnerProperties(unittest.TestCase):
     @given(winners=_winner_lists(), cancelled=st.booleans())
-    @settings(max_examples=200)
+    @property_settings(max_examples=200)
     def test_decision_vocabulary(self, winners: Any, cancelled: bool) -> None:
         """The decision is always one of the four documented strings."""
         decision, selected = _select_winner(winners, cancelled)
@@ -71,7 +72,7 @@ class TestSelectWinnerProperties(unittest.TestCase):
             self.assertIsNone(selected)
 
     @given(winners=_winner_lists())
-    @settings(max_examples=200)
+    @property_settings(max_examples=200)
     def test_cancel_dominates(self, winners: Any) -> None:
         """cancelled=True always yields ('cancelled', None)."""
         decision, selected = _select_winner(winners, True)
@@ -79,7 +80,7 @@ class TestSelectWinnerProperties(unittest.TestCase):
         self.assertIsNone(selected)
 
     @given(winners=_winner_lists())
-    @settings(max_examples=200)
+    @property_settings(max_examples=200)
     def test_unique_winner_selected(self, winners: Any) -> None:
         """Exactly one winner is selected (not cancelled)."""
         if len(winners) != 1:
@@ -89,7 +90,7 @@ class TestSelectWinnerProperties(unittest.TestCase):
         self.assertIs(selected, winners[0])
 
     @given(winners=_winner_lists())
-    @settings(max_examples=200)
+    @property_settings(max_examples=200)
     def test_all_fail_abstains(self, winners: Any) -> None:
         """Zero winners yields 'no_candidate' (not cancelled)."""
         if winners:
@@ -99,7 +100,7 @@ class TestSelectWinnerProperties(unittest.TestCase):
         self.assertIsNone(selected)
 
     @given(winners=_winner_lists())
-    @settings(max_examples=200)
+    @property_settings(max_examples=200)
     def test_tie_abstains(self, winners: Any) -> None:
         """Two or more winners yields 'ambiguous' (not cancelled)."""
         if len(winners) < 2:
@@ -109,7 +110,7 @@ class TestSelectWinnerProperties(unittest.TestCase):
         self.assertIsNone(selected)
 
     @given(winners=_winner_lists(), cancelled=st.booleans())
-    @settings(max_examples=200)
+    @property_settings(max_examples=200)
     def test_order_invariance(self, winners: Any, cancelled: bool) -> None:
         """Permuting the winner list never changes the decision."""
         reversed_winners = list(reversed(winners))
@@ -123,7 +124,7 @@ class TestSelectWinnerProperties(unittest.TestCase):
             self.assertIn(s2, reversed_winners)
 
     @given(winners=_winner_lists())
-    @settings(max_examples=200)
+    @property_settings(max_examples=200)
     def test_exhaustive_decision_table(self, winners: Any) -> None:
         """The not-cancelled decision is a pure function of winner count."""
         decision, _ = _select_winner(winners, False)

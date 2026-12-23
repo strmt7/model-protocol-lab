@@ -20,6 +20,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from tests._test_conventions import nonempty_glob
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 _MPL_SHORTHAND = re.compile(r"`mpl (?!:)")
@@ -62,7 +64,7 @@ class TestDocsCommandShorthand(unittest.TestCase):
     def test_no_mpl_shorthand_in_user_docs(self) -> None:
         """Test no mpl shorthand in user docs."""
         offenders: list[str] = []
-        for path in sorted((REPO_ROOT / "docs").glob("*.md")):
+        for path in sorted(nonempty_glob(REPO_ROOT / "docs", "*.md")):
             if path.name == "RESEARCH_LOG.md":
                 continue  # chronological journal: dated entries are history
             for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
