@@ -497,7 +497,12 @@ What the instruments recorded (llama3):
   `stop_string` and 11/60 `max_length`. This runtime
   recognizes the model-declared EOS ID 2, which can change
   diagnostic classifications relative to the lab-host rows
-  above; every generation retained its full 64 tokens, so
+  above: all seven lab-host rows record `eos_token_id: null`
+  (`stop_cause.eos_known: false`, a pre-EOS-readback runtime),
+  so their classifier could not produce an EOS classification
+  at all and the taxonomy contrast with this row (0 vs 41
+  `eos-without-boundary`) is runtime-confounded, not a
+  checkpoint difference. Every generation retained its full 64 tokens, so
   the classification difference does not change the
   recorded outputs.
 - **Boundary audit:** 60 observations, overall rate 0.6833.

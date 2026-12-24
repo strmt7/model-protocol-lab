@@ -88,6 +88,15 @@ class DeterminismTests(unittest.TestCase):
         second = json.dumps(ff.run_fuzz(3).to_dict(), sort_keys=True)
         self.assertEqual(first, second)
 
+    def test_seed_must_be_unsigned_64_bit(self):
+        # BH16 D-L1: the corpus seed shares the run-seed contract
+        # (unsigned 64-bit); out-of-range seeds refuse, never record.
+        bad_seeds: list = [-1, 2**64, True, "0"]
+        for seed in bad_seeds:
+            with self.subTest(seed=seed), self.assertRaises(ValueError):
+                ff.generate_cases(seed)
+        self.assertEqual(len(ff.generate_cases(2**64 - 1)), 133)
+
     def test_digest_changes_with_seed(self):
         self.assertNotEqual(
             ff.corpus_digest(ff.generate_cases(0)),
@@ -641,7 +650,7 @@ class GeneratorDomainTests(unittest.TestCase):
         for bad_seed in ("x", 1.5, True, None):
             with (
                 self.subTest(seed=bad_seed),
-                self.assertRaisesRegex(ValueError, "seed must be an int"),
+                self.assertRaisesRegex(ValueError, "unsigned 64-bit"),
             ):
                 ff.generate_cases(bad_seed)
 

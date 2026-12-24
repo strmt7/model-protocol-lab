@@ -1526,8 +1526,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--seed",
         type=int,
         default=0,
-        help="Corpus seed (default 0); the same seed reproduces the same "
-        "corpus and report byte-for-byte",
+        help="Corpus seed, an unsigned 64-bit integer (default 0); the "
+        "same seed reproduces the same corpus and report byte-for-byte",
     )
     # ANCHOR: new top-level subparsers are registered here (one block per command).
     from .surfacenoise import build_surface_noise_parser

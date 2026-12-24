@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 284, BH16 lead residuals B-L2/D-L1/E-L2 — 2026-12-24)
+
+- `fixtures fuzz --seed` now shares the run-seed contract: an
+  unsigned 64-bit integer, refused outside that range instead of
+  accepted and recorded verbatim (BH16 D-L1).
+- The GGUF declared-token reader fails closed on unknown GGUF
+  versions and duplicate declared-token keys, and drops declared
+  ids outside the token-id space (a negative INT32 EOS is no
+  longer declared) instead of last-wins/unchecked acceptance
+  (BH16 E-L2).
+- The real-checkpoint validation page now states the EOS
+  comparability caveat sharply: all seven lab-host rows record
+  `eos_token_id: null` (`eos_known: false`), so their classifier
+  could not produce an EOS classification and the taxonomy
+  contrast with the Dec 1 row is runtime-confounded (BH16 B-L2).
+
 ### Changed (cycle 283, CHANGELOG coherence sweep — 2026-12-23)
 
 - The changelog's own record is made coherent without rewriting

@@ -453,7 +453,9 @@ def read_gguf_declared_tokens(path: Path) -> dict[str, Any]:
             header = handle.read(24)
             if len(header) < 24 or header[:4] != b"GGUF":
                 raise StackUnavailableError("stack_checkpoint_unavailable")
-            _version, _tensors, kv_count = struct.unpack("<IQQ", header[4:24])
+            version, _tensors, kv_count = struct.unpack("<IQQ", header[4:24])
+            if version not in (1, 2, 3):
+                raise StackUnavailableError("stack_checkpoint_unavailable")
             if kv_count > _GGUF_MAX_METADATA_KEYS:
                 raise StackUnavailableError("stack_checkpoint_unavailable")
             # Metadata for real checkpoints is small; cap the read so
@@ -472,15 +474,23 @@ def read_gguf_declared_tokens(path: Path) -> dict[str, Any]:
         key = reader.string()
         value_type = reader.u32()
         if key in wanted:
+            if key in found:
+                raise StackUnavailableError("stack_checkpoint_unavailable")
             found[key] = reader.value(value_type)
         else:
             reader.skip_value(value_type)
 
     def _id_list(raw: Any) -> list[int]:
+        # Declared ids live in the token-id space: a negative INT32
+        # or an out-of-range magnitude is not a token id (E-L2).
         if type(raw) is int and not isinstance(raw, bool):
-            return [raw]
+            return [raw] if 0 <= raw < MAX_TOKEN_ID else []
         if type(raw) is list:
-            return [item for item in raw if type(item) is int and not isinstance(item, bool)]
+            return [
+                item
+                for item in raw
+                if type(item) is int and not isinstance(item, bool) and 0 <= item < MAX_TOKEN_ID
+            ]
         return []
 
     eos_ids = _id_list(found.get("tokenizer.ggml.eos_token_id"))
@@ -489,7 +499,7 @@ def read_gguf_declared_tokens(path: Path) -> dict[str, Any]:
     return {
         "eos_token_ids": eos_ids,
         "bos_token_id": bos_list[0] if bos_list else None,
-        "file_type": file_type if type(file_type) is int else None,
+        "file_type": file_type if type(file_type) is int and file_type >= 0 else None,
     }
 
 

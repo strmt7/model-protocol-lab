@@ -646,6 +646,18 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "StackUnavailableError",
         ),
         (
+            "read_gguf_declared_tokens",
+            "literal",
+            "stack_checkpoint_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "read_gguf_declared_tokens",
+            "literal",
+            "stack_checkpoint_unavailable",
+            "StackUnavailableError",
+        ),
+        (
             "_checked_token_ids",
             "name",
             "code",
@@ -7806,7 +7818,7 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
         (
             "generate_cases",
             "literal",
-            "fixture-fuzz seed must be an int",
+            "fixture-fuzz seed must be an unsigned 64-bit integer",
             "InvalidInputError",
         ),
         (

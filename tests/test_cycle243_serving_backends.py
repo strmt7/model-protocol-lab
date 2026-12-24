@@ -2256,7 +2256,24 @@ class GgufWalkerTests(unittest.TestCase):
         negative = self._header(1) + self._kv(
             "tokenizer.ggml.eos_token_id", 5, struct.pack("<I", 0xFFFFFFFF)
         )
-        self.assertEqual(read_gguf_declared_tokens(self._write(negative))["eos_token_ids"], [-1])
+        # BH16 E-L2: a negative INT32 is not a token id; the reader
+        # drops it instead of declaring it (the caller then refuses
+        # the empty declaration).
+        self.assertEqual(read_gguf_declared_tokens(self._write(negative))["eos_token_ids"], [])
+
+    def test_walker_duplicate_wanted_key_and_bad_version_refuse(self):
+        # BH16 E-L2: duplicate declared-token keys and unknown GGUF
+        # versions fail closed instead of last-wins / unchecked.
+        dup = (
+            self._header(2)
+            + self._kv("tokenizer.ggml.eos_token_id", 4, struct.pack("<I", 1))
+            + self._kv("tokenizer.ggml.eos_token_id", 4, struct.pack("<I", 2))
+        )
+        with self.assertRaises(ValueError):
+            read_gguf_declared_tokens(self._write(dup))
+        bad_version = b"GGUF" + struct.pack("<IQQ", 99, 0, 0)
+        with self.assertRaises(ValueError):
+            read_gguf_declared_tokens(self._write(bad_version))
 
 
 class CoverageBranchTests(ServingBackendsTestBase):

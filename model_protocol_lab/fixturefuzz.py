@@ -1792,10 +1792,10 @@ def generate_cases(seed: int = 0) -> tuple[FuzzCase, ...]:
     Raises
     ------
     ValueError
-        The seed is not an exact integer.
+        The seed is not an unsigned 64-bit integer.
     """
-    if type(seed) is not int:
-        raise InvalidInputError("fixture-fuzz seed must be an int")
+    if type(seed) is not int or not 0 <= seed < 2**64:
+        raise InvalidInputError("fixture-fuzz seed must be an unsigned 64-bit integer")
     cases = _json_cases(seed) + _csv_cases(seed) + _file_cases()
     pinned: list[FuzzCase] = []
     for case in cases:

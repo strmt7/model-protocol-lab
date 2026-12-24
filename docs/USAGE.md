@@ -3774,7 +3774,9 @@ should refuse. The report is JSON on stdout with a one-line summary
 on stderr; the exit code is 0 only when every case conforms. The
 seed varies mutation parameters (lengths, padding) but never which
 outcome a case expects, and the corpus digest printed with every
-run makes two runs comparable at a glance.
+run makes two runs comparable at a glance. `--seed` accepts an
+unsigned 64-bit integer (default 0), the same seed contract as
+`run`.
 
 What this is not: it is not a coverage-guided fuzzer in the
 Atheris/libFuzzer/AFL++ sense -- there is no instrumentation, no
