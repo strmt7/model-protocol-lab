@@ -175,9 +175,9 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**11,367 tests** with the hashed `dev-hf` lock (re-measured
-2026-12-24 after cycle 287 added the claims-sweep
-docs-currency regression).
+**11,368 tests** with the hashed `dev-hf` lock (re-measured
+2026-12-24 after cycle 288 added the sdist-scope
+checkout-glob regression).
 
 A controlled December 3 probe reproduced false search flips when only the
 primary run's held-out label changed, including all three option-position

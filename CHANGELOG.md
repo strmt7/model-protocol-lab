@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 288, sdist-scope RUN repair — 2026-12-24)
+
+- Declared `test_cycle133_docs_coherence_audit.py` in
+  `tests/CHECKOUT_ONLY`: it census-globs `docs/*.md`, and `docs/`
+  stays out of the sdist deliberately (MANIFEST.in), so cycle 282's
+  `nonempty_glob` convention correctly turned its vacuous sdist pass
+  into a loud scope-RUN failure. A new manifest pin fails any shipped
+  module that census-globs a checkout-only tree (`docs/`, `examples/`,
+  `.github/`, `tools/`) without joining the manifest.
+- Fixed a synchronization race in
+  `test_modern_cancellation_suppresses_a_queued_reply`: the frame
+  generator runs on the reader thread and released the blocking first
+  call merely after yielding the cancellation frame, racing the read
+  loop's processing of it — under load the writer retired the queued
+  second reply before the cancellation was recorded (reproduced
+  repeatedly under CPU load; 0/40 after the fix). The test now waits
+  until the loop has actually recorded the cancellation before
+  releasing the first call. No product behaviour changed.
+
 ### Fixed (cycle 287, claims-sweep repairs — 2026-12-24)
 
 - Removed the last fabricated-directive residue: STATUS no longer

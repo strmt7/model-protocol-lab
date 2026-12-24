@@ -22,6 +22,7 @@
 # — the base + posix test layers from tests/test_layers.json —
 test_ci_portability_guard.py | spawns collection subprocesses that import tests._collect_cache through the development install's path entry, which an installed-package environment does not provide
 test_cycle1.py | loads examples/fixtures.json as its dataset; examples/ is not shipped in the sdist
+test_cycle133_docs_coherence_audit.py | scans docs/*.md for the mpl shorthand; docs/ is not shipped in the sdist
 test_cycle153_batchinv.py | reads examples/sample-report/results.json and examples/make_sample_report.py; examples/ is not shipped in the sdist
 test_cycle154_position.py | reads examples/sample-report/results.json and examples/make_sample_report.py; examples/ is not shipped in the sdist
 test_cycle155_stopcause.py | reads examples/sample-report/results.json and examples/make_sample_report.py; examples/ is not shipped in the sdist

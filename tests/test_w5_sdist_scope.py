@@ -137,6 +137,39 @@ class ManifestShapeTests(unittest.TestCase):
                 missing.append(module)
         self.assertEqual(missing, [])
 
+    def test_no_shipped_module_globs_a_checkout_only_tree(self) -> None:
+        """Cycle 288: a shipped module that census-globs docs/,
+        examples/, .github/ or tools/ via nonempty_glob fails loudly
+        from the sdist alone (cycle133 did, once cycle 282 made the
+        empty glob fail); such modules must be declared here."""
+        listed = {module for module, _reason in _manifest_entries()}
+        in_scope, _hf = _layers()
+        offenders = []
+        for module in in_scope:
+            if module in listed:
+                continue
+            tree = ast.parse((TESTS_DIR / module).read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                func = node.func
+                name = func.id if isinstance(func, ast.Name) else None
+                if name not in ("nonempty_glob", "nonempty_rglob") or not node.args:
+                    continue
+                literals = [
+                    sub.value
+                    for sub in ast.walk(node.args[0])
+                    if isinstance(sub, ast.Constant) and isinstance(sub.value, str)
+                ]
+                if any(
+                    part in ("docs", "examples", ".github", "tools")
+                    for literal in literals
+                    for part in literal.split("/")
+                ):
+                    offenders.append(module)
+                    break
+        self.assertEqual(offenders, [])
+
     def test_every_entry_references_checkout_content(self) -> None:
         """Test every entry references checkout content."""
         for module, _reason in _manifest_entries():

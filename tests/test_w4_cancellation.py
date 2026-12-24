@@ -913,6 +913,19 @@ class McpCancelTests(unittest.TestCase):
         """Retire a cancelled completed response without delaying later requests."""
         allow_first = threading.Event()
         second_queued = threading.Event()
+        cancellation_processed = threading.Event()
+        real_cancel_call = mcp_server._cancel_call
+
+        def track_cancellation(request_id):
+            # The reader thread yields frames ahead of the read loop, so
+            # releasing "first" merely after yielding the cancellation
+            # frame races the loop's processing of it: under load the
+            # writer can retire the queued "second" reply before the
+            # cancellation is recorded. Signal only once the loop has
+            # actually recorded the cancellation.
+            real_cancel_call(request_id)
+            cancellation_processed.set()
+
         real_thread = threading.Thread
         version = {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}
 
@@ -946,6 +959,7 @@ class McpCancelTests(unittest.TestCase):
             yield tool_frame("second")
             self.assertTrue(second_queued.wait(timeout=5))
             yield self._wire_frame(method="notifications/cancelled", params={"requestId": "second"})
+            self.assertTrue(cancellation_processed.wait(timeout=5))
             allow_first.set()
             yield self._wire_frame(id="ping", method="ping", params={"_meta": version})
 
@@ -955,6 +969,7 @@ class McpCancelTests(unittest.TestCase):
         writer = io.StringIO()
         with (
             mock.patch.object(mcp_server.threading, "Thread", side_effect=track_queued_reply),
+            mock.patch.object(mcp_server, "_cancel_call", side_effect=track_cancellation),
             mock.patch.dict(
                 mcp_server.TOOLS["probe_surface_noise_stability"], {"handler": handler}
             ),
