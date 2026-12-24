@@ -5,12 +5,15 @@ checkpoints on exact token sequences; keep every measurement exact,
 deterministic, and honestly framed. See `README.md`, `docs/USAGE.md`, and
 `VALIDATION.md` before changing measurement code.
 
-## Current audit and development handover
+## Audit record and development handover
 
-Read [docs/HANDOVER.md](docs/HANDOVER.md) and the
-[2026-11-10 audit](docs/audit/2026-11-10/README.md) before stabilization work.
-The audit is documentation-only; reconcile its baseline with current main.
-It authorizes no tag, release or package publication.
+The [2026-11-10 audit](docs/audit/2026-11-10/README.md) and
+[docs/HANDOVER.md](docs/HANDOVER.md) are the historical audit record;
+the W0-W8 program they proposed is complete. Read them for provenance,
+reconcile their baseline with current main before relying on any
+instruction in them, and take current state from
+[docs/STATUS_AND_IMPLEMENTATION_PLAN.md](docs/STATUS_AND_IMPLEMENTATION_PLAN.md).
+The audit authorizes no tag, release or package publication.
 
 ## Mandatory skills and research route
 
@@ -59,7 +62,7 @@ python -m pip install --no-deps -e .     # canonical hashed setup; CONTRIBUTING.
 tools/agent_context.py startup           # mandatory skills gate (fail-closed)
 ruff check model_protocol_lab tests examples tools
 ruff format --check model_protocol_lab tests examples tools
-mypy model_protocol_lab                  # strict; CI also runs mypy --strict
+mypy model_protocol_lab                  # strict via pyproject (strict = true); CI runs this exact command
 bandit -r model_protocol_lab -q          # hash-pinned in CI (tools/requirements/audit.txt); exit 0 required
 coverage run -m unittest discover -s tests -t .   # the exact CI test command
 coverage report --fail-under=95          # rounded display of combined coverage
@@ -67,7 +70,11 @@ coverage_receipt="$(mktemp)"
 trap 'rm -- "$coverage_receipt"' EXIT
 coverage json -o "$coverage_receipt"
 python tools/coverage_gate.py "$coverage_receipt" # apply the exact 95% floor
+python tools/diff_coverage_gate.py "$coverage_receipt" --base "$(git merge-base HEAD origin/main)" # CI uses PR base or push previous head; at least 90% changed executable lines/arcs, zero denominator stated
 python -m pytest -q                      # same suite, for iteration only
+pip-audit --desc                         # CI dependency-audit job
+python tools/lock_hash_truth.py --check  # CI lock hash-truth job
+python -m build --no-isolation && twine check dist/*  # CI build job
 ```
 
 The agent code-search venv is separate: `tools/cocoindex_agent_search.py`
@@ -160,4 +167,4 @@ hosted CI matrix verifies the required platform and runtime cells.
 - Do not commit credentials, tokens, personal paths, or generated binaries.
 - Keep the full verification protocol: the exact CI test command must stay green
   with coverage at or above the gate before any push.
-- Never create the `v0.1.0` git tag; do not draft releases.
+- Never create any git tag, draft a release, or publish a package without an explicit owner order for that act.

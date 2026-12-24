@@ -9,11 +9,18 @@ decision. [Product design](explanation/architecture.md) · [Usage](USAGE.md)
 
 ## Release decision
 
-The 0.2.0 release decision remains with the repository owner. An exact
-candidate needs the complete release-policy result, an executable
-artifact rehearsal, and current analyzer evidence. RR-05 is parked.
+The release decision and version identity remain with the repository
+owner. An exact candidate needs the complete release-policy result, an
+executable artifact rehearsal, and current analyzer evidence. As of
+2026-12-24 the known blockers/red legs are the parked DeepSource quota
+(RR-05), the optional vLLM serve extra's blocked setuptools pin, the
+secret-scan history failure on a historical false-positive blob awaiting
+an owner-authorized rewrite decision, the pillow advisory with no patched
+release, and the recurring environmental Windows portable failure. No
+tag, release, or package publication is authorized by this status record.
 
-The complete 0.2.0 release policy rejects `9913ec7` for two
+Historical checkpoint: the complete 0.2.0 release policy rejected
+`9913ec7` for two
 separate reasons: the required Findings guard is unsuccessful, and
 the exact candidate metadata declares the vLLM CPU integration with
 the known blocked setuptools pin. The original CodeQL archive
@@ -92,6 +99,18 @@ modes. The artifact hashes bind the physical distributions.
 [Artifact rehearsal](STABLE_RELEASE_LEDGER.md#3-local-release-rehearsal)
 
 ## Latest verified checkpoint
+
+At `7b84f82a` (2026-12-24), the local gate ran 11,352 pytest cases
+(14 skipped) and 11,360 exact-CI unittest cases (9 skipped), with precise
+coverage 95.61551666851257%. Hosted CI succeeded, including Python
+3.11/3.12/3.13, dependency audit and the diff-coverage step; Zizmor,
+CodeQL, Docs, Cross-OS smoke and Scorecard also succeeded. Findings
+guard, Secret scan and Windows portable failed for the reasons recorded
+above. This checkpoint is development evidence, not release authorization.
+[Commit](https://github.com/strmt7/model-protocol-lab/commit/7b84f82ac8a353f3ce59c4180720bc4606a10110) ·
+[CI](https://github.com/strmt7/model-protocol-lab/actions/runs/51536339830)
+
+### December 6 hosted-evidence checkpoint (`9913ec7`)
 
 The `9913ec7` hosted-evidence checkpoint ran 10,770 unittest cases
 with five skips, covering 67,274 of 70,571 statements and branches
@@ -972,7 +991,7 @@ scripting disabled. [Report usage](USAGE.md#6-read-the-outputs)
 | --- | --- | --- |
 | [97b3c35](https://github.com/strmt7/model-protocol-lab/commit/97b3c35af67ef565e9f8fa76b9742c3484898f6d) | Shared source fingerprint, reproducible epoch binding, legacy manifest support, and authenticated CodeQL observations. | Pre-push and hosted Linux ran 10,629 tests with five skips at 95.55% combined coverage. Windows collected 10,009 base cases across all eight chunks. [CI](https://github.com/strmt7/model-protocol-lab/actions/runs/46715552367) · [Readiness receipt](https://github.com/strmt7/model-protocol-lab/actions/runs/46722352640/artifacts/15531572660) |
 | [54f666b](https://github.com/strmt7/model-protocol-lab/commit/54f666ba8677ee1db3fb347cd7014916a0fb4ffe) | Render-worker pipe and process ownership, combined send-and-reply deadlines, portable closed stdout, and native stop guidance. | Pre-push and hosted Linux ran 10,639 tests with five skips. Pre-push covered 66,857 of 70,007 points. Windows collected 10,019 cases in 278 modules and passed eight chunks. [CI](https://github.com/strmt7/model-protocol-lab/actions/runs/46730140890) · [Readiness receipt](https://github.com/strmt7/model-protocol-lab/actions/runs/46737128217/artifacts/15537713608) |
-| [3c2bf4e](https://github.com/strmt7/model-protocol-lab/commit/3c2bf4e6e6339c7ecce0ed4d2f4b1566f3140364) | Exact job and artifact identity, report admission, retained-ID dispatch budgets, cancellation, ablation reuse, and the owner's single-worker rule. | The corrected pre-push suite ran 10,662 tests with five skips and covered 66,937 of 70,091 points. Its controls include 420 focused and 36 integration recovery tests. |
+| [3c2bf4e](https://github.com/strmt7/model-protocol-lab/commit/3c2bf4e6e6339c7ecce0ed4d2f4b1566f3140364) | Exact job and artifact identity, report admission, retained-ID dispatch budgets, cancellation, ablation reuse, and governance text later adjudicated fabricated and removed (corrected in cycle 287). | The corrected pre-push suite ran 10,662 tests with five skips and covered 66,937 of 70,091 points. Its controls include 420 focused and 36 integration recovery tests. |
 
 The local 54f666b rehearsal passed static, suite, docs, artifacts, and
 platforms. Pytest passed 10,640 with five skips. Unittest ran 10,645
@@ -1870,15 +1889,21 @@ described above and the full gate remains the exact release criterion.
    observations, not authorization to publish. The runtime admission
    version is unchanged. Qualify a compatible upstream fixed
    dependency closure before revising this release fence.
-3. Perform the outstanding owner-controlled findings configuration
-   and GPU-specific capacity, dtype, serving and reproducibility
-   confirmations only when the required resources and approvals
-   exist. Re-run the release policy on one exact final candidate.
-   Do not create a release, tag or package publication as part of development.
+3. Resolve the enumerated owner/external blockers only through their
+   actual unblock conditions: DeepSource quota refill and a complete
+   exact-commit inventory, a qualified native dependency closure or an
+   explicit serve-scope decision, an owner decision on the historical
+   secret-scan blob, and a patched pillow release. Perform GPU-specific
+   capacity, dtype, serving and reproducibility confirmations only when
+   the required resources and approvals exist. Re-run the release policy
+   on one exact final candidate. Do not create a release, tag or package
+   publication as part of development.
 
 ## Exact verification and release sequence
 
-1. Keep development on `main` with a single worker. Check the working
+1. Keep development on `main` under the collaborative-swarm model: one
+   single-writer coordinator makes tracked edits while read-only
+   specialists research, review and verify in parallel. Check the working
    tree and preserve unrelated changes. Stage explicit file paths. Freeze
    the Git tree, run linters and focused controls, then execute the exact
    unittest coverage gate as the final local source check.
@@ -1914,13 +1939,15 @@ of the exact source checkout.
 git status --short --branch
 MPL_EVIDENCE=$(mktemp -d)
 export COVERAGE_FILE="$MPL_EVIDENCE/coverage.data"
-ruff check model_protocol_lab tests examples
-ruff format --check model_protocol_lab tests examples
+ruff check model_protocol_lab tests examples tools
+ruff format --check model_protocol_lab tests examples tools
 mypy --strict model_protocol_lab
+bandit -r model_protocol_lab/ -q
 coverage run -m unittest discover -s tests -t .
 coverage report --fail-under=95
 coverage json -o "$MPL_EVIDENCE/coverage.json"
 python tools/coverage_gate.py "$MPL_EVIDENCE/coverage.json"
+python tools/diff_coverage_gate.py "$MPL_EVIDENCE/coverage.json" --base "$(git merge-base HEAD origin/main)"
 ```
 
 Put generated coverage and rehearsal outputs in scratch space when building

@@ -6,11 +6,51 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 287, claims-sweep repairs — 2026-12-24)
+
+- Removed the last fabricated-directive residue: STATUS no longer
+  instructs development "with a single worker" or attributes a
+  "single-worker rule" to the owner. The governing model remains the
+  collaborative swarm — one single-writer coordinator with parallel
+  read-only specialists — and the docs-currency pin now rejects the
+  residue phrases outright. A whole-tree grep found no other
+  single-worker/single-threaded directive residue; technical
+  render-worker and threading references are unchanged.
+- Corrected the VALIDATION evidence headings: cycles 247–253
+  (2026-12-17 → 2026-12-19) now sit under their own heading instead of
+  above a "cycles 10–253 (… → 2026-11-11)" heading; the historical
+  section is cycles 10–246 with dated updates through 2026-12-20.
+- Corrected HANDOVER's "no existing complete `tools/local_ci.py`"
+  claim (the entry point exists, 48,682 bytes at `7b84f82a`), its
+  audit-era verdict/remedies and connector-only commit instruction,
+  and refreshed its current-state pointer to 2026-12-24.
+- Refreshed the frozen governance snapshots without rewriting their
+  history: STATUS carries the `7b84f82a` checkpoint and current
+  blocker set with the December 6 checkpoint explicitly historical;
+  DEVELOPMENT_PLAN is bannered as the historical design record with a
+  pointer to current state; the ledger gains a current-state addendum
+  (52 rows = 51 fixed / 0 open / 1 blocked), an RR-01 correction
+  recording that the secret-scan history job is red again on the
+  historical false-positive blob pending an owner rewrite decision,
+  and a clarification of the 40-finding campaign denominator.
+- RELEASE_NOTES_0.2.0 now names litellm 1.113.4, matching the lock;
+  AGENTS' gate block and STATUS' local sequence include the
+  CI-enforced diff-coverage step (and current Ruff scope); USAGE's
+  template exit row records exit 2 for invalid arguments, verified
+  against executed help.
+- Changelog hygiene: the cycle-286 tools census is dated to its
+  pre-repair base with the post-repair line count recorded; the
+  dependency-window heading covers #59-#69; three cycle headings
+  (265, 272, 277) now carry their UTC commit dates, the convention the
+  other headings already follow; retrospective entries record
+  follow-up commits `292ee247` and `3a3fa6df`. No package measurement
+  behavior changes.
+
 ### Fixed (cycle 286, tools architecture guard pass — 2026-12-24)
 
-- The `tools/` architecture census (29 modules, 11,752 lines, no import
-  SCCs, no proven dead functions) now has executed guard plants for the
-  verdict-emitting tools. Empty or forged denominators refuse instead of
+- The `tools/` architecture census at `933c9c87` (29 modules, 11,752
+  lines, no import SCCs, no proven dead functions) now has executed
+  guard plants for the verdict-emitting tools. Empty or forged denominators refuse instead of
   passing: artifact census source/wheel/sdist members, coverage totals
   recomputed from per-file evidence, DeepSource captures replayed from
   retained pages, local-CI pytest/audit counts, layer paths, Crawl4AI
@@ -24,7 +64,9 @@ All notable changes to this project are documented here. The format follows
   directories, executable bits and nested build-output names; versions 1
   and 2 remain readable for historical manifests. Hosted CI and release
   readiness now run Ruff over `tools/` as well as the package, tests and
-  examples. No package measurement behavior changes.
+  examples. The guard repairs brought `tools/*.py` to 12,465 lines across
+  the same 29 modules at `7b84f82a`. No package measurement behavior
+  changes.
 
 ### Fixed (cycle 285, GGUF declared-id branch coverage — 2026-12-24)
 
@@ -138,7 +180,7 @@ All notable changes to this project are documented here. The format follows
   is documented and pinned, and `is_cancelled` requires exactly
   `True`.
 
-### Fixed (cycle 277, wave-18 repairs BH18-5 — 2026-12-22)
+### Fixed (cycle 277, wave-18 repairs BH18-5 — 2026-12-23)
 
 - `fixtures fuzz` reject cases now pin the exact exception family
   the contract requires. Previously 72 of 93 reject cases conformed
@@ -205,7 +247,7 @@ All notable changes to this project are documented here. The format follows
   trust_remote_code=False and token=None explicitly: without the
   pin an auto_map checkpoint prompts to run checkpoint code.
 
-### Changed (cycle 273, dependency window #59-#68 — 2026-12-22)
+### Changed (cycle 273, dependency window #59-#69 — 2026-12-22)
 
 - transformers 5.24.1 -> 5.27.1 in the dev-hf and cocoindex
   locks, clearing GHSA-p9cj-vqc4-6qf6 / CVE-2026-145808
@@ -238,7 +280,7 @@ All notable changes to this project are documented here. The format follows
   the pillow GHSA-rr9w-vmjp-9cg9 alert stands open with no
   patched release (13.0.0 is latest).
 
-### Changed (cycle 272, A5 section-variable scaffold — 2026-12-21)
+### Changed (cycle 272, A5 section-variable scaffold — 2026-12-22)
 
 - The last probe families join the table-drive
   (Bucket A5, phase 2 cluster 5): choice audit, precision,
@@ -377,7 +419,7 @@ All notable changes to this project are documented here. The format follows
   serving conformance suite passes unedited. The kernel's
   module-size budget is re-measured for its final surface.
 
-### Changed (cycle 265, A2 instrument kernel K5 — 2026-12-20)
+### Changed (cycle 265, A2 instrument kernel K5 — 2026-12-21)
 
 - The reporting formatter cluster joins the instrument
   kernel (Bucket A2, cluster 5 of 6): the kernel gains
@@ -650,6 +692,10 @@ All notable changes to this project are documented here. The format follows
   and over-deep nesting now refuse), and token-id fields are
   bounded to the 2**31 id space.
 
+- Retrospective follow-up recorded in cycle 287: commit `3a3fa6df`
+  (2026-12-19) made the lock-roster test compare POSIX paths, so the
+  Windows base layer passes where `str(Path)` renders backslashes.
+
 ### Fixed (cycle 252, wave-17 lock hash-truth enforcement — 2026-12-19)
 
 - The recorded hash truth is verified against PyPI where the
@@ -677,6 +723,14 @@ All notable changes to this project are documented here. The format follows
   the markers under sweep (BH17-39): a grid fixed at `.0`
   could not see a `>=3.12.1` / `<3.12.2` overlap that
   collides at exactly one patch release.
+
+- Retrospective follow-up recorded in cycle 287: commit `292ee247`
+  (2026-12-19) serialized hash-truth manifest files as
+  filename/sha256 objects so credential-shaped package names never
+  share a line with a digest. This removed the gitleaks
+  `generic-api-key` false-positive shape at source, with no allowlist;
+  the earlier historical blob remains the reason the history scan is
+  red pending an owner-authorized rewrite.
 
 ### Fixed (cycle 251, wave-17 specials plumbing — 2026-12-19)
 

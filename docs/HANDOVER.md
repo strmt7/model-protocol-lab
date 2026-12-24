@@ -1,5 +1,11 @@
 # Development handover
 
+> **Scope note (updated 2026-12-24, cycle 287):** the audit record below
+> is the historical 2026-11-10 handover. Its baseline figures and
+> instructions describe that audit source unless a dated correction says
+> otherwise; current state is in the pointer at the end of this file and
+> in [STATUS_AND_IMPLEMENTATION_PLAN.md](STATUS_AND_IMPLEMENTATION_PLAN.md).
+
 ## Read first
 
 This handover is for `strmt7/model-protocol-lab`, not a sibling repository.
@@ -9,7 +15,7 @@ Read [the audit entry point](audit/2026-11-10/README.md),
 [PLAN.md](audit/2026-11-10/PLAN.md) before development.
 
 **Audit source:** `d8a1346343e1b50b28bf567ab6b193b38fc79608`.
-**Verdict:** not ready for a stable release. **Remedies implemented:** none.
+**Audit-era verdict (2026-11-10):** not ready for a stable release. **Remedies implemented at that time:** none.
 The commit adding this package is documentation/evidence only. It neither
 creates a release nor certifies that future changes will be bug-free.
 
@@ -92,9 +98,11 @@ Copy actual CI commands from `.github/workflows/ci.yml`, including Ruff check
 and format, strict mypy, Bandit/dependency auditing, the coverage/unittest lane,
 package build and installed smoke. The broader plan also requires docs,
 security sensitivity, fresh external analysis, platform and real-backend work.
-There is **no existing complete `tools/local_ci.py`** in this repo. W0 proposes
-a machine-checkable entry point; never write that its verdict was run before
-it exists. A selected green subset is not the complete release decision.
+At the audit baseline there was no complete `tools/local_ci.py`; W0
+proposed that machine-checkable entry point. **Correction (2026-12-24):**
+`tools/local_ci.py` now exists (48,682 bytes at `7b84f82a`) and is the
+local readiness entry point. A selected green subset is still not the
+complete release decision.
 
 Do not run the expensive whole suite while another process edits the same
 source. Also run `ruff format --check .`: the cycle-44 toolchain test checks
@@ -116,9 +124,12 @@ is inconclusive, not evidence that a behavioral mutant was detected.
 
 ## Commit and privacy discipline
 
-- Work on main; preserve unrelated work. Commit through the authenticated
-  official GitHub connector/API only. Do not use a local manually authored
-  commit, supply author/committer fields or change identity configuration.
+- Work on main; preserve unrelated work. **Process correction
+  (2026-12-24):** the audit-era connector-only instruction is superseded
+  by the repository's guarded push helper (`push_mpl_pat.py --base
+  <remote-head>`), which re-reads remote HEAD and refuses to push if main
+  moved. Do not supply author/committer fields or change identity
+  configuration.
 - Git-data recipe: read current ref and parent tree; create reviewed UTF-8 LF
   blobs; create a tree based on that exact parent; create a commit with only
   message/tree/parents; verify GitHub-assigned author and committer before
@@ -171,19 +182,23 @@ prove the declared supported contracts and keep residual uncertainty explicit.
 > before structural refactoring, independent scientific oracles, bounded
 > resources and complete supported-platform evidence. Fix or explicitly keep
 > every finding open; no suppressions, weakened gates, fabricated results or
-> personal data. Commit only through the official authenticated GitHub
-> connector/API with no manual author/committer fields; verify exact remote
+> personal data. Push only through the guarded helper with the current
+> remote head as `--base`; verify exact remote
 > files and all checks. Continue through release-readiness verification, but
 > do not create tags/releases or publish packages.
 
-## Current-state pointer (added 2026-12-16)
+## Current-state pointer (updated 2026-12-24)
 
-The audit handover above is the historical 2026-11-10 record and is
-preserved verbatim. Since then the audit program (W0-W8) completed:
-the ledger stands at 51 fixed / 0 open / 1 blocked-external (RR-05,
-the parked DeepSource quota), and the 2026-12-16 readiness refresh
-verdict is NOT READY for exactly two fence reasons (the findings
-guard's DeepSource leg and the native vLLM serve-extra setuptools
-advisories), both external to the code. Current state lives in
+The audit handover above is the historical 2026-11-10 record, with the
+dated cycle-287 corrections noted inline. Since then the audit program
+(W0-W8) completed and the ledger stands at 51 fixed / 0 open /
+1 blocked-external (RR-05, the parked DeepSource quota). The
+2026-12-16 readiness refresh verdict was NOT READY for two fence
+reasons (the findings guard's DeepSource leg and the native vLLM
+serve-extra setuptools advisories). At `7b84f82a` on 2026-12-24, hosted
+CI succeeds while Findings guard, Secret scan and Windows portable fail;
+the open Dependabot alert is pillow GHSA-rr9w-vmjp-9cg9 with no patched
+release. The secret-scan failure is the historical false-positive blob
+awaiting an owner-authorized rewrite decision. Current state lives in
 [STATUS_AND_IMPLEMENTATION_PLAN.md](STATUS_AND_IMPLEMENTATION_PLAN.md)
 and [STABLE_RELEASE_LEDGER.md](STABLE_RELEASE_LEDGER.md).

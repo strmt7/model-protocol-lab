@@ -284,23 +284,28 @@ class DocsCurrencyTests(unittest.TestCase):
         # 242 -> 243 in cycle 243; 243 -> 244 in cycle 244;
         # 244 -> 246 in cycle 246 — cycle 245 was a lock-only
         # change that did not update this section;
-        # 246 -> 247 in cycle 247).
+        # 246 -> 247 in cycle 247; cycle 287 split the December
+        # 247-253 paragraphs from the historical 10-246 record
+        # instead of extending the historical heading over them).
         """Validation header covers latest cycle."""
-        top = VALIDATION.split("\n## ")[1]
-        self.assertIn("cycles 10–253", top)
+        sections = VALIDATION.split("\n## ")
+        self.assertIn("cycles 247–253", sections[1])
+        self.assertIn("executed 2026-12-17 → 2026-12-19", sections[1])
+        self.assertIn("cycles 10–246", sections[2])
+        self.assertNotIn("cycles 10–253", VALIDATION)
 
 
 class ValidationRuffCountPinTests(unittest.TestCase):
     """Validation ruff count pin tests."""
 
     def test_validation_ruff_count_matches_live_ci_scope(self):
-        # The claim lives in VALIDATION's top evidence section only;
-        # older sections are historical snapshots with their own
-        # era's counts and must not be compared to the live tree.
+        # The claim lives in VALIDATION's historical continuous-
+        # development section; its count is nevertheless maintained
+        # against the live CI scope by this pin.
         """Validation ruff count matches live ci scope."""
-        top = VALIDATION.split("\n## ")[1]
-        match = re.search(r"\((\d+) files in that CI scope", top)
-        self.assertIsNotNone(match, "VALIDATION top section lost its scoped ruff count")
+        section = next(part for part in VALIDATION.split("\n## ") if "cycles 10–246" in part)
+        match = re.search(r"\((\d+) files in that CI scope", section)
+        self.assertIsNotNone(match, "VALIDATION section lost its scoped ruff count")
         claimed = int(match.group(1))  # type: ignore[union-attr]
         # Tool scripts sit beside the interpreter in a POSIX venv,
         # but in the Scripts subdirectory of a Windows installation,
@@ -376,6 +381,8 @@ class MovementReviewDocsCoherenceTests(unittest.TestCase):
         status = self._doc("docs/STATUS_AND_IMPLEMENTATION_PLAN.md")
         self.assertIn("collaborative-swarm", status)
         self.assertNotIn("One worker will continue", status)
+        self.assertNotIn("single worker", status)
+        self.assertNotIn("single-worker", status)
 
     def test_command_census_matches_parser(self):
         from model_protocol_lab.cli_parser import build_parser
@@ -396,6 +403,12 @@ class MovementReviewDocsCoherenceTests(unittest.TestCase):
 
     def test_exit_rows_corrected(self):
         self.assertIn("1 failure; misuse is an argparse error, 2", USAGE)
+        self.assertIn(
+            "| `template export`, `template verify` | runtime, tokenizer and "
+            "exact prompt checks passed; export writes the contract | "
+            "2 invalid arguments; 1 rejected input",
+            USAGE,
+        )
         self.assertIn("argument-validation refusal", USAGE)
         stability = self._doc("docs/STABILITY_CONTRACT.md")
         self.assertIn("3 probe unavailable", stability)
@@ -455,6 +468,21 @@ class MovementReviewDocsCoherenceTests(unittest.TestCase):
         self.assertTrue(all(entry["status"] == "ok" for entry in diffs))
         validation = self._doc("VALIDATION.md")
         self.assertIn("clean 8/8 over 40 renders", validation)
+
+    def test_claims_sweep_2026_12_24_repairs_stay_repaired(self):
+        """Cycle-287 claims repairs cannot silently regress."""
+        agents = self._doc("AGENTS.md")
+        self.assertIn("tools/diff_coverage_gate.py", agents)
+        handover = self._doc("docs/HANDOVER.md")
+        self.assertNotIn("no existing complete `tools/local_ci.py`", handover)
+        self.assertIn("Current-state pointer (updated 2026-12-24)", handover)
+        release_notes = self._doc("docs/RELEASE_NOTES_0.2.0.md")
+        self.assertIn("litellm 1.113.4", release_notes)
+        self.assertNotIn("litellm 1.112.2; see", release_notes)
+        self.assertIn("dependency window #59-#69", CHANGELOG)
+        self.assertIn("Retrospective follow-up recorded in cycle 287", CHANGELOG)
+        self.assertIn("`292ee247`", CHANGELOG)
+        self.assertIn("`3a3fa6df`", CHANGELOG)
 
 
 if __name__ == "__main__":

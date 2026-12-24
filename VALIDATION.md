@@ -97,7 +97,7 @@ contracts across 56 modules without changing their executable syntax
 trees. The parser-only layer preserves all 66 original definitions
 across its two modules, with 21 parser nodes, 177 argument records and
 63 help/default/error cases exact on Python 3.11, 3.12 and 3.13.
-The current 97-module inventory retains 1,040 public docstrings,
+The 97-module inventory at that checkpoint retains 1,040 public docstrings,
 899 explicit parameter sections with zero declaration issues, and
 41 remaining stylistic result-review targets. The 1,024 evaluator
 cases, 2,124 tokenized rows and generated sample-report bytes match.
@@ -175,9 +175,21 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**11,366 tests** with the hashed `dev-hf` lock (re-measured
-2026-12-24 after cycle 286 added the tools-architecture
-guard regressions).
+**11,367 tests** with the hashed `dev-hf` lock (re-measured
+2026-12-24 after cycle 287 added the claims-sweep
+docs-currency regression).
+
+A controlled December 3 probe reproduced false search flips when only the
+primary run's held-out label changed, including all three option-position
+conditions. The corrected analysis keeps the original run label and
+compares search verdicts. On the pinned
+SmolLM-360M-Instruct CPU replay, all seven genuine flips persisted across
+perturbation, healing, hierarchy, and prefill. Search, held-out results,
+portfolio, and forward-work accounting matched. A position-only replay
+preserved three more measured changes. The four sealed report pairs
+passed all 14 checks each. [Model and fixture settings](docs/REAL_CHECKPOINT_VALIDATION.md#native-chatml-on-cpu-2026-11-30)
+
+## Evidence — December movement and wave-17 repairs, cycles 247–253 (executed 2026-12-17 → 2026-12-19, Python 3.12.3, Linux x86-64)
 
 Cycle 250 repaired the wave-17 frontier surface
 (BH17-1..12): the safe budget floor, budget robustness,
@@ -305,17 +317,7 @@ run a passing control and a caught mutant. One scanner exclusion
 was removed with the deleted lazy import (marker census noqa
 252 → 251).
 
-A controlled December 3 probe reproduced false search flips when only the
-primary run's held-out label changed, including all three option-position
-conditions. The corrected analysis keeps the original run label and
-compares search verdicts. On the pinned
-SmolLM-360M-Instruct CPU replay, all seven genuine flips persisted across
-perturbation, healing, hierarchy, and prefill. Search, held-out results,
-portfolio, and forward-work accounting matched. A position-only replay
-preserved three more measured changes. The four sealed report pairs
-passed all 14 checks each. [Model and fixture settings](docs/REAL_CHECKPOINT_VALIDATION.md#native-chatml-on-cpu-2026-11-30)
-
-## Evidence — continuous development, cycles 10–253 (executed 2026-10-14 → 2026-11-11, Python 3.12.3, Linux x86-64)
+## Evidence — continuous development, cycles 10–246 (executed 2026-10-14 → 2026-11-11, with dated updates through 2026-12-20; Python 3.12.3, Linux x86-64)
 
 Consolidated record for the continuous autonomous development period
 (2026-10-14 → 2026-10-25). All commands run from the repository root in
@@ -950,8 +952,9 @@ parent enforces on every platform).
   severity/confidence (the targeted `# nosec B105` suppressions on
   report-schema fields carry justifications).
 - `pip-audit` — no known vulnerabilities in auditable dependencies;
-  `torch 2.15.0+cpu` keeps its local version tag (invisible to the OSV DB —
-  the accepted residual, unchanged).
+  at that audit `torch 2.15.0+cpu` kept its local version tag (invisible
+  to the OSV DB — the accepted residual). The lock has since moved to
+  `torch==2.16.0` (2026-12-17).
 - Red-team: 3 findings fixed with regression tests (quadratic hang in
   vLLM holdback emulation → split input caps; unbounded stop texts →
   length/count bounds; hostile terminal text → fixed vocabulary), plus

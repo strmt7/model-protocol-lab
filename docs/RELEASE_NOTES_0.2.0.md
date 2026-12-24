@@ -17,7 +17,10 @@ bounded variations in BOS tokens, prefixes and thinking markers.
 ## What's new in 0.2.0
 
 Everything since the 0.1.0 notes (2026-10-16), which described a
-tree that was never tagged. The headline additions:
+tree that was never tagged. These notes currently run through
+cycle 241; later cycles are recorded in `CHANGELOG.md` under
+`[Unreleased]` and fold into these notes when the owner makes the
+version decision. The headline additions:
 
 - **Verified Transformers template export** produces a versioned local
   artifact for alternating user and assistant text and one declared EOS.
@@ -129,7 +132,7 @@ tree that was never tagged. The headline additions:
   duty.
 - **Dependency fixes.** At the time of that fix the CocoIndex lock
   pinned filelock 4.2.9 and litellm 1.108.4 (historical figures: the
-  lock has since moved to filelock 4.3.2 and litellm 1.112.2; see
+  lock has since moved to filelock 4.3.2 and litellm 1.113.4; see
   `CHANGELOG.md`). The verified lock cleared the 13 previously
   recorded filelock Dependabot alerts. The separate dev-hf dependency
   update and its resolver limits remain documented in the security

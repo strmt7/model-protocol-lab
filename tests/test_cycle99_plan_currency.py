@@ -2,8 +2,10 @@
 
 The plan was written when the lab was a proposal; its opening framed the
 project as unimplemented. A 2026-10-16 status note now records that it has
-been substantially implemented (v0.1.0). This test pins the note so future
-edits cannot silently drop it and reintroduce the stale framing.
+been substantially implemented (v0.1.0). Cycle 287 strengthened the
+note into an explicit historical-record banner with a pointer to current
+state. This test pins the banner so future edits cannot silently drop it
+and reintroduce the stale framing.
 
 The plan is a pinned historical snapshot: the November 30 - December 5
 movement rewrote it (886 -> 192 lines) and rewrote this test to pin the
@@ -27,13 +29,15 @@ class DevelopmentPlanCurrencyTests(unittest.TestCase):
     def test_status_note_present(self):
         """Test status note present."""
         text = (REPO_ROOT / "DEVELOPMENT_PLAN.md").read_text(encoding="utf-8")
-        self.assertIn("Status note (2026-10-16, v0.1.0)", text)
+        self.assertIn("Historical design record (status note updated 2026-12-24, cycle 287)", text)
 
     def test_status_note_records_implementation(self):
         """Test status note records implementation."""
         text = (REPO_ROOT / "DEVELOPMENT_PLAN.md").read_text(encoding="utf-8")
-        # The note must state the proposal phase is over.
-        self.assertIn("substantially implemented", text)
+        # The banner must state the proposal phase is over and route
+        # current-state readers to the live status plan.
+        self.assertIn("not as a description of", text)
+        self.assertIn("docs/STATUS_AND_IMPLEMENTATION_PLAN.md", text)
         self.assertIn("RELEASE_READINESS_0.1.0.md", text)
 
     def test_no_bare_proposed_framing_in_first_paragraph(self):
@@ -42,7 +46,7 @@ class DevelopmentPlanCurrencyTests(unittest.TestCase):
         """
         text = (REPO_ROOT / "DEVELOPMENT_PLAN.md").read_text(encoding="utf-8")
         # Status note must come before the historical "proposed" paragraph.
-        note_pos = text.find("Status note (2026-10-16, v0.1.0)")
+        note_pos = text.find("Historical design record (status note updated 2026-12-24, cycle 287)")
         proposed_pos = text.find("is a proposed local tool")
         self.assertGreaterEqual(note_pos, 0)
         self.assertGreaterEqual(proposed_pos, 0)

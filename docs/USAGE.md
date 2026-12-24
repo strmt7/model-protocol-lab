@@ -367,7 +367,7 @@ returns 2 before the command produces a report.
 | `surface-noise diff`, `surface-noise protocol` | completed | 1 invalid input |
 | `verify` | verdict `ok` | 2 any other verdict; 1 unreadable or invalid input (including a bundle `ValueError` and a determinism backend that cannot initialize) |
 | `pack` | bundle written | 1 fixed-vocabulary failure (unreadable entry, unwritable output, or similar) |
-| `template export`, `template verify` | runtime, tokenizer and exact prompt checks passed; export writes the contract | 1 rejected input, runtime failure, or output failure |
+| `template export`, `template verify` | runtime, tokenizer and exact prompt checks passed; export writes the contract | 2 invalid arguments; 1 rejected input, runtime failure, or output failure |
 
 For `run`, code 2 with a JSON summary identifies a saved experiment result.
 Inspect its `decision`, including `failed` for a recorded evaluator failure.

@@ -164,8 +164,11 @@ class DocsPolicyTests(unittest.TestCase):
         # The full coverage gate runs on Linux. The documented smoke and
         # portable jobs cover separate parts of the macOS and Windows surface.
         self.assertIn("CI tests Linux x86-64", README)
-        top = VALIDATION.split("\n## ")[1]
-        self.assertIn("CI tests Linux x86-64", top)
+        # Cycle 287 split the December 247-253 evidence from the
+        # historical section; the platform statement lives in the
+        # historical continuous-development section.
+        section = next(part for part in VALIDATION.split("\n## ") if "cycles 10–246" in part)
+        self.assertIn("CI tests Linux x86-64", section)
 
     def test_usage_exit_code_table_and_contracts(self) -> None:
         """Test usage exit code table and contracts."""
