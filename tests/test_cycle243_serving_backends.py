@@ -2275,6 +2275,24 @@ class GgufWalkerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             read_gguf_declared_tokens(self._write(bad_version))
 
+    def test_walker_declared_id_space_branches(self):
+        # BH16 E-L2 branches: array ids outside the token-id space
+        # drop individually; a negative file_type reads as absent.
+        array = (
+            self._header(3)
+            + self._kv(
+                "tokenizer.ggml.eos_token_id",
+                9,
+                struct.pack("<IQ", 5, 3) + struct.pack("<iii", -1, 7, 2**31 - 1),
+            )
+            + self._kv("tokenizer.ggml.bos_token_id", 4, struct.pack("<I", 0xFFFFFFFF))
+            + self._kv("general.file_type", 5, struct.pack("<i", -1))
+        )
+        declared = read_gguf_declared_tokens(self._write(array))
+        self.assertEqual(declared["eos_token_ids"], [7, 2**31 - 1])
+        self.assertIsNone(declared["bos_token_id"])
+        self.assertIsNone(declared["file_type"])
+
 
 class CoverageBranchTests(ServingBackendsTestBase):
     """Remaining behavioural branches, each tied to its contract."""

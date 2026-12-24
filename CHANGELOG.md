@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 285, GGUF declared-id branch coverage — 2026-12-24)
+
+- The cycle-284 GGUF hardening's remaining branches (array ids
+  outside the token-id space, negative `file_type`) gain direct
+  regression coverage; the diff-coverage gate correctly refused
+  the cycle-284 push's uncovered arcs in CI.
+
 ### Fixed (cycle 284, BH16 lead residuals B-L2/D-L1/E-L2 — 2026-12-24)
 
 - `fixtures fuzz --seed` now shares the run-seed contract: an
