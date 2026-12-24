@@ -561,7 +561,7 @@
       "nosec": 6,
       "pragma_no_cover": 0,
       "skipcq": 0,
-      "type_ignore": 1
+      "type_ignore": 0
     }
   }
 }

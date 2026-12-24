@@ -318,6 +318,7 @@
       "test_cycle281_diff_coverage_gate.py",
       "test_cycle282_test_integrity_conventions.py",
       "test_cycle286_tools_architecture.py",
+      "test_cycle289_mypy_tools.py",
       "test_cycle28_docstring_contract.py",
       "test_cycle29_fixtures_verify.py",
       "test_cycle3.py",
@@ -458,10 +459,10 @@
     ]
   },
   "module_counts": {
-    "base": 293,
+    "base": 294,
     "hf": 12,
     "posix": 1,
-    "total": 306
+    "total": 307
   },
   "posix_classes": {
     "test_cycle132_security_findings.py": [

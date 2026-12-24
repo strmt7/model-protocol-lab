@@ -78,12 +78,13 @@ import tarfile
 import tempfile
 import tomllib
 import zipfile
+from collections.abc import Iterable
 from pathlib import Path
-from typing import BinaryIO
+from typing import IO, TYPE_CHECKING
 
-if __package__:
-    from . import artifact_census
-    from .release_tree import MAX_SOURCE_DATE_EPOCH, excluded, tree_digest
+if TYPE_CHECKING or __package__:
+    from tools import artifact_census
+    from tools.release_tree import MAX_SOURCE_DATE_EPOCH, excluded, tree_digest
 else:
     import artifact_census
     from release_tree import MAX_SOURCE_DATE_EPOCH, excluded, tree_digest
@@ -138,9 +139,9 @@ def _package_version(source: Path) -> str:
     return version
 
 
-def _first(paths: object, label: str) -> Path:
+def _first(paths: Iterable[Path], label: str) -> Path:
     """The sole glob match, or a named failure instead of a silent choice."""
-    matches = sorted(paths)  # type: ignore[arg-type]
+    matches = sorted(paths)
     if not matches:
         raise SystemExit(f"release build failed: no {label} artifact")
     if len(matches) != 1:
@@ -227,7 +228,7 @@ _MAX_MEMBERS = 1024
 _MAX_TOTAL_MEMBER_BYTES = 256 * 1024 * 1024
 
 
-def _digest_stream(stream: BinaryIO, name: str) -> tuple[str, int]:
+def _digest_stream(stream: IO[bytes], name: str) -> tuple[str, int]:
     """SHA-256 of one member, streamed in chunks under the member ceiling."""
     digest = hashlib.sha256()
     size = 0
@@ -264,8 +265,8 @@ def _member_digests(path: Path) -> dict[str, str]:
             )
 
     if path.suffix == ".whl" or path.name.endswith(".whl"):
-        with zipfile.ZipFile(path) as archive:
-            infos = archive.infolist()
+        with zipfile.ZipFile(path) as zip_archive:
+            infos = zip_archive.infolist()
             if len(infos) > _MAX_MEMBERS:
                 raise SystemExit(
                     f"release build failed: {path.name}: {len(infos)} members "
@@ -275,22 +276,22 @@ def _member_digests(path: Path) -> dict[str, str]:
                 if info.is_dir():
                     add(info.filename, hashlib.sha256(b"").hexdigest(), 0)
                     continue
-                with archive.open(info) as stream:
+                with zip_archive.open(info) as stream:
                     digest, size = _digest_stream(stream, info.filename)
                 add(info.filename, digest, size)
     else:
-        with tarfile.open(path, "r:gz") as archive:
-            infos = archive.getmembers()
-            if len(infos) > _MAX_MEMBERS:
+        with tarfile.open(path, "r:gz") as tar_archive:
+            tar_members = tar_archive.getmembers()
+            if len(tar_members) > _MAX_MEMBERS:
                 raise SystemExit(
-                    f"release build failed: {path.name}: {len(infos)} members "
+                    f"release build failed: {path.name}: {len(tar_members)} members "
                     f"exceeds the ceiling of {_MAX_MEMBERS}"
                 )
-            for member in infos:
+            for member in tar_members:
                 if member.isdir():
                     add(member.name, hashlib.sha256(b"").hexdigest(), 0)
                 elif member.isfile():
-                    extracted = archive.extractfile(member)
+                    extracted = tar_archive.extractfile(member)
                     if extracted is None:
                         raise SystemExit(
                             f"release build failed: unreadable archive member {member.name}"

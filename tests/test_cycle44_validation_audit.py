@@ -220,6 +220,15 @@ class ValidationToolchainTests(unittest.TestCase):
         modules = sum(1 for _ in nonempty_rglob(REPO_ROOT / "model_protocol_lab", "*.py"))
         self.assertRegex(proc.stdout, rf"\bin {modules} source files\b")
 
+    def test_mypy_checks_tools_modules(self):
+        """The type check covers the tools tree under strict mode."""
+        proc = run_tool("mypy", "-p", "tools", timeout=600)
+        self.assertEqual(proc.returncode, 0, proc.stdout[-1000:])
+        modules = sum(1 for _ in nonempty_rglob(REPO_ROOT / "tools", "*.py"))
+        match = re.search(r"\bin (\d+) source files\b", proc.stdout)
+        self.assertIsNotNone(match)
+        self.assertGreaterEqual(int(match.group(1)), modules)
+
     def test_bandit_zero_issues_at_any_severity(self):
         # Doc claims a remaining Low/Medium B105 false positive; actual:
         # the literal now carries a targeted # nosec with justification,

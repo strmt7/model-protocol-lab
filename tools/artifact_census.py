@@ -71,9 +71,10 @@ import tarfile
 import tomllib
 import zipfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-if __package__:
-    from .release_tree import excluded
+if TYPE_CHECKING or __package__:
+    from tools.release_tree import excluded
 else:
     from release_tree import excluded
 

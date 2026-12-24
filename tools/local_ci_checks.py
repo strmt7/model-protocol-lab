@@ -6,15 +6,15 @@ import hashlib
 import re
 import tomllib
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 
-if __package__:
-    from . import deepsource_inventory
-    from .json_input import decode_json
+if TYPE_CHECKING or __package__:
+    from tools import deepsource_inventory
+    from tools.json_input import decode_json
 else:
     import deepsource_inventory
     from json_input import decode_json
@@ -199,9 +199,12 @@ def audit_findings(raw: bytes, expected: set[tuple[str, str]]) -> list[dict[str,
             raise EvidenceError("pip-audit returned duplicate dependency evidence")
         observed.add(pin)
         if entry["vulns"]:
-            ids = [item.get("id") for item in entry["vulns"] if isinstance(item, dict)]
-            if len(ids) != len(entry["vulns"]) or any(not isinstance(i, str) or not i for i in ids):
-                raise EvidenceError("pip-audit returned a malformed vulnerability")
+            ids: list[str] = []
+            for item in entry["vulns"]:
+                advisory = item.get("id") if isinstance(item, dict) else None
+                if not isinstance(advisory, str) or not advisory:
+                    raise EvidenceError("pip-audit returned a malformed vulnerability")
+                ids.append(advisory)
             findings.append({"name": pin[0], "version": pin[1], "advisories": sorted(ids)})
     if observed != expected:
         raise EvidenceError("pip-audit dependency inventory does not match the requested versions")
@@ -253,11 +256,16 @@ def read_deepsource_capture(
         raise EvidenceError("DeepSource finding inventory is missing or has the wrong size")
     if sha256(original) != expected_hash:
         raise EvidenceError("DeepSource finding inventory hash differs from its capture")
+    replay_repository = replay["repository"]
+    analysis = replay_repository.get("analysis") if isinstance(replay_repository, dict) else None
+    status = analysis.get("status") if isinstance(analysis, dict) else None
+    if not isinstance(status, str):
+        raise EvidenceError("DeepSource capture does not match its retained pages")
     return {
         "manifest_sha256": hashlib.sha256(raw).hexdigest(),
         "findings_sha256": expected_hash,
         "total_count": replay["total_count"],
-        "analysis_status": replay["repository"]["analysis"]["status"],
+        "analysis_status": status,
     }
 
 

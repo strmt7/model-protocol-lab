@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 289, strict mypy over tools — 2026-12-24)
+
+- Wired strict mypy over the `tools/` tree: `mypy -p tools` now runs
+  in the CI lint job, the release-readiness rehearsal, the Windows
+  native-mypy step, and local CI's static lane. The census was 94
+  errors; 52 were one root cause — nine modules used the older
+  dual-import shape (`from .sibling import ...`), giving mypy two
+  identities per sibling. They now use the canonical
+  `if TYPE_CHECKING or __package__: from tools.sibling import ...`
+  shape the other nine already used, preserving script-by-path
+  execution (golden help/import outputs byte-identical). The
+  remaining errors were fixed in code: honest `dict[str, Any]`
+  JSON-boundary annotations, archive/stream union narrowing,
+  JSON narrowing guards, the `_first` glob contract (deleting the
+  only `type: ignore` in `tools/`), a POSIX-only platform branch
+  for process-group cleanup, and `crawl4ai` joining the mypy
+  optional-import override list beside torch/transformers/jinja2/
+  vllm. No per-site ignores, no strictness lowered. Local CI's
+  Ruff scope now matches hosted CI (`tools` included).
+
 ### Fixed (cycle 288, sdist-scope RUN repair — 2026-12-24)
 
 - Declared `test_cycle133_docs_coherence_audit.py` in

@@ -25,9 +25,10 @@ import sys
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
 
-if __package__:
-    from .agent_context import relative_source_path, safe_path
+if TYPE_CHECKING or __package__:
+    from tools.agent_context import relative_source_path, safe_path
 else:
     from agent_context import relative_source_path, safe_path
 
@@ -547,8 +548,15 @@ def _validated_hits(
         if os.name == "nt" and type(name) is str:
             name = name.replace("\\", "/")
         try:
-            finite_score = type(score) in (int, float) and math.isfinite(score)
+            # JSON numbers decode to exact int/float; bool is excluded explicitly.
+            score_value = (
+                float(score)
+                if isinstance(score, (int, float)) and not isinstance(score, bool)
+                else None
+            )
+            finite_score = score_value is not None and math.isfinite(score_value)
         except OverflowError:
+            score_value = None
             finite_score = False
         if (
             type(name) is not str
@@ -559,12 +567,14 @@ def _validated_hits(
             or not 1 <= start <= end
             or (isinstance(allowed, dict) and end > allowed.get(name, 0))
             or not finite_score
+            or score_value is None
+            or score_value is None
             or type(content) is not str
             or not _display_excerpt(content)
         ):
             raise RuntimeError("invalid CocoIndex search result")
         if name not in seen and len(distinct) < limit:
-            distinct.append((name, start, end, float(score), _display_excerpt(content)))
+            distinct.append((name, start, end, score_value, _display_excerpt(content)))
             seen.add(name)
     return distinct
 

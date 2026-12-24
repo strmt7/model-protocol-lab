@@ -618,11 +618,18 @@ def _verify_executed(junit_path: Path, selected: list[str]) -> tuple[int, int]:
             stage="sdist-only run",
             reason="subprocess failed",
         ) from error
+    root = tree.getroot()
+    if root is None:
+        raise ScopeFailure(
+            "the sdist-only run produced no readable junit record",
+            stage="sdist-only run",
+            reason="subprocess failed",
+        )
     executed_by_module: dict[str, int] = {}
     executed = 0
     skipped = 0
     seen_cases: set[tuple[str, str]] = set()
-    for case in tree.getroot().iter("testcase"):
+    for case in root.iter("testcase"):
         classname = case.get("classname", "")
         identity = (classname, case.get("name", ""))
         if not classname or not identity[1] or identity in seen_cases:

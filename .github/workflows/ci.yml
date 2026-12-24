@@ -47,6 +47,7 @@ jobs:
       - run: ruff check model_protocol_lab tests examples tools
       - run: ruff format --check model_protocol_lab tests examples tools
       - run: mypy model_protocol_lab
+      - run: mypy -p tools
 
   test:
     name: tests (Python ${{ matrix.python-version }}, hashed dev-hf lock)

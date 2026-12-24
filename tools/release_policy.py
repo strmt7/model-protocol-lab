@@ -792,6 +792,8 @@ def _load_evidence_bundle(path: Path) -> dict[str, Any]:
     except (ValueError, RecursionError) as exc:
         raise PolicyError(f"evidence bundle is not valid JSON: {path}: {exc}") from exc
     _validate_bundle_shape(bundle)
+    if not isinstance(bundle, dict):  # _validate_bundle_shape already raised
+        raise PolicyError("malformed evidence bundle: top level must be a JSON object")
     return bundle
 
 

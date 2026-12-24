@@ -128,6 +128,7 @@ class ReadinessRehearsalWiringTests(unittest.TestCase):
             "python -m pip install --require-hashes -r tools/requirements/pip.txt",
             "python -m pip install --require-hashes -r tools/requirements/dev.txt",
             "mypy model_protocol_lab",
+            "mypy -p tools",
             "python -m pip install --require-hashes -r tools/requirements/dev-hf.txt",
             "coverage run -m unittest discover -s tests -t .",
             "coverage report --fail-under=95",

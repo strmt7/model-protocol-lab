@@ -7,6 +7,7 @@
 - [ ] `coverage run -m unittest discover -s tests -t .` passes (the exact CI command)
 - [ ] `ruff check` and `ruff format --check` pass on `model_protocol_lab tests examples`
 - [ ] `mypy model_protocol_lab` passes
+- [ ] `mypy -p tools` passes
 - [ ] `bandit -r model_protocol_lab -q` is clean
 - [ ] New behavior has a regression test (or explains why not)
 

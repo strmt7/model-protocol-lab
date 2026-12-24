@@ -59,6 +59,7 @@ jobs:
       - run: pip install --no-deps -e .
       - run: python -m pip check
       - run: python -m mypy model_protocol_lab
+      - run: python -m mypy -p tools
       # A native fault must not erase the other control or the base-layer
       # evidence. Each ordinary precision test runs in its own process;
       # the step fails unless both pass and a capability receipt exists.

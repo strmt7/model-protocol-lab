@@ -28,13 +28,14 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = REPO_ROOT / "tests" / "test_layers.json"
 LAYERS = ("base", "hf", "posix", "excluded", "all")
 
 
-def layer_members(manifest: dict, layer: str) -> list[str]:
+def layer_members(manifest: dict[str, Any], layer: str) -> list[str]:
     """Return the sorted module filenames for one layer."""
     if not isinstance(manifest, dict) or not isinstance(manifest.get("layers"), dict):
         raise ValueError("test layer manifest is malformed")

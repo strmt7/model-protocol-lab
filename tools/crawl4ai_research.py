@@ -16,11 +16,11 @@ import json
 import time
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-if __package__:
-    from .crawl4ai_tool import ATTRIBUTION, ROOT, VERSION, text_identity
+if TYPE_CHECKING or __package__:
+    from tools.crawl4ai_tool import ATTRIBUTION, ROOT, VERSION, text_identity
 else:
     from crawl4ai_tool import ATTRIBUTION, ROOT, VERSION, text_identity
 

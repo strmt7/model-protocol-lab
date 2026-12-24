@@ -19,10 +19,11 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-if __package__:
-    from . import coverage_gate
-    from .json_input import decode_json
+if TYPE_CHECKING or __package__:
+    from tools import coverage_gate
+    from tools.json_input import decode_json
 else:
     import coverage_gate
     from json_input import decode_json

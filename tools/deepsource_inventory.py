@@ -24,10 +24,10 @@ from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import BinaryIO
+from typing import IO, TYPE_CHECKING
 
-if __package__:
-    from .json_input import decode_json
+if TYPE_CHECKING or __package__:
+    from tools.json_input import decode_json
 else:
     from json_input import decode_json
 
@@ -102,7 +102,7 @@ class NoRedirects(urllib.request.HTTPRedirectHandler):
     def redirect_request(
         self,
         req: urllib.request.Request,
-        fp: BinaryIO,
+        fp: IO[bytes],
         code: int,
         msg: str,
         headers: http.client.HTTPMessage,
@@ -138,6 +138,10 @@ class ApiClient:
         with response:
             raw = response.read(MAX_PAGE_BYTES + 1)
             status = response.status
+        if not isinstance(raw, bytes):
+            raise InventoryError("DeepSource response body was not bytes")
+        if not isinstance(raw, bytes):
+            raise InventoryError("DeepSource response body was not bytes")
         # An unexpected server echo must not persist the authentication secret.
         retained = raw.replace(self._token.encode("utf-8"), b"[redacted]")
         destination.write_bytes(retained)

@@ -212,8 +212,8 @@ class TestMypyStrictPinned(unittest.TestCase):
 
     Cycle 104 annotated the whole package for --strict (37 errors fixed);
     flipping strict back to false would silently re-admit untyped defs and
-    bare generics. The CI lint job runs `mypy model_protocol_lab`, which
-    reads this setting.
+    bare generics. The CI lint job runs `mypy model_protocol_lab` and
+    `mypy -p tools`, which read this setting.
     """
 
     def test_mypy_strict_enabled(self) -> None:

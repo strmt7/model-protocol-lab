@@ -23,10 +23,10 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import IO, TYPE_CHECKING, Any
 
-if __package__:
-    from . import (
+if TYPE_CHECKING or __package__:
+    from tools import (
         coverage_gate,
         deepsource_github,
         diff_coverage_gate,
@@ -36,7 +36,7 @@ if __package__:
         release_policy,
         sdist_scope,
     )
-    from . import local_ci_checks as checks
+    from tools import local_ci_checks as checks
 else:
     import coverage_gate
     import deepsource_github
@@ -214,7 +214,7 @@ def source_identity(source: Path, sha: str) -> str:
     return _git(source, "rev-parse", "HEAD^{tree}")
 
 
-def _capture(stream: BinaryIO) -> tuple[bytes, dict[str, Any]]:
+def _capture(stream: IO[bytes]) -> tuple[bytes, dict[str, Any]]:
     digest = hashlib.sha256()
     stream.seek(0)
     prefix = stream.read(OUTPUT_LIMIT)
@@ -231,6 +231,9 @@ def _capture(stream: BinaryIO) -> tuple[bytes, dict[str, Any]]:
 
 
 def _kill_group(pid: int) -> bool:
+    if sys.platform == "win32":
+        # Process-group cleanup is POSIX-only; Windows has no killpg.
+        return False
     try:
         os.killpg(pid, signal.SIGKILL)
     except ProcessLookupError:
@@ -386,7 +389,7 @@ def _toolchain(runner: Runner, lane: Lane, python: str, locks: list[Path]) -> bo
 def _static(runner: Runner, lane: Lane) -> None:
     python = _tool_python("STATIC")
     if _toolchain(runner, lane, python, [LOCK_ROOT / "dev.txt"]):
-        scope = ["model_protocol_lab", "tests", "examples"]
+        scope = ["model_protocol_lab", "tests", "examples", "tools"]
         for label, args in (
             ("CI lint", ["ruff", "check", *scope]),
             ("CI format", ["ruff", "format", "--check", *scope]),
@@ -394,6 +397,7 @@ def _static(runner: Runner, lane: Lane) -> None:
             ("checkout format", ["ruff", "format", "--check", "."]),
             ("type check", ["mypy", "model_protocol_lab"]),
             ("strict type check", ["mypy", "--strict", "model_protocol_lab"]),
+            ("type check (tools)", ["mypy", "-p", "tools"]),
         ):
             runner.command(lane, label, [python, "-m", *args])
     audit = _tool_python("AUDIT")
@@ -876,7 +880,9 @@ def _codeql_inventory(lane: Lane, token: str | None) -> None:
     )
 
 
-def _job(lane: Lane, name: str, run: dict[str, Any] | None, jobs: list[dict] | None) -> None:
+def _job(
+    lane: Lane, name: str, run: dict[str, Any] | None, jobs: list[dict[str, Any]] | None
+) -> None:
     if run is None or run.get("head_sha") != lane.sha or run.get("status") != "completed":
         lane.add(name, "missing", reason="no completed exact-commit workflow run")
         return
@@ -1064,9 +1070,8 @@ def _remote(
     _codeql_inventory(lanes["security"], token)
     print("[ci-readback] read exact-commit GitHub evidence", file=sys.stderr, flush=True)
     try:
-        bundle = release_policy.build_bundle(REPOSITORY, runner.sha, version, token)
-        if bundle["sha"] != runner.sha:
-            bundle = None
+        built = release_policy.build_bundle(REPOSITORY, runner.sha, version, token)
+        bundle: dict[str, Any] | None = built if built["sha"] == runner.sha else None
     except release_policy.PolicyError:
         bundle = None
     _analyzers(

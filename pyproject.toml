@@ -88,8 +88,10 @@ show_error_codes = true
 [[tool.mypy.overrides]]
 # The override must name the IMPORTED optional modules, not the importing file:
 # this silences missing-import errors for the optional HF stack when it is not
-# installed (the adapter itself stays importable without it).
-module = ["torch", "transformers", "jinja2", "vllm", "vllm.*"]
+# installed (the adapter itself stays importable without it), and for crawl4ai,
+# which lives only in its own tools venv (tools/requirements/crawl4ai.txt) and
+# is imported lazily by tools/crawl4ai_research.py.
+module = ["torch", "transformers", "jinja2", "vllm", "vllm.*", "crawl4ai"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

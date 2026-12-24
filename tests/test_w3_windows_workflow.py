@@ -108,6 +108,7 @@ class TestWindowsPortableWorkflow(unittest.TestCase):
         runs = _run_steps(self.doc)
         joined = "\n".join(runs)
         self.assertIn("python -m mypy model_protocol_lab", joined)
+        self.assertIn("python -m mypy -p tools", joined)
         collect = [step for step in runs if "--collect-only" in step]
         self.assertEqual(len(collect), 1)
         self.assertIn("tools/layer_paths.py --layer base", collect[0])

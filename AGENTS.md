@@ -63,6 +63,7 @@ tools/agent_context.py startup           # mandatory skills gate (fail-closed)
 ruff check model_protocol_lab tests examples tools
 ruff format --check model_protocol_lab tests examples tools
 mypy model_protocol_lab                  # strict via pyproject (strict = true); CI runs this exact command
+mypy -p tools                            # strict via pyproject; CI lint/readiness/Windows run this exact command
 bandit -r model_protocol_lab -q          # hash-pinned in CI (tools/requirements/audit.txt); exit 0 required
 coverage run -m unittest discover -s tests -t .   # the exact CI test command
 coverage report --fail-under=95          # rounded display of combined coverage

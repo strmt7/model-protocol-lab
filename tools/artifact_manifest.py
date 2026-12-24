@@ -70,13 +70,13 @@ import urllib.request
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import IO, TYPE_CHECKING, Any
 
-if __package__:
-    from . import artifact_census
-    from .json_input import decode_json
-    from .release_tree import DIGEST_VERSION, MAX_SOURCE_DATE_EPOCH
-    from .release_tree import tree_digest as _tree_digest
+if TYPE_CHECKING or __package__:
+    from tools import artifact_census
+    from tools.json_input import decode_json
+    from tools.release_tree import DIGEST_VERSION, MAX_SOURCE_DATE_EPOCH
+    from tools.release_tree import tree_digest as _tree_digest
 else:
     import artifact_census
     from json_input import decode_json
@@ -179,7 +179,7 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _digest_stream(stream: BinaryIO, name: str) -> tuple[str, int]:
+def _digest_stream(stream: IO[bytes], name: str) -> tuple[str, int]:
     """SHA-256 of one member, streamed in chunks under the member ceiling."""
     digest = hashlib.sha256()
     size = 0
@@ -221,8 +221,8 @@ def _member_digests(path: Path) -> dict[str, str]:
             )
 
     if path.name.endswith(".whl"):
-        with zipfile.ZipFile(path) as archive:
-            infos = archive.infolist()
+        with zipfile.ZipFile(path) as zip_archive:
+            infos = zip_archive.infolist()
             if len(infos) > _MAX_MEMBERS:
                 raise ManifestFailure(
                     f"{path.name}: {len(infos)} members exceeds the ceiling of {_MAX_MEMBERS}"
@@ -236,23 +236,23 @@ def _member_digests(path: Path) -> dict[str, str]:
                     raise ManifestFailure(
                         f"non-regular archive member {info.filename}: {path.name}"
                     )
-                with archive.open(info) as stream:
+                with zip_archive.open(info) as stream:
                     digest, size = _digest_stream(stream, info.filename)
                 add(info.filename, digest, size)
     else:
-        with tarfile.open(path, "r:gz") as archive:
-            infos = archive.getmembers()
-            if len(infos) > _MAX_MEMBERS:
+        with tarfile.open(path, "r:gz") as tar_archive:
+            tar_members = tar_archive.getmembers()
+            if len(tar_members) > _MAX_MEMBERS:
                 raise ManifestFailure(
-                    f"{path.name}: {len(infos)} members exceeds the ceiling of {_MAX_MEMBERS}"
+                    f"{path.name}: {len(tar_members)} members exceeds the ceiling of {_MAX_MEMBERS}"
                 )
-            for member in infos:
+            for member in tar_members:
                 if member.isdir():
                     add(member.name, _sha256_bytes(b""), 0)
                     continue
                 if not member.isfile():
                     raise ManifestFailure(f"non-regular archive member {member.name}: {path.name}")
-                extracted = archive.extractfile(member)
+                extracted = tar_archive.extractfile(member)
                 if extracted is None:
                     raise ManifestFailure(f"unreadable archive member {member.name}: {path.name}")
                 with extracted:
@@ -443,7 +443,7 @@ def _is_spdx_expression(text: str) -> bool:
     return parse_expression() and pos == len(tokens)
 
 
-def _resolve_license(info: dict) -> tuple[str | None, str]:
+def _resolve_license(info: dict[str, Any]) -> tuple[str | None, str]:
     """Resolve (license, source) from PyPI JSON info via the documented cascade."""
     expression = info.get("license_expression")
     if type(expression) is str and expression.strip() and _is_spdx_expression(expression.strip()):
@@ -461,7 +461,7 @@ def _resolve_license(info: dict) -> tuple[str | None, str]:
     return None, "unresolved"
 
 
-def _pypi_fetch(url: str) -> dict:
+def _pypi_fetch(url: str) -> dict[str, Any]:
     """Fetch and parse a PyPI JSON document."""
     # S310: every URL this tool opens is built from the fixed https
     # PyPI base plus a package name validated by _checked_name, so no
@@ -503,10 +503,10 @@ def _component(
     scope: str,
     license_value: str | None,
     license_source: str,
-) -> dict:
+) -> dict[str, Any]:
     """One CycloneDX component with its license and provenance properties."""
     if license_value is None:
-        licenses: list[dict] = [{"license": {"name": "NOASSERTION"}}]
+        licenses: list[dict[str, Any]] = [{"license": {"name": "NOASSERTION"}}]
     elif " AND " in license_value or " OR " in license_value or " WITH " in license_value:
         licenses = [{"expression": license_value}]
     else:
@@ -528,8 +528,8 @@ def _component(
 def build_sbom(
     source: Path,
     package_version: str,
-    fetch: Callable[[str], dict],
-) -> tuple[dict, list[str]]:
+    fetch: Callable[[str], dict[str, Any]],
+) -> tuple[dict[str, Any], list[str]]:
     """Build the CycloneDX SBOM; returns (sbom, unresolved license names).
 
     Parameters
@@ -548,10 +548,10 @@ def build_sbom(
         resolved.
     """
     unresolved: list[str] = []
-    components: list[dict] = []
+    components: list[dict[str, Any]] = []
     seen: set[str] = set()
 
-    def add(name: str, version: str, closure: str, scope: str, info: dict) -> None:
+    def add(name: str, version: str, closure: str, scope: str, info: dict[str, Any]) -> None:
         """Add."""
         license_value, license_source = _resolve_license(info)
         if license_value is None:
@@ -588,10 +588,10 @@ def build_sbom(
         raise ManifestFailure("pyproject.toml hf optional dependencies are empty")
     queue: list[str] = []
     for requirement in direct:
-        name = _requirement_name(requirement) if isinstance(requirement, str) else None
-        if name is None:
+        checked_name = _requirement_name(requirement) if isinstance(requirement, str) else None
+        if checked_name is None:
             raise ManifestFailure(f"unparsable hf requirement: {requirement!r}")
-        queue.append(name)
+        queue.append(checked_name)
     while queue:
         if len(seen) >= _MAX_WALK:
             raise ManifestFailure(f"hf closure walk exceeds {_MAX_WALK} packages")
@@ -640,7 +640,7 @@ def build_sbom(
     return sbom, sorted(unresolved)
 
 
-def _result_report_ok(tool: str, result: dict) -> bool:
+def _result_report_ok(tool: str, result: dict[str, Any]) -> bool:
     """Whether a verification receipt proves its exercised denominator."""
     report = result.get("report")
     if (
@@ -675,7 +675,7 @@ def _result_report_ok(tool: str, result: dict) -> bool:
     return False
 
 
-def _scope_tests_executed(result: dict) -> bool:
+def _scope_tests_executed(result: dict[str, Any]) -> bool:
     # A phase marker alone does not prove the suite ran green:
     # require the report's own "run: green" line in both shapes
     # (movement review 2026-12-16; local_ci already did).
@@ -687,7 +687,7 @@ def _scope_tests_executed(result: dict) -> bool:
     return green
 
 
-def _read_result(path: Path, tool: str, artifact: Path) -> dict:
+def _read_result(path: Path, tool: str, artifact: Path) -> dict[str, Any]:
     """Load a verification tool's result JSON and check its artifact binding."""
     if not path.is_file():
         raise ManifestFailure(f"{tool} result is missing: {path}")
@@ -716,7 +716,7 @@ def _read_result(path: Path, tool: str, artifact: Path) -> dict:
     return data
 
 
-def _dump(data: dict) -> bytes:
+def _dump(data: dict[str, Any]) -> bytes:
     """Deterministic JSON bytes (sorted keys, 2-space indent, final newline)."""
     return (json.dumps(data, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
@@ -749,7 +749,7 @@ def emit_manifest(
     build_record_path: Path,
     smoke_result_path: Path,
     scope_result_path: Path,
-    fetch: Callable[[str], dict],
+    fetch: Callable[[str], dict[str, Any]],
 ) -> Path:
     """Emit dist/artifact-manifest.json + dist/sbom.cdx.json; returns the manifest path.
 
@@ -814,7 +814,7 @@ def _manifest_documents(
     build_record_path: Path,
     smoke_result_path: Path,
     scope_result_path: Path,
-    fetch: Callable[[str], dict],
+    fetch: Callable[[str], dict[str, Any]],
 ) -> tuple[dict[str, Any], bytes]:
     wheel_name, wheel_version = _wheel_identity(wheel)
     sdist_name, sdist_version = _sdist_identity(sdist)
@@ -949,7 +949,7 @@ def _manifest_documents(
     return manifest, sbom_bytes
 
 
-def _as_object(value: object) -> dict:
+def _as_object(value: object) -> dict[str, Any]:
     """The value as a JSON object, or an empty object if it is not one.
 
     Manifest and SBOM blocks are hostile-shaped input to verify: a
@@ -1009,7 +1009,7 @@ def verify_manifest(
     digest_version = source_record.get("tree_digest_version")
     current = type(digest_version) is int and digest_version in (2, DIGEST_VERSION)
     raw_artifacts = data.get("artifacts")
-    artifacts: dict[str, dict] = {}
+    artifacts: dict[str, dict[str, Any]] = {}
     entries_malformed = not isinstance(raw_artifacts, list)
     if isinstance(raw_artifacts, list):
         for entry in raw_artifacts:
@@ -1142,7 +1142,7 @@ def verify_manifest(
             unresolved = sbom_block.get("unresolved_licenses")
             noassertion = []
             components_ok = isinstance(components, list) and bool(components)
-            if components_ok:
+            if isinstance(components, list):
                 for component in components:
                     if (
                         not isinstance(component, dict)
@@ -1154,13 +1154,14 @@ def verify_manifest(
                     licenses = component.get("licenses")
                     if licenses == [{"license": {"name": "NOASSERTION"}}]:
                         noassertion.append(component["name"])
+            unresolved_list: list[Any] = unresolved if isinstance(unresolved, list) else []
+            unresolved_names = sorted(unresolved_list) if isinstance(unresolved, list) else None
             claim(
                 "sbom-package",
                 root.get("name") == package.get("name")
                 and root.get("version") == package.get("version")
                 and components_ok
-                and isinstance(unresolved, list)
-                and sorted(unresolved) == sorted(noassertion),
+                and unresolved_names == sorted(noassertion),
             )
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
             claim("sbom-package", False, str(error))
@@ -1285,7 +1286,7 @@ def rebuild_check(
         and epoch == source_epoch == built_epoch
     ):
         raise ManifestFailure("rebuild epoch does not match the manifest")
-    entries: dict[str, dict] = {}
+    entries: dict[str, dict[str, Any]] = {}
     raw_entries = data.get("artifacts")
     if isinstance(raw_entries, list):
         for entry in raw_entries:

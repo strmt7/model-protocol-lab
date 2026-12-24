@@ -1942,6 +1942,7 @@ export COVERAGE_FILE="$MPL_EVIDENCE/coverage.data"
 ruff check model_protocol_lab tests examples tools
 ruff format --check model_protocol_lab tests examples tools
 mypy --strict model_protocol_lab
+mypy -p tools
 bandit -r model_protocol_lab/ -q
 coverage run -m unittest discover -s tests -t .
 coverage report --fail-under=95

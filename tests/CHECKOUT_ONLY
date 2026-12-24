@@ -63,6 +63,7 @@ test_cycle24_leak_sweep.py | reads examples/sample-report/results.json and examp
 test_cycle252_lock_truth_enforcement.py | imports tools.lock_hash_truth at module level; tools/ is not shipped in the sdist
 test_cycle281_diff_coverage_gate.py | imports tools.diff_coverage_gate and reads .github/workflows/ci.yml; neither is shipped in the sdist
 test_cycle286_tools_architecture.py | imports tools.* guard modules; tools/ is not shipped in the sdist
+test_cycle289_mypy_tools.py | imports tools.* modules at top level; tools/ is not shipped in the sdist
 test_cycle3.py | loads examples/fixtures.json as its dataset; examples/ is not shipped in the sdist
 test_cycle4.py | imports tests._collect_cache in a spawned interpreter that resolves it through the development install's path entry
 test_cycle41_api_surface_verify.py | verifies surfaces against examples/fixtures.json and the examples/ datasets; examples/ is not shipped in the sdist
