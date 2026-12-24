@@ -317,6 +317,7 @@ class ValidationRuffCountPinTests(unittest.TestCase):
                 "model_protocol_lab",
                 "tests",
                 "examples",
+                "tools",
             ],
             cwd=REPO_ROOT,
             capture_output=True,

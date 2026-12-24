@@ -57,6 +57,7 @@ WORKFLOW_FIXTURES = {
 def _run(run_id, conclusion="success", status="completed", head_sha=SHA, workflow="ci.yml"):
     return {
         "id": run_id,
+        "run_attempt": 1,
         "status": status,
         "conclusion": conclusion,
         "head_sha": head_sha,
@@ -69,6 +70,8 @@ def _run(run_id, conclusion="success", status="completed", head_sha=SHA, workflo
 
 def _job(name, run_id=101, conclusion="success", status="completed", head_sha=SHA):
     job = {
+        "id": 1000 + run_id,
+        "run_attempt": 1,
         "name": name,
         "status": status,
         "conclusion": conclusion,
@@ -85,7 +88,10 @@ def _bundle(**overrides):
     jobs = {}
     for run_id, (key, (workflow, names)) in enumerate(WORKFLOW_FIXTURES.items(), start=101):
         runs[key] = _run(run_id, workflow=workflow)
-        jobs[key] = [_job(name, run_id) for name in names]
+        jobs[key] = [
+            {**_job(name, run_id), "id": run_id * 100 + index}
+            for index, name in enumerate(names, start=1)
+        ]
     bundle = {
         "sha": SHA,
         "repository": REPO,

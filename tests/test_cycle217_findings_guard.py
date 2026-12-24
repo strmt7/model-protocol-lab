@@ -9,6 +9,7 @@ missing DeepSource credential fails closed, never as zero).
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import tempfile
@@ -22,6 +23,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from tools import deepsource_github as ds
+from tools import deepsource_inventory
 from tools import findings_guard as guard
 
 REPO = "strmt7/model-protocol-lab"
@@ -287,7 +289,7 @@ class CodeQLInventoryTests(unittest.TestCase):
             self.assertIn("requires the exact GitHub Actions run context", stderr.getvalue())
             inventory.assert_not_called()
 
-    def test_receipt_write_failure_keeps_the_findings_verdict(self):
+    def test_receipt_write_failure_fails_the_guard(self):
         api = _github([[_analysis()], [_analysis()]], [[]])
         with (
             patch.dict("os.environ", {"GITHUB_TOKEN": "fixture", "GITHUB_SHA": COMMIT}, clear=True),
@@ -300,8 +302,8 @@ class CodeQLInventoryTests(unittest.TestCase):
             redirect_stdout(io.StringIO()) as stdout,
             redirect_stderr(io.StringIO()) as stderr,
         ):
-            self.assertEqual(guard.main(["--codeql-receipt", "receipt.json"]), 0)
-        self.assertTrue(json.loads(stdout.getvalue())["pass"])
+            self.assertEqual(guard.main(["--codeql-receipt", "receipt.json"]), 2)
+        self.assertEqual(stdout.getvalue(), "")
         self.assertIn("could not save the CodeQL receipt", stderr.getvalue())
 
 
@@ -318,25 +320,88 @@ def _fetch(pages):
 
 
 def _runner(total: int | None, complete: bool = True, *, status="SUCCESS", commit=COMMIT):
-    """Build a runner stub writing a manifest with the given total and completeness."""
+    """Build a runner stub writing a replayable DeepSource capture."""
+
+    def page(repository: str, *, first: int) -> bytes:
+        occurrence = {
+            "id": "occurrence-1",
+            "path": "model_protocol_lab/example.py",
+            "beginLine": 1,
+            "beginColumn": 1,
+            "endLine": 1,
+            "endColumn": 2,
+            "title": "Example finding",
+            "issue": {
+                "shortcode": "PY-EXAMPLE",
+                "category": "bug-risk",
+                "severity": "minor",
+                "shortDescription": "Example",
+                "analyzer": {"name": "python", "shortcode": "python"},
+            },
+        }
+        edges = [{"node": occurrence}] if total and first else []
+        return json.dumps(
+            {
+                "data": {
+                    "run": {
+                        "id": "run-1",
+                        "commitOid": commit,
+                        "status": status,
+                        "finishedAt": "2026-12-24T00:00:00Z",
+                    },
+                    "repository": {
+                        "id": "repo-1",
+                        "name": repository.split("/")[1],
+                        "vcsUrl": f"https://github.com/{repository}",
+                        "vcsProvider": "GITHUB",
+                        "defaultBranch": "main",
+                        "latestCommitOid": commit,
+                        "configJson": {},
+                        "issueOccurrences": {
+                            "totalCount": total or 0,
+                            "pageInfo": {"hasNextPage": False, "endCursor": None},
+                            "edges": edges,
+                        },
+                    },
+                }
+            }
+        ).encode()
 
     def run(cmd, **kwargs):
-        """Stub run: create the output directory and write the manifest the guard reads."""
+        """Stub run: write the retained pages, findings and manifest."""
         out = Path(cmd[cmd.index("--output") + 1])
+        repository = cmd[cmd.index("--repository") + 1]
         out.mkdir(parents=True, exist_ok=True)
         manifest = {
             "schema_version": 1,
             "complete": complete,
-            "requested_repository": cmd[cmd.index("--repository") + 1],
+            "endpoint": deepsource_inventory.ENDPOINT,
+            "user_agent": deepsource_inventory.USER_AGENT,
+            "requested_repository": repository,
             "requested_commit": commit,
-            "repository": {"analysis": {"commitOid": commit, "status": status}},
+            "started_at": "2026-12-24T00:00:00+00:00",
+            "query_sha256": hashlib.sha256(deepsource_inventory.QUERY.encode()).hexdigest(),
+            "tool_sha256": hashlib.sha256(
+                Path(deepsource_inventory.__file__).read_bytes()
+            ).hexdigest(),
         }
-        if total is not None:
+        if complete and total is not None and total >= 0:
+
+            def fetch(variables, destination):
+                raw = page(repository, first=variables["first"])
+                destination.write_bytes(raw)
+                return raw
+
+            manifest.update(
+                deepsource_inventory.collect_pages(fetch, repository, commit, out, 1000)
+            )
+        elif total is not None:
             manifest["total_count"] = total
+        manifest["finished_at"] = "2026-12-24T00:00:01+00:00"
         (out / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
         class Proc:
-            """Stub process result with the fields the guard reads (returncode, stdout, stderr)."""
+            """Stub process result with the fields the guard reads."""
 
             returncode = 0
             stdout = ""

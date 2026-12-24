@@ -190,6 +190,7 @@ class AgentContextTests(unittest.TestCase):
             context.remember(self.root, args)
         name = context.state_name("notes", args.key)
         note = context.load_state(self.root, name)
+        note["created_at"] = "1999-12-31T00:00:00+00:00"
         note["expires_at"] = "2000-01-01T00:00:00+00:00"
         context.write_state(self.root, name, note)
         self.assertEqual(context.recall(self.root, args.key)["reasons"], [{"reason": "expired"}])
@@ -263,6 +264,7 @@ class AgentContextTests(unittest.TestCase):
         context.remember(self.root, args)
         name = context.state_name("notes", args.key)
         note = context.load_state(self.root, name)
+        note["created_at"] = "1999-12-31T00:00:00+00:00"
         note["expires_at"] = "2000-01-01T00:00:00+00:00"
         context.write_state(self.root, name, note)
         with patch.object(context, "ROOT", self.root):

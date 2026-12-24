@@ -57,8 +57,8 @@ python -m pip install --require-hashes -r tools/requirements/pip.txt
 python -m pip install --require-hashes -r tools/requirements/dev-hf.txt
 python -m pip install --no-deps -e .     # canonical hashed setup; CONTRIBUTING.md § Setup is the contributor-facing version (dev.txt suffices without the HF stack)
 tools/agent_context.py startup           # mandatory skills gate (fail-closed)
-ruff check model_protocol_lab tests examples
-ruff format --check model_protocol_lab tests examples
+ruff check model_protocol_lab tests examples tools
+ruff format --check model_protocol_lab tests examples tools
 mypy model_protocol_lab                  # strict; CI also runs mypy --strict
 bandit -r model_protocol_lab -q          # hash-pinned in CI (tools/requirements/audit.txt); exit 0 required
 coverage run -m unittest discover -s tests -t .   # the exact CI test command

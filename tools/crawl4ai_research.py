@@ -19,7 +19,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from tools.crawl4ai_tool import ATTRIBUTION, ROOT, VERSION, text_identity
+if __package__:
+    from .crawl4ai_tool import ATTRIBUTION, ROOT, VERSION, text_identity
+else:
+    from crawl4ai_tool import ATTRIBUTION, ROOT, VERSION, text_identity
 
 MAX_MARKDOWN_BYTES = 2 * 1024 * 1024
 SITES = ROOT / "tools/crawl4ai_sites.json"
@@ -130,6 +133,45 @@ def source_identity() -> dict[str, str]:
     return {path: text_identity(ROOT / path) for path in paths}
 
 
+def _load_sites(path: Path = SITES) -> list[dict[str, str]]:
+    """Load and validate the qualification site manifest."""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ValueError("crawl4ai sites manifest is unreadable") from error
+    if (
+        not isinstance(payload, dict)
+        or set(payload) != {"purpose", "schema", "sites"}
+        or not isinstance(payload["purpose"], str)
+        or not payload["purpose"].strip()
+        or payload["schema"] != 1
+    ):
+        raise ValueError("crawl4ai sites manifest schema is invalid")
+    sites = payload["sites"]
+    if not isinstance(sites, list) or len(sites) < 20:
+        raise ValueError("crawl4ai sites manifest needs at least 20 sites")
+    urls: set[str] = set()
+    for site in sites:
+        if not isinstance(site, dict) or set(site) != {"url", "marker"}:
+            raise ValueError("crawl4ai site entry is malformed")
+        url, marker = site["url"], site["marker"]
+        parsed = urlsplit(url) if isinstance(url, str) else None
+        if (
+            parsed is None
+            or parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+            or not isinstance(marker, str)
+            or not marker.strip()
+        ):
+            raise ValueError("crawl4ai site entry is malformed")
+        if url in urls:
+            raise ValueError("crawl4ai sites manifest repeats a URL")
+        urls.add(url)
+    return sites
+
+
 async def execute(args: argparse.Namespace) -> int:
     """Run the smoke check or multi-source qualification specified by ``args``.
 
@@ -161,7 +203,7 @@ async def execute(args: argparse.Namespace) -> int:
             )
         )
         return 0 if passed else 1
-    sites = json.loads(SITES.read_text(encoding="utf-8"))["sites"]
+    sites = _load_sites()
     rows = []
     before = source_identity()
     async with crawler() as owner:

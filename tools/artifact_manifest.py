@@ -60,6 +60,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -73,10 +74,12 @@ from typing import Any, BinaryIO
 
 if __package__:
     from . import artifact_census
+    from .json_input import decode_json
     from .release_tree import DIGEST_VERSION, MAX_SOURCE_DATE_EPOCH
     from .release_tree import tree_digest as _tree_digest
 else:
     import artifact_census
+    from json_input import decode_json
     from release_tree import DIGEST_VERSION, MAX_SOURCE_DATE_EPOCH
     from release_tree import tree_digest as _tree_digest
 
@@ -207,6 +210,8 @@ def _member_digests(path: Path) -> dict[str, str]:
     def add(name: str, digest: str, size: int) -> None:
         """Add."""
         nonlocal total
+        if name in members:
+            raise ManifestFailure(f"duplicate archive member {name}: {path.name}")
         members[name] = digest
         total += size
         if total > _MAX_TOTAL_MEMBER_BYTES:
@@ -223,9 +228,14 @@ def _member_digests(path: Path) -> dict[str, str]:
                     f"{path.name}: {len(infos)} members exceeds the ceiling of {_MAX_MEMBERS}"
                 )
             for info in infos:
+                mode = info.external_attr >> 16
                 if info.is_dir():
                     add(info.filename, _sha256_bytes(b""), 0)
                     continue
+                if mode & 0o170000 and not stat.S_ISREG(mode):
+                    raise ManifestFailure(
+                        f"non-regular archive member {info.filename}: {path.name}"
+                    )
                 with archive.open(info) as stream:
                     digest, size = _digest_stream(stream, info.filename)
                 add(info.filename, digest, size)
@@ -237,11 +247,14 @@ def _member_digests(path: Path) -> dict[str, str]:
                     f"{path.name}: {len(infos)} members exceeds the ceiling of {_MAX_MEMBERS}"
                 )
             for member in infos:
-                if not member.isfile():
+                if member.isdir():
+                    add(member.name, _sha256_bytes(b""), 0)
                     continue
+                if not member.isfile():
+                    raise ManifestFailure(f"non-regular archive member {member.name}: {path.name}")
                 extracted = archive.extractfile(member)
                 if extracted is None:
-                    continue
+                    raise ManifestFailure(f"unreadable archive member {member.name}: {path.name}")
                 with extracted:
                     digest, size = _digest_stream(extracted, member.name)
                 add(member.name, digest, size)
@@ -322,6 +335,8 @@ def _pinned_requirements(source: Path) -> dict[str, list[str]]:
             match = re.match(r"^([A-Za-z0-9._-]+)==([A-Za-z0-9._+!-]+)$", line)
             if match:
                 specs.append(f"{match.group(1)}=={match.group(2)}")
+        if not specs:
+            raise ManifestFailure(f"builder requirements contain no pins: {name}")
         pinned[f"tools/requirements/{name}"] = sorted(specs)
     return pinned
 
@@ -352,6 +367,8 @@ def _pack_ceilings(source: Path) -> dict[str, int]:
     missing = [name for name in _PACK_CEILINGS if name not in found]
     if missing:
         raise ManifestFailure(f"pack ceilings not found in pack.py: {', '.join(missing)}")
+    if any(value <= 0 for value in found.values()):
+        raise ManifestFailure("pack ceilings must be positive")
     return {name: found[name] for name in _PACK_CEILINGS}
 
 
@@ -454,7 +471,7 @@ def _pypi_fetch(url: str) -> dict:
         raise ManifestFailure("PyPI URL left the fixed PyPI host")
     request = urllib.request.Request(url, headers={"User-Agent": "model-protocol-lab-manifest"})  # noqa: S310  # nosec B310 -- URL asserted to the fixed https PyPI host above
     with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310  # nosec B310 -- URL asserted to the fixed https PyPI host above
-        data = json.load(response)
+        data = decode_json(response.read())
     if not isinstance(data, dict):
         raise ManifestFailure(f"PyPI returned a non-object document: {url}")
     return data
@@ -545,33 +562,63 @@ def build_sbom(
     # Dev closure: exactly pylock.toml's package set, at locked versions.
     with (source / "pylock.toml").open("rb") as handle:
         lock = tomllib.load(handle)
-    for package in lock.get("packages", []):
-        name, version = str(package["name"]), str(package["version"])
-        info = fetch(f"{_PYPI_BASE}/pypi/{_checked_name(name)}/{version}/json")["info"]
+    packages = lock.get("packages")
+    if not isinstance(packages, list) or not packages:
+        raise ManifestFailure("pylock.toml contains no packages for the SBOM")
+    for package in packages:
+        if not isinstance(package, dict):
+            raise ManifestFailure("pylock.toml package entry is malformed")
+        name, version = str(package.get("name") or ""), str(package.get("version") or "")
+        if not name or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+!-]*", version):
+            raise ManifestFailure("pylock.toml package identity is malformed")
+        payload = fetch(f"{_PYPI_BASE}/pypi/{_checked_name(name)}/{version}/json")
+        info = payload.get("info") if isinstance(payload, dict) else None
+        if not isinstance(info, dict):
+            raise ManifestFailure(f"PyPI metadata for {name} is malformed")
         add(name, version, "dev", "excluded", info)
 
     # Hf closure: direct deps from pyproject, then a requires_dist walk.
     with (source / "pyproject.toml").open("rb") as handle:
         project = tomllib.load(handle)
-    direct = project["project"]["optional-dependencies"]["hf"]
+    try:
+        direct = project["project"]["optional-dependencies"]["hf"]
+    except (KeyError, TypeError) as error:
+        raise ManifestFailure("pyproject.toml has no hf optional dependencies") from error
+    if not isinstance(direct, list) or not direct:
+        raise ManifestFailure("pyproject.toml hf optional dependencies are empty")
     queue: list[str] = []
     for requirement in direct:
-        name = _requirement_name(requirement)
-        if name is not None:
-            queue.append(name)
+        name = _requirement_name(requirement) if isinstance(requirement, str) else None
+        if name is None:
+            raise ManifestFailure(f"unparsable hf requirement: {requirement!r}")
+        queue.append(name)
     while queue:
         if len(seen) >= _MAX_WALK:
             raise ManifestFailure(f"hf closure walk exceeds {_MAX_WALK} packages")
         name = queue.pop(0)
         if _normalize(name) in seen:
             continue
-        info = fetch(f"{_PYPI_BASE}/pypi/{_checked_name(name)}/json")["info"]
-        add(str(info.get("name") or name), str(info.get("version") or ""), "hf", "optional", info)
-        for requirement in info.get("requires_dist") or []:
-            if "extra ==" in requirement:
-                continue  # extra-gated: not part of the default closure
+        payload = fetch(f"{_PYPI_BASE}/pypi/{_checked_name(name)}/json")
+        info = payload.get("info") if isinstance(payload, dict) else None
+        if not isinstance(info, dict):
+            raise ManifestFailure(f"PyPI metadata for {name} is malformed")
+        version = str(info.get("version") or "")
+        if not version:
+            raise ManifestFailure(f"PyPI metadata for {name} has no version")
+        add(str(info.get("name") or name), version, "hf", "optional", info)
+        requires_dist = info.get("requires_dist") or []
+        if not isinstance(requires_dist, list):
+            raise ManifestFailure(f"PyPI metadata for {name} has malformed requires_dist")
+        for requirement in requires_dist:
+            if not isinstance(requirement, str):
+                raise ManifestFailure(f"PyPI metadata for {name} has malformed requires_dist")
+            marker = requirement.partition(";")[2]
+            if re.search(r"extra\s*==", marker):
+                continue
             dep = _requirement_name(requirement)
-            if dep is not None and _normalize(dep) not in seen:
+            if dep is None:
+                raise ManifestFailure(f"unparsable requirement from {name}: {requirement!r}")
+            if _normalize(dep) not in seen:
                 queue.append(dep)
 
     components.sort(key=lambda c: str(c["name"]).lower())
@@ -593,6 +640,41 @@ def build_sbom(
     return sbom, sorted(unresolved)
 
 
+def _result_report_ok(tool: str, result: dict) -> bool:
+    """Whether a verification receipt proves its exercised denominator."""
+    report = result.get("report")
+    if (
+        not isinstance(report, list)
+        or not report
+        or any(not isinstance(line, str) or not line.strip() for line in report)
+    ):
+        return False
+    if tool == "artifact_smoke":
+        prefixes = (
+            "origin:",
+            "version:",
+            "help:",
+            "catalog:",
+            "fixtures build",
+            "diff-reports:",
+            "pack + verify",
+            "mcp:",
+        )
+        return all(any(line.startswith(prefix) for line in report) for prefix in prefixes)
+    if tool == "sdist_scope":
+        executed = [
+            line
+            for line in report
+            if re.fullmatch(r"run: executed [1-9][0-9]*, skipped [0-9]+", line)
+        ]
+        return (
+            "collection: zero errors" in report
+            and len(executed) == 1
+            and _scope_tests_executed(result)
+        )
+    return False
+
+
 def _scope_tests_executed(result: dict) -> bool:
     # A phase marker alone does not prove the suite ran green:
     # require the report's own "run: green" line in both shapes
@@ -610,7 +692,7 @@ def _read_result(path: Path, tool: str, artifact: Path) -> dict:
     if not path.is_file():
         raise ManifestFailure(f"{tool} result is missing: {path}")
     try:
-        data = _as_object(json.loads(path.read_text(encoding="utf-8")))
+        data = _as_object(decode_json(path.read_bytes()))
     except (OSError, ValueError, RecursionError) as error:
         raise ManifestFailure(f"{tool} result is unreadable: {error}") from error
     if data.get("tool") != tool or data.get("result") != "passed":
@@ -620,8 +702,8 @@ def _read_result(path: Path, tool: str, artifact: Path) -> dict:
         raise ManifestFailure(
             f"{tool} result is bound to a different artifact than {artifact.name}"
         )
-    if tool == "sdist_scope" and not _scope_tests_executed(data):
-        raise ManifestFailure("sdist_scope result must record the executed test suite")
+    if not _result_report_ok(tool, data):
+        raise ManifestFailure(f"{tool} result does not prove its exercised denominator")
     # Older result files put the caller's scratch paths in successful origin lines.
     report = data.get("report")
     if isinstance(report, list):
@@ -751,7 +833,7 @@ def _manifest_documents(
             f"package name disagreement: wheel {wheel_name}, sdist {sdist_name}, tree {tree_name}"
         )
     try:
-        record = json.loads(build_record_path.read_text(encoding="utf-8"))
+        record = decode_json(build_record_path.read_bytes())
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ManifestFailure(f"build record is unreadable: {error}") from error
     if not isinstance(record, dict):
@@ -906,7 +988,7 @@ def verify_manifest(
         claims.append((name, ok, detail))
 
     try:
-        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        data = decode_json(manifest_path.read_bytes())
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         return [("manifest-readable", False, str(error))]
     if not isinstance(data, dict):
@@ -925,7 +1007,7 @@ def verify_manifest(
     source_digest = source_record.get("tree_digest")
     legacy = "tree_digest_version" not in source_record
     digest_version = source_record.get("tree_digest_version")
-    current = type(digest_version) is int and digest_version == DIGEST_VERSION
+    current = type(digest_version) is int and digest_version in (2, DIGEST_VERSION)
     raw_artifacts = data.get("artifacts")
     artifacts: dict[str, dict] = {}
     entries_malformed = not isinstance(raw_artifacts, list)
@@ -975,11 +1057,14 @@ def verify_manifest(
             members_detail = str(error)
         claim("artifact-members", members_ok, members_detail)
         try:
-            _wn, wheel_version = _wheel_identity(wheel)
-            _sn, sdist_version = _sdist_identity(sdist)
+            wheel_name, wheel_version = _wheel_identity(wheel)
+            sdist_name, sdist_version = _sdist_identity(sdist)
             claim(
                 "package-version",
-                package.get("version") == wheel_version == sdist_version,
+                _normalize(str(package.get("name") or ""))
+                == _normalize(wheel_name)
+                == _normalize(sdist_name)
+                and package.get("version") == wheel_version == sdist_version,
                 f"manifest {package.get('version')}, wheel {wheel_version}, sdist {sdist_version}",
             )
         except ManifestFailure as error:
@@ -1015,7 +1100,7 @@ def verify_manifest(
                 or block_data.get("result") != "passed"
                 or bound.get("name") != artifact.name
                 or bound.get("sha256") != artifacts[artifact.name].get("sha256")
-                or (tool == "sdist_scope" and not _scope_tests_executed(block_data))
+                or not _result_report_ok(tool, block_data)
             ):
                 bindings_ok = False
         claim("verification-bindings", bindings_ok)
@@ -1051,12 +1136,31 @@ def verify_manifest(
     elif sbom_path.is_file():
         claim("sbom-digest", _sha256_file(sbom_path) == sbom_block.get("sha256"))
         try:
-            sbom = json.loads(sbom_path.read_text(encoding="utf-8"))
+            sbom = decode_json(sbom_path.read_bytes())
             root = _as_object(_as_object(_as_object(sbom).get("metadata")).get("component"))
+            components = sbom.get("components") if isinstance(sbom, dict) else None
+            unresolved = sbom_block.get("unresolved_licenses")
+            noassertion = []
+            components_ok = isinstance(components, list) and bool(components)
+            if components_ok:
+                for component in components:
+                    if (
+                        not isinstance(component, dict)
+                        or not component.get("name")
+                        or not component.get("version")
+                    ):
+                        components_ok = False
+                        break
+                    licenses = component.get("licenses")
+                    if licenses == [{"license": {"name": "NOASSERTION"}}]:
+                        noassertion.append(component["name"])
             claim(
                 "sbom-package",
                 root.get("name") == package.get("name")
-                and root.get("version") == package.get("version"),
+                and root.get("version") == package.get("version")
+                and components_ok
+                and isinstance(unresolved, list)
+                and sorted(unresolved) == sorted(noassertion),
             )
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
             claim("sbom-package", False, str(error))
@@ -1064,14 +1168,37 @@ def verify_manifest(
         claim("sbom-digest", False, f"missing {sbom_path.name}")
     if source is not None:
         try:
-            matches = (legacy or current) and source_digest == _tree_digest(source, legacy=legacy)
+            version = 1 if legacy else digest_version
+            matches = version in (1, 2, 3) and source_digest == _tree_digest(
+                source, version=version
+            )
             if legacy and not matches:
-                # Keep the older file selection apart from known checkout state.
                 matches = source_digest == _tree_digest(source, legacy=True, ignore_test_state=True)
-        except (OSError, UnicodeError) as error:
+            builder = _as_object(data.get("builder"))
+            verification = _as_object(data.get("verification"))
+            census_findings = []
+            if present:
+                census_findings = (
+                    artifact_census.check_source_tree(source)
+                    + artifact_census.check_wheel(wheel, source)
+                    + artifact_census.check_sdist(sdist, source)
+                )
+            source_ok = (
+                matches
+                and not census_findings
+                and builder.get("tool") == "tools/release_build.py"
+                and builder.get("tool_sha256")
+                == _sha256_file(source / "tools" / "release_build.py")
+                and builder.get("pinned_requirements") == _pinned_requirements(source)
+                and verification.get("pack_ceilings") == _pack_ceilings(source)
+                and source_record.get("repository") == _REPOSITORY
+                and isinstance(source_record.get("commit"), str)
+                and re.fullmatch(r"[0-9a-f]{40}", source_record["commit"]) is not None
+            )
+        except (OSError, UnicodeError, ManifestFailure) as error:
             claim("source-tree", False, f"unreadable source: {error}")
         else:
-            claim("source-tree", matches)
+            claim("source-tree", source_ok, "; ".join(census_findings))
     return claims
 
 
@@ -1144,7 +1271,7 @@ def rebuild_check(
         The evidence does not bind the rebuild, or the rebuilt wheel differs.
     """
     try:
-        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        data = decode_json(manifest_path.read_bytes())
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ManifestFailure(f"manifest is unreadable: {error}") from error
     if not isinstance(data, dict):

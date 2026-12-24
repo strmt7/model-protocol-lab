@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 286, tools architecture guard pass — 2026-12-24)
+
+- The `tools/` architecture census (29 modules, 11,752 lines, no import
+  SCCs, no proven dead functions) now has executed guard plants for the
+  verdict-emitting tools. Empty or forged denominators refuse instead of
+  passing: artifact census source/wheel/sdist members, coverage totals
+  recomputed from per-file evidence, DeepSource captures replayed from
+  retained pages, local-CI pytest/audit counts, layer paths, Crawl4AI
+  doctor/check-lock/sites, callable-contract statics and aliases,
+  CocoIndex index/search receipts, agent startup/recall notes, sdist-scope
+  JUnit records, artifact-smoke origin/metadata, release-build artifact
+  selection/output, artifact-manifest receipts/SBOM/source claims,
+  release-policy native scope and recorded evidence shape, and lock-hash
+  PyPI/manifest payloads.
+- Source-tree digest version 3 binds non-regular entries, empty
+  directories, executable bits and nested build-output names; versions 1
+  and 2 remain readable for historical manifests. Hosted CI and release
+  readiness now run Ruff over `tools/` as well as the package, tests and
+  examples. No package measurement behavior changes.
+
 ### Fixed (cycle 285, GGUF declared-id branch coverage — 2026-12-24)
 
 - The cycle-284 GGUF hardening's remaining branches (array ids

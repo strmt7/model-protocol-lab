@@ -203,7 +203,7 @@ def parse_checkout_only(text: str) -> list[tuple[str, str]]:
         reason = reason.strip()
         if not sep or not reason:
             raise ScopeFailure(f"CHECKOUT_ONLY line {lineno} carries no reason: {raw!r}")
-        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*\.py", module):
+        if not re.fullmatch(r"test_[A-Za-z0-9_.-]*\.py", module):
             raise ScopeFailure(f"CHECKOUT_ONLY line {lineno} is not a test module: {raw!r}")
         if module in seen:
             raise ScopeFailure(f"CHECKOUT_ONLY lists {module} twice")
@@ -242,18 +242,50 @@ def layer_scope(layers_text: str) -> tuple[list[str], list[str]]:
     ScopeFailure
         The expected layer lists cannot be read from the declaration.
     """
+
+    def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        result: dict[str, object] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"duplicate JSON member {key!r}")
+            result[key] = value
+        return result
+
     try:
-        data = json.loads(layers_text)
+        data = json.loads(layers_text, object_pairs_hook=unique)
     except ValueError as error:
         raise ScopeFailure(f"test_layers.json is malformed: {error}") from error
-    if not isinstance(data, dict) or not isinstance(data.get("layers"), dict):
-        raise ScopeFailure("test_layers.json is malformed: no 'layers' object")
+    if (
+        not isinstance(data, dict)
+        or not set(data)
+        <= {
+            "about",
+            "blocked_in_simulation",
+            "func_level",
+            "layers",
+            "module_counts",
+            "posix_classes",
+            "posix_methods",
+            "schema",
+            "tracked_imports",
+        }
+        or "layers" not in data
+        or not isinstance(data.get("layers"), dict)
+        or set(data["layers"]) != {"base", "hf", "posix"}
+    ):
+        raise ScopeFailure("test_layers.json is malformed: layers are not exact")
     layers = data["layers"]
 
     def modules(name: str) -> list[str]:
         """Modules."""
         value = layers.get(name)
-        if not isinstance(value, list) or not all(isinstance(m, str) for m in value):
+        if (
+            not isinstance(value, list)
+            or (name == "base" and not value)
+            or not all(
+                isinstance(m, str) and re.fullmatch(r"test_[A-Za-z0-9_.-]*\.py", m) for m in value
+            )
+        ):
             raise ScopeFailure(
                 f"test_layers.json is malformed: layer {name!r} is not a list of module names"
             )
@@ -380,6 +412,8 @@ def run_scope(
         The archive, package install, or declared test scope could not be
         verified under the selected phase.
     """
+    if phase not in ("collect", "run"):
+        raise ScopeFailure(f"unknown sdist scope phase: {phase!r}")
     identity = _archive_identity(sdist) if expected_archive is None else expected_archive
     requirements = source_tree.resolve() / "tools" / "requirements"
     lock_names = ("pip.txt", "pip-setuptools.txt", "build.txt", "dev-hf.txt")
@@ -587,17 +621,26 @@ def _verify_executed(junit_path: Path, selected: list[str]) -> tuple[int, int]:
     executed_by_module: dict[str, int] = {}
     executed = 0
     skipped = 0
+    seen_cases: set[tuple[str, str]] = set()
     for case in tree.getroot().iter("testcase"):
         classname = case.get("classname", "")
-        if case.find("skipped") is not None:
-            skipped += 1
-            continue
+        identity = (classname, case.get("name", ""))
+        if not classname or not identity[1] or identity in seen_cases:
+            raise ScopeFailure(
+                "the sdist-only run record carries duplicate or unnamed testcases",
+                stage="sdist-only run",
+                reason="subprocess failed",
+            )
+        seen_cases.add(identity)
         if case.find("failure") is not None or case.find("error") is not None:
             raise ScopeFailure(
                 "the sdist-only run record carries a failure the exit code masked",
                 stage="sdist-only run",
                 reason="subprocess failed",
             )
+        if case.find("skipped") is not None:
+            skipped += 1
+            continue
         executed += 1
         # Classname is the dotted module for plain functions and
         # module.Class for methods; credit both readings.

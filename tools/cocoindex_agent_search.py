@@ -404,6 +404,8 @@ def index(base: Path, repo: Path = ROOT) -> None:
     if not _installation_matches(venv, identity):
         raise RuntimeError("run install before indexing")
     entries = tracked_files(repo)
+    if not entries:
+        raise RuntimeError("no indexable source files; refusing an empty index")
     digest = source_digest(entries)
     prepare_mirror(mirror, entries)
     settings = config / "global_settings.yml"
@@ -426,8 +428,13 @@ def index(base: Path, repo: Path = ROOT) -> None:
     output = _run(
         [str(command), "index"], cwd=mirror, timeout=3600, env=_environment(base, config, runtime)
     ).stdout
-    match = re.search(r"Indexing: .*?error: (\d+)", output)
-    if match is None or int(match.group(1)) != 0 or source_digest(tracked_files(repo)) != digest:
+    error_counts = [int(value) for value in re.findall(r"error: (\d+)", output)]
+    if (
+        "Indexing:" not in output
+        or not error_counts
+        or any(error_counts)
+        or source_digest(tracked_files(repo)) != digest
+    ):
         raise RuntimeError(
             "index errors or source changed during indexing; no active marker written"
         )
@@ -488,7 +495,10 @@ def _display_excerpt(value: str, limit: int = 160) -> str:
 
 
 def _validated_hits(
-    output: str, allowed: set[str], fetch: int, limit: int
+    output: str,
+    allowed: set[str] | dict[str, int],
+    fetch: int,
+    limit: int,
 ) -> list[tuple[str, int, int, float, str]]:
     """Validate the local indexer's bounded response before recording successful routing.
 
@@ -547,8 +557,10 @@ def _validated_hits(
             or type(start) is not int
             or type(end) is not int
             or not 1 <= start <= end
+            or (isinstance(allowed, dict) and end > allowed.get(name, 0))
             or not finite_score
             or type(content) is not str
+            or not _display_excerpt(content)
         ):
             raise RuntimeError("invalid CocoIndex search result")
         if name not in seen and len(distinct) < limit:
@@ -583,7 +595,7 @@ def search(base: Path, query: str, limit: int, repo: Path = ROOT, path: str | No
     recorded = json.loads(marker.read_text(encoding="utf-8"))
     entries = tracked_files(repo)
     current = source_digest(entries)
-    allowed = {name for name, _source in entries}
+    allowed = {name: len(source.read_bytes().splitlines()) for name, source in entries}
     if (
         type(recorded) is not dict
         or recorded.get("schema") != 2
@@ -591,6 +603,8 @@ def search(base: Path, query: str, limit: int, repo: Path = ROOT, path: str | No
         or recorded.get("config_digest") != CONFIG_DIGEST
         or recorded.get("cocoindex_code") != VERSION
         or recorded.get("runtime") != identity
+        or recorded.get("files") != len(entries)
+        or not entries
     ):
         raise RuntimeError("index is stale; run index before semantic search")
     if not _installation_matches(venv, identity):
@@ -612,7 +626,8 @@ def search(base: Path, query: str, limit: int, repo: Path = ROOT, path: str | No
         )
     if _runtime_identity() != identity or not _installation_matches(venv, identity):
         raise RuntimeError("CocoIndex installation changed during semantic search")
-    record_search_use(base, repo, current, query, len(hits), identity=identity)
+    if hits:
+        record_search_use(base, repo, current, query, len(hits), identity=identity)
     for name, start, end, score, excerpt in hits:
         print(f"{name}:{start}-{end} score={score:.3f} {excerpt}")
     print(f"results={len(hits)}; confirm exact paths with rg")

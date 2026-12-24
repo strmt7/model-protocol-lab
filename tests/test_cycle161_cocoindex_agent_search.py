@@ -69,6 +69,7 @@ class CocoIndexAgentSearchTests(unittest.TestCase):
                         "cocoindex_code": "0.2.44",
                         "schema": 2,
                         "runtime": _runtime_identity(),
+                        "files": 1,
                     }
                 ),
                 encoding="utf-8",
@@ -127,6 +128,7 @@ class CocoIndexAgentSearchTests(unittest.TestCase):
                         "cocoindex_code": "0.2.44",
                         "schema": 2,
                         "runtime": _runtime_identity(),
+                        "files": 1,
                     }
                 ),
                 encoding="utf-8",
@@ -570,6 +572,7 @@ class CocoIndexRuntimeIdentityTests(unittest.TestCase):
                             "config_digest": CONFIG_DIGEST,
                             "cocoindex_code": "0.2.44",
                             "runtime": _runtime_identity(),
+                            "files": 1,
                         }
                     ),
                     encoding="utf-8",
@@ -717,6 +720,7 @@ class CocoIndexSearchResultTests(unittest.TestCase):
                         "config_digest": CONFIG_DIGEST,
                         "cocoindex_code": "0.2.44",
                         "runtime": _runtime_identity(),
+                        "files": 1,
                     }
                 ),
                 encoding="utf-8",

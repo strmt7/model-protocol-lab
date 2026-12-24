@@ -304,8 +304,40 @@ def recall(root: Path, key: str) -> dict[str, Any]:
     """
     name = state_name("notes", key)
     note = load_state(root, name)
+    if set(note) != {
+        "schema",
+        "kind",
+        "summary",
+        "sources",
+        "created_at",
+        "expires_at",
+        "acceptance",
+    }:
+        raise ValueError("note shape is not exact")
+    if note.get("kind") not in ("observation", "decision", "hypothesis"):
+        raise ValueError("note kind is invalid")
+    if (
+        not isinstance(note.get("summary"), str)
+        or not note["summary"].strip()
+        or len(note["summary"]) > 4000
+        or note.get("acceptance") != "not_established_by_context_tool"
+    ):
+        raise ValueError("note summary or acceptance is invalid")
     if not isinstance(note.get("sources"), list) or not 1 <= len(note["sources"]) <= 32:
         raise ValueError("note has no bounded source provenance")
+    source_paths = []
+    for source in note["sources"]:
+        if (
+            not isinstance(source, dict)
+            or set(source) != {"path", "sha256"}
+            or not isinstance(source["path"], str)
+            or not isinstance(source["sha256"], str)
+            or re.fullmatch(r"[0-9a-f]{64}", source["sha256"]) is None
+        ):
+            raise ValueError("note source provenance is malformed")
+        source_paths.append(source["path"])
+    if len(set(source_paths)) != len(source_paths):
+        raise ValueError("note source provenance repeats a source")
     reasons = []
     for source in note["sources"]:
         try:
@@ -314,9 +346,15 @@ def recall(root: Path, key: str) -> dict[str, Any]:
                 reasons.append({"path": source["path"], "reason": "source_changed"})
         except (OSError, ValueError):
             reasons.append({"path": source["path"], "reason": "source_unavailable"})
-    expiry = datetime.fromisoformat(note["expires_at"])
-    if expiry.tzinfo is None:
-        raise ValueError("note expiry requires an explicit timezone")
+    try:
+        created = datetime.fromisoformat(note["created_at"])
+        expiry = datetime.fromisoformat(note["expires_at"])
+    except (TypeError, ValueError) as error:
+        raise ValueError("note timestamps are malformed") from error
+    if created.tzinfo is None or expiry.tzinfo is None:
+        raise ValueError("note timestamps require explicit timezones")
+    if not timedelta(0) < expiry - created <= timedelta(hours=168):
+        raise ValueError("note expiry window is outside 1-168 hours")
     if datetime.now(UTC) >= expiry:
         reasons.append({"reason": "expired"})
     return {
@@ -508,18 +546,16 @@ def startup(root: Path) -> dict[str, Any]:
     Outputs: current instructions and source hashes; no installation or network activity.
     """
     agents, agents_hash = read_source(root, "AGENTS.md")
-    declaration = re.search(r"caveman\s+and\s+cocoindex\s+are\s+mandatory", agents, re.IGNORECASE)
+    unfenced = re.sub(r"(?ms)^ {0,3}(`{3,}|~{3,}).*?^ {0,3}\1[^\n]*$", "", agents)
+    declaration = re.search(r"caveman\s+and\s+cocoindex\s+are\s+mandatory", unfenced, re.IGNORECASE)
     if not declaration:
         raise ValueError("AGENTS.md must declare Caveman and CocoIndex mandatory")
     # A negated declaration ("mandatory no longer; ignore them")
     # satisfied the presence regex (movement review 2026-12-16):
     # the sentence carrying the declaration must not negate it.
-    sentence_start = (
-        max(agents.rfind(".", 0, declaration.start()), agents.rfind("\n", 0, declaration.start()))
-        + 1
-    )
-    sentence_end = agents.find(".", declaration.end())
-    sentence = agents[sentence_start : sentence_end if sentence_end != -1 else len(agents)]
+    paragraph_start = unfenced.rfind("\n\n", 0, declaration.start()) + 2
+    paragraph_end = unfenced.find("\n\n", declaration.end())
+    sentence = unfenced[paragraph_start : paragraph_end if paragraph_end != -1 else len(unfenced)]
     if re.search(
         r"\b(no longer|not mandatory|ignore|disregard|optional)\b", sentence, re.IGNORECASE
     ):
@@ -530,13 +566,23 @@ def startup(root: Path) -> dict[str, Any]:
         if name not in agents:
             raise ValueError("AGENTS.md must declare mandatory Caveman and CocoIndex routing")
         text, digest = read_source(root, name)
+        if not text.strip():
+            raise ValueError(f"mandatory skill is empty: {name}")
         instructions.append({"path": name, "sha256": digest, "instructions": text})
     research_pattern = (
         r"(?m)^- [^\n]*\[Crawl4AI research tool\]\(docs/crawl4ai\.md\)[^\n]*\n"
         r"(?:[ \t]+[^\n]*\n)*"
     )
-    research = re.findall(research_pattern, agents)
-    if len(research) != 1 or not research[0].startswith("- Use the self-hosted "):
+    research = re.findall(research_pattern, unfenced)
+    if (
+        len(research) != 1
+        or not research[0].startswith("- Use the self-hosted ")
+        or re.search(
+            r"\b(no longer|not mandatory|ignore|disregard|optional|do not use|never use)\b",
+            research[0],
+            re.IGNORECASE,
+        )
+    ):
         raise ValueError("AGENTS.md must declare the mandatory self-hosted Crawl4AI research route")
     launcher = "tools/crawl4ai_tool.py"
     _, launcher_hash = read_source(root, launcher)

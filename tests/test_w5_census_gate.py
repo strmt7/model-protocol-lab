@@ -105,7 +105,7 @@ def _fake_source(root: Path) -> Path:
     """Minimal source tree: package + pyproject + one test module."""
     package = root / "model_protocol_lab"
     package.mkdir(parents=True)
-    for name in ("a.py", "b.py"):
+    for name in ("__init__.py", "a.py", "b.py"):
         (package / name).write_text(f"# {name}\n", encoding="utf-8")
     (package / "py.typed").write_text("", encoding="utf-8")
     (root / "pyproject.toml").write_text(
@@ -127,7 +127,7 @@ def _wheel_members(
     source: Path, extra: tuple[str, ...] = (), drop: tuple[str, ...] = ()
 ) -> list[str]:
     """Member list of the wheel the fake source tree should produce."""
-    members = [f"model_protocol_lab/{name}" for name in ("a.py", "b.py", "py.typed")]
+    members = [f"model_protocol_lab/{name}" for name in ("__init__.py", "a.py", "b.py", "py.typed")]
     members += [f"{_DIST_INFO}/{name}" for name in _DIST_FILES]
     members += list(extra)
     return [m for m in members if m not in drop]
@@ -150,7 +150,9 @@ def _sdist_members(
     """Member list of the sdist the fake source tree should produce."""
     top = f"model_protocol_lab-{_VERSION}"
     members = [f"{top}/{name}" for name in _ROOT_FILES]
-    members += [f"{top}/model_protocol_lab/{name}" for name in ("a.py", "b.py", "py.typed")]
+    members += [
+        f"{top}/model_protocol_lab/{name}" for name in ("__init__.py", "a.py", "b.py", "py.typed")
+    ]
     members += [f"{top}/model_protocol_lab.egg-info/{name}" for name in _EGG_INFO_FILES]
     members += [
         f"{top}/tests/test_a.py",

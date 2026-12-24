@@ -96,8 +96,8 @@ CI enforces — same commands, same pinned tool versions; all of it
 must be clean:
 
 ```sh
-ruff check model_protocol_lab tests examples
-ruff format --check model_protocol_lab tests examples
+ruff check model_protocol_lab tests examples tools
+ruff format --check model_protocol_lab tests examples tools
 mypy model_protocol_lab
 bandit -r model_protocol_lab -q
 coverage run -m unittest discover -s tests -t .

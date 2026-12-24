@@ -190,8 +190,13 @@ def fetch_release(name: str, version: str) -> dict[str, Any]:
         url, headers={"User-Agent": "model-protocol-lab lock audit"}
     )
     with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310 # nosec B310
-        payload = json.load(response)
-    info = payload.get("info") or {}
+        try:
+            payload = json.load(response, object_pairs_hook=_unique_object)
+        except ValueError as exc:
+            raise ValueError(f"PyPI metadata for {name}=={version} is invalid JSON") from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("info"), dict):
+        raise ValueError(f"PyPI metadata for {name}=={version} is malformed")
+    info = payload["info"]
     if canonicalize_name(str(info.get("name", ""))) != canonicalize_name(name) or Version(
         str(info.get("version", ""))
     ) != Version(version):
@@ -199,9 +204,22 @@ def fetch_release(name: str, version: str) -> dict[str, Any]:
             f"PyPI metadata identity mismatch for {name}=={version}: "
             f"payload names {info.get('name')!r}=={info.get('version')!r}"
         )
+    urls = payload.get("urls")
+    if not isinstance(urls, list):
+        raise ValueError(f"PyPI metadata for {name}=={version} has no file list")
     files: dict[str, str] = {}
     yanked_files: list[str] = []
-    for entry in payload["urls"]:
+    for entry in urls:
+        if (
+            not isinstance(entry, dict)
+            or not isinstance(entry.get("filename"), str)
+            or not entry["filename"]
+            or not isinstance(entry.get("digests"), dict)
+            or not isinstance(entry["digests"].get("sha256"), str)
+            or _DIGEST_RE.fullmatch(entry["digests"]["sha256"]) is None
+            or ("yanked" in entry and type(entry["yanked"]) is not bool)
+        ):
+            raise ValueError(f"PyPI metadata for {name}=={version} has a malformed file")
         filename = entry["filename"]
         digest = entry["digests"]["sha256"]
         if filename in files:
@@ -211,9 +229,19 @@ def fetch_release(name: str, version: str) -> dict[str, Any]:
             yanked_files.append(filename)
     if not files:
         raise ValueError(f"{name}=={version}: PyPI metadata lists no distribution files")
+    raw_requires = info.get("requires_dist") or []
+    if not isinstance(raw_requires, list) or any(
+        not isinstance(text, str) for text in raw_requires
+    ):
+        raise ValueError(f"PyPI metadata for {name}=={version} has malformed requires_dist")
     requires_dist = []
-    for text in info.get("requires_dist") or []:
-        requirement = Requirement(text)
+    for text in raw_requires:
+        try:
+            requirement = Requirement(text)
+        except Exception as exc:
+            raise ValueError(
+                f"PyPI metadata for {name}=={version} has malformed requires_dist"
+            ) from exc
         requires_dist.append(
             {
                 "name": canonicalize_name(requirement.name),
@@ -261,14 +289,20 @@ def load_manifest(path: Path) -> dict[str, Any]:
         raise ValueError("hash truth manifest: top-level keys must be schema/source/releases")
     if manifest["schema"] != MANIFEST_SCHEMA:
         raise ValueError(f"hash truth manifest: schema must be {MANIFEST_SCHEMA!r}")
-    if type(manifest["source"]) is not str or not manifest["source"]:
+    if manifest["source"] != "https://pypi.org/pypi/<name>/<version>/json":
         raise ValueError("hash truth manifest: source must be a non-empty string")
     releases = manifest["releases"]
     if type(releases) is not dict or not releases:
         raise ValueError("hash truth manifest: releases must be a non-empty object")
     for key, record in releases.items():
         name, separator, version = key.partition("==")
-        if not separator or not name or not version or "*" in version:
+        if (
+            not separator
+            or not name
+            or canonicalize_name(name) != name
+            or not version
+            or "*" in version
+        ):
             raise ValueError(f"hash truth manifest: malformed release key {key!r}")
         try:
             Version(version)
@@ -320,12 +354,25 @@ def load_manifest(path: Path) -> dict[str, Any]:
                 raise ValueError(f"hash truth manifest: {key} requires_dist entry malformed")
             if (
                 type(dep["name"]) is not str
+                or canonicalize_name(dep["name"]) != dep["name"]
                 or type(dep["specifier"]) is not str
                 or type(dep["marker"]) is not str
                 or type(dep["extras"]) is not list
-                or any(type(extra) is not str for extra in dep["extras"])
+                or dep["extras"] != sorted(set(dep["extras"]))
+                or any(type(extra) is not str or not extra for extra in dep["extras"])
             ):
                 raise ValueError(f"hash truth manifest: {key} requires_dist entry malformed")
+            try:
+                Requirement(
+                    dep["name"]
+                    + (f"[{','.join(dep['extras'])}]" if dep["extras"] else "")
+                    + dep["specifier"]
+                    + (f"; {dep['marker']}" if dep["marker"] else "")
+                )
+            except Exception as exc:
+                raise ValueError(
+                    f"hash truth manifest: {key} requires_dist entry malformed"
+                ) from exc
     return manifest
 
 

@@ -183,7 +183,7 @@ def _fake_source(root: Path) -> Path:
     """Minimal source tree the census accepts, plus manifest inputs."""
     package = root / "model_protocol_lab"
     package.mkdir(parents=True)
-    for name in ("a.py", "b.py"):
+    for name in ("__init__.py", "a.py", "b.py"):
         (package / name).write_text(f"# {name}\n", encoding="utf-8")
     (package / "py.typed").write_text("", encoding="utf-8")
     (package / "pack.py").write_text(
@@ -234,7 +234,10 @@ def _fake_source(root: Path) -> Path:
 
 def _wheel_members() -> list[str]:
     """Return the wheel members."""
-    members = [f"model_protocol_lab/{name}" for name in ("a.py", "b.py", "pack.py", "py.typed")]
+    members = [
+        f"model_protocol_lab/{name}"
+        for name in ("__init__.py", "a.py", "b.py", "pack.py", "py.typed")
+    ]
     members += [f"{_DIST_INFO}/{name}" for name in _DIST_FILES]
     return members
 
@@ -255,7 +258,8 @@ def _write_sdist(path: Path) -> None:
     top = f"model_protocol_lab-{_VERSION}"
     members = [f"{top}/{name}" for name in _ROOT_FILES]
     members += [
-        f"{top}/model_protocol_lab/{name}" for name in ("a.py", "b.py", "pack.py", "py.typed")
+        f"{top}/model_protocol_lab/{name}"
+        for name in ("__init__.py", "a.py", "b.py", "pack.py", "py.typed")
     ]
     members += [f"{top}/model_protocol_lab.egg-info/{name}" for name in _EGG_INFO_FILES]
     members += [
@@ -288,11 +292,29 @@ def _result_json(path: Path, tool: str, artifact: Path) -> Path:
     data = {
         "tool": tool,
         "artifact": {"name": artifact.name, "sha256": _sha256(artifact)},
-        "report": [f"{tool}: synthetic report line"],
+        "report": [
+            "origin: package, cli and mcp_server resolve in the isolated venv",
+            "version: installed 0.2.0 == wheel METADATA",
+            "help: top level plus 13 subcommands render",
+            "catalog: 1 bytes, byte-identical to the source tree",
+            "fixtures build + inspect: round-trip on external inputs",
+            "diff-reports: the sample report compares identical to its copy",
+            "pack + verify --bundle: the sealed sample report verifies",
+            "mcp: model-protocol-lab-mcp --self-test passes",
+        ],
         "result": "passed",
     }
     if tool == "sdist_scope":
-        data.update(phase="run", report=["collection: zero errors", "run: green"])
+        data.update(
+            phase="run",
+            report=[
+                "scope: 1 of 1 dev-layer modules (0 checkout-only, 0 hf-layer excluded by layer)",
+                "origin: model_protocol_lab/__init__.py in the isolated venv site-packages",
+                "collection: zero errors",
+                "run: executed 1, skipped 0",
+                "run: green",
+            ],
+        )
     path.write_text(
         json.dumps(data),
         encoding="utf-8",
@@ -463,7 +485,7 @@ class EmitTests(_Fixture):
         ):
             with self.subTest(records=records):
                 self.scope_result.write_text(json.dumps(records), encoding="utf-8")
-                with self.assertRaisesRegex(manifest.ManifestFailure, "executed"):
+                with self.assertRaisesRegex(manifest.ManifestFailure, "denominator"):
                     self.emit()
 
     def test_emit_accepts_legacy_scope_receipt_with_run_marker(self) -> None:
@@ -573,7 +595,7 @@ class VerifyTests(_Fixture):
         self.build_record.write_text(json.dumps(record), encoding="utf-8")
         path = self.emit()
         data = json.loads(path.read_bytes())
-        self.assertEqual(data["source"]["tree_digest_version"], 2)
+        self.assertEqual(data["source"]["tree_digest_version"], 3)
         self.assertEqual(data["source"]["tree_digest"], record["source_tree_digest"])
         self.assertEqual(self.failed_claims(self.verify()), [])
         data["reproducibility"]["source_tree_digest"] = "sha256:" + "a" * 64

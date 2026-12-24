@@ -147,6 +147,10 @@ def check_origin(files: dict[str, str], purelib: str) -> None:
     # Resolve before comparing: a lexical "site-packages/../.."
     # path satisfied the parents test while pointing at the
     # checkout (movement review 2026-12-16).
+    if set(files) != {"package", "cli", "mcp_server"} or any(
+        not isinstance(file, str) or not file for file in files.values()
+    ):
+        raise SmokeFailure("origin assertion failed: probe did not report every module")
     pure = Path(purelib).resolve()
     for key, file in files.items():
         resolved = Path(file).resolve()
@@ -223,10 +227,18 @@ def wheel_version(wheel: Path) -> str:
             metadata = raw.decode("utf-8")
     except zipfile.BadZipFile as error:
         raise SmokeFailure(f"not a readable wheel (zip) file: {wheel}: {error}") from error
-    for line in metadata.splitlines():
-        if line.startswith("Version:"):
-            return line.split(":", 1)[1].strip()
-    raise SmokeFailure(f"wheel METADATA carries no Version line: {wheel}")
+    headers = metadata.replace("\r\n", "\n").split("\n\n", 1)[0]
+    names = [
+        line.split(":", 1)[1].strip() for line in headers.splitlines() if line.startswith("Name:")
+    ]
+    versions = [
+        line.split(":", 1)[1].strip()
+        for line in headers.splitlines()
+        if line.startswith("Version:")
+    ]
+    if len(names) != 1 or not names[0] or len(versions) != 1 or not versions[0]:
+        raise SmokeFailure(f"wheel METADATA identity is malformed: {wheel}")
+    return versions[0]
 
 
 def _venv_python(venv: Path) -> Path:
@@ -283,12 +295,16 @@ def create_venv(venv: Path) -> Path:
     SmokeFailure
         The environment creation command returned a failure status.
     """
-    result = subprocess.run(
-        [sys.executable, "-m", "venv", str(venv)],
-        capture_output=True,
-        timeout=_INSTALL_TIMEOUT,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "venv", str(venv)],
+            capture_output=True,
+            timeout=_INSTALL_TIMEOUT,
+            check=False,
+            env=smoke_env(),
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise SmokeFailure(f"venv creation failed: {error}") from error
     if result.returncode != 0:
         tail = result.stderr.decode("utf-8", "replace").strip().splitlines()
         detail = tail[-1] if tail else f"exit {result.returncode}"

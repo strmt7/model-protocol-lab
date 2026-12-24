@@ -139,10 +139,14 @@ def _package_version(source: Path) -> str:
 
 
 def _first(paths: object, label: str) -> Path:
-    """First glob match, or a named failure instead of StopIteration."""
+    """The sole glob match, or a named failure instead of a silent choice."""
     matches = sorted(paths)  # type: ignore[arg-type]
     if not matches:
-        raise SystemExit(f"release build failed: no {label} artifact was produced")
+        raise SystemExit(f"release build failed: no {label} artifact")
+    if len(matches) != 1:
+        raise SystemExit(
+            f"release build failed: expected exactly one {label} artifact, found {len(matches)}"
+        )
     return matches[0]
 
 
@@ -249,6 +253,8 @@ def _member_digests(path: Path) -> dict[str, str]:
     def add(name: str, digest: str, size: int) -> None:
         """Add."""
         nonlocal total
+        if name in members:
+            raise SystemExit(f"release build failed: duplicate archive member {name}")
         members[name] = digest
         total += size
         if total > _MAX_TOTAL_MEMBER_BYTES:
@@ -281,12 +287,21 @@ def _member_digests(path: Path) -> dict[str, str]:
                     f"exceeds the ceiling of {_MAX_MEMBERS}"
                 )
             for member in infos:
-                if member.isfile():
+                if member.isdir():
+                    add(member.name, hashlib.sha256(b"").hexdigest(), 0)
+                elif member.isfile():
                     extracted = archive.extractfile(member)
-                    if extracted is not None:
-                        with extracted:
-                            digest, size = _digest_stream(extracted, member.name)
-                        add(member.name, digest, size)
+                    if extracted is None:
+                        raise SystemExit(
+                            f"release build failed: unreadable archive member {member.name}"
+                        )
+                    with extracted:
+                        digest, size = _digest_stream(extracted, member.name)
+                    add(member.name, digest, size)
+                else:
+                    raise SystemExit(
+                        f"release build failed: non-regular archive member {member.name}"
+                    )
     return members
 
 
@@ -419,6 +434,13 @@ def main(argv: list[str] | None = None) -> int:
         if _sha256(wheel_a) != _sha256(wheel_b):
             _report_mismatch("wheel", wheel_a, wheel_b)
             ok = False
+        archive_findings = []
+        if ok:
+            archive_findings = artifact_census.check_wheel(
+                wheel_a, source
+            ) + artifact_census.check_sdist(sdist_a, source)
+            if archive_findings:
+                ok = False
         if args.build_record is not None:
             record = {
                 "tool": "release_build",
@@ -435,25 +457,44 @@ def main(argv: list[str] | None = None) -> int:
                     "sha256_run1": _sha256(wheel_a),
                     "sha256_run2": _sha256(wheel_b),
                 },
+                "census_findings": archive_findings,
                 "verdict": "identical" if ok else "mismatch",
             }
+            args.build_record.parent.mkdir(parents=True, exist_ok=True)
             args.build_record.write_text(
                 json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8"
             )
-        if not ok:
-            return 1
-        archive_findings = artifact_census.check_wheel(
-            wheel_a, source
-        ) + artifact_census.check_sdist(sdist_a, source)
         if archive_findings:
             for finding in archive_findings:
                 print(f"release build refused: {finding}", file=sys.stderr)
             return 1
+        if not ok:
+            return 1
         output = args.output
         output.mkdir(parents=True, exist_ok=True)
+        expected_names = {sdist_a.name, wheel_a.name}
+        stale = [
+            path
+            for path in output.iterdir()
+            if path.name not in expected_names
+            and (path.name.endswith(".whl") or path.name.endswith(".tar.gz"))
+        ]
+        if stale:
+            for path in sorted(stale):
+                print(f"release build refused: stale artifact in output: {path}", file=sys.stderr)
+            return 1
         for artifact in (sdist_a, wheel_a):
             target = output / artifact.name
+            if target.is_symlink():
+                print(
+                    f"release build refused: output artifact is a symlink: {target}",
+                    file=sys.stderr,
+                )
+                return 1
             shutil.copyfile(artifact, target)
+            if _sha256(target) != _sha256(artifact):
+                print(f"release build refused: copied artifact differs: {target}", file=sys.stderr)
+                return 1
             print(f"{_sha256(target)}  {target}")
     print("reproducible: both builds produced identical artifacts")
     return 0

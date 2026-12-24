@@ -61,6 +61,8 @@ def pytest_counts(output: bytes) -> dict[str, int]:
         raise EvidenceError("pytest did not report an executed passing test")
     if re.search(rb"\b[1-9]\d* deselected\b", summary):
         raise EvidenceError("pytest deselected part of the full suite")
+    if re.search(rb"\b[1-9]\d* (?:failed|errors?|xpassed)\b", summary):
+        raise EvidenceError("pytest summary carries a failure outcome")
     skips = re.search(rb"\b(\d+) skipped\b", summary)
     return {"passed": int(match[1]), "skipped": int(skips[1]) if skips else 0}
 
@@ -114,6 +116,8 @@ def installed_pins(paths: list[Path], probe: dict[str, Any]) -> dict[str, str]:
             if name in expected and expected[name] != version:
                 raise EvidenceError(f"selected locks conflict for {name}")
             expected[name] = version
+    if not expected:
+        raise EvidenceError("selected locks contain no pins for the target interpreter")
     return expected
 
 
@@ -173,6 +177,8 @@ def dependency_inventory(source: Path) -> tuple[list[dict[str, Any]], set[tuple[
 
 def audit_findings(raw: bytes, expected: set[tuple[str, str]]) -> list[dict[str, Any]]:
     """Verify that pip-audit returned a result for each requested version."""
+    if not expected:
+        raise EvidenceError("pip-audit expected inventory is empty")
     data = json_object(raw)
     dependencies = data.get("dependencies")
     if not isinstance(dependencies, list):

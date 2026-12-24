@@ -37,10 +37,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 if TYPE_CHECKING or __package__:
-    from tools import deepsource_github
+    from tools import deepsource_github, deepsource_inventory
     from tools.github_http import OPENER
 else:
     import deepsource_github
+    import deepsource_inventory
     from github_http import OPENER
 
 CODEQL_LIMIT = 2
@@ -352,20 +353,9 @@ def deepsource_status(
         # Fail closed on an inventory failure even if a previous run
         # left a complete-looking manifest in this output directory.
         return "error", None
-    manifest_path = output / "manifest.json"
-    if not manifest_path.exists():
-        return "error", None
     try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest = deepsource_inventory.validate_capture(output, repository, commit)
     except (OSError, ValueError, RecursionError):
-        return "error", None
-    if (
-        not isinstance(manifest, dict)
-        or manifest.get("schema_version") != 1
-        or manifest.get("complete") is not True
-        or manifest.get("requested_repository") != repository
-        or manifest.get("requested_commit") != commit
-    ):
         return "error", None
     identity = manifest.get("repository")
     analysis = identity.get("analysis") if isinstance(identity, dict) else None
@@ -531,10 +521,9 @@ def main(argv: list[str] | None = None) -> int:
                     observed_at,
                 )
             except OSError as error:
-                print(
-                    f"findings-guard: could not save the CodeQL receipt ({type(error).__name__})",
-                    file=sys.stderr,
-                )
+                raise CodeQLEvidenceError(
+                    f"could not save the CodeQL receipt ({type(error).__name__})"
+                ) from error
         report = _evaluate_inventory(
             args.repository,
             args.commit,

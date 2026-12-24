@@ -125,10 +125,15 @@ def _package_version(source: Path) -> str:
     return version
 
 
-def _pruned_walk(root: Path) -> list[Path]:
+def _pruned_walk(root: Path, errors: list[str] | None = None) -> list[Path]:
     """Files under root, with build-excluded directories pruned."""
+
+    def record(error: OSError) -> None:
+        if errors is not None:
+            errors.append(f"source:unreadable: {error.filename or root}: {error.strerror or error}")
+
     found: list[Path] = []
-    for current, dirs, files in os.walk(root):
+    for current, dirs, files in os.walk(root, onerror=record):
         dirs[:] = [name for name in dirs if not excluded(name, at_root=False, directory=True)]
         for name in files:
             if not excluded(name, at_root=False, directory=False):
@@ -156,7 +161,7 @@ def _test_modules(source: Path) -> set[str]:
     }
 
 
-def _package_entries(source: Path) -> list[Path]:
+def _package_entries(source: Path, errors: list[str] | None = None) -> list[Path]:
     """Every entry under the package (dirs and files), build-pruned.
 
     Directory entries are included so a symlinked directory is
@@ -167,8 +172,15 @@ def _package_entries(source: Path) -> list[Path]:
     package = source / _PACKAGE
     if not package.is_dir():
         return []
+
+    def record(error: OSError) -> None:
+        if errors is not None:
+            errors.append(
+                f"source:unreadable: {error.filename or package}: {error.strerror or error}"
+            )
+
     found: list[Path] = []
-    for current, dirs, files in os.walk(package):
+    for current, dirs, files in os.walk(package, onerror=record):
         dirs[:] = [name for name in dirs if not excluded(name, at_root=False, directory=True)]
         for name in dirs + [
             name for name in files if not excluded(name, at_root=False, directory=False)
@@ -198,10 +210,30 @@ def _non_regular_kind(path: Path) -> str | None:
     return "not a regular file"
 
 
+def _source_denominator_findings(source: Path) -> list[str]:
+    """Findings when the source package denominator was not exercised."""
+    package = source / _PACKAGE
+    if not source.is_dir():
+        return [f"source:missing: {source}"]
+    if package.is_symlink() or not package.is_dir():
+        return [f"source:missing-package: {_PACKAGE}"]
+    findings: list[str] = []
+    for required in ("__init__.py", "py.typed"):
+        path = package / required
+        if path.is_symlink() or not path.is_file():
+            findings.append(f"source:missing: {_PACKAGE}/{required}")
+    if not any(path.is_file() and not path.is_symlink() for path in package.rglob("*.py")):
+        findings.append(f"source:empty-package: {_PACKAGE}")
+    return findings
+
+
 def check_source_tree(source: Path) -> list[str]:
     """Unexpected files in the package tree, as census findings."""
-    findings: list[str] = []
-    for path in _package_entries(source):
+    findings = _source_denominator_findings(source)
+    walk_errors: list[str] = []
+    entries = _package_entries(source, walk_errors)
+    findings.extend(walk_errors)
+    for path in entries:
         relative = path.relative_to(source).as_posix()
         kind = _non_regular_kind(path)
         if kind is not None:
@@ -216,12 +248,32 @@ def check_source_tree(source: Path) -> list[str]:
 
 def check_wheel(wheel: Path, source: Path) -> list[str]:
     """Census findings for a wheel against the source tree."""
-    findings: list[str] = []
+    findings = _source_denominator_findings(source)
     version = _package_version(source)
     expected_dist = f"{_PACKAGE}-{version}.dist-info"
     expected = _package_files(source) | {f"{expected_dist}/{name}" for name in _DIST_FILES}
+    expected_dirs = {
+        "/".join(member.split("/")[:index])
+        for member in expected
+        for index in range(1, len(member.split("/")))
+    }
     with zipfile.ZipFile(wheel) as archive:
-        members = [name for name in archive.namelist() if not name.endswith("/")]
+        infos = archive.infolist()
+    members: list[str] = []
+    for info in infos:
+        name = info.filename
+        mode = info.external_attr >> 16
+        if name.endswith("/"):
+            if name.rstrip("/") not in expected_dirs:
+                findings.append(f"wheel:unexpected-directory: {name}")
+            continue
+        if stat.S_ISLNK(mode):
+            findings.append(f"wheel:non-regular: {name}: symlink")
+            continue
+        if mode & 0o170000 and not stat.S_ISREG(mode):
+            findings.append(f"wheel:non-regular: {name}: member type {oct(mode)}")
+            continue
+        members.append(name)
     seen: set[str] = set()
     prefixes: set[str] = set()
     for member in members:
@@ -271,7 +323,7 @@ def _tar_member_kind(info: tarfile.TarInfo) -> str:
 
 def check_sdist(sdist: Path, source: Path) -> list[str]:
     """Census findings for an sdist against the source tree."""
-    findings: list[str] = []
+    findings = _source_denominator_findings(source)
     version = _package_version(source)
     expected_top = f"{_PACKAGE}-{version}"
     expected = set(_ROOT_FILES)
@@ -289,6 +341,13 @@ def check_sdist(sdist: Path, source: Path) -> list[str]:
         tops.add(parts[0])
         name = "/".join(parts[1:]) if len(parts) > 1 else parts[0]
         if info.isdir():
+            expected_dirs = {
+                "/".join(member.split("/")[:index])
+                for member in expected
+                for index in range(1, len(member.split("/")))
+            }
+            if name not in expected_dirs and info.name.rstrip("/") != expected_top:
+                findings.append(f"sdist:unexpected-directory: {name}")
             continue
         if not info.isfile():
             # A link, FIFO or device member is a finding with its
@@ -326,7 +385,7 @@ def check_artifacts(
         findings += check_wheel(wheel, source)
     if sdist is not None:
         findings += check_sdist(sdist, source)
-    return findings
+    return list(dict.fromkeys(findings))
 
 
 def main(argv: list[str] | None = None) -> int:

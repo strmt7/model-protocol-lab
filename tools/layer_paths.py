@@ -36,14 +36,40 @@ LAYERS = ("base", "hf", "posix", "excluded", "all")
 
 def layer_members(manifest: dict, layer: str) -> list[str]:
     """Return the sorted module filenames for one layer."""
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("layers"), dict):
+        raise ValueError("test layer manifest is malformed")
     layers = manifest["layers"]
     if layer in layers:
-        return sorted(layers[layer])
-    if layer == "excluded":
-        return sorted(layers["hf"] + layers["posix"])
-    if layer == "all":
-        return sorted(name for members in layers.values() for name in members)
-    raise ValueError(f"unknown layer: {layer!r} (expected one of {', '.join(LAYERS)})")
+        members = layers[layer]
+    elif layer == "excluded":
+        members = (
+            layers.get("hf", []) + layers.get("posix", [])
+            if isinstance(layers.get("hf"), list) and isinstance(layers.get("posix"), list)
+            else None
+        )
+    elif layer == "all":
+        members = (
+            [name for values in layers.values() for name in values]
+            if all(isinstance(values, list) for values in layers.values())
+            else None
+        )
+    else:
+        raise ValueError(f"unknown layer: {layer!r} (expected one of {', '.join(LAYERS)})")
+    if (
+        not isinstance(members, list)
+        or not members
+        or any(
+            not isinstance(name, str)
+            or not name.startswith("test_")
+            or not name.endswith(".py")
+            or "/" in name
+            or "\\" in name
+            for name in members
+        )
+        or len(set(members)) != len(members)
+    ):
+        raise ValueError(f"test layer {layer!r} is empty or malformed")
+    return sorted(members)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -52,10 +78,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--layer", required=True, choices=LAYERS)
     parser.add_argument("--format", choices=("paths", "modules"), default="paths")
     args = parser.parse_args(argv)
-    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    try:
+        manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+        members = layer_members(manifest, args.layer)
+    except (OSError, ValueError) as error:
+        print(f"layer_paths: {error}", file=sys.stderr)
+        return 1
     lines = [
         f"tests/{name}" if args.format == "paths" else f"tests.{Path(name).stem}"
-        for name in layer_members(manifest, args.layer)
+        for name in members
     ]
     # Byte-exact output is the contract: the documented use is shell
     # command substitution (`pytest $(python tools/layer_paths.py

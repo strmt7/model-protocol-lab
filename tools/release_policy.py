@@ -155,7 +155,7 @@ _NATIVE_SCOPE_DETAILS = {
     "unqualified": "native_runtime_not_reviewed",
     "unavailable": "project_metadata_unavailable",
 }
-_NATIVE_NAME = re.compile(r"^\s*vllm(?=$|[\s\[<>=!~@;])", re.IGNORECASE)
+_NATIVE_NAME = re.compile(r"^\s*vllm(?:[-_.](?:cpu|gpu|cuda))?(?=$|[\s\[<>=!~@;])", re.IGNORECASE)
 _NATIVE_PIN = re.compile(r"^\s*vllm\s*==\s*(0\.33\.0|0\.34\.0)\s*$", re.IGNORECASE)
 
 
@@ -202,7 +202,8 @@ def _native_dependency_scope(text: str | None) -> dict[str, str | None]:
     if text is None:
         return _native_scope_record("unavailable")
     try:
-        project = tomllib.loads(text).get("project")
+        document = tomllib.loads(text)
+        project = document.get("project")
     except tomllib.TOMLDecodeError as exc:
         raise PolicyError("candidate pyproject.toml could not be parsed") from exc
     if type(project) is not dict:
@@ -217,7 +218,18 @@ def _native_dependency_scope(text: str | None) -> dict[str, str | None]:
     optional = project.get("optional-dependencies", {})
     if type(optional) is not dict:
         return _native_scope_record("unqualified")
-    groups = [project.get("dependencies", []), *optional.values()]
+    build_system = document.get("build-system", {})
+    if type(build_system) is not dict:
+        return _native_scope_record("unqualified")
+    dependency_groups = document.get("dependency-groups", {})
+    if type(dependency_groups) is not dict:
+        return _native_scope_record("unqualified")
+    groups = [
+        project.get("dependencies", []),
+        *optional.values(),
+        build_system.get("requires", []),
+        *dependency_groups.values(),
+    ]
     if any(
         type(group) is not list or any(type(req) is not str for req in group) for group in groups
     ):
@@ -701,25 +713,29 @@ def _validate_bundle_shape(bundle: Any) -> None:
     runs = bundle["runs"]
     if not isinstance(runs, dict):
         raise malformed("'runs' must be an object")
+    if set(runs) - set(REQUIRED_WORKFLOWS):
+        raise malformed("runs contains an unknown workflow")
+    run_ids = []
     for key, run in runs.items():
         if run is None:
             continue
         if not isinstance(run, dict):
             raise malformed(f"runs.{key} must be an object or null")
-        if key not in REQUIRED_WORKFLOWS:
-            continue
         if not _is_run_id(run.get("id")):
             raise malformed(f"runs.{key}.id is missing or not a positive integer")
-        if "run_attempt" in run and not _is_run_id(run["run_attempt"]):
+        run_ids.append(run["id"])
+        if not _is_run_id(run.get("run_attempt")):
             raise malformed(f"runs.{key}.run_attempt must be a positive integer")
         for field in ("status", "conclusion", "head_sha", "head_branch", "event", "repository"):
             if run.get(field) is not None and not isinstance(run.get(field), str):
                 raise malformed(f"runs.{key}.{field} must be a string or null")
         if not isinstance(run.get("workflow"), str):
             raise malformed(f"runs.{key}.workflow is missing or not a string")
+    if len(set(run_ids)) != len(run_ids):
+        raise malformed("runs contains duplicate run ids")
     workflow_jobs = bundle.get("workflow_jobs", {})
-    if not isinstance(workflow_jobs, dict):
-        raise malformed("'workflow_jobs' must be an object")
+    if not isinstance(workflow_jobs, dict) or set(workflow_jobs) - set(REQUIRED_WORKFLOWS):
+        raise malformed("'workflow_jobs' must be an object with known workflows")
     job_lists = {"ci_jobs": bundle["ci_jobs"]}
     job_lists.update({f"workflow_jobs.{key}": jobs for key, jobs in workflow_jobs.items()})
     for path, jobs in job_lists.items():
@@ -732,6 +748,8 @@ def _validate_bundle_shape(bundle: Any) -> None:
                 raise malformed(f"{path}[{index}] must be an object")
             if not isinstance(job.get("name"), str):
                 raise malformed(f"{path}[{index}].name is missing or not a string")
+            if not _is_run_id(job.get("id")) or not _is_run_id(job.get("run_attempt")):
+                raise malformed(f"{path}[{index}] lacks a valid id or run_attempt")
             for field in ("status", "conclusion", "head_sha"):
                 if job.get(field) is not None and not isinstance(job.get(field), str):
                     raise malformed(f"{path}[{index}].{field} must be a string or null")

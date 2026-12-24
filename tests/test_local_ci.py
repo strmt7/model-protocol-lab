@@ -50,8 +50,17 @@ def _process(*, stdout=b"", stderr=b"", code=0):
 
 
 def _coverage(covered):
+    executed = list(range(1, covered + 1)) if type(covered) is int else []
     return {
         "meta": {"branch_coverage": True},
+        "files": {
+            "model_protocol_lab/example.py": {
+                "executed_lines": executed,
+                "missing_lines": list(range(len(executed) + 1, 901)),
+                "executed_branches": [[line, line + 1] for line in range(1, 101)],
+                "missing_branches": [],
+            }
+        },
         "totals": {
             "covered_lines": covered,
             "num_statements": 900,

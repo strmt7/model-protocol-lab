@@ -138,7 +138,16 @@ def _definitions(
             is_init = in_class and child.name == "__init__"
             if is_init and not doc:
                 doc = class_doc
-            parameters = tuple(_parameter_names(child.args, is_method=in_class))
+            decorators = {
+                decorator.id if isinstance(decorator, ast.Name) else decorator.attr
+                for decorator in child.decorator_list
+                if isinstance(decorator, (ast.Name, ast.Attribute))
+            }
+            parameters = tuple(
+                _parameter_names(
+                    child.args, is_method=in_class and "staticmethod" not in decorators
+                )
+            )
             omitted = tuple(
                 name for name in parameters if not re.search(rf"\b{re.escape(name)}\b", doc)
             )
@@ -162,12 +171,13 @@ def _definitions(
                 in_class=True,
                 class_doc=ast.get_docstring(child) or "",
             )
-        elif isinstance(child, ast.Assign) and isinstance(child.value, ast.Lambda):
+        elif isinstance(child, (ast.Assign, ast.AnnAssign)) and isinstance(child.value, ast.Lambda):
             # A module-level lambda assignment is a callable with
             # no docstring surface (movement review 2026-12-16).
-            for target in child.targets:
+            targets = child.targets if isinstance(child, ast.Assign) else [child.target]
+            for target in targets:
                 if isinstance(target, ast.Name):
-                    parameters = tuple(_parameter_names(child.value.args))
+                    parameters = tuple(_parameter_names(child.value.args, is_method=in_class))
                     yield _Callable(
                         ".".join((*parents, target.id)),
                         child.lineno,
@@ -177,6 +187,20 @@ def _definitions(
                         None,
                         False,
                         parameters,
+                        None,
+                    )
+        elif isinstance(child, ast.Assign) and isinstance(child.value, (ast.Name, ast.Attribute)):
+            for target in child.targets:
+                if isinstance(target, ast.Name) and public and not target.id.startswith("_"):
+                    yield _Callable(
+                        ".".join((*parents, target.id)),
+                        child.lineno,
+                        True,
+                        True,
+                        (),
+                        None,
+                        False,
+                        (),
                         None,
                     )
         else:

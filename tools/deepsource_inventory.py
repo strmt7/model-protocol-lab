@@ -16,6 +16,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import tomllib
 import urllib.error
 import urllib.request
@@ -314,6 +315,86 @@ def collect_pages(
         "consistency": "cursor traversal with stable commit/count; "
         "provider does not promise snapshot isolation",
     }
+
+
+def _read_capture_file(path: Path) -> bytes:
+    """Read one bounded retained capture file."""
+    if path.is_symlink() or not path.is_file():
+        raise InventoryError(f"DeepSource capture lacks {path.name}")
+    with path.open("rb") as stream:
+        payload = stream.read(MAX_PAGE_BYTES + 1)
+    if len(payload) > MAX_PAGE_BYTES:
+        raise InventoryError(f"DeepSource capture {path.name} exceeds the page size limit")
+    return payload
+
+
+def validate_capture(directory: Path, repository: str, commit: str) -> dict[str, object]:
+    """Replay a retained capture and return its recomputed manifest fields.
+
+    The stored ``total_count`` is never trusted: retained pages and the
+    final observation are traversed again, and the manifest, findings
+    bytes, page hashes/counts, query identity and tool identity must all
+    agree with that replay.
+    """
+    raw = _read_capture_file(directory / "manifest.json")
+    try:
+        manifest = decode_json(raw)
+    except (ValueError, RecursionError):
+        raise InventoryError("DeepSource capture manifest is invalid JSON") from None
+    if not isinstance(manifest, dict):
+        raise InventoryError("DeepSource capture manifest is malformed")
+    expected_keys = {
+        "schema_version",
+        "complete",
+        "endpoint",
+        "user_agent",
+        "requested_repository",
+        "requested_commit",
+        "started_at",
+        "query_sha256",
+        "tool_sha256",
+        "repository",
+        "total_count",
+        "pages",
+        "categories",
+        "final_observation_sha256",
+        "findings_sha256",
+        "consistency",
+        "finished_at",
+    }
+    if set(manifest) != expected_keys:
+        raise InventoryError("DeepSource capture manifest keys are not exact")
+    if (
+        manifest.get("schema_version") != 1
+        or manifest.get("complete") is not True
+        or manifest.get("endpoint") != ENDPOINT
+        or manifest.get("user_agent") != USER_AGENT
+        or manifest.get("requested_repository") != repository
+        or manifest.get("requested_commit") != commit
+        or manifest.get("query_sha256") != hashlib.sha256(QUERY.encode()).hexdigest()
+        or manifest.get("tool_sha256") != hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+        or not isinstance(manifest.get("started_at"), str)
+        or not manifest["started_at"]
+        or not isinstance(manifest.get("finished_at"), str)
+        or not manifest["finished_at"]
+    ):
+        raise InventoryError("DeepSource capture is incomplete or bound to another source")
+    pages = manifest.get("pages")
+    if not isinstance(pages, list) or not 1 <= len(pages) <= 1000:
+        raise InventoryError("DeepSource capture has an invalid page count")
+
+    def read(_variables: dict[str, object], path: Path) -> bytes:
+        return _read_capture_file(directory / path.name)
+
+    with tempfile.TemporaryDirectory(prefix="mpl-deepsource-replay-") as tmp:
+        replay = collect_pages(read, repository, commit, Path(tmp), len(pages))
+        generated = (Path(tmp) / "findings.json").read_bytes()
+    if any(manifest.get(key) != value for key, value in replay.items()):
+        raise InventoryError("DeepSource capture does not match its retained pages")
+    findings = _read_capture_file(directory / "findings.json")
+    if findings != generated or hashlib.sha256(findings).hexdigest() != replay["findings_sha256"]:
+        raise InventoryError("DeepSource finding inventory differs from its capture")
+    return replay
 
 
 def capture(

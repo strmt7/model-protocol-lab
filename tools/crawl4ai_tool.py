@@ -359,7 +359,7 @@ def install(home: Path) -> Path:
     return python
 
 
-def doctor(home: Path) -> None:
+def doctor(home: Path) -> bool:
     """Print crawler cache and installation diagnostics for ``home`` as JSON.
 
     If the interpreter exists, include pip's dependency check and the exact
@@ -386,6 +386,11 @@ def doctor(home: Path) -> None:
         except (ValueError, subprocess.CalledProcessError) as exc:
             report["version_check"] = f"failed: {exc}"
     print(json.dumps(report, indent=2))
+    return bool(
+        report["python_exists"]
+        and report.get("pip_check") == "ok"
+        and report.get("version_check") == "ok"
+    )
 
 
 def check_lock(home: Path, requirements: Path = LOCK) -> None:
@@ -406,6 +411,13 @@ def check_lock(home: Path, requirements: Path = LOCK) -> None:
     On success, print JSON containing the normalized lock digest. The resolver
     runs in dry-run mode.
     """
+    lines = [
+        line.strip()
+        for line in requirements.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    if not lines:
+        raise ValueError("requirements lock contains no pins")
     home.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="lock-validation-", dir=home) as owned:
         directory = Path(owned)
@@ -481,8 +493,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "doctor":
         if remaining:
             parser.error("doctor takes no additional arguments")
-        doctor(home)
-        return 0
+        return 0 if doctor(home) else 1
     python = install(home)
     if args.command == "crawl":
         command = [str(python), "-m", "crawl4ai.cli", "crawl", *remaining]

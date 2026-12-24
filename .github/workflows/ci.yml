@@ -44,8 +44,8 @@ jobs:
       # torch/transformers imports via the per-module override.
       - run: pip install --require-hashes -r tools/requirements/dev.txt
       - run: pip install --no-deps -e .
-      - run: ruff check model_protocol_lab tests examples
-      - run: ruff format --check model_protocol_lab tests examples
+      - run: ruff check model_protocol_lab tests examples tools
+      - run: ruff format --check model_protocol_lab tests examples tools
       - run: mypy model_protocol_lab
 
   test:

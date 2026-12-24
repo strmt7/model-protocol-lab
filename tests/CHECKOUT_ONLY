@@ -1,25 +1,25 @@
-# CHECKOUT_ONLY — the shipped test suite's declared sdist scope.
 #
-# The sdist ships the full test suite, but the modules listed here
-# audit the checkout itself: they import the checkout's tools/
-# package, read docs/, examples/, .github/ or root files the sdist
-# deliberately does not carry, or assume the development (editable)
-# install's layout. In an sdist-only extraction they error at
-# collection or fail at run time — measured, not guessed: the list
-# is derived by executing the suite from an sdist extraction in the
-# project's own test environment (see tools/sdist_scope.py, RR-12).
 #
-# Format: one module per line, "module | reason". The runner
-# (tools/sdist_scope.py) verifies that the remaining declared scope
-# — the base + posix test layers from tests/test_layers.json —
-# collects with zero errors and runs green from the sdist alone.
-# A module that gains a checkout dependency without joining this
-# list fails that runner; a module listed here that no longer needs
-# checkout content fails the manifest's honesty pins
 # (tests/test_w5_sdist_scope.py). The hf layer is a separate
-# environment scope ([hf] extra) declared in tests/test_layers.json;
+# (tools/sdist_scope.py) verifies that the remaining declared scope
+# A module that gains a checkout dependency without joining this
+# CHECKOUT_ONLY — the shipped test suite's declared sdist scope.
+# Format: one module per line, "module | reason". The runner
+# The sdist ships the full test suite, but the modules listed here
 # a module that is both heavy and checkout-bound appears in both
+# audit the checkout itself: they import the checkout's tools/
+# checkout content fails the manifest's honesty pins
+# collection or fail at run time — measured, not guessed: the list
+# collects with zero errors and runs green from the sdist alone.
 # declarations, so this list stays the complete census.
+# deliberately does not carry, or assume the development (editable)
+# environment scope ([hf] extra) declared in tests/test_layers.json;
+# install's layout. In an sdist-only extraction they error at
+# is derived by executing the suite from an sdist extraction in the
+# list fails that runner; a module listed here that no longer needs
+# package, read docs/, examples/, .github/ or root files the sdist
+# project's own test environment (see tools/sdist_scope.py, RR-12).
+# — the base + posix test layers from tests/test_layers.json —
 test_ci_portability_guard.py | spawns collection subprocesses that import tests._collect_cache through the development install's path entry, which an installed-package environment does not provide
 test_cycle1.py | loads examples/fixtures.json as its dataset; examples/ is not shipped in the sdist
 test_cycle153_batchinv.py | reads examples/sample-report/results.json and examples/make_sample_report.py; examples/ is not shipped in the sdist
@@ -61,6 +61,7 @@ test_cycle244_fixwave8.py | reads examples/sample-report/results.json as its can
 test_cycle24_leak_sweep.py | reads examples/sample-report/results.json and examples/fixtures.json; examples/ is not shipped in the sdist
 test_cycle252_lock_truth_enforcement.py | imports tools.lock_hash_truth at module level; tools/ is not shipped in the sdist
 test_cycle281_diff_coverage_gate.py | imports tools.diff_coverage_gate and reads .github/workflows/ci.yml; neither is shipped in the sdist
+test_cycle286_tools_architecture.py | imports tools.* guard modules; tools/ is not shipped in the sdist
 test_cycle3.py | loads examples/fixtures.json as its dataset; examples/ is not shipped in the sdist
 test_cycle4.py | imports tests._collect_cache in a spawned interpreter that resolves it through the development install's path entry
 test_cycle41_api_surface_verify.py | verifies surfaces against examples/fixtures.json and the examples/ datasets; examples/ is not shipped in the sdist
