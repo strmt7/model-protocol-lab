@@ -1256,5 +1256,151 @@ class AdditionalChatTemplatesParityTests(_ParityMixin):
         self.assert_parity({"tokenizer_config.json": BASE, "chat_template_tool_use.jinja": "TOOL"})
 
 
+class Wave19BranchCoverageTests(unittest.TestCase):
+    """Cycle 296: genuine branch tests for BH19-16/19/35 surfaces.
+
+    Spec: the diff-coverage gate refused cycle 294 at 86.6% added
+    lines; these tests exercise the uncovered branches themselves
+    (denylist predicate, plumb restore, template read failures),
+    not the gate arithmetic.
+    """
+
+    def test_model_specific_name_refusal_predicate(self) -> None:
+        from model_protocol_lab.render_worker import _model_specific_name_refused
+
+        self.assertTrue(_model_specific_name_refused(7))
+        self.assertTrue(_model_specific_name_refused(""))
+        self.assertTrue(_model_specific_name_refused("chat_template"))
+        self.assertTrue(_model_specific_name_refused("__dunder__"))
+        self.assertFalse(_model_specific_name_refused("image_token"))
+
+    def test_plumb_restore_and_attribute_fallback(self) -> None:
+        from model_protocol_lab.render_worker import (
+            AddedTokenSpec,
+            DeclaredSpecials,
+            plumb_declared_specials,
+        )
+
+        class _Fake:
+            """Tokenizer without SPECIAL_TOKENS_ATTRIBUTES (fallback)."""
+
+            def __init__(self) -> None:
+                self.added: list[tuple[list[str], bool]] = []
+                self.all_special_tokens = ["<image>", "<e1>", ""]
+
+            def add_tokens(self, tokens: Any, special_tokens: bool = False) -> int:
+                self.added.append(([t.content for t in tokens], special_tokens))
+                return len(tokens)
+
+            def add_special_tokens(self, registration: dict[str, Any]) -> int:
+                return len(registration)
+
+            def get_vocab(self) -> dict[str, int]:
+                return {"<image>": 5}
+
+        fake = _Fake()
+        declared = DeclaredSpecials(
+            roles={"eos_token": "<image>"},
+            extra=["<e1>"],
+            model_specific={"image_token": "<image>", "empty_token": ""},
+            added_tokens=[AddedTokenSpec(content="<image>", special=False, normalized=True)],
+        )
+        plumb_declared_specials(fake, declared)
+        # Restore re-adds the named added spec with special=True.
+        self.assertEqual(fake.added[-1], (["<image>"], False))
+        self.assertEqual(fake.image_token, "<image>")  # type: ignore[attr-defined]
+        self.assertEqual(fake.empty_token, "")  # type: ignore[attr-defined]
+        self.assertIn("image_token", fake.SPECIAL_TOKENS_ATTRIBUTES)  # type: ignore[attr-defined]
+
+    def test_plumb_failure_is_fixed_code(self) -> None:
+        from model_protocol_lab.render_worker import (
+            AddedTokenSpec,
+            DeclaredSpecials,
+            plumb_declared_specials,
+        )
+
+        class _Boom:
+            def add_tokens(self, tokens: Any, special_tokens: bool = False) -> int:
+                raise RuntimeError("boom")
+
+        declared = DeclaredSpecials(
+            roles={},
+            extra=[],
+            model_specific={},
+            added_tokens=[AddedTokenSpec(content="<x>", special=True)],
+        )
+        with self.assertRaises(ValueError) as ctx:
+            plumb_declared_specials(_Boom(), declared)
+        self.assertEqual(str(ctx.exception), "special_tokens_unplumbable")
+
+    def test_template_file_read_failures(self) -> None:
+        from unittest.mock import patch
+
+        from model_protocol_lab.doctor import _additional_chat_templates, _read_template_file
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bad = root / "bad.jinja"
+            bad.write_bytes(b"\xff\xfe invalid")
+            self.assertEqual(_read_template_file(bad), (None, "chat_template_unreadable"))
+            self.assertEqual(
+                _read_template_file(root / "missing.jinja"),
+                (None, "chat_template_unreadable"),
+            )
+            directory = root / "additional_chat_templates"
+            directory.mkdir()
+            with patch.object(Path, "iterdir", side_effect=OSError("denied")):
+                self.assertEqual(
+                    _additional_chat_templates(root),
+                    (None, "chat_template_unreadable"),
+                )
+
+    def test_worker_init_rejects_denylisted_model_specific(self) -> None:
+        from model_protocol_lab.render_worker import _init_worker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _write(Path(tmp) / "ckpt", {})
+            for bad in ({"chat_template": "x"}, {"image_token": 7}, {"__x__": "y"}):
+                tokenizer, reply = _init_worker(
+                    self._frame(root, model_specific_special_tokens=bad)
+                )
+                self.assertIsNone(tokenizer)
+                self.assertEqual(reply["code"], "tokenizer_load_failed")
+
+    def test_additional_template_records_symlink_refused(self) -> None:
+        from model_protocol_lab.servingbackends import _additional_chat_template_records
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            directory = root / "additional_chat_templates"
+            directory.mkdir()
+            (directory / "notes.txt").write_text("ignored", encoding="utf-8")
+            target = root / "elsewhere.jinja"
+            target.write_text("TOOL", encoding="utf-8")
+            (directory / "tool.jinja").symlink_to(target)
+            with self.assertRaises(ValueError) as ctx:
+                _additional_chat_template_records(root)
+            self.assertEqual(str(ctx.exception), "missing_or_unsafe_asset")
+            self.assertEqual(_additional_chat_template_records(root / "absent"), [])
+
+    def test_config_and_map_custom_shapes(self) -> None:
+        from model_protocol_lab.render_worker import declared_specials_from_docs
+
+        declared = declared_specials_from_docs(
+            {"image_token": "<image>", "empty_token": "", "bad_token": 7},
+            {"audio_token": {"content": "<audio>"}, "null_token": None},
+        )
+        self.assertEqual(
+            declared.model_specific,
+            {"audio_token": "<audio>", "image_token": "<image>", "empty_token": ""},
+        )
+
+    @staticmethod
+    def _frame(root: Path, **overrides: Any) -> dict[str, Any]:
+        frame: dict[str, Any] = {"tokenizer_file": str(root / "tokenizer.json"), "template": TMPL}
+        frame.update(overrides)
+        return frame
+
+
 if __name__ == "__main__":
     unittest.main()

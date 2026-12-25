@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 296, specials branch tests — 2026-12-25)
+
+- The repaired diff-coverage gate correctly refused cycle
+  294's own package diff in CI (86.6% added lines): the
+  BH19-16/19/35 branches it counted uncovered — denylist
+  predicate, plumb restore and attribute fallback, template
+  read failures, frame refusal, fingerprint symlink refusal —
+  now have genuine branch tests.
+
 ### Fixed (cycle 295, wave-19 repairs 5: pin discrimination — 2026-12-25)
 
 - BH19-15/34: the test-integrity census resolves bindings, not
