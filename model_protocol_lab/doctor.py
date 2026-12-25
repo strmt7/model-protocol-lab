@@ -126,20 +126,26 @@ def _optional_json_doc(root: Path, name: str) -> dict[str, Any] | None:
 
 
 def _resolve_declared_specials(root: Path) -> DeclaredSpecials:
-    """Declared specials from tokenizer_config + special_tokens_map.
+    """Declared specials from every declaration document.
 
-    Raises ``StackUnavailableError`` with a fixed code
-    (``tokenizer_config_unreadable`` / ``special_tokens_unplumbable``)
-    on any present-but-invalid declaration surface. A config
+    Reads ``tokenizer_config.json``, ``special_tokens_map.json``,
+    and ``added_tokens.json`` (BH19-16). Raises
+    ``StackUnavailableError`` with a fixed code on any
+    present-but-invalid declaration surface: a document that
+    cannot be read as a JSON object is
+    ``tokenizer_config_unreadable`` (the shared reader's code,
+    ``added_tokens.json`` included), a readable document with an
+    unplumbable shape is ``special_tokens_unplumbable``. A config
     carrying ``added_tokens_decoder`` makes the serving load skip
-    ``special_tokens_map.json`` entirely, so the map is not even
-    read then (BH18-1).
+    the map and ``added_tokens.json`` entirely, so neither is even
+    read then (BH18-1, BH19-16).
     """
     config_doc = _optional_json_doc(root, "tokenizer_config.json")
     if config_doc is not None and "added_tokens_decoder" in config_doc:
         return declared_specials_from_docs(config_doc, None)
     map_doc = _optional_json_doc(root, "special_tokens_map.json")
-    return declared_specials_from_docs(config_doc, map_doc)
+    added_doc = _optional_json_doc(root, "added_tokens.json")
+    return declared_specials_from_docs(config_doc, map_doc, added_doc)
 
 
 def _template_from_config_value(value: Any) -> tuple[str | None, str]:
@@ -187,51 +193,120 @@ def _template_from_config_value(value: Any) -> tuple[str | None, str]:
     return None, "chat_template_unreadable"
 
 
+#: Cap on named templates in ``additional_chat_templates/``. Real
+#: checkpoints declare a handful; the cap bounds the directory scan
+#: a hostile checkpoint can make the lab perform (BH19-35).
+_ADDITIONAL_CHAT_TEMPLATES_MAX = 64
+
+
+def _read_template_file(path: Path) -> tuple[str | None, str]:
+    """One standalone template file, capped, or its detail code."""
+    try:
+        with os.fdopen(_open_regular_read(path), "rb") as stream:
+            raw = stream.read(_CHAT_TEMPLATE_MAX_CHARS * 4 + 1)
+    except Exception:  # noqa: BLE001 -- any read failure is the fixed code
+        return None, "chat_template_unreadable"
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None, "chat_template_unreadable"
+    if len(text) > _CHAT_TEMPLATE_MAX_CHARS:
+        return None, "chat_template_too_large"
+    return text, ""
+
+
+def _additional_chat_templates(root: Path) -> tuple[dict[str, str] | None, str]:
+    """Named templates from ``additional_chat_templates/*.jinja``.
+
+    This directory is serving's named-template surface (BH19-35,
+    execute-verified): any ``*.jinja`` file there makes the
+    serving load build a named set that overwrites the config
+    template. Returns ``({}, "")`` when the directory is absent,
+    else the stem-to-text map (an empty stem registers under
+    ``""``, as serving does), or ``(None, detail)`` when a present
+    surface is invalid: a symlinked or non-directory
+    ``additional_chat_templates``, a symlinked or non-regular
+    ``*.jinja`` entry, more than
+    :data:`_ADDITIONAL_CHAT_TEMPLATES_MAX` templates, or an
+    unreadable/oversize file. Non-``.jinja`` entries are ignored,
+    as serving ignores them.
+    """
+    directory = root / "additional_chat_templates"
+    if not directory.exists() and not directory.is_symlink():
+        return {}, ""
+    if directory.is_symlink() or not directory.is_dir():
+        return None, "chat_template_unreadable"
+    try:
+        entries = sorted(directory.iterdir(), key=lambda entry: entry.name)
+    except OSError:
+        return None, "chat_template_unreadable"
+    named: dict[str, str] = {}
+    for entry in entries:
+        if not entry.name.endswith(".jinja"):
+            continue
+        if len(named) >= _ADDITIONAL_CHAT_TEMPLATES_MAX:
+            return None, "chat_template_unreadable"
+        if entry.is_symlink() or not entry.is_file():
+            return None, "chat_template_unreadable"
+        text, detail = _read_template_file(entry)
+        if text is None:
+            return None, detail
+        named[entry.name[: -len(".jinja")]] = text
+    return named, ""
+
+
 def _resolve_chat_template(root: Path) -> tuple[str | None, str]:
     """The checkpoint's chat template and its declaration detail.
 
     Template files win over the config value (execute-verified
-    against the serving load, BH17-31): ``chat_template.jinja`` is
-    the default template verbatim (empty/whitespace included,
-    BH18-1), and any ``chat_template_<name>.jinja`` sibling makes
-    the declaration a named set whose default is that file or
-    absent. The config value may be a string, a dict of named
-    templates, or the legacy list form; renders use ``default``.
-    Returns ``(template, "")`` or ``(None, detail)`` where detail is
-    ``no_chat_template_declared``, ``chat_template_no_default``,
-    ``chat_template_too_large`` or ``chat_template_unreadable``. A
-    present-but-invalid tokenizer_config raises
-    ``tokenizer_config_unreadable``.
+    against the serving load, BH17-31/BH19-35):
+    ``chat_template.jinja`` is the default template verbatim
+    (empty/whitespace included, BH18-1), and any
+    ``additional_chat_templates/*.jinja`` file makes the
+    declaration a named set — the root file as ``default`` when
+    present, overwritten by an additional ``default.jinja`` —
+    whose default is the render template; a named set without a
+    default is ``chat_template_no_default`` and the config
+    template does not rescue it, because serving's named set
+    overwrites the config value. A root
+    ``chat_template_<name>.jinja`` sibling is not a serving
+    declaration surface at all and is ignored exactly as serving
+    ignores it (BH19-35; the pre-fix scan fail-closed the whole
+    load on a file serving never reads). The config value may be
+    a string, a dict of named templates, or the legacy list form;
+    renders use ``default``. Only the default template is
+    resolved (and therefore firewall/conformance scanned); named
+    templates are not scanned, as with the config dict form.
+    Returns ``(template, "")`` or ``(None, detail)`` where detail
+    is ``no_chat_template_declared``,
+    ``chat_template_no_default``, ``chat_template_too_large`` or
+    ``chat_template_unreadable``. A present-but-invalid
+    tokenizer_config raises ``tokenizer_config_unreadable``.
     """
     config_doc = _optional_json_doc(root, "tokenizer_config.json")
     jinja = root / "chat_template.jinja"
-    has_default_file = jinja.exists() or jinja.is_symlink()
-    has_named_file = (
-        any(
-            entry.name.startswith("chat_template_")
-            and entry.name.endswith(".jinja")
-            and entry.name != "chat_template.jinja"
-            for entry in root.iterdir()
-        )
-        if root.is_dir()
-        else False
-    )
-    if has_default_file:
+    root_template: str | None = None
+    if jinja.exists() or jinja.is_symlink():
         try:
             path = _member(root, "chat_template.jinja")
-            with os.fdopen(_open_regular_read(path), "rb") as stream:
-                raw = stream.read(_CHAT_TEMPLATE_MAX_CHARS * 4 + 1)
         except Exception:  # noqa: BLE001 -- any read failure is the fixed code
             return None, "chat_template_unreadable"
-        try:
-            text = raw.decode("utf-8")
-        except UnicodeDecodeError:
-            return None, "chat_template_unreadable"
-        if len(text) > _CHAT_TEMPLATE_MAX_CHARS:
-            return None, "chat_template_too_large"
-        return text, ""
-    if has_named_file:
-        return None, "chat_template_no_default"
+        root_template, detail = _read_template_file(path)
+        if root_template is None:
+            return None, detail
+    additional, detail = _additional_chat_templates(root)
+    if additional is None:
+        return None, detail
+    if additional:
+        named: dict[str, str] = {}
+        if root_template is not None:
+            named["default"] = root_template
+        named.update(additional)
+        if "default" not in named:
+            return None, "chat_template_no_default"
+        return named["default"], ""
+    if root_template is not None:
+        return root_template, ""
     if config_doc is None or "chat_template" not in config_doc:
         return None, "no_chat_template_declared"
     return _template_from_config_value(config_doc["chat_template"])
@@ -1101,7 +1176,7 @@ def template_conformance(
             cls_token=roles["cls_token"],
             mask_token=roles["mask_token"],
             extra_special_tokens=tuple(extra),
-            model_specific_special_tokens=tuple(declared.model_specific),
+            model_specific_special_tokens=tuple(declared.model_specific.items()),
             added_tokens=tuple(declared.added_tokens),
             budget_s=_RENDER_CPU_BUDGET_S,
         )
@@ -1273,7 +1348,7 @@ def template_probe_section(
                 cls_token=roles["cls_token"],
                 mask_token=roles["mask_token"],
                 extra_special_tokens=tuple(extra),
-                model_specific_special_tokens=tuple(declared.model_specific),
+                model_specific_special_tokens=tuple(declared.model_specific.items()),
                 added_tokens=tuple(declared.added_tokens),
                 budget_s=_RENDER_CPU_BUDGET_S,
             )

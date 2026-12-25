@@ -2550,6 +2550,32 @@ class CoverageBranchTests(ServingBackendsTestBase):
         assets.mkdir()
         (assets / "tokenizer.json").write_text("{}", encoding="utf-8")
         self.assertNotEqual(servingbackends._tokenizer_fingerprint(assets), empty)
+
+    def test_tokenizer_fingerprint_binds_additional_chat_templates(self) -> None:
+        """BH19-35: named templates under additional_chat_templates/
+        are a serving declaration surface the lab now reads, so the
+        execution identity binds them: adding or changing one
+        changes the fingerprint, a non-.jinja entry does not, and a
+        symlinked template fails closed."""
+        root = Path(self._tmpdir.name) / "with-additional"
+        root.mkdir()
+        (root / "tokenizer.json").write_text("{}", encoding="utf-8")
+        baseline = servingbackends._tokenizer_fingerprint(root)
+        directory = root / "additional_chat_templates"
+        directory.mkdir()
+        (directory / "notes.txt").write_text("X", encoding="utf-8")
+        self.assertEqual(servingbackends._tokenizer_fingerprint(root), baseline)
+        (directory / "tool_use.jinja").write_text("TOOL", encoding="utf-8")
+        with_tool = servingbackends._tokenizer_fingerprint(root)
+        self.assertNotEqual(with_tool, baseline)
+        (directory / "tool_use.jinja").write_text("TOOL2", encoding="utf-8")
+        self.assertNotEqual(servingbackends._tokenizer_fingerprint(root), with_tool)
+        target = Path(self._tmpdir.name) / "elsewhere.jinja"
+        target.write_text("ADDDEF", encoding="utf-8")
+        os.symlink(target, directory / "default.jinja")
+        with self.assertRaises(ValueError) as ctx:
+            servingbackends._tokenizer_fingerprint(root)
+        self.assertEqual(str(ctx.exception), "missing_or_unsafe_asset")
         self.assertEqual(servingbackends._parse_id_list("1, 2,3"), (1, 2, 3))
         self.assertIsNone(servingbackends._parse_id_list("1,,2"))
         self.assertIsNone(servingbackends._parse_id_list("1,-2"))

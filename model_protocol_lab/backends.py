@@ -1629,14 +1629,16 @@ class LocalHFBackend:
                 return _read_json(_member(root, name))
 
             _config_doc = _declaration_doc("tokenizer_config.json")
-            # Serving skips special_tokens_map.json entirely when
-            # the config carries added_tokens_decoder (BH18-1).
-            _map_doc = (
-                None
-                if _config_doc is not None and "added_tokens_decoder" in _config_doc
-                else _declaration_doc("special_tokens_map.json")
-            )
-            declared_roles = declared_specials_from_docs(_config_doc, _map_doc).roles
+            # Serving skips special_tokens_map.json and
+            # added_tokens.json entirely when the config carries
+            # added_tokens_decoder (BH18-1, BH19-16). The added
+            # document is resolved too so a malformed
+            # added_tokens.json fails backend init closed instead
+            # of only doctor; the roles result is unchanged by it.
+            _decoder_declared = _config_doc is not None and "added_tokens_decoder" in _config_doc
+            _map_doc = None if _decoder_declared else _declaration_doc("special_tokens_map.json")
+            _added_doc = None if _decoder_declared else _declaration_doc("added_tokens.json")
+            declared_roles = declared_specials_from_docs(_config_doc, _map_doc, _added_doc).roles
             declared_eos = declared_roles.get("eos_token")
             if type(declared_eos) is str and declared_eos:
                 # Vocabulary membership, not convert_tokens_to_ids:

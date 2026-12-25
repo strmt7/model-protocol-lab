@@ -3942,17 +3942,64 @@ _TOKENIZER_ASSETS = (
 )
 
 
+def _additional_chat_template_records(model_dir: Path) -> list[dict[str, Any]]:
+    """Manifest records for ``additional_chat_templates/*.jinja``.
+
+    The lab now reads these files as serving's named-template
+    surface (BH19-35), so the execution identity binds them: two
+    checkpoints differing only in a named template must not share
+    a tokenizer fingerprint. ``_manifest`` names are flat
+    (``_member`` rejects ``/``), so the subdirectory entries are
+    hashed here under their relative names without widening
+    ``_member``. A symlinked directory or template fails closed
+    with the manifest machinery's unsafe-asset code, mirroring
+    ``_member``; non-``.jinja`` entries are ignored, as serving
+    and doctor ignore them. Absent directory: no records, so
+    existing fingerprints are unchanged.
+    """
+    from .backends import _open_regular_read
+
+    directory = model_dir / "additional_chat_templates"
+    if not directory.exists() and not directory.is_symlink():
+        return []
+    if directory.is_symlink() or not directory.is_dir():
+        raise StackUnavailableError("missing_or_unsafe_asset")
+    records: list[dict[str, Any]] = []
+    for entry in sorted(directory.iterdir(), key=lambda item: item.name):
+        if not entry.name.endswith(".jinja"):
+            continue
+        if entry.is_symlink() or not entry.is_file():
+            raise StackUnavailableError("missing_or_unsafe_asset")
+        digest = hashlib.sha256()
+        size = 0
+        with os.fdopen(_open_regular_read(entry), "rb") as source:
+            while chunk := source.read(1024 * 1024):
+                digest.update(chunk)
+                size += len(chunk)
+        records.append(
+            {
+                "name": f"additional_chat_templates/{entry.name}",
+                "bytes": size,
+                "sha256": digest.hexdigest(),
+            }
+        )
+    return records
+
+
 def _tokenizer_fingerprint(model_dir: Path) -> str:
     """SHA-256 over the manifest of tokenizer assets present.
 
     Uses the same manifest machinery as the HF backend, so the
     execution identity's tokenizer fingerprint and the generation
-    backend's agree on what "the tokenizer" is.
+    backend's agree on what "the tokenizer" is. Named templates
+    under ``additional_chat_templates/`` are bound as additional
+    manifest records (BH19-35).
     """
     from .backends import _manifest
 
     present = tuple(name for name in _TOKENIZER_ASSETS if (model_dir / name).is_file())
     manifest = _manifest(model_dir, present) if present else []
+    manifest = [*manifest, *_additional_chat_template_records(model_dir)]
     return "sha256:" + sha256_hex(canonical_json(manifest).encode("utf-8"))
 
 

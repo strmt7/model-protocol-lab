@@ -482,7 +482,7 @@ class DeclarationShapeBranchTests(unittest.TestCase):
                 DeclaredSpecials(
                     roles={"eos_token": "[EOS]"},
                     extra=[],
-                    model_specific=[],
+                    model_specific={},
                     added_tokens=[],
                 ),
             )
@@ -498,7 +498,7 @@ class DeclarationShapeBranchTests(unittest.TestCase):
         with self.assertRaises(ValueError) as ctx:
             plumb_declared_specials(
                 NoExtra(),
-                DeclaredSpecials(roles={}, extra=["[EXTRA]"], model_specific=[], added_tokens=[]),
+                DeclaredSpecials(roles={}, extra=["[EXTRA]"], model_specific={}, added_tokens=[]),
             )
         self.assertEqual(str(ctx.exception), "special_tokens_unplumbable")
 

@@ -1,4 +1,6 @@
-"""Cycle 274: wave-18 specials/template parity completion (BH18-1).
+"""Cycle 274: wave-18 specials/template parity completion (BH18-1),
+extended by wave-19 repairs BH19-16/19/35 (added_tokens.json,
+model-specific plumbing, additional_chat_templates).
 
 Spec: serving parity. The lab bare load plus declared-specials
 plumbing must resolve the same roles, extra specials, added tokens,
@@ -90,15 +92,18 @@ BASE: dict[str, Any] = {
     "unk_token": "<unk>",
     "chat_template": TMPL,
 }
-ENCODE_TEXT = "<e1> <e2> <a1> <a2> <x2> <y> <added> <image> <pad> hello"
+ENCODE_TEXT = "<e1> <e2> <a1> <a2> <x2> <y> <added> <image> <pad> <custom> <x1> hello"
 
 
-def _write(root: Path, files: dict[str, Any]) -> Path:
+def _write(root: Path, files: dict[str, Any], tok: dict[str, Any] | None = None) -> Path:
     root.mkdir(parents=True, exist_ok=True)
-    (root / "tokenizer.json").write_text(json.dumps(TOK), encoding="utf-8")
+    (root / "tokenizer.json").write_text(json.dumps(TOK if tok is None else tok), encoding="utf-8")
     for name, content in files.items():
-        (root / name).write_text(
-            content if isinstance(content, str) else json.dumps(content), encoding="utf-8"
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            content if isinstance(content, str) else json.dumps(content),
+            encoding="utf-8",
         )
     return root
 
@@ -108,9 +113,26 @@ def _snapshot(tokenizer: Any) -> dict[str, Any]:
         "bos": tokenizer.bos_token,
         "eos": tokenizer.eos_token,
         "pad": tokenizer.pad_token,
+        "unk": tokenizer.unk_token,
+        "custom_token": getattr(tokenizer, "custom_token", None),
+        "image_token": getattr(tokenizer, "image_token", None),
+        "zeta_token": getattr(tokenizer, "zeta_token", None),
+        "alpha_token": getattr(tokenizer, "alpha_token", None),
+        "image": getattr(tokenizer, "image", None),
         "all_special": sorted(tokenizer.all_special_tokens),
         "vocab": tokenizer.get_vocab(),
         "len": len(tokenizer),
+        "added_decoder": {
+            idx: (
+                entry.content,
+                entry.special,
+                entry.normalized,
+                entry.single_word,
+                entry.lstrip,
+                entry.rstrip,
+            )
+            for idx, entry in sorted(tokenizer.added_tokens_decoder.items())
+        },
     }
     try:
         out["render"] = tokenizer.apply_chat_template(
@@ -124,16 +146,16 @@ def _snapshot(tokenizer: Any) -> dict[str, Any]:
     return out
 
 
-class SpecialsParityTests(unittest.TestCase):
-    """BH18-1: lab load equals serving load on every declared shape."""
+class _ParityMixin(unittest.TestCase):
+    """Shared lab-vs-serving parity harness (no tests of its own)."""
 
-    def assert_parity(self, files: dict[str, Any]) -> None:
+    def assert_parity(self, files: dict[str, Any], tok: dict[str, Any] | None = None) -> None:
         try:
             from transformers import AutoTokenizer
         except ImportError:
             self.skipTest("transformers not installed")
         with tempfile.TemporaryDirectory() as tmp:
-            root = _write(Path(tmp) / "ckpt", files)
+            root = _write(Path(tmp) / "ckpt", files, tok=tok)
             lab = _snapshot(_build_primary_tokenizer(root))
             serving = _snapshot(
                 AutoTokenizer.from_pretrained(
@@ -141,6 +163,10 @@ class SpecialsParityTests(unittest.TestCase):
                 )
             )
         self.assertEqual(lab, serving)
+
+
+class SpecialsParityTests(_ParityMixin):
+    """BH18-1: lab load equals serving load on every declared shape."""
 
     def test_additional_special_tokens_in_config(self) -> None:
         self.assert_parity(
@@ -326,14 +352,33 @@ class TemplateResolutionTests(unittest.TestCase):
         self.assertEqual(firewall["status"], "allowed")
 
     def test_named_template_file_without_default(self) -> None:
+        # BH19-35 correction: a root chat_template_<name>.jinja is
+        # not a serving declaration surface; serving ignores it
+        # (execute-verified), so the config template resolves. The
+        # pre-fix scan fail-closed the whole load on a file serving
+        # never reads.
         with tempfile.TemporaryDirectory() as tmp:
             root = _write(
                 Path(tmp) / "ckpt",
                 {"tokenizer_config.json": BASE, "chat_template_tool_use.jinja": "TOOL"},
             )
             template, detail = _resolve_chat_template(root)
+        self.assertEqual(template, TMPL)
+        self.assertEqual(detail, "")
+
+    def test_named_template_file_alone_is_no_template(self) -> None:
+        config = {key: value for key, value in BASE.items() if key != "chat_template"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _write(
+                Path(tmp) / "ckpt",
+                {
+                    "tokenizer_config.json": config,
+                    "chat_template_tool_use.jinja": "TOOL",
+                },
+            )
+            template, detail = _resolve_chat_template(root)
         self.assertIsNone(template)
-        self.assertEqual(detail, "chat_template_no_default")
+        self.assertEqual(detail, "no_chat_template_declared")
 
     def test_malformed_added_tokens_decoder_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -367,7 +412,26 @@ class TemplateResolutionTests(unittest.TestCase):
         self.assertEqual(str(ctx.exception), "special_tokens_unplumbable")
 
 
-class MalformedDeclarationBranchTests(unittest.TestCase):
+class _UnplumbableMixin(unittest.TestCase):
+    """Shared fail-closed harness (no tests of its own)."""
+
+    def assert_unplumbable(self, config: Any, map_doc: Any = None, added_doc: Any = None) -> None:
+        from model_protocol_lab.render_worker import declared_specials_from_docs
+
+        with self.assertRaises(ValueError) as ctx:
+            declared_specials_from_docs(config, map_doc, added_doc)
+        self.assertEqual(str(ctx.exception), "special_tokens_unplumbable")
+
+    def _init_frame(self, root: Path, **overrides: Any) -> dict[str, Any]:
+        frame: dict[str, Any] = {
+            "tokenizer_file": str(root / "tokenizer.json"),
+            "template": TMPL,
+        }
+        frame.update(overrides)
+        return frame
+
+
+class MalformedDeclarationBranchTests(_UnplumbableMixin):
     """BH18-1: every malformed declaration shape fails closed.
 
     Spec: serving raises on these shapes (execute-verified census);
@@ -375,13 +439,6 @@ class MalformedDeclarationBranchTests(unittest.TestCase):
     serving never produces. Each case pins one fail-closed branch
     of the parity plumbing.
     """
-
-    def assert_unplumbable(self, config: Any, map_doc: Any = None) -> None:
-        from model_protocol_lab.render_worker import declared_specials_from_docs
-
-        with self.assertRaises(ValueError) as ctx:
-            declared_specials_from_docs(config, map_doc)
-        self.assertEqual(str(ctx.exception), "special_tokens_unplumbable")
 
     def test_added_tokens_decoder_not_a_dict(self) -> None:
         self.assert_unplumbable({"added_tokens_decoder": ["<added>"]})
@@ -417,7 +474,7 @@ class MalformedDeclarationBranchTests(unittest.TestCase):
         )
         # The map dict overwrites the config extra list in serving.
         self.assertEqual(declared.extra, [])
-        self.assertEqual(declared.model_specific, ["<image>"])
+        self.assertEqual(declared.model_specific, {"image_token": "<image>"})
 
     def test_map_extra_dict_entry_not_a_string(self) -> None:
         self.assert_unplumbable({}, {"extra_special_tokens": {"image_token": 7}})
@@ -448,20 +505,12 @@ class MalformedDeclarationBranchTests(unittest.TestCase):
         declared = DeclaredSpecials(
             roles={},
             extra=[],
-            model_specific=[],
+            model_specific={},
             added_tokens=[AddedTokenSpec(content="<added>", special=True)],
         )
         with self.assertRaises(ValueError) as ctx:
             plumb_declared_specials(_FakeTokenizer(), declared)
         self.assertEqual(str(ctx.exception), "special_tokens_unplumbable")
-
-    def _init_frame(self, root: Path, **overrides: Any) -> dict[str, Any]:
-        frame: dict[str, Any] = {
-            "tokenizer_file": str(root / "tokenizer.json"),
-            "template": TMPL,
-        }
-        frame.update(overrides)
-        return frame
 
     def test_worker_init_rejects_bad_model_specific_frame(self) -> None:
         from model_protocol_lab.render_worker import _init_worker
@@ -469,7 +518,7 @@ class MalformedDeclarationBranchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = _write(Path(tmp) / "ckpt", {})
             tokenizer, reply = _init_worker(
-                self._init_frame(root, model_specific_special_tokens=[7])
+                self._init_frame(root, model_specific_special_tokens=["<image>"])
             )
         self.assertIsNone(tokenizer)
         self.assertEqual(reply, {"status": "init_error", "code": "tokenizer_load_failed"})
@@ -492,8 +541,8 @@ class MalformedDeclarationBranchTests(unittest.TestCase):
             tokenizer, reply = _init_worker(
                 self._init_frame(
                     root,
-                    added_tokens=[{"content": "<added>", "special": True}],
-                    model_specific_special_tokens=["<image>"],
+                    added_tokens=[{"content": "<added>", "special": True, "declared_id": 9}],
+                    model_specific_special_tokens={"image_token": "<image>"},
                     extra_special_tokens=["<e1>"],
                 )
             )
@@ -547,6 +596,664 @@ class MalformedDeclarationBranchTests(unittest.TestCase):
             template, detail = _resolve_chat_template(root)
         self.assertIsNone(template)
         self.assertEqual(detail, "chat_template_too_large")
+
+
+CUSTOM_TMPL = (
+    "{{ bos_token }}|{{ custom_token }}|{{ image_token }}|"
+    "{{ zeta_token }}{{ alpha_token }}|"
+    "{% for m in messages %}{{ m['content'] }}{% endfor %}"
+)
+CUSTOM_BASE: dict[str, Any] = {**BASE, "chat_template": CUSTOM_TMPL}
+
+
+def _tok_with_added_x1() -> dict[str, Any]:
+    """TOK plus a tokenizer.json added token <x1> at id 5."""
+    tok = json.loads(json.dumps(TOK))
+    tok["added_tokens"].append(
+        {
+            "id": 5,
+            "content": "<x1>",
+            "single_word": False,
+            "lstrip": False,
+            "rstrip": False,
+            "normalized": False,
+            "special": False,
+        }
+    )
+    tok["model"]["vocab"]["<x1>"] = 5
+    return tok
+
+
+class AddedTokensJsonParityTests(_ParityMixin):
+    """BH19-16: added_tokens.json is a declaration document.
+
+    Spec: serving registers its tokens (declared id orders,
+    sequential assignment from the vocab end) unless the config
+    carries added_tokens_decoder, which makes serving ignore the
+    file entirely. Every shape diverged pre-fix: the lab ignored
+    the file, shifting every subsequent fresh id.
+    """
+
+    def test_added_tokens_json_only(self) -> None:
+        self.assert_parity(
+            {
+                "tokenizer_config.json": BASE,
+                "added_tokens.json": {"<added>": 5, "<x1>": 6},
+            }
+        )
+
+    def test_added_tokens_json_with_map_eos(self) -> None:
+        self.assert_parity(
+            {
+                "tokenizer_config.json": BASE,
+                "special_tokens_map.json": {"eos_token": "<custom>"},
+                "added_tokens.json": {"<added>": 5},
+            }
+        )
+
+    def test_added_tokens_json_with_config_extra(self) -> None:
+        self.assert_parity(
+            {
+                "tokenizer_config.json": {**BASE, "extra_special_tokens": ["<x1>"]},
+                "added_tokens.json": {"<added>": 5},
+            }
+        )
+
+    def test_added_tokens_json_far_gap_ids_order_only(self) -> None:
+        self.assert_parity(
+            {
+                "tokenizer_config.json": BASE,
+                "added_tokens.json": {"<x1>": 101, "<added>": 100},
+            }
+        )
+
+    def test_added_tokens_json_duplicate_id_last_wins(self) -> None:
+        self.assert_parity(
+            {
+                "tokenizer_config.json": BASE,
+                "added_tokens.json": {"<added>": 5, "<x1>": 5},
+            }
+        )
+
+    def test_added_tokens_json_id_collides_vocab(self) -> None:
+        self.assert_parity({"tokenizer_config.json": BASE, "added_tokens.json": {"<added>": 3}})
+
+    def test_added_tokens_json_content_is_role_extra_custom(self) -> None:
+        # The custom content is not in serving's special set, so
+        # its declared flags are special=False/normalized=True and
+        # the final flags after model-specific registration are
+        # (True, True); the flag restore in plumbing earns that.
+        self.assert_parity(
+            {
+                "tokenizer_config.json": {
+                    **CUSTOM_BASE,
+                    "custom_token": "<custom>",
+                    "extra_special_tokens": ["<x1>"],
+                },
+                "added_tokens.json": {"<s>": 9, "<x1>": 8, "<custom>": 7, "<added>": 6},
+            }
+        )
+
+    def test_added_tokens_json_ignored_when_decoder_present(self) -> None:
+        self.assert_parity(
+            {
+                "tokenizer_config.json": {
+                    **BASE,
+                    "added_tokens_decoder": {"5": {"content": "<added>", "special": True}},
+                },
+                "added_tokens.json": {"<x1>": 6},
+            }
+        )
+
+    def test_added_tokens_json_malformed_ignored_when_decoder_present(self) -> None:
+        # Serving never opens the file when the config carries a
+        # decoder; the lab must not even read it.
+        self.assert_parity(
+            {
+                "tokenizer_config.json": {
+                    **BASE,
+                    "added_tokens_decoder": {"5": {"content": "<added>", "special": True}},
+                },
+                "added_tokens.json": "{broken",
+            }
+        )
+
+    def test_added_tokens_json_no_config_file(self) -> None:
+        self.assert_parity({"added_tokens.json": {"<added>": 5}})
+
+    def test_added_tokens_json_empty_doc(self) -> None:
+        self.assert_parity({"tokenizer_config.json": BASE, "added_tokens.json": {}})
+
+    def test_added_tokens_json_negative_and_huge_ids(self) -> None:
+        self.assert_parity({"tokenizer_config.json": BASE, "added_tokens.json": {"<added>": -1}})
+        self.assert_parity(
+            {"tokenizer_config.json": BASE, "added_tokens.json": {"<added>": 10**12}}
+        )
+
+    def test_added_tokens_json_id_overwritten_by_tokenizer_json(self) -> None:
+        # tokenizer.json's added tokens overwrite the decoder dict
+        # by id in serving: the <added> entry at declared id 5
+        # vanishes entirely.
+        self.assert_parity(
+            {"tokenizer_config.json": BASE, "added_tokens.json": {"<added>": 5}},
+            tok=_tok_with_added_x1(),
+        )
+
+    def test_added_tokens_json_content_already_in_tokenizer_json(self) -> None:
+        self.assert_parity(
+            {
+                "tokenizer_config.json": BASE,
+                "added_tokens.json": {"<x1>": 9, "<added>": 6},
+            },
+            tok=_tok_with_added_x1(),
+        )
+
+    def test_decoder_entry_flag_defaults(self) -> None:
+        # Absent normalized defaults to not special in serving.
+        for entry in (
+            {"content": "<a1>"},
+            {"content": "<a1>", "special": True},
+            {"content": "<a1>", "special": False, "normalized": False},
+        ):
+            with self.subTest(entry=entry):
+                self.assert_parity(
+                    {
+                        "tokenizer_config.json": {
+                            **BASE,
+                            "added_tokens_decoder": {"6": entry},
+                        }
+                    }
+                )
+
+    def test_decoder_spec_doubling_as_role_keeps_normalized(self) -> None:
+        self.assert_parity(
+            {
+                "tokenizer_config.json": {
+                    **BASE,
+                    "added_tokens_decoder": {
+                        "5": {"content": "<s>", "special": False, "normalized": True}
+                    },
+                }
+            }
+        )
+
+
+class AddedTokensJsonMalformedTests(_UnplumbableMixin):
+    """BH19-16: malformed added_tokens.json shapes fail closed.
+
+    Float/bool declared ids and empty content are adjudicated
+    stricter than serving (which accepts or drops them); list
+    form, string id, and null id are refused by both. A file that
+    is not a JSON object reports the shared reader's
+    ``tokenizer_config_unreadable``; a readable file with an
+    unplumbable shape reports ``special_tokens_unplumbable``.
+    """
+
+    def test_added_doc_not_a_dict(self) -> None:
+        self.assert_unplumbable({}, None, ["<added>"])
+
+    def test_added_doc_string_id(self) -> None:
+        self.assert_unplumbable({}, None, {"<added>": "5"})
+
+    def test_added_doc_float_id(self) -> None:
+        self.assert_unplumbable({}, None, {"<added>": 5.0})
+
+    def test_added_doc_bool_id(self) -> None:
+        self.assert_unplumbable({}, None, {"<added>": True})
+
+    def test_added_doc_null_id(self) -> None:
+        self.assert_unplumbable({}, None, {"<added>": None})
+
+    def test_added_doc_empty_content(self) -> None:
+        self.assert_unplumbable({}, None, {"": 5})
+
+    def test_added_doc_ignored_when_decoder_present(self) -> None:
+        from model_protocol_lab.render_worker import declared_specials_from_docs
+
+        declared = declared_specials_from_docs(
+            {"added_tokens_decoder": {"5": {"content": "<added>", "special": True}}},
+            None,
+            {"<x1>": "not-an-id"},
+        )
+        self.assertEqual([spec.content for spec in declared.added_tokens], ["<added>"])
+
+    def test_added_tokens_file_not_an_object_unreadable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _write(
+                Path(tmp) / "ckpt",
+                {"tokenizer_config.json": BASE, "added_tokens.json": ["<added>"]},
+            )
+            with self.assertRaises(ValueError) as ctx:
+                _build_primary_tokenizer(root)
+        self.assertEqual(str(ctx.exception), "tokenizer_config_unreadable")
+
+    def test_added_tokens_file_malformed_json_unreadable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _write(
+                Path(tmp) / "ckpt",
+                {"tokenizer_config.json": BASE, "added_tokens.json": "{broken"},
+            )
+            with self.assertRaises(ValueError) as ctx:
+                _build_primary_tokenizer(root)
+        self.assertEqual(str(ctx.exception), "tokenizer_config_unreadable")
+
+    def test_added_tokens_file_bad_shape_unplumbable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _write(
+                Path(tmp) / "ckpt",
+                {"tokenizer_config.json": BASE, "added_tokens.json": {"<added>": "5"}},
+            )
+            with self.assertRaises(ValueError) as ctx:
+                _build_primary_tokenizer(root)
+        self.assertEqual(str(ctx.exception), "special_tokens_unplumbable")
+
+
+class ModelSpecificParityTests(_ParityMixin):
+    """BH19-19: model-specific *_token names are plumbed.
+
+    Spec: serving's explicit/auto merge (config custom and dict
+    forms explicit, plain map custom auto, map dict updates
+    explicit, final ``{**auto, **explicit}``), dict-form role
+    override, empty-string declarations registered as attributes,
+    and the Jinja variable defined by name. Pre-fix the lab
+    registered values as anonymous extra specials and templates
+    rendered the variables empty.
+    """
+
+    def test_custom_config_rendered_by_name(self) -> None:
+        self.assert_parity({"tokenizer_config.json": {**CUSTOM_BASE, "custom_token": "<custom>"}})
+
+    def test_custom_extra_dict_rendered_by_name(self) -> None:
+        self.assert_parity(
+            {
+                "tokenizer_config.json": {
+                    **CUSTOM_BASE,
+                    "extra_special_tokens": {"custom_token": "<custom>"},
+                }
+            }
+        )
+
+    def test_custom_map_only(self) -> None:
+        self.assert_parity(
+            {
+                "tokenizer_config.json": CUSTOM_BASE,
+                "special_tokens_map.json": {"custom_token": "<custom>"},
+            }
+        )
+
+    def test_custom_map_mapping_form(self) -> None:
+        self.assert_parity(
+            {
+                "tokenizer_config.json": CUSTOM_BASE,
+                "special_tokens_map.json": {"custom_token": {"content": "<custom>"}},
+            }
+        )
+
+    def test_custom_config_beats_map_plain(self) -> None:
+        self.assert_parity(
+            {
+                "tokenizer_config.json": {**CUSTOM_BASE, "custom_token": "<custom>"},
+                "special_tokens_map.json": {"custom_token": "<added>"},
+            }
+        )
+
+    def test_custom_extra_dict_beats_map_plain(self) -> None:
+        self.assert_parity(
+            {
+                "tokenizer_config.json": {
+                    **CUSTOM_BASE,
+                    "extra_special_tokens": {"custom_token": "<custom>"},
+                },
+                "special_tokens_map.json": {"custom_token": "<added>"},
+            }
+        )
+
+    def test_custom_map_extra_dict_beats_config(self) -> None:
+        self.assert_parity(
+            {
+                "tokenizer_config.json": {**CUSTOM_BASE, "custom_token": "<custom>"},
+                "special_tokens_map.json": {"extra_special_tokens": {"custom_token": "<added>"}},
+            }
+        )
+
+    def test_custom_map_extra_dict_beats_config_extra_dict(self) -> None:
+        self.assert_parity(
+            {
+                "tokenizer_config.json": {
+                    **CUSTOM_BASE,
+                    "extra_special_tokens": {"custom_token": "<custom>"},
+                },
+                "special_tokens_map.json": {"extra_special_tokens": {"custom_token": "<added>"}},
+            }
+        )
+
+    def test_extra_dict_bos_override(self) -> None:
+        self.assert_parity(
+            {
+                "tokenizer_config.json": {
+                    **CUSTOM_BASE,
+                    "extra_special_tokens": {"bos_token": "<custom>"},
+                }
+            }
+        )
+
+    def test_extra_dict_bos_override_beats_map_bos(self) -> None:
+        self.assert_parity(
+            {
+                "tokenizer_config.json": {
+                    **CUSTOM_BASE,
+                    "extra_special_tokens": {"bos_token": "<custom>"},
+                },
+                "special_tokens_map.json": {"bos_token": "<added>"},
+            }
+        )
+
+    def test_map_extra_dict_bos_override(self) -> None:
+        self.assert_parity(
+            {
+                "tokenizer_config.json": CUSTOM_BASE,
+                "special_tokens_map.json": {"extra_special_tokens": {"bos_token": "<custom>"}},
+            }
+        )
+
+    def test_custom_empty_config(self) -> None:
+        self.assert_parity({"tokenizer_config.json": {**CUSTOM_BASE, "custom_token": ""}})
+
+    def test_custom_empty_extra_dict(self) -> None:
+        self.assert_parity(
+            {
+                "tokenizer_config.json": {
+                    **CUSTOM_BASE,
+                    "extra_special_tokens": {"custom_token": ""},
+                }
+            }
+        )
+
+    def test_custom_empty_map(self) -> None:
+        self.assert_parity(
+            {
+                "tokenizer_config.json": CUSTOM_BASE,
+                "special_tokens_map.json": {"custom_token": ""},
+            }
+        )
+
+    def test_two_custom_registration_order(self) -> None:
+        self.assert_parity(
+            {
+                "tokenizer_config.json": {
+                    **CUSTOM_BASE,
+                    "zeta_token": "<x1>",
+                    "alpha_token": "<added>",
+                    "extra_special_tokens": ["<image>"],
+                }
+            }
+        )
+
+    def test_custom_plus_added_tokens_json_order(self) -> None:
+        self.assert_parity(
+            {
+                "tokenizer_config.json": {**CUSTOM_BASE, "custom_token": "<custom>"},
+                "added_tokens.json": {"<added>": 5},
+            }
+        )
+
+    def test_extra_dict_non_token_key(self) -> None:
+        self.assert_parity(
+            {
+                "tokenizer_config.json": {
+                    **CUSTOM_BASE,
+                    "extra_special_tokens": {"image": "<image>"},
+                }
+            }
+        )
+
+
+class ModelSpecificRefusalTests(_UnplumbableMixin):
+    """BH19-19: API-colliding model-specific names fail closed.
+
+    Serving accepts these keys into its special-tokens map; the
+    lab sets model-specific names as tokenizer attributes, so a
+    key naming tokenizer API would overwrite a method or property
+    on the measurement tokenizer. Adjudicated stricter.
+    """
+
+    def test_extra_dict_api_keys_refused(self) -> None:
+        for key in (
+            "extra_special_tokens",
+            "additional_special_tokens",
+            "chat_template",
+            "all_special_tokens",
+            "added_tokens_decoder",
+            "bos_token_id",
+            "encode",
+            "__class__",
+            "",
+        ):
+            with self.subTest(key=key):
+                self.assert_unplumbable({"extra_special_tokens": {key: "<custom>"}})
+
+    def test_map_extra_dict_api_key_refused(self) -> None:
+        self.assert_unplumbable({}, {"extra_special_tokens": {"chat_template": "<custom>"}})
+
+    def test_worker_init_rejects_bad_model_specific_dict_frame(self) -> None:
+        from model_protocol_lab.render_worker import _init_worker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _write(Path(tmp) / "ckpt", {})
+            for bad in (
+                {"custom_token": 7},
+                {7: "<custom>"},
+                {"extra_special_tokens": "<custom>"},
+                {"__class__": "<custom>"},
+            ):
+                tokenizer, reply = _init_worker(
+                    self._init_frame(root, model_specific_special_tokens=bad)
+                )
+                self.assertIsNone(tokenizer)
+                self.assertEqual(reply, {"status": "init_error", "code": "tokenizer_load_failed"})
+
+    def test_worker_init_rejects_bad_declared_id_frame(self) -> None:
+        from model_protocol_lab.render_worker import _init_worker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _write(Path(tmp) / "ckpt", {})
+            for bad in ("5", 5.0, True):
+                tokenizer, reply = _init_worker(
+                    self._init_frame(
+                        root,
+                        added_tokens=[{"content": "<added>", "declared_id": bad}],
+                    )
+                )
+                self.assertIsNone(tokenizer)
+                self.assertEqual(reply, {"status": "init_error", "code": "tokenizer_load_failed"})
+
+
+class AdditionalChatTemplatesTests(unittest.TestCase):
+    """BH19-35: additional_chat_templates/ is the named surface.
+
+    Spec (execute-verified against serving): any *.jinja file in
+    the directory makes a named set {default: root
+    chat_template.jinja if present} updated by the additional
+    stems; the set overwrites the config template, and a set
+    without default refuses instead of falling back.
+    """
+
+    def assert_resolution(self, files: dict[str, Any], expected: tuple[str | None, str]) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _write(Path(tmp) / "ckpt", files)
+            self.assertEqual(_resolve_chat_template(root), expected)
+
+    def test_additional_tool_plus_config_is_no_default(self) -> None:
+        self.assert_resolution(
+            {
+                "tokenizer_config.json": BASE,
+                "additional_chat_templates/tool_use.jinja": "TOOL",
+            },
+            (None, "chat_template_no_default"),
+        )
+
+    def test_additional_tool_alone_is_no_default(self) -> None:
+        config = {key: value for key, value in BASE.items() if key != "chat_template"}
+        self.assert_resolution(
+            {
+                "tokenizer_config.json": config,
+                "additional_chat_templates/tool_use.jinja": "TOOL",
+            },
+            (None, "chat_template_no_default"),
+        )
+
+    def test_additional_default_alone_wins_over_config(self) -> None:
+        self.assert_resolution(
+            {
+                "tokenizer_config.json": BASE,
+                "additional_chat_templates/default.jinja": "ADDDEF",
+            },
+            ("ADDDEF", ""),
+        )
+
+    def test_additional_default_plus_tool(self) -> None:
+        self.assert_resolution(
+            {
+                "tokenizer_config.json": BASE,
+                "additional_chat_templates/default.jinja": "ADDDEF",
+                "additional_chat_templates/tool_use.jinja": "TOOL",
+            },
+            ("ADDDEF", ""),
+        )
+
+    def test_root_jinja_plus_additional_tool(self) -> None:
+        self.assert_resolution(
+            {
+                "tokenizer_config.json": BASE,
+                "chat_template.jinja": "ROOTDEF",
+                "additional_chat_templates/tool_use.jinja": "TOOL",
+            },
+            ("ROOTDEF", ""),
+        )
+
+    def test_additional_default_overwrites_root_jinja(self) -> None:
+        self.assert_resolution(
+            {
+                "tokenizer_config.json": BASE,
+                "chat_template.jinja": "ROOTDEF",
+                "additional_chat_templates/default.jinja": "ADDDEF",
+            },
+            ("ADDDEF", ""),
+        )
+
+    def test_additional_non_jinja_ignored(self) -> None:
+        self.assert_resolution(
+            {
+                "tokenizer_config.json": BASE,
+                "additional_chat_templates/notes.txt": "X",
+            },
+            (TMPL, ""),
+        )
+
+    def test_additional_empty_stem_is_named_entry(self) -> None:
+        # Serving registers the empty stem under ""; with no
+        # default the set refuses, config does not rescue it.
+        self.assert_resolution(
+            {
+                "tokenizer_config.json": BASE,
+                "additional_chat_templates/.jinja": "EMPTYNAME",
+            },
+            (None, "chat_template_no_default"),
+        )
+
+    def test_additional_empty_stem_with_default(self) -> None:
+        self.assert_resolution(
+            {
+                "tokenizer_config.json": BASE,
+                "additional_chat_templates/.jinja": "EMPTYNAME",
+                "additional_chat_templates/default.jinja": "ADDDEF",
+            },
+            ("ADDDEF", ""),
+        )
+
+    def test_additional_no_default_firewall_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _write(
+                Path(tmp) / "ckpt",
+                {
+                    "tokenizer_config.json": BASE,
+                    "additional_chat_templates/tool_use.jinja": "TOOL",
+                },
+            )
+            firewall = template_firewall(root)
+        self.assertEqual(firewall["status"], "unavailable")
+        self.assertEqual(firewall["detail"], "chat_template_no_default")
+
+    def test_additional_symlinked_file_unreadable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _write(Path(tmp) / "ckpt", {"tokenizer_config.json": BASE})
+            target = Path(tmp) / "elsewhere.jinja"
+            target.write_text("ADDDEF", encoding="utf-8")
+            directory = root / "additional_chat_templates"
+            directory.mkdir()
+            os.symlink(target, directory / "default.jinja")
+            self.assertEqual(_resolve_chat_template(root), (None, "chat_template_unreadable"))
+
+    def test_additional_symlinked_directory_unreadable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _write(Path(tmp) / "ckpt", {"tokenizer_config.json": BASE})
+            elsewhere = Path(tmp) / "elsewhere"
+            elsewhere.mkdir()
+            (elsewhere / "default.jinja").write_text("ADDDEF", encoding="utf-8")
+            os.symlink(elsewhere, root / "additional_chat_templates")
+            self.assertEqual(_resolve_chat_template(root), (None, "chat_template_unreadable"))
+
+    def test_additional_too_many_templates_unreadable(self) -> None:
+        from model_protocol_lab.doctor import _ADDITIONAL_CHAT_TEMPLATES_MAX
+
+        files: dict[str, Any] = {"tokenizer_config.json": BASE}
+        for index in range(_ADDITIONAL_CHAT_TEMPLATES_MAX + 1):
+            files[f"additional_chat_templates/t{index}.jinja"] = "TOOL"
+        self.assert_resolution(files, (None, "chat_template_unreadable"))
+
+    def test_additional_oversize_template_too_large(self) -> None:
+        from model_protocol_lab.doctor import _CHAT_TEMPLATE_MAX_CHARS
+
+        self.assert_resolution(
+            {
+                "tokenizer_config.json": BASE,
+                "additional_chat_templates/default.jinja": "x" * (_CHAT_TEMPLATE_MAX_CHARS + 1),
+            },
+            (None, "chat_template_too_large"),
+        )
+
+    def test_additional_invalid_utf8_unreadable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _write(Path(tmp) / "ckpt", {"tokenizer_config.json": BASE})
+            directory = root / "additional_chat_templates"
+            directory.mkdir()
+            (directory / "default.jinja").write_bytes(b"\xff\xfe invalid")
+            self.assertEqual(_resolve_chat_template(root), (None, "chat_template_unreadable"))
+
+
+class AdditionalChatTemplatesParityTests(_ParityMixin):
+    """BH19-35: resolved default renders as serving renders."""
+
+    def test_additional_default_plus_tool_parity(self) -> None:
+        self.assert_parity(
+            {
+                "tokenizer_config.json": BASE,
+                "additional_chat_templates/default.jinja": TMPL,
+                "additional_chat_templates/tool_use.jinja": "TOOL",
+            }
+        )
+
+    def test_root_jinja_plus_additional_tool_parity(self) -> None:
+        self.assert_parity(
+            {
+                "tokenizer_config.json": BASE,
+                "chat_template.jinja": TMPL,
+                "additional_chat_templates/tool_use.jinja": "TOOL",
+            }
+        )
+
+    def test_root_named_file_ignored_parity(self) -> None:
+        self.assert_parity({"tokenizer_config.json": BASE, "chat_template_tool_use.jinja": "TOOL"})
 
 
 if __name__ == "__main__":

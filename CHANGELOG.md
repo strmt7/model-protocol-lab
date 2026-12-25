@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 294, wave-19 repairs 4: specials parity — 2026-12-25)
+
+- BH19-16: `added_tokens.json` is read as the fourth specials
+  declaration document (ignored when a decoder is declared,
+  exactly as serving), with declared-id ordering, last-wins
+  dedup, tokenizer.json id-overwrite drop, flag restore, and
+  fail-closed shape validation — fresh token ids no longer
+  shift against the serving load.
+- BH19-19: model-specific `*_token` declarations are plumbed
+  by name with serving's explicit/auto precedence, mapping
+  form, empty-string, and role-override semantics; templates
+  referencing them render the serving value instead of empty.
+- BH19-35: named templates mirror serving surfaces — root
+  `chat_template_<name>.jinja` is ignored as serving ignores
+  it, `additional_chat_templates/*.jinja` forms the named set
+  with no-default refusal, and the fingerprint binds those
+  files. A pre-existing decoder `normalized` default
+  divergence found by the extended parity snapshot is fixed
+  with its parity test.
+
 ### Fixed (cycle 293, wave-19 repairs 3: fence/sdist/manifest binding — 2026-12-25)
 
 - BH19-5/24: the native-dependency fence canonicalizes

@@ -128,7 +128,15 @@ _ADDED_ID_RE = re.compile(r"[+-]?[0-9]+")
 
 
 class AddedTokenSpec(NamedTuple):
-    """One ``added_tokens_decoder`` entry, in registration order."""
+    """One added-token entry, in registration order.
+
+    ``declared_id`` is set only for ``added_tokens.json`` entries
+    (BH19-16): serving writes ``tokenizer.json``'s own added tokens
+    into the same decoder dict by id, so an ``added_tokens.json``
+    entry whose declared id equals a ``tokenizer.json`` added id
+    vanishes entirely. Plumbing drops such specs; the declared id
+    itself is otherwise only a registration-order key.
+    """
 
     content: str
     single_word: bool = False
@@ -136,6 +144,68 @@ class AddedTokenSpec(NamedTuple):
     rstrip: bool = False
     normalized: bool = False
     special: bool = False
+    declared_id: int | None = None
+
+
+#: Model-specific names that must never be plumbed as attributes
+#: (BH19-19). The dict form of ``extra_special_tokens`` can carry any
+#: key; serving accepts even API-colliding keys into its
+#: special-tokens map, but the lab sets model-specific names as
+#: tokenizer attributes (that is what defines the Jinja variable),
+#: so a key naming tokenizer API would overwrite a method or
+#: property on the measurement tokenizer. The lab fails closed on
+#: these instead (adjudicated stricter than serving). Empty and
+#: dunder keys are refused by the same check in
+#: :func:`declared_specials_from_docs`.
+_MODEL_SPECIFIC_DENYLIST = frozenset(
+    {
+        "SPECIAL_TOKENS_ATTRIBUTES",
+        "added_tokens_decoder",
+        "added_tokens_encoder",
+        "add_special_tokens",
+        "add_tokens",
+        "all_special_ids",
+        "all_special_tokens",
+        "apply_chat_template",
+        "bos_token_id",
+        "chat_template",
+        "clean_up_tokenization_spaces",
+        "cls_token_id",
+        "convert_ids_to_tokens",
+        "convert_tokens_to_ids",
+        "decode",
+        "encode",
+        "eos_token_id",
+        "eos_token_ids",
+        "extra_special_tokens",
+        "additional_special_tokens",
+        "from_pretrained",
+        "get_vocab",
+        "is_fast",
+        "mask_token_id",
+        "model_max_length",
+        "name_or_path",
+        "pad_token_id",
+        "padding_side",
+        "save_pretrained",
+        "sep_token_id",
+        "special_tokens_map",
+        "truncation_side",
+        "unk_token_id",
+        "vocab",
+        "vocab_size",
+    }
+)
+
+
+def _model_specific_name_refused(name: Any) -> bool:
+    """Whether a model-specific name must not be plumbed (BH19-19)."""
+    return (
+        type(name) is not str
+        or not name
+        or name in _MODEL_SPECIFIC_DENYLIST
+        or (name.startswith("__") and name.endswith("__"))
+    )
 
 
 class DeclaredSpecials(NamedTuple):
@@ -144,15 +214,17 @@ class DeclaredSpecials(NamedTuple):
     ``roles`` covers :data:`SPECIAL_ROLE_ORDER` (``None`` when
     undeclared or declared null); ``extra`` is the resolved
     extra-specials list; ``model_specific`` the custom ``*_token``
-    declarations in registration order; ``added_tokens`` the
-    ``added_tokens_decoder`` entries sorted by declared id.
+    declarations by name, in registration order (BH19-19: the name
+    is load-bearing — it becomes the tokenizer attribute and Jinja
+    variable); ``added_tokens`` the ``added_tokens_decoder`` or
+    ``added_tokens.json`` entries sorted by declared id.
     Registration order is added tokens, roles, model-specific,
     extra (execute-verified, BH18-1).
     """
 
     roles: dict[str, str | None]
     extra: list[str]
-    model_specific: list[str]
+    model_specific: dict[str, str]
     added_tokens: list[AddedTokenSpec]
 
 
@@ -202,7 +274,9 @@ def _added_token_specs(value: Any) -> list[AddedTokenSpec]:
     in declared-id order (the declared id itself is not preserved
     when it disagrees with the vocab size) and raises on a
     non-integer key or a malformed entry; the lab fails closed with
-    the fixed code on the same shapes (BH18-1).
+    the fixed code on the same shapes (BH18-1). An absent
+    ``normalized`` defaults to ``not special`` in serving
+    (execute-verified, BH19-16 snapshot extension).
     """
     if type(value) is not dict:
         raise StackUnavailableError("special_tokens_unplumbable")
@@ -223,6 +297,8 @@ def _added_token_specs(value: Any) -> list[AddedTokenSpec]:
             attrs[name] = attr
         if set(entry) - {"content", *attrs}:
             raise StackUnavailableError("special_tokens_unplumbable")
+        if "normalized" not in entry:
+            attrs["normalized"] = not attrs["special"]
         by_id[int(key)] = AddedTokenSpec(content=content, **attrs)
     return [by_id[key] for key in sorted(by_id)]
 
@@ -230,30 +306,49 @@ def _added_token_specs(value: Any) -> list[AddedTokenSpec]:
 def declared_specials_from_docs(
     config_doc: dict[str, Any] | None,
     map_doc: dict[str, Any] | None,
+    added_doc: dict[str, Any] | None = None,
 ) -> DeclaredSpecials:
-    """Resolve declared specials from the two declaration documents.
+    """Resolve declared specials from the declaration documents.
 
-    ``tokenizer_config.json`` and ``special_tokens_map.json`` are both
-    declaration surfaces a serving load reads; specials declared only
-    in the map were invisible to every lab render path (BH17-21).
-    The merge semantics are serving's, execute-verified against
+    ``tokenizer_config.json``, ``special_tokens_map.json``, and
+    ``added_tokens.json`` are all declaration surfaces a serving
+    load reads; specials declared only in the map were invisible
+    to every lab render path (BH17-21), and ``added_tokens.json``
+    tokens were invisible to the lab load entirely (BH19-16). The
+    merge semantics are serving's, execute-verified against
     ``AutoTokenizer.from_pretrained`` on transformers 5.27.1
-    (BH18-1):
+    (BH18-1, BH19-16/19):
 
     * a config carrying ``added_tokens_decoder`` makes serving skip
-      ``special_tokens_map.json`` entirely;
+      ``special_tokens_map.json`` and ``added_tokens.json``
+      entirely;
     * otherwise the map wins per role, including a null role
       overriding a config declaration;
     * ``extra_special_tokens`` lists merge config-then-map;
       ``additional_special_tokens`` converts to extra only when no
       extra list survives, so a surviving extra list drops every
       additional list;
-    * the dict form of ``extra_special_tokens`` and custom
-      ``*_token`` config keys declare model-specific specials.
+    * model-specific specials resolve as serving's explicit/auto
+      merge: config ``*_token`` keys (empty string included) and
+      the config dict form of ``extra_special_tokens`` are
+      explicit, plain map ``*_token`` keys (string or
+      ``{"content": ...}`` mapping form) are auto, the map dict
+      form updates explicit, and the final map is
+      ``{**auto, **explicit}`` — config custom beats map plain
+      custom, map dict beats config custom. A dict-form entry
+      naming a standard role overrides that role;
+    * ``added_tokens.json`` entries register in declared-id order
+      (duplicate declared id: last in document order wins), each
+      special exactly when its content is a truthy declared role
+      value (before any dict-form role override) or an extra
+      special, and normalized otherwise.
 
     Any present-but-invalid shape raises
     ``StackUnavailableError("special_tokens_unplumbable")`` so
-    callers fail closed instead of rendering unplumbed.
+    callers fail closed instead of rendering unplumbed. Three
+    ``added_tokens.json`` shapes are adjudicated stricter than
+    serving, which accepts or silently drops them: a float or
+    bool declared id and empty content are refused.
     """
     roles: dict[str, str | None] = dict.fromkeys(SPECIAL_ROLE_ORDER)
     config: dict[str, Any] = {}
@@ -269,31 +364,33 @@ def declared_specials_from_docs(
     for name in SPECIAL_ROLE_ORDER:
         if name in config:
             roles[name] = _special_value(config[name], mapping_form=False)
-    # Model-specific declarations: custom *_token config keys in
-    # document order, overridden in place by the dict form of
-    # extra_special_tokens (execute-verified, BH18-1).
-    model_specific: dict[str, str] = {}
+    # Explicit model-specific declarations (BH19-19): custom
+    # *_token config keys in document order, overridden in place
+    # by the dict form of extra_special_tokens. The empty string
+    # is a real declaration in both forms.
+    explicit: dict[str, str] = {}
     for key, value in config.items():
         if (
-            key.endswith("_token")
+            type(key) is str
+            and key.endswith("_token")
             and key not in SPECIAL_ROLE_ORDER
             and type(value) is str
-            and value
         ):
-            model_specific[key] = value
+            explicit[key] = value
     config_extra = config.get("extra_special_tokens")
     extra: list[str] | None = None
     if type(config_extra) is dict:
         for key, entry in config_extra.items():
-            if type(entry) is not str or not entry:
+            if type(key) is not str or type(entry) is not str:
                 raise StackUnavailableError("special_tokens_unplumbable")
-            model_specific[key] = entry
+            explicit[key] = entry
     elif config_extra is not None:
         extra = _extra_values(config_extra)
     # additional converts to extra only when no extra list
     # survives (absent, null, empty, or dict form consumed).
     if not extra and not config_extra and "additional_special_tokens" in config:
         extra = _extra_values(config["additional_special_tokens"])
+    auto: dict[str, str] = {}
     if map_is_read and map_doc is not None:
         if type(map_doc) is not dict:
             raise StackUnavailableError("special_tokens_unplumbable")
@@ -301,23 +398,30 @@ def declared_specials_from_docs(
             if name in map_doc:
                 roles[name] = _special_value(map_doc[name], mapping_form=True)
         for key, value in map_doc.items():
+            # Plain map custom keys are auto declarations; the
+            # mapping form is accepted here as for roles. A null
+            # or non-string/non-mapping value declares nothing
+            # (the pre-BH19-19 reading, kept).
             if (
-                key.endswith("_token")
+                type(key) is str
+                and key.endswith("_token")
                 and key not in SPECIAL_ROLE_ORDER
-                and type(value) is str
-                and value
+                and (type(value) is str or type(value) is dict)
             ):
-                model_specific[key] = value
+                resolved = _special_value(value, mapping_form=True)
+                if resolved is not None:
+                    auto[key] = resolved
         map_extra = map_doc.get("extra_special_tokens")
         if type(map_extra) is dict:
             # The map dict overwrites any config extra list in the
-            # serving merge; the entries declare model-specific
-            # specials instead (execute-verified, BH18-1).
+            # serving merge and updates the explicit
+            # model-specific declarations (execute-verified,
+            # BH18-1/BH19-19).
             extra = []
             for key, entry in map_extra.items():
-                if type(entry) is not str or not entry:
+                if type(key) is not str or type(entry) is not str:
                     raise StackUnavailableError("special_tokens_unplumbable")
-                model_specific[key] = entry
+                explicit[key] = entry
         elif map_extra is not None:
             merged = list(extra or [])
             for entry in _extra_values(map_extra):
@@ -326,10 +430,39 @@ def declared_specials_from_docs(
             extra = merged
         if extra is None and "additional_special_tokens" in map_doc:
             extra = _extra_values(map_doc["additional_special_tokens"])
+    if map_is_read and added_doc is not None:
+        # BH19-16: added_tokens.json, read only when the config
+        # carries no added_tokens_decoder. The special set is
+        # serving's: truthy role values as resolved above (before
+        # the dict-form role override below) plus the extra list.
+        if type(added_doc) is not dict:
+            raise StackUnavailableError("special_tokens_unplumbable")
+        special_set = {value for value in roles.values() if value} | set(extra or [])
+        by_id: dict[int, AddedTokenSpec] = {}
+        for content, declared_id in added_doc.items():
+            if type(content) is not str or not content or type(declared_id) is not int:
+                raise StackUnavailableError("special_tokens_unplumbable")
+            is_special = content in special_set
+            by_id[declared_id] = AddedTokenSpec(
+                content=content,
+                normalized=not is_special,
+                special=is_special,
+                declared_id=declared_id,
+            )
+        added_tokens = [by_id[key] for key in sorted(by_id)]
+    # Final model-specific map: auto position, explicit value. A
+    # standard-role key (only reachable via a dict form) overrides
+    # the role instead of registering as model-specific.
+    model_specific: dict[str, str] = {**auto, **explicit}
+    for name in SPECIAL_ROLE_ORDER:
+        if name in model_specific:
+            roles[name] = model_specific.pop(name)
+    if any(_model_specific_name_refused(name) for name in model_specific):
+        raise StackUnavailableError("special_tokens_unplumbable")
     return DeclaredSpecials(
         roles=roles,
         extra=list(dict.fromkeys(extra or [])),
-        model_specific=list(model_specific.values()),
+        model_specific=model_specific,
         added_tokens=added_tokens,
     )
 
@@ -337,20 +470,46 @@ def declared_specials_from_docs(
 def plumb_declared_specials(tokenizer: Any, declared: DeclaredSpecials) -> None:
     """Make a bare-loaded tokenizer carry the declared specials.
 
-    Registers in serving order — ``added_tokens_decoder`` entries,
-    roles, model-specific specials, extra specials — so fresh ids
-    match the serving load exactly (BH17-29, BH18-1). Empty-string
-    role declarations are set as attributes only (they define the
-    Jinja variable; there is nothing to register). The
-    post-condition is verified, never assumed: every declared role
-    must read back equal, every model-specific and extra special
-    must be registered, and every added token must be in the vocab,
-    else ``StackUnavailableError("special_tokens_unplumbable")`` —
-    the pre-fix suppress-and-proceed is what let divergent renders
+    Registers in serving order — added tokens, roles,
+    model-specific specials, extra specials — so fresh ids match
+    the serving load exactly (BH17-29, BH18-1, BH19-16/19).
+    Model-specific names are plumbed as attributes (extending the
+    instance ``SPECIAL_TOKENS_ATTRIBUTES`` exactly as serving's
+    model-specific setter does), which is what defines the Jinja
+    variables; empty-string declarations are set as attributes
+    only (there is nothing to register). An ``added_tokens.json``
+    spec whose declared id the bare load already carries (a
+    ``tokenizer.json`` added token) is dropped, mirroring
+    serving's by-id decoder overwrite. After registration, added
+    specs that double as a named or extra special are re-added
+    with their final flags: ``add_special_tokens`` overwrites
+    ``normalized`` on the existing entry, while serving's final
+    flags keep the declared normalization. The post-condition is
+    verified, never assumed: every declared role and
+    model-specific name must read back equal, every non-empty
+    model-specific and extra special must be registered (and
+    ``""`` when an empty model-specific value is declared), and
+    every added token must be in the vocab, else
+    ``StackUnavailableError("special_tokens_unplumbable")`` — the
+    pre-fix suppress-and-proceed is what let divergent renders
     certify as clean (BH17-21/25).
     """
+    # Snapshot the bare load's added ids before registering
+    # anything: those are tokenizer.json's own added tokens.
+    pre_existing = getattr(tokenizer, "added_tokens_decoder", None)
+    pre_existing_ids = set(pre_existing) if type(pre_existing) is dict else set()
+    added_specs = [
+        spec
+        for spec in declared.added_tokens
+        if spec.declared_id is None or spec.declared_id not in pre_existing_ids
+    ]
+    named_values = {
+        value
+        for value in [*declared.roles.values(), *declared.model_specific.values()]
+        if type(value) is str and value
+    }
     try:
-        if declared.added_tokens:
+        if added_specs:
             from transformers import AddedToken
 
             tokenizer.add_tokens(
@@ -363,44 +522,86 @@ def plumb_declared_specials(tokenizer: Any, declared: DeclaredSpecials) -> None:
                         normalized=spec.normalized,
                         special=spec.special,
                     )
-                    for spec in declared.added_tokens
+                    for spec in added_specs
                 ],
                 special_tokens=False,
             )
+        if declared.model_specific:
+            # Mirror serving's _set_model_specific_special_tokens:
+            # extend a copy of the instance attribute list, never
+            # the class attribute, before add_special_tokens (which
+            # rejects keys it does not know).
+            current = getattr(tokenizer, "SPECIAL_TOKENS_ATTRIBUTES", SPECIAL_ROLE_ORDER)
+            attributes = (
+                list(current) if type(current) in (list, tuple) else list(SPECIAL_ROLE_ORDER)
+            )
+            tokenizer.SPECIAL_TOKENS_ATTRIBUTES = attributes + [
+                name for name in declared.model_specific if name not in attributes
+            ]
         registration: dict[str, Any] = {}
         for name in SPECIAL_ROLE_ORDER:
             value = declared.roles.get(name)
             if type(value) is str and value:
                 registration[name] = value
+        for name, value in declared.model_specific.items():
+            if value:
+                registration[name] = value
         # One call: a second extra_special_tokens call replaces the
         # first list instead of unioning (execute-verified, BH18-1).
-        # Model-specific entries precede extra entries, matching
-        # serving registration order.
-        combined_extra = [*declared.model_specific, *declared.extra]
-        if combined_extra:
-            registration["extra_special_tokens"] = combined_extra
+        if declared.extra:
+            registration["extra_special_tokens"] = list(declared.extra)
         if registration:
             tokenizer.add_special_tokens(registration)
         for name in SPECIAL_ROLE_ORDER:
             value = declared.roles.get(name)
             if type(value) is str:
                 setattr(tokenizer, name, value)
+        for name, value in declared.model_specific.items():
+            setattr(tokenizer, name, value)
+        restore = [
+            spec
+            for spec in added_specs
+            if spec.content in named_values or spec.content in declared.extra
+        ]
+        if restore:
+            from transformers import AddedToken
+
+            tokenizer.add_tokens(
+                [
+                    AddedToken(
+                        spec.content,
+                        single_word=spec.single_word,
+                        lstrip=spec.lstrip,
+                        rstrip=spec.rstrip,
+                        normalized=spec.normalized,
+                        special=True,
+                    )
+                    for spec in restore
+                ],
+                special_tokens=False,
+            )
     except Exception:  # noqa: BLE001 -- any plumb failure is the fixed code
         raise StackUnavailableError("special_tokens_unplumbable") from None
-    for name in SPECIAL_ROLE_ORDER:
-        value = declared.roles.get(name)
-        if type(value) is str and getattr(tokenizer, name, None) != value:
+    declared_names: dict[str, str] = {
+        name: value for name, value in declared.roles.items() if type(value) is str
+    }
+    declared_names.update(declared.model_specific)
+    for name, value in declared_names.items():
+        if getattr(tokenizer, name, None) != value:
             raise StackUnavailableError("special_tokens_unplumbable")
-    wanted = [*declared.model_specific, *declared.extra]
+    wanted = [
+        *[value for value in declared.model_specific.values() if value],
+        *declared.extra,
+    ]
+    if any(value == "" for value in declared.model_specific.values()):
+        wanted.append("")
     if wanted:
         registered = getattr(tokenizer, "all_special_tokens", None)
         if not isinstance(registered, (list, tuple)) or not set(wanted) <= set(registered):
             raise StackUnavailableError("special_tokens_unplumbable")
-    if declared.added_tokens:
+    if added_specs:
         vocab = tokenizer.get_vocab()
-        if type(vocab) is not dict or any(
-            spec.content not in vocab for spec in declared.added_tokens
-        ):
+        if type(vocab) is not dict or any(spec.content not in vocab for spec in added_specs):
             raise StackUnavailableError("special_tokens_unplumbable")
 
 
@@ -609,7 +810,7 @@ class RenderSession:
         cls_token: str | None = None,
         mask_token: str | None = None,
         extra_special_tokens: tuple[str, ...] = (),
-        model_specific_special_tokens: tuple[str, ...] = (),
+        model_specific_special_tokens: tuple[tuple[str, str], ...] = (),
         added_tokens: tuple[AddedTokenSpec, ...] = (),
         budget_s: float = _DEFAULT_BUDGET_S,
         argv: tuple[str, ...] | None = None,
@@ -784,7 +985,7 @@ class RenderSession:
                     "cls_token": self._cls_token,
                     "mask_token": self._mask_token,
                     "extra_special_tokens": list(self._extra_special_tokens),
-                    "model_specific_special_tokens": list(self._model_specific_special_tokens),
+                    "model_specific_special_tokens": dict(self._model_specific_special_tokens),
                     "added_tokens": [spec._asdict() for spec in self._added_tokens],
                 }
             )
@@ -968,8 +1169,11 @@ def _init_worker(frame: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
             return None, {"status": "init_error", "code": "tokenizer_load_failed"}
         model_raw = frame.get("model_specific_special_tokens")
         if model_raw is None:
-            model_raw = []
-        if type(model_raw) is not list or any(type(item) is not str for item in model_raw):
+            model_raw = {}
+        if type(model_raw) is not dict or any(
+            _model_specific_name_refused(name) or type(value) is not str
+            for name, value in model_raw.items()
+        ):
             return None, {"status": "init_error", "code": "tokenizer_load_failed"}
         added_raw = frame.get("added_tokens")
         if added_raw is None:
@@ -980,6 +1184,9 @@ def _init_worker(frame: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
         for entry in added_raw:
             if type(entry) is not dict or type(entry.get("content")) is not str:
                 return None, {"status": "init_error", "code": "tokenizer_load_failed"}
+            declared_id = entry.get("declared_id")
+            if declared_id is not None and type(declared_id) is not int:
+                return None, {"status": "init_error", "code": "tokenizer_load_failed"}
             added_specs.append(
                 AddedTokenSpec(
                     content=entry["content"],
@@ -988,6 +1195,7 @@ def _init_worker(frame: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
                     rstrip=entry.get("rstrip") is True,
                     normalized=entry.get("normalized") is True,
                     special=entry.get("special") is True,
+                    declared_id=declared_id,
                 )
             )
         plumb_declared_specials(
@@ -995,7 +1203,7 @@ def _init_worker(frame: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
             DeclaredSpecials(
                 roles=roles,
                 extra=list(extra_raw),
-                model_specific=list(model_raw),
+                model_specific=dict(model_raw),
                 added_tokens=added_specs,
             ),
         )

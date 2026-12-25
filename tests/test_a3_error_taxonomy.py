@@ -1210,6 +1210,18 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "StackUnavailableError",
         ),
         (
+            "_additional_chat_template_records",
+            "literal",
+            "missing_or_unsafe_asset",
+            "StackUnavailableError",
+        ),
+        (
+            "_additional_chat_template_records",
+            "literal",
+            "missing_or_unsafe_asset",
+            "StackUnavailableError",
+        ),
+        (
             "fidelity_section_data",
             "literal",
             "invalid_observations",
@@ -1690,6 +1702,24 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
         ),
         (
             "_added_token_specs",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "declared_specials_from_docs",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "declared_specials_from_docs",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "declared_specials_from_docs",
             "literal",
             "special_tokens_unplumbable",
             "StackUnavailableError",
