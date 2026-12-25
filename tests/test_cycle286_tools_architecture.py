@@ -105,6 +105,19 @@ class CensusAndCoveragePlants(unittest.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "disagree"):
             coverage_gate.CoverageTotals.from_report(json.dumps(payload).encode())
+        # Roster binding (BH19-9): a report naming files other than the
+        # package at head refuses before its totals are even recomputed,
+        # while the matching roster reaches the recomputation check.
+        with self.assertRaisesRegex(ValueError, "coverage roster does not match"):
+            coverage_gate.CoverageTotals.from_report(
+                json.dumps(payload).encode(),
+                expected_files={"model_protocol_lab/other.py"},
+            )
+        with self.assertRaisesRegex(ValueError, "disagree"):
+            coverage_gate.CoverageTotals.from_report(
+                json.dumps(payload).encode(),
+                expected_files={"model_protocol_lab/x.py"},
+            )
 
     def test_local_ci_counts_and_empty_denominators_refuse(self) -> None:
         for output in (b"1 passed, 5 failed in 1s", b"1 passed, 3 errors in 1s"):

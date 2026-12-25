@@ -2,22 +2,44 @@
 """Gate coverage of the package lines and branch arcs a change touched.
 
 The whole-suite floor can hold arithmetically while a cycle's new
-branches go unexercised. This gate intersects the added package lines
-in ``base..head`` with the branch-enabled coverage JSON from the exact
-CI suite run: denominator units are changed executable lines plus
-branch arcs whose source line changed. The 90% threshold is derived
-from cycles 261-280, whose lowest nonzero combined result was
-92.3077% (see CHANGELOG cycle 281); it is a floor, not a target.
+branches go unexercised. This gate measures the added package lines
+in ``base..head`` against the branch-enabled coverage JSON from the
+exact CI suite run. The 90% threshold is derived from cycles
+261-280, whose lowest nonzero combined result was 92.3077% (see
+CHANGELOG cycle 281); it is a floor, not a target.
+
+Denominator integrity rules (wave-19 repairs BH19-1/2/3/4/8/9/12/13/
+14/27/28/29): coverage.py's executed/missing classification is
+evidence about a line, never the definition of the denominator.
+
+- Every added package ``.py`` line is a denominator unit unless it is
+  provably non-executable in the head source (blank/comment-only,
+  docstring, ``TYPE_CHECKING`` body, ``global``/``nonlocal``).
+- A line coverage.py does not classify (continuation, ``# pragma:
+  no cover``, ``exclude_lines``, stale report) is covered only when
+  it is a continuation of a statement whose first line executed and
+  the line is not inside a deferred/conditional sub-expression
+  (lambda body, ternary branch, short-circuit operand, assert
+  message, comprehension element, handler type, match guard/pattern,
+  lazy annotation excluded as typing-only). Otherwise it is an uncovered unit.
+- The coverage roster must equal the package ``.py`` files at head;
+  symlinks, gitlinks, and non-Python payloads under the package are
+  evidence errors (see ``coverage_gate.package_roster``).
+- Clause headers (``else:``/``try:``/``finally:``) are unrecorded by
+  coverage.py and count uncovered when added: adding one redirects
+  an existing body, which arc accounting does not capture. This is
+  deliberately harsh; a legit clause refactor pays one unit.
 """
 
 from __future__ import annotations
 
 import argparse
-import os
+import ast
+import io
 import re
-import shutil
-import subprocess  # nosec B404 -- subprocess is this tool's purpose; calls audited
 import sys
+import token
+import tokenize
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -32,25 +54,9 @@ else:
 MINIMUM = 90
 PACKAGE = "model_protocol_lab"
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
-_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*\Z")
-_GIT_ENV_OVERRIDES = frozenset(
-    {
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_COMMON_DIR",
-        "GIT_CONFIG",
-        "GIT_CONFIG_COUNT",
-        "GIT_CONFIG_PARAMETERS",
-        "GIT_DIR",
-        "GIT_GRAFT_FILE",
-        "GIT_IMPLICIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_PREFIX",
-        "GIT_REPLACE_REF_BASE",
-        "GIT_SHALLOW_FILE",
-        "GIT_WORK_TREE",
-    }
-)
+_CLAUSE_HEADER = re.compile(r"(?:else|try|finally)\s*:(?:\s*#.*)?\Z")
+# ast.TypeAlias exists only on 3.12+; the gate also runs on 3.11.
+_TYPE_ALIAS = getattr(ast, "TypeAlias", None)
 
 
 @dataclass(frozen=True)
@@ -64,6 +70,7 @@ class DiffCoverage:
     covered_branches: int
     branch_arcs: int
     missing: tuple[str, ...]
+    excluded_lines: int = 0
 
     @property
     def covered(self) -> int:
@@ -84,43 +91,21 @@ class DiffCoverage:
             f"Diff coverage gate {result} ({self.covered}/{self.total} combined units; "
             f"lines {self.covered_lines}/{self.executable_lines}, "
             f"branches {self.covered_branches}/{self.branch_arcs}; "
+            f"excluded {self.excluded_lines} provably non-executable added lines; "
             f"threshold {MINIMUM}%; base {self.base}, head {self.head})"
         )
 
 
 def _git(repo: Path, *args: str) -> str:
-    env = {
-        **{key: value for key, value in os.environ.items() if key not in _GIT_ENV_OVERRIDES},
-        "GIT_NO_REPLACE_OBJECTS": "1",
-    }
-    git_bin = shutil.which("git", path=env.get("PATH"))
-    if git_bin is None:
-        raise ValueError("git executable not found on PATH")
+    raw = coverage_gate.git_bytes(repo, *args)
     try:
-        # Absolute git, internally built rev-parse/diff args; the repo
-        # path is the operator's checkout, one argv element after -C.
-        run = subprocess.run(  # nosec B603 -- fixed argv, shell disabled
-            [git_bin, "-C", str(repo), "-c", "core.quotePath=false", *args],
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=120,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError) as error:
-        raise ValueError(f"git could not read the diff ({type(error).__name__})") from None
-    if run.returncode:
-        raise ValueError("git could not resolve the diff base/head evidence")
-    return run.stdout
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError("git diff evidence is not UTF-8") from None
 
 
 def _resolve(repo: Path, ref: str, label: str) -> str:
-    if not _REF.fullmatch(ref) or ".." in ref or ref.endswith(("/", ".", ".lock")):
-        raise ValueError(f"{label} is not a safe git ref")
-    resolved = _git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}").strip()
-    if not re.fullmatch(r"[0-9a-f]{40}", resolved):
-        raise ValueError(f"{label} did not resolve to a commit")
-    return resolved
+    return coverage_gate.resolve_commit(repo, ref, label)
 
 
 def parse_added_lines(patch: str) -> dict[str, set[int]]:
@@ -147,6 +132,9 @@ def parse_added_lines(patch: str) -> dict[str, set[int]]:
         if new_line is None:
             if line.startswith("+++ "):
                 target = line[4:]
+                # git appends a tab after paths containing a space.
+                if target.endswith("\t"):
+                    target = target[:-1]
                 if target == "/dev/null":
                     path = None
                 elif target.startswith("b/"):
@@ -157,15 +145,9 @@ def parse_added_lines(patch: str) -> dict[str, set[int]]:
             if match:
                 # A new hunk of the same file reopens content lines.
                 completed_hunk = False
-                if path is None:
-                    # A deletion hunk has no new-file lines to measure.
-                    remaining_old = int(match.group(2) or "1")
-                    remaining_new = int(match.group(4) or "1")
-                    new_line = int(match.group(3))
-                else:
-                    remaining_old = int(match.group(2) or "1")
-                    remaining_new = int(match.group(4) or "1")
-                    new_line = int(match.group(3))
+                remaining_old = int(match.group(2) or "1")
+                remaining_new = int(match.group(4) or "1")
+                new_line = int(match.group(3))
             continue
         if line.startswith("\\"):
             continue
@@ -227,19 +209,207 @@ def _arc_set(record: dict[str, object], key: str, path: str) -> set[tuple[int, i
     return arcs
 
 
+def _span(node: ast.AST) -> tuple[int, int] | None:
+    start = getattr(node, "lineno", None)
+    end = getattr(node, "end_lineno", None)
+    if type(start) is int and type(end) is int:
+        return (start, end)
+    return None
+
+
+def _classify_added(
+    path: str,
+    source: bytes,
+    added: set[int],
+    executed: set[int],
+    missing_lines: set[int],
+) -> tuple[set[int], set[int], set[int]]:
+    """Split added lines into (covered, uncovered, excluded).
+
+    Excluded means provably non-executable in the head source.
+    Unclassified code lines are uncovered unless they continue an
+    executed statement outside any deferred sub-expression.
+    """
+    try:
+        encoding, _ = tokenize.detect_encoding(io.BytesIO(source).readline)
+        text = source.decode(encoding)
+        tree = ast.parse(text, filename=path)
+    except (SyntaxError, UnicodeDecodeError, LookupError, ValueError) as error:
+        raise ValueError(f"changed package file does not parse at head: {path}") from error
+    source_lines = text.splitlines()
+
+    code_lines: set[int] = set()
+    non_code = {
+        token.COMMENT,
+        token.NL,
+        token.NEWLINE,
+        token.INDENT,
+        token.DEDENT,
+        token.ENCODING,
+        token.ENDMARKER,
+    }
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            if tok.type not in non_code:
+                code_lines.update(range(tok.start[0], tok.end[0] + 1))
+    except (tokenize.TokenError, IndentationError, SyntaxError) as error:
+        raise ValueError(f"changed package file does not tokenize at head: {path}") from error
+
+    future_annotations = any(
+        isinstance(node, ast.ImportFrom)
+        and node.module == "__future__"
+        and any(alias.name == "annotations" for alias in node.names)
+        for node in tree.body
+    )
+
+    excluded_spans: list[tuple[int, int]] = []
+    deferred_spans: list[tuple[int, int]] = []
+    statements: list[tuple[int, int, int]] = []  # (span start, span end, coverage start)
+
+    def add_span(spans: list[tuple[int, int]], node: ast.AST | None) -> None:
+        if node is not None:
+            span = _span(node)
+            if span is not None:
+                spans.append(span)
+
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            and node.body
+        ):
+            first = node.body[0]
+            if (
+                isinstance(first, ast.Expr)
+                and isinstance(first.value, ast.Constant)
+                and isinstance(first.value.value, str)
+            ):
+                add_span(excluded_spans, first)
+        if isinstance(node, ast.If):
+            test = node.test
+            is_type_checking = (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
+                isinstance(test, ast.Attribute)
+                and test.attr == "TYPE_CHECKING"
+                and isinstance(test.value, ast.Name)
+                and test.value.id == "typing"
+            )
+            if is_type_checking:
+                excluded_spans.append((node.lineno, node.lineno))
+                for stmt in node.body:
+                    add_span(excluded_spans, stmt)
+        if isinstance(node, (ast.Global, ast.Nonlocal)):
+            add_span(excluded_spans, node)
+        if isinstance(node, ast.Lambda):
+            add_span(deferred_spans, node.body)
+        elif isinstance(node, ast.IfExp):
+            add_span(deferred_spans, node.body)
+            add_span(deferred_spans, node.orelse)
+        elif isinstance(node, ast.BoolOp):
+            for value in node.values[1:]:
+                add_span(deferred_spans, value)
+        elif isinstance(node, ast.Assert):
+            add_span(deferred_spans, node.msg)
+        elif isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
+            add_span(deferred_spans, node.elt)
+        elif isinstance(node, ast.DictComp):
+            add_span(deferred_spans, node.key)
+            add_span(deferred_spans, node.value)
+        elif isinstance(node, ast.comprehension):
+            for condition in node.ifs:
+                add_span(deferred_spans, condition)
+        elif isinstance(node, ast.ExceptHandler):
+            add_span(deferred_spans, node.type)
+        elif isinstance(node, ast.match_case):
+            add_span(deferred_spans, node.pattern)
+            add_span(deferred_spans, node.guard)
+        elif isinstance(node, ast.AnnAssign):
+            if future_annotations:
+                add_span(excluded_spans, node.annotation)
+            else:
+                # Local annotations never evaluate; module/class
+                # ones do, but the fail direction is one unit.
+                add_span(deferred_spans, node.annotation)
+        if future_annotations and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            args = node.args
+            for arg in [*args.posonlyargs, *args.args, *args.kwonlyargs]:
+                add_span(excluded_spans, arg.annotation)
+            if args.vararg is not None:
+                add_span(excluded_spans, args.vararg.annotation)
+            if args.kwarg is not None:
+                add_span(excluded_spans, args.kwarg.annotation)
+            add_span(excluded_spans, node.returns)
+        if _TYPE_ALIAS is not None and isinstance(node, _TYPE_ALIAS):
+            add_span(deferred_spans, node.value)
+        if isinstance(node, ast.stmt):
+            span = _span(node)
+            if span is None:
+                continue
+            start, end = span
+            coverage_start = start
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                for decorator in node.decorator_list:
+                    deco_span = _span(decorator)
+                    if deco_span is not None:
+                        start = min(start, deco_span[0])
+                        coverage_start = min(coverage_start, deco_span[0])
+            statements.append((start, end, coverage_start))
+    # Comprehension generators after the first are deferred too; the
+    # outermost iterable evaluates with the enclosing statement.
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            for generator in node.generators[1:]:
+                add_span(deferred_spans, generator.iter)
+                add_span(deferred_spans, generator.target)
+
+    def in_spans(line: int, spans: list[tuple[int, int]]) -> bool:
+        return any(start <= line <= end for start, end in spans)
+
+    covered: set[int] = set()
+    uncovered: set[int] = set()
+    excluded: set[int] = set()
+    for line in sorted(added):
+        if line not in code_lines or in_spans(line, excluded_spans):
+            excluded.add(line)
+        elif line in executed:
+            covered.add(line)
+        elif line in missing_lines:
+            uncovered.add(line)
+        elif 1 <= line <= len(source_lines) and _CLAUSE_HEADER.match(
+            source_lines[line - 1].strip()
+        ):
+            # else:/try:/finally: headers are unrecorded by coverage
+            # and redirect existing bodies; count them uncovered.
+            uncovered.add(line)
+        elif in_spans(line, deferred_spans):
+            uncovered.add(line)
+        else:
+            enclosing = [stmt for stmt in statements if stmt[0] <= line <= stmt[1]]
+            if not enclosing:
+                uncovered.add(line)
+                continue
+            # Innermost statement wins; its first line is the unit
+            # coverage.py records for the whole statement.
+            _start, _end, coverage_start = min(
+                enclosing, key=lambda stmt: (stmt[1] - stmt[0], -stmt[0])
+            )
+            if line == coverage_start:
+                uncovered.add(line)
+            elif coverage_start in executed:
+                covered.add(line)
+            else:
+                uncovered.add(line)
+    return covered, uncovered, excluded
+
+
 def evaluate(repo: Path, base_ref: str, head_ref: str, coverage_raw: bytes) -> DiffCoverage:
     """Measure changed-unit coverage from git diff and coverage JSON evidence."""
-    # Reuse the exact-floor validator: branch coverage and positive,
-    # self-consistent totals are prerequisites for diff evidence too.
-    coverage_gate.CoverageTotals.from_report(coverage_raw)
+    base = _resolve(repo, base_ref, "base")
+    head = _resolve(repo, head_ref, "head")
+    roster = coverage_gate.package_roster(repo, head, PACKAGE)
+    coverage_gate.CoverageTotals.from_report(coverage_raw, expected_files=roster)
     report = decode_json(coverage_raw)
     if not isinstance(report, dict) or not isinstance(report.get("files"), dict):
         raise ValueError("coverage JSON has no per-file evidence")
     files = report["files"]
-    if not files:
-        raise ValueError("coverage JSON per-file evidence is empty")
-    base = _resolve(repo, base_ref, "base")
-    head = _resolve(repo, head_ref, "head")
     patch = _git(
         repo,
         "diff",
@@ -247,6 +417,7 @@ def evaluate(repo: Path, base_ref: str, head_ref: str, coverage_raw: bytes) -> D
         "--no-color",
         "--no-ext-diff",
         "--no-textconv",
+        "--text",
         "--find-renames",
         base,
         head,
@@ -255,6 +426,7 @@ def evaluate(repo: Path, base_ref: str, head_ref: str, coverage_raw: bytes) -> D
     )
     added = parse_added_lines(patch)
     covered_lines = executable_lines = covered_branches = branch_arcs = 0
+    excluded_total = 0
     missing: list[str] = []
     for path, lines in sorted(added.items()):
         record = files.get(path)
@@ -264,21 +436,39 @@ def evaluate(repo: Path, base_ref: str, head_ref: str, coverage_raw: bytes) -> D
         missing_lines = _line_set(record, "missing_lines", path)
         if executed & missing_lines:
             raise ValueError(f"coverage lines for {path} are both executed and missing")
-        changed = lines & (executed | missing_lines)
-        covered = changed & executed
+        source = coverage_gate.git_bytes(repo, "show", f"{head}:{path}")
+        line_count = len(source.splitlines())
+        classified = executed | missing_lines
+        if classified and max(classified) > line_count:
+            raise ValueError(
+                f"coverage lines for {path} exceed the head source "
+                f"({max(classified)} > {line_count}); stale evidence"
+            )
+        if lines and max(lines) > line_count:
+            raise ValueError(f"diff added lines for {path} exceed the head source")
+        covered, uncovered, excluded = _classify_added(path, source, lines, executed, missing_lines)
+        changed = covered | uncovered
         executed_arcs = _arc_set(record, "executed_branches", path)
         missing_arcs = _arc_set(record, "missing_branches", path)
         if executed_arcs & missing_arcs:
             raise ValueError(f"coverage branches for {path} are both executed and missing")
+        for arc in executed_arcs | missing_arcs:
+            if arc[0] > line_count or abs(arc[1]) > line_count + 1:
+                raise ValueError(f"coverage arc {arc} for {path} exceeds the head source")
         changed_arcs = {arc for arc in executed_arcs | missing_arcs if arc[0] in changed}
         covered_arcs = changed_arcs & executed_arcs
         executable_lines += len(changed)
         covered_lines += len(covered)
         branch_arcs += len(changed_arcs)
         covered_branches += len(covered_arcs)
-        missing.extend(f"{path}:{line}" for line in sorted(changed - covered))
+        excluded_total += len(excluded)
         missing.extend(
-            f"{path}:{source}->{target}" for source, target in sorted(changed_arcs - covered_arcs)
+            f"{path}:{line}" + (" (unclassified)" if line not in missing_lines else "")
+            for line in sorted(uncovered)
+        )
+        missing.extend(
+            f"{path}:{source_line}->{target}"
+            for source_line, target in sorted(changed_arcs - covered_arcs)
         )
     return DiffCoverage(
         base=base,
@@ -288,6 +478,7 @@ def evaluate(repo: Path, base_ref: str, head_ref: str, coverage_raw: bytes) -> D
         covered_branches=covered_branches,
         branch_arcs=branch_arcs,
         missing=tuple(missing),
+        excluded_lines=excluded_total,
     )
 
 

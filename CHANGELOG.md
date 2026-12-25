@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 292, wave-19 repairs 2: diff-gate denominator integrity — 2026-12-25)
+
+- BH19-2/3/4/8/9/12/13/14/27/28/29: the diff-coverage gate's
+  denominator can no longer be shaped by the diff author. Every
+  added package line is a denominator unit unless provably
+  non-executable (blank/comment/docstring/TYPE_CHECKING/future
+  annotation/global, counted and stated as excluded);
+  continuation, pragma, and coverage-config-excluded lines count
+  uncovered unless they continue an executed statement outside a
+  deferred sub-expression. The diff is taken with `--text`
+  (`.gitattributes` binary markers cannot erase hunks), space-
+  bearing filenames parse, git config/attribute environment is
+  pinned to `/dev/null`, and PR diffs base on the merge-base
+  instead of main's head. Coverage evidence is roster-bound to
+  the head tree's package files in both gates (fake, omitted,
+  or stale records fail closed), and the head-tree census
+  refuses symlinks, gitlinks, and non-Python payloads in the
+  package. A pin test freezes the coverage configuration so
+  `exclude_lines` cannot deflate the whole-suite floor.
+
 ### Fixed (cycle 291, wave-19 repairs 1: BH19-1 + BH19-17 — 2026-12-25)
 
 - BH19-1: the diff-coverage gate no longer errors on a package

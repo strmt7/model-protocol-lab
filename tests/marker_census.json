@@ -548,7 +548,7 @@
       "file_noqa_ruff_coded": 0,
       "noqa": 407,
       "nosec": 5,
-      "pragma_no_cover": 14,
+      "pragma_no_cover": 15,
       "skipcq": 0,
       "type_ignore": 350
     },

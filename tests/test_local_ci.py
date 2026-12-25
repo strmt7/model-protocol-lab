@@ -216,11 +216,18 @@ class LocalExecutionTests(unittest.TestCase):
             _process(),
         ]
         if diff_result is None:
-            diff_result = diff_coverage_gate.DiffCoverage(OTHER, SHA, 9, 10, 0, 0, ())
+            diff_result = diff_coverage_gate.DiffCoverage(
+                OTHER, SHA, 9, 10, 0, 0, (), excluded_lines=3
+            )
         with (
             patch.object(local_ci, "_toolchain", return_value=True),
             patch.object(self.runner, "require_clean", return_value=True),
             patch.object(self.runner, "command", side_effect=commands) as observed,
+            patch.object(
+                local_ci.coverage_gate,
+                "package_roster",
+                return_value=frozenset({"model_protocol_lab/example.py"}),
+            ),
             patch.object(
                 local_ci.diff_coverage_gate, "evaluate", return_value=diff_result
             ) as evaluate,
@@ -261,6 +268,8 @@ class LocalExecutionTests(unittest.TestCase):
         self.assertEqual(self.lane.receipt()["status"], "pass")
         self.assertEqual(self.lane.evidence[-2]["percent_covered"], 95)
         self.assertEqual(self.lane.evidence[-1]["total_units"], 10)
+        # The receipt states the provably-non-executable exclusions too.
+        self.assertEqual(self.lane.evidence[-1]["excluded_lines"], 3)
 
     def test_diff_coverage_failure_blocks_suite_lane(self):
         self._invoke_suite(
@@ -291,6 +300,11 @@ class LocalExecutionTests(unittest.TestCase):
             patch.object(local_ci, "_toolchain", return_value=True),
             patch.object(self.runner, "require_clean", return_value=True),
             patch.object(self.runner, "command", side_effect=commands),
+            patch.object(
+                local_ci.coverage_gate,
+                "package_roster",
+                return_value=frozenset({"model_protocol_lab/example.py"}),
+            ),
             patch.object(
                 local_ci.diff_coverage_gate, "evaluate", side_effect=ValueError("bad diff")
             ),

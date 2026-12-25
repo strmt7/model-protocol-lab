@@ -13,11 +13,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tools import diff_coverage_gate, local_ci
+from tools import coverage_gate, diff_coverage_gate, local_ci
 
 
 class DiffCoverageGitResolutionTests(unittest.TestCase):
-    """diff_coverage_gate._git resolves git absolute or refuses."""
+    """diff gate git (shared coverage_gate.git_bytes) resolves absolute or refuses."""
 
     def test_missing_git_fails_closed(self) -> None:
         """Purpose: no git on the child PATH is a named refusal
@@ -25,7 +25,7 @@ class DiffCoverageGitResolutionTests(unittest.TestCase):
         Outputs: ValueError naming the missing executable.
         """
         with (
-            patch.object(diff_coverage_gate.shutil, "which", return_value=None),
+            patch.object(coverage_gate.shutil, "which", return_value=None),
             self.assertRaisesRegex(ValueError, "git executable not found"),
         ):
             diff_coverage_gate._git(Path("."), "rev-parse", "HEAD")
@@ -35,10 +35,10 @@ class DiffCoverageGitResolutionTests(unittest.TestCase):
         Inputs: which returns /usr/bin/git; subprocess.run captured
         Outputs: argv[0] is /usr/bin/git, never the bare name.
         """
-        completed = subprocess.CompletedProcess([], 0, stdout="abc\n", stderr="")
+        completed = subprocess.CompletedProcess([], 0, stdout=b"abc\n", stderr=b"")
         with (
-            patch.object(diff_coverage_gate.shutil, "which", return_value="/usr/bin/git"),
-            patch.object(diff_coverage_gate.subprocess, "run", return_value=completed) as run,
+            patch.object(coverage_gate.shutil, "which", return_value="/usr/bin/git"),
+            patch.object(coverage_gate.subprocess, "run", return_value=completed) as run,
         ):
             self.assertEqual(diff_coverage_gate._git(Path("repo"), "rev-parse"), "abc\n")
         self.assertEqual(run.call_args.args[0][0], "/usr/bin/git")

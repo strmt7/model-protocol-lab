@@ -71,8 +71,8 @@ coverage report --fail-under=95          # rounded display of combined coverage
 coverage_receipt="$(mktemp)"
 trap 'rm -- "$coverage_receipt"' EXIT
 coverage json -o "$coverage_receipt"
-python tools/coverage_gate.py "$coverage_receipt" # apply the exact 95% floor
-python tools/diff_coverage_gate.py "$coverage_receipt" --base "$(git merge-base HEAD origin/main)" # CI uses PR base or push previous head; at least 90% changed executable lines/arcs, zero denominator stated
+python tools/coverage_gate.py "$coverage_receipt" --repo . --head HEAD # exact 95% floor, roster bound to HEAD
+python tools/diff_coverage_gate.py "$coverage_receipt" --base "$(git merge-base HEAD origin/main)" # CI diffs PRs from the merge-base, pushes from the previous head; at least 90% of changed units (unclassified added lines count uncovered, provably non-executable excluded and stated), zero denominator stated
 python -m pytest -q                      # same suite, for iteration only
 pip-audit --desc                         # CI dependency-audit job
 python tools/lock_hash_truth.py --check  # CI lock hash-truth job

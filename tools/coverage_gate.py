@@ -1,10 +1,25 @@
 #!/usr/bin/env python3
-"""Check the exact combined statement and branch coverage against 95%."""
+"""Check the exact combined statement and branch coverage against 95%.
+
+The totals are recomputed from the per-file evidence, never trusted.
+With ``--repo``/``--head`` the evidence roster is also bound to the
+package at that commit: the per-file keys must name exactly the
+package ``.py`` files present at head, so a fake-only, diluted, or
+omitting report is an evidence error, not a pass. Non-regular or
+non-Python payloads under the package (symlink, gitlink, bytecode,
+archive) are refused while computing that roster, because they are
+importable code the coverage evidence cannot name.
+"""
 
 from __future__ import annotations
 
 import argparse
+import os
+import re
+import shutil
+import subprocess  # nosec B404 -- subprocess is this tool's purpose; calls audited
 import sys
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -15,6 +30,119 @@ else:
     from json_input import decode_json
 
 MINIMUM = 95
+PACKAGE = "model_protocol_lab"
+_PACKAGE_ALLOWLIST = frozenset({f"{PACKAGE}/py.typed"})
+_GIT_ENV_OVERRIDES = frozenset(
+    {
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_ATTR_SOURCE",
+        "GIT_COMMON_DIR",
+        "GIT_CONFIG",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_SYSTEM",
+        "GIT_DIR",
+        "GIT_GRAFT_FILE",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_PREFIX",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_SHALLOW_FILE",
+        "GIT_WORK_TREE",
+    }
+)
+
+
+def git_env() -> dict[str, str]:
+    """Return an environment that cannot redirect git's evidence reads."""
+    return {
+        **{key: value for key, value in os.environ.items() if key not in _GIT_ENV_OVERRIDES},
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_SYSTEM": "/dev/null",
+        "GIT_NO_REPLACE_OBJECTS": "1",
+    }
+
+
+def git_bytes(repo: Path, *args: str) -> bytes:
+    """Run git in ``repo`` and return stdout bytes, failing closed.
+
+    The environment cannot redirect the read (see ``git_env``), and
+    the diff prefix options are pinned so repo-local config cannot
+    rename the ``a/``/``b/`` prefixes the diff parser expects.
+    """
+    env = git_env()
+    git_bin = shutil.which("git", path=env.get("PATH"))
+    if git_bin is None:
+        raise ValueError("git executable not found on PATH")
+    try:
+        # Absolute git, internally built argv; the repo path is the
+        # operator's checkout, one argv element after -C.
+        run = subprocess.run(  # nosec B603 -- fixed argv, shell disabled
+            [
+                git_bin,
+                "-C",
+                str(repo),
+                "-c",
+                "core.quotePath=false",
+                "-c",
+                "diff.mnemonicPrefix=false",
+                "-c",
+                "diff.noprefix=false",
+                *args,
+            ],
+            env=env,
+            capture_output=True,
+            timeout=120,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError(f"git could not read the evidence ({type(error).__name__})") from None
+    if run.returncode:
+        raise ValueError("git could not resolve the diff base/head evidence")
+    return run.stdout
+
+
+def package_roster(repo: Path, head: str, package: str = PACKAGE) -> frozenset[str]:
+    """Return the package ``.py`` paths at ``head``, refusing payloads.
+
+    Every tree entry under the package must be a regular file: a
+    symlink, gitlink, or non-Python payload (bytecode, extension,
+    archive) is importable code the coverage evidence cannot name,
+    so its presence is an evidence error rather than a zero
+    denominator. ``py.typed`` is the one allowlisted non-Python file.
+    """
+    raw = git_bytes(repo, "ls-tree", "-r", "-z", head, "--", package)
+    roster: set[str] = set()
+    for entry in raw.split(b"\0"):
+        if not entry:
+            continue
+        meta, _, path_bytes = entry.partition(b"\t")
+        parts = meta.split(b" ")
+        if len(parts) != 3:
+            raise ValueError("git tree entry is malformed")
+        mode = parts[0].decode("ascii", "replace")
+        kind = parts[1].decode("ascii", "replace")
+        try:
+            path = path_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            raise ValueError("package path is not UTF-8") from None
+        if mode == "120000":
+            raise ValueError(f"symlink under the package is unmeasured code: {path}")
+        if mode == "160000" or kind == "commit":
+            raise ValueError(f"gitlink under the package is unmeasured code: {path}")
+        if mode not in {"100644", "100755"} or kind != "blob":
+            raise ValueError(f"non-regular entry under the package: {path} ({mode} {kind})")
+        if path in _PACKAGE_ALLOWLIST:
+            continue
+        if not path.startswith(f"{package}/") or not path.endswith(".py"):
+            raise ValueError(f"non-Python payload under the package: {path}")
+        roster.add(path)
+    if not roster:
+        raise ValueError("package roster at head is empty")
+    return frozenset(roster)
 
 
 @dataclass(frozen=True)
@@ -27,8 +155,15 @@ class CoverageTotals:
     num_branches: int
 
     @classmethod
-    def from_report(cls, raw: bytes) -> CoverageTotals:
-        """Read and validate the statement and branch denominators."""
+    def from_report(
+        cls, raw: bytes, expected_files: Collection[str] | None = None
+    ) -> CoverageTotals:
+        """Read and validate the statement and branch denominators.
+
+        When ``expected_files`` is given (the package roster at the
+        measured head), the report's per-file keys must equal it
+        exactly: fabricated, extra, or omitted files refuse.
+        """
         report = decode_json(raw)
         if not isinstance(report, dict):
             raise ValueError("coverage report must be a JSON object")
@@ -53,6 +188,15 @@ class CoverageTotals:
         files = report.get("files")
         if not isinstance(files, dict) or not files:
             raise ValueError("coverage JSON has no per-file evidence")
+        if expected_files is not None and any(not isinstance(path, str) for path in files):
+            raise ValueError("coverage per-file evidence is malformed")
+        if expected_files is not None and set(files) != set(expected_files):
+            extra = sorted(set(files) - set(expected_files))[:5]
+            absent = sorted(set(expected_files) - set(files))[:5]
+            raise ValueError(
+                "coverage roster does not match the package at head "
+                f"(extra {extra}, absent {absent})"
+            )
         recomputed = [0, 0, 0, 0]
         for path, record in files.items():
             if not isinstance(path, str) or not path or not isinstance(record, dict):
@@ -124,35 +268,52 @@ class CoverageTotals:
         return 100 * self.covered >= MINIMUM * self.total
 
 
+_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*\Z")
+
+
+def resolve_commit(repo: Path, ref: str, label: str) -> str:
+    """Resolve ``ref`` to a full commit SHA, refusing unsafe spellings."""
+    if not _REF.fullmatch(ref) or ".." in ref or ref.endswith(("/", ".", ".lock")):
+        raise ValueError(f"{label} is not a safe git ref")
+    resolved = (
+        git_bytes(repo, "rev-parse", "--verify", f"{ref}^{{commit}}")
+        .decode("ascii", "replace")
+        .strip()
+    )
+    if not re.fullmatch(r"[0-9a-f]{40}", resolved):
+        raise ValueError(f"{label} did not resolve to a commit")
+    return resolved
+
+
 def main(argv: list[str] | None = None) -> int:
     """Report the measured ratio and return its exact gate result.
 
-    Parameters
-    ----------
-    argv
-        Command-line arguments, or None to read the process arguments.
-
-    Returns
-    -------
-    int
-        Zero when the exact coverage ratio meets the minimum, one when it falls short,
-        or two when evidence is unreadable or invalid.
-
-    Raises
-    ------
-    SystemExit
-        Argparse handles help or a usage error.
+    With ``--repo``/``--head`` the report roster is bound to the
+    package files at that head; without them the verdict is over
+    the report's self-declared roster and says so.
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path, help="coverage.py JSON report")
+    parser.add_argument("--repo", type=Path, help="repository root for roster binding")
+    parser.add_argument("--head", help="head commit or ref for roster binding")
     args = parser.parse_args(argv)
+    if (args.repo is None) != (args.head is None):
+        print("Coverage evidence error: --repo and --head must be given together", file=sys.stderr)
+        return 2
     try:
-        totals = CoverageTotals.from_report(args.report.read_bytes())
+        expected: frozenset[str] | None = None
+        if args.repo is not None:
+            expected = package_roster(args.repo, resolve_commit(args.repo, args.head, "head"))
+        totals = CoverageTotals.from_report(args.report.read_bytes(), expected_files=expected)
     except (OSError, ValueError, RecursionError) as error:
         print(f"Coverage evidence error: {error}", file=sys.stderr)
         return 2
     result = "passed" if totals.passes else "failed"
-    print(f"Exact {MINIMUM}% coverage gate {result} ({totals.covered}/{totals.total} covered)")
+    bound = "roster bound to head" if expected is not None else "roster UNBOUND"
+    print(
+        f"Exact {MINIMUM}% coverage gate {result} "
+        f"({totals.covered}/{totals.total} covered; {bound})"
+    )
     return 0 if totals.passes else 1
 
 

@@ -133,7 +133,8 @@ class ReadinessRehearsalWiringTests(unittest.TestCase):
             "coverage run -m unittest discover -s tests -t .",
             "coverage report --fail-under=95",
             'coverage json -o "$RUNNER_TEMP/coverage.json"',
-            'python .rehearsal-policy/tools/coverage_gate.py "$RUNNER_TEMP/coverage.json"',
+            'python .rehearsal-policy/tools/coverage_gate.py "$RUNNER_TEMP/coverage.json" '
+            '--repo . --head "$CANDIDATE_SHA"',
             "python -m pip install --require-hashes -r tools/requirements/pip-setuptools.txt",
             "python -m pip install --require-hashes -r tools/requirements/audit.txt",
             "pip-audit --desc",

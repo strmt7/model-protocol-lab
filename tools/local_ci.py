@@ -525,7 +525,10 @@ def _suite(runner: Runner, lane: Lane, diff_base: str | None = None) -> None:
     if report is None or report.returncode:
         return
     try:
-        totals = coverage_gate.CoverageTotals.from_report(path.read_bytes())
+        totals = coverage_gate.CoverageTotals.from_report(
+            path.read_bytes(),
+            expected_files=coverage_gate.package_roster(runner.source, runner.sha),
+        )
     except (OSError, ValueError, RecursionError):
         lane.add(
             "precise coverage floor", "missing", reason="invalid branch and statement evidence"
@@ -562,6 +565,7 @@ def _suite(runner: Runner, lane: Lane, diff_base: str | None = None) -> None:
         branch_arcs=diff.branch_arcs,
         covered_units=diff.covered,
         total_units=diff.total,
+        excluded_lines=diff.excluded_lines,
         missing=list(diff.missing[:50]),
         missing_omitted=max(0, len(diff.missing) - 50),
     )
