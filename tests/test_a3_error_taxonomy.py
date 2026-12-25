@@ -8017,82 +8017,212 @@ def _live_sites(module: str) -> list[tuple[str, str, str, str]]:
     return sites
 
 
-def _evasive_raises(module: str) -> list[tuple[int, str]]:
-    """Raise forms that evade the census (BH18-4), as (lineno, form).
+def _const_str(node: ast.expr) -> str | None:
+    """Constant-fold a string expression, or None if not constant."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _const_str(node.left), _const_str(node.right)
+        return left + right if left is not None and right is not None else None
+    if isinstance(node, ast.JoinedStr):
+        parts = []
+        for value in node.values:
+            part = _const_str(value.value if isinstance(value, ast.FormattedValue) else value)
+            if part is None:
+                return None
+            parts.append(part)
+        return "".join(parts)
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "join"
+        and node.args
+        and isinstance(node.args[0], (ast.List, ast.Tuple))
+    ):
+        separator = _const_str(node.func.value)
+        parts = [_const_str(element) for element in node.args[0].elts]
+        if separator is not None and all(part is not None for part in parts):
+            return separator.join(part for part in parts if part is not None)
+    return None
 
-    Alias bindings (``E = ValueError`` then ``raise E(...)``),
-    instance variables (``e = Family(...); raise e``), and dynamic
-    ``type(...)`` construction can all smuggle an unclassified
-    ValueError-family raise past the call-to-Name census. The scan
-    is flow-insensitive per module: any name ever bound to a tracked
-    class (or to an instance of one) is tainted, and raising a
-    tainted name — called or bare — is evasive. Legitimate code
-    raises families by their imported names, which the census
-    counts; taint therefore has no false positives in this tree.
+
+def _evasive_raises_in_source(source: str, module: str) -> list[tuple[int, str]]:
+    """Raise forms that evade the census, as (lineno, form) — BH19-20.
+
+    Closure rule, not form enumeration (BH18-4 enumerated forms and
+    nine more survived): any ``Raise`` whose exception subtree
+    contains a tracked-class reference — a family, ``LabValueError``,
+    ``ValueError``, or a reparented private, by bare name, by
+    attribute, by constant-folded ``getattr``, or through a tainted
+    name — and is not exactly a census-counted form (a call to the
+    bare tracked name, ``builtins.<tracked>(...)``, or the bare
+    tracked name itself) is evasive. Taint propagates flow-
+    insensitively through every binding form: import aliases from
+    any module, assignments (tuple/starred/container/attribute/
+    subscript targets), walrus, for/comprehension targets, with-as,
+    the specific parameter whose default is tracked, containers and
+    subscripts, conditionals, and helper functions that return a
+    tracked class or instance (the function name is tainted). A new
+    subclass of a tracked/tainted base is evasive in itself —
+    except core.py's own taxonomy definitions and the two
+    enumerated reparented privates in their home modules — and its
+    name is tainted, so raising it flags even past the class rule.
+    Re-raising a caught exception (``except ValueError as e: raise
+    e``) is not taint: the instance was classified where it was
+    first raised, and the census counts that site.
     """
-    tree = ast.parse((PKG / module).read_text(encoding="utf-8"))
+    tree = ast.parse(source)
     tracked = set(FAMILIES) | {"ValueError", "LabValueError"}
+    reparented = {"_ContractError", "_ManifestDuplicateField"}
+    exempt_subclasses = {("core.py", name) for name in tracked} | {
+        ("pack.py", "_ManifestDuplicateField"),
+        ("template_contract.py", "_ContractError"),
+    }
     tainted: set[str] = set()
     evasive: list[tuple[int, str]] = []
+    nodes = list(ast.walk(tree))
 
-    def _tracked_ref(node: ast.expr) -> bool:
+    def is_ref(node: ast.AST) -> bool:
         if isinstance(node, ast.Name):
-            return node.id in tracked or node.id in tainted
+            return node.id in tracked or node.id in reparented or node.id in tainted
+        if isinstance(node, ast.Attribute):
+            return node.attr in tracked or node.attr in reparented
         return (
-            isinstance(node, ast.Attribute)
-            and isinstance(node.value, ast.Name)
-            and node.value.id == "builtins"
-            and node.attr in tracked
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "getattr"
+            and len(node.args) >= 2
+            and _const_str(node.args[1]) in tracked | reparented
         )
 
-    # Two passes: collect taint from every assignment, then judge
-    # raises (flow-insensitive; order in the file does not matter).
-    for node in ast.walk(tree):
-        targets: list[ast.expr] = []
-        value: ast.expr | None = None
-        if isinstance(node, ast.Assign):
-            targets, value = list(node.targets), node.value
-        elif isinstance(node, ast.AnnAssign) and node.value is not None:
-            targets, value = [node.target], node.value
-        if value is None:
-            continue
-        instance = isinstance(value, ast.Call) and _tracked_ref(value.func)
-        if _tracked_ref(value) or instance:
-            for target in targets:
-                if isinstance(target, ast.Name) and target.id not in tracked:
-                    tainted.add(target.id)
-    # Import aliases of tracked classes (``from builtins import
-    # ValueError as VE``) taint their local name the same way.
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module == "builtins":
-            for alias in node.names:
-                if alias.name in tracked and alias.asname:
-                    tainted.add(alias.asname)
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Raise) or node.exc is None:
-            continue
-        exc = node.exc
-        if isinstance(exc, ast.Name) and exc.id in tainted:
-            evasive.append((node.lineno, f"raise tainted name {exc.id}"))
-        elif isinstance(exc, ast.Call):
-            if isinstance(exc.func, ast.Name) and exc.func.id in tainted:
-                evasive.append((node.lineno, f"raise tainted call {exc.func.id}(...)"))
-            elif isinstance(exc.func, ast.Attribute) and exc.func.attr in tracked:
-                # ``raise builtins.ValueError(...)`` is counted by the
-                # census; any other module-attribute spelling of a
-                # tracked class (aliased builtins import included)
-                # evades it.
-                if not (isinstance(exc.func.value, ast.Name) and exc.func.value.id == "builtins"):
-                    evasive.append(
-                        (node.lineno, f"raise attribute form {ast.unparse(exc.func)}(...)")
+    def contains_ref(node: ast.AST) -> bool:
+        return any(is_ref(child) for child in ast.walk(node))
+
+    def taint_targets(target: ast.expr) -> bool:
+        """Taint every name a binding target binds; True if any new."""
+        added = False
+        for child in ast.walk(target):
+            name = None
+            if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Store):
+                name = child.id
+            elif isinstance(child, ast.Attribute) and isinstance(child.ctx, ast.Store):
+                # ``obj.x = ValueError``: taint the base, so raising
+                # anything through it is seen.
+                base = child.value
+                while isinstance(base, (ast.Attribute, ast.Subscript)):
+                    base = base.value
+                if isinstance(base, ast.Name):
+                    name = base.id
+            elif isinstance(child, ast.Subscript) and isinstance(child.ctx, ast.Store):
+                base = child.value
+                while isinstance(base, (ast.Attribute, ast.Subscript)):
+                    base = base.value
+                if isinstance(base, ast.Name):
+                    name = base.id
+            if name is not None and name not in tracked and name not in tainted:
+                tainted.add(name)
+                added = True
+        return added
+
+    # Fixpoint: taint only grows, so this terminates; each pass
+    # propagates one more binding hop (alias of an alias, helper
+    # returning a helper's tracked result, subclass of a subclass).
+    changed = True
+    while changed:
+        changed = False
+        for node in nodes:
+            if isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    if (
+                        alias.name in tracked | reparented
+                        and alias.asname
+                        and alias.asname not in tainted
+                    ):
+                        tainted.add(alias.asname)
+                        changed = True
+            elif isinstance(node, ast.ClassDef):
+                if any(contains_ref(base) for base in node.bases) and (node.name not in tainted):
+                    tainted.add(node.name)
+                    changed = True
+            elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+                targets = list(node.targets) if isinstance(node, ast.Assign) else [node.target]
+                if node.value is not None and contains_ref(node.value):
+                    for target in targets:
+                        changed = taint_targets(target) or changed
+            elif isinstance(node, ast.NamedExpr):
+                if contains_ref(node.value):
+                    changed = taint_targets(node.target) or changed
+            elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+                if contains_ref(node.iter):
+                    changed = taint_targets(node.target) or changed
+            elif isinstance(node, (ast.With, ast.AsyncWith)):
+                for item in node.items:
+                    if item.optional_vars is not None and contains_ref(item.context_expr):
+                        changed = taint_targets(item.optional_vars) or changed
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                arguments = node.args
+                positional = [*arguments.posonlyargs, *arguments.args]
+                defaults = [None] * (len(positional) - len(arguments.defaults)) + list(
+                    arguments.defaults
+                )
+                for argument, default in zip(positional, defaults, strict=True):
+                    if (
+                        default is not None
+                        and contains_ref(default)
+                        and argument.arg not in tainted
+                    ):
+                        tainted.add(argument.arg)
+                        changed = True
+                for argument, default in zip(
+                    arguments.kwonlyargs, arguments.kw_defaults, strict=True
+                ):
+                    if (
+                        default is not None
+                        and contains_ref(default)
+                        and argument.arg not in tainted
+                    ):
+                        tainted.add(argument.arg)
+                        changed = True
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    returns_tracked = any(
+                        isinstance(child, ast.Return)
+                        and child.value is not None
+                        and contains_ref(child.value)
+                        for child in ast.walk(node)
                     )
-            elif (
-                isinstance(exc.func, ast.Call)
-                and isinstance(exc.func.func, ast.Name)
-                and exc.func.func.id == "type"
-            ):
-                evasive.append((node.lineno, "raise type(...)(...) dynamic class"))
-    return evasive
+                    if returns_tracked and node.name not in tainted:
+                        tainted.add(node.name)
+                        changed = True
+
+    for node in nodes:
+        if isinstance(node, ast.ClassDef) and any(contains_ref(base) for base in node.bases):
+            if (module, node.name) not in exempt_subclasses:
+                evasive.append((node.lineno, f"new subclass {node.name} of a tracked base"))
+        elif isinstance(node, ast.Raise) and node.exc is not None:
+            exc = node.exc
+            counted = (
+                (
+                    isinstance(exc, ast.Call)
+                    and isinstance(exc.func, ast.Name)
+                    and exc.func.id in tracked | reparented
+                )
+                or (isinstance(exc, ast.Name) and exc.id in tracked | reparented)
+                or (
+                    isinstance(exc, ast.Call)
+                    and isinstance(exc.func, ast.Attribute)
+                    and isinstance(exc.func.value, ast.Name)
+                    and exc.func.value.id == "builtins"
+                    and exc.func.attr in tracked
+                )
+            )
+            if not counted and contains_ref(exc):
+                evasive.append((node.lineno, f"raise {ast.unparse(exc)[:80]}"))
+    return sorted(set(evasive))
+
+
+def _evasive_raises(module: str) -> list[tuple[int, str]]:
+    """Evasive raise forms in one package module (see the closure)."""
+    return _evasive_raises_in_source((PKG / module).read_text(encoding="utf-8"), module)
 
 
 def _handler_catches_valueerror(module: str, function: str) -> bool:
@@ -8642,6 +8772,47 @@ class TaxonomyShapeTests(unittest.TestCase):
             if evasive:
                 offenders[path.name] = evasive
         self.assertEqual(offenders, {}, "evasive ValueError-family raise forms remain")
+
+    def test_evasive_closure_detects_plants(self) -> None:
+        """BH19-20: the closure flags every evasion form, controls clean."""
+        plants = [
+            "from .core import LabValueError as _E\nraise _E('p')",
+            "from builtins import ValueError as _E\nraise _E('p')",
+            "class _MyErr(LabValueError): pass\nraise _MyErr('p')",
+            "raise (_E := ValueError)('p')",
+            "_E, = (ValueError,)\nraise _E('p')",
+            "raise [ValueError][0]('p')",
+            "raise getattr(builtins, 'ValueError')('p')",
+            "raise getattr(builtins, 'Value' + 'Error')('p')",
+            "def f(_E=ValueError): raise _E('p')",
+            "def f(*, _E=ValueError): raise _E('p')",
+            "for _E in (ValueError,): raise _E('p')",
+            "_D = {'e': ValueError}\nraise _D['e']('p')",
+            "_E = type('X', (LabValueError,), {})\nraise _E('p')",
+            "def _make(): return InvalidInputError('p')\nraise _make()",
+            "_E = InvalidInputError('p')\nraise _E",
+            "raise core.InvalidInputError('p')",
+            "_A = ValueError\n_B = _A\nraise _B('p')",
+            "raise (ValueError if flag else RuntimeError)('p')",
+        ]
+        for plant in plants:
+            with self.subTest(plant=plant.splitlines()[0]):
+                self.assertNotEqual(_evasive_raises_in_source(plant, "plant.py"), [])
+        controls = [
+            ("raise ValueError('p')", "plant.py"),
+            ("raise InvalidInputError('p')", "plant.py"),
+            ("raise _ContractError('p')", "template_contract.py"),
+            ("raise builtins.ValueError('p')", "plant.py"),
+            ("try:\n    pass\nexcept ValueError as e:\n    raise e", "plant.py"),
+            ("raise RuntimeError('p')", "plant.py"),
+            ("class LabValueError(ValueError): pass", "core.py"),
+            ("class InvalidInputError(LabValueError): pass", "core.py"),
+            ("class _ManifestDuplicateField(AdmissionError): pass", "pack.py"),
+            ("class _ContractError(ProtocolViolationError): pass", "template_contract.py"),
+        ]
+        for plant, module in controls:
+            with self.subTest(control=plant.splitlines()[0], module=module):
+                self.assertEqual(_evasive_raises_in_source(plant, module), [])
 
     def test_census_covers_every_module_with_sites(self) -> None:
         """BH18-10: EXPECTED denominator covers the whole package.

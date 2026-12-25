@@ -799,6 +799,9 @@ class SweepSensitivityTests(unittest.TestCase):
             for name in os.listdir(dest_dir)
             if name.startswith("experiments") and name.endswith(".py")
         )
+        # BH19-34: the family listing is a census denominator —
+        # an empty match would mutate nothing and pass vacuously.
+        assert fam_paths, "experiments family modules missing from the copied package"
         fam_src: dict[str, str] = {}
         for path in fam_paths:
             with open(path, encoding="utf-8") as handle:

@@ -202,10 +202,60 @@ class RecordHelperPinTests(unittest.TestCase):
         # mutant flips this discordant headline to insufficient.
         self.assertEqual(k.classify_headline(12, 6, 6, **kw), "discordant_asymmetric")
         self.assertEqual(k.classify_headline(12, 0, 6, **kw), "insufficient")
+        # BH19-36: wrong + incomplete exactly at min_j is still
+        # insufficient — the incomplete cells could reach the
+        # threshold, so below_threshold requires the strict sum
+        # below min_j (a <= mutant flips the first of these).
+        self.assertEqual(k.classify_headline(12, 3, 3, **kw), "insufficient")
+        self.assertEqual(k.classify_headline(12, 2, 3, **kw), "below_threshold")
         with self.assertRaises(ProtocolViolationError):
             k.classify_headline(3, 4, 0, **kw)
         with self.assertRaises(ProtocolViolationError):
             k.classify_headline(True, 0, 0, **kw)
+
+    def test_classify_headline_small_grid_oracle(self) -> None:
+        # BH19-36: exhaustive small grid against an independent
+        # restatement of the frozen guard, written from its spec:
+        # too many incomplete cells or too few control passes is
+        # insufficient evidence; wrong values at the threshold are
+        # discordant; none wrong is no discordance only when
+        # nothing is incomplete; otherwise the headline is below
+        # threshold only when even completing every incomplete
+        # cell as wrong could not reach the threshold.
+        def expected(
+            control_passes: int,
+            wrong: int,
+            incomplete: int,
+            *,
+            min_d: int,
+            min_j: int,
+            max_incomplete: int,
+        ) -> str:
+            if incomplete > max_incomplete or control_passes < min_d:
+                return "insufficient"
+            if wrong >= min_j:
+                return "discordant_asymmetric"
+            if wrong == 0:
+                return "no_discordance_observed" if incomplete == 0 else "insufficient"
+            return "below_threshold" if wrong + incomplete < min_j else "insufficient"
+
+        checked = 0
+        for kw in (
+            {"min_d": 10, "min_j": 6, "max_incomplete": 6},
+            {"min_d": 3, "min_j": 2, "max_incomplete": 1},
+        ):
+            for control_passes in range(16):
+                for wrong in range(control_passes + 1):
+                    for incomplete in range(9):
+                        checked += 1
+                        self.assertEqual(
+                            k.classify_headline(control_passes, wrong, incomplete, **kw),
+                            expected(control_passes, wrong, incomplete, **kw),
+                            (control_passes, wrong, incomplete, kw),
+                        )
+        # Denominator stated: 2 threshold sets x 136 (cp, wrong)
+        # pairs x 9 incomplete counts.
+        self.assertEqual(checked, 2448)
 
     def test_selection_over_unique_winner_or_abstain(self) -> None:
         def rec(fixture: str, verdict: bool) -> dict:

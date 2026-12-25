@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 295, wave-19 repairs 5: pin discrimination — 2026-12-25)
+
+- BH19-15/34: the test-integrity census resolves bindings, not
+  spellings — FUZZ redefinition, shadow definitions, and
+  attribute-form decorators can no longer void the hypothesis
+  profile silently, and iterdir/listdir/scandir/walk collections
+  join the census with enumerated exceptions.
+- BH19-18: the sdist-scope pin is a checkout-taint analysis
+  (path-construction taint, helper summaries, all-args sinks,
+  existence-skip and CLI-arg shapes) instead of a 3-of-20 shape
+  matcher; the cycle165 fixtures move under tmpdir.
+- BH19-20/21/36: the A3 taxonomy pin is a closure rule over
+  tracked-class references (import aliases and new subclasses
+  included), fixture-fuzz family pins check exact type
+  identity instead of names, and the kernel headline boundary
+  is pinned by named cases plus an exhaustive small grid.
+- BH19-37: signal-CLI journal waits use stall deadlines with
+  progress observation instead of wall-clock deadlines that
+  expired under CPU saturation.
+
 ### Fixed (cycle 294, wave-19 repairs 4: specials parity — 2026-12-25)
 
 - BH19-16: `added_tokens.json` is read as the fourth specials

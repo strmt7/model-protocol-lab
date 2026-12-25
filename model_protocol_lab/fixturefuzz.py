@@ -32,10 +32,15 @@ from typing import Any
 
 from . import platform_caps
 from .core import (
+    AdmissionError,
+    BudgetRefusalError,
     InternalInvariantError,
     InvalidInputError,
     LabValueError,
+    ProtocolViolationError,
+    ResumeIdentityError,
     Split,
+    StackUnavailableError,
 )
 from .datasets import load_dataset, parse_dataset
 from .fixtures import parse_fixture_csv, read_authoring_file
@@ -56,19 +61,21 @@ _STORED_FIELDS = ("id", "group", "expected", "content", "content_last")
 # Exact exception types a reject case may pin (BH18-5): the lab
 # taxonomy families plus the two interpreter-owned rejections the
 # loaders deliberately let through (JSON syntax, int-digit limit).
-_FAMILY_PINS = frozenset(
-    {
-        "InvalidInputError",
-        "ProtocolViolationError",
-        "StackUnavailableError",
-        "AdmissionError",
-        "BudgetRefusalError",
-        "ResumeIdentityError",
-        "InternalInvariantError",
-        "JSONDecodeError",
-        "ValueError",
-    }
-)
+# BH19-21: the pin is checked by type identity against this map,
+# never by class name — a foreign class that merely spells a family
+# name (or a subclass of a family) is a mismatch, not a conformance.
+_FAMILY_PIN_TYPES: dict[str, type[ValueError]] = {
+    "InvalidInputError": InvalidInputError,
+    "ProtocolViolationError": ProtocolViolationError,
+    "StackUnavailableError": StackUnavailableError,
+    "AdmissionError": AdmissionError,
+    "BudgetRefusalError": BudgetRefusalError,
+    "ResumeIdentityError": ResumeIdentityError,
+    "InternalInvariantError": InternalInvariantError,
+    "JSONDecodeError": json.JSONDecodeError,
+    "ValueError": ValueError,
+}
+_FAMILY_PINS = frozenset(_FAMILY_PIN_TYPES)
 
 ParseJson = Callable[[str], Split]
 ParseCsv = Callable[[str], "tuple[Split, list[str]]"]
@@ -453,7 +460,10 @@ def evaluate_case(
             f"expected {case.expected}, observed {observed}",
         )
     if observed == "reject":
-        if case.family_pin is not None and (exc is None or type(exc).__name__ != case.family_pin):
+        if case.family_pin is not None and (
+            exc is None or type(exc) is not _FAMILY_PIN_TYPES[case.family_pin]
+        ):
+            got = f"{type(exc).__module__}.{type(exc).__qualname__}" if exc is not None else "none"
             return CaseResult(
                 case.name,
                 case.target,
@@ -461,8 +471,7 @@ def evaluate_case(
                 observed,
                 False,
                 "family_mismatch",
-                f"expected rejection by {case.family_pin}, "
-                f"got {type(exc).__name__ if exc is not None else 'none'}",
+                f"expected rejection by {case.family_pin}, got {got}",
             )
         if (
             case.family_pin is None

@@ -262,6 +262,43 @@ class ClassificationTests(unittest.TestCase):
         self.assertTrue(result.conform)
         self.assertEqual(result.detail, "rejected with the pinned family")
 
+    def test_family_pin_rejects_foreign_name_spoof(self):
+        # BH19-21: the family pin is type identity, not class name.
+        # A foreign class spelling a family name conformed under the
+        # name check; it must read family_mismatch, with the spoof's
+        # module.qualname in the detail so it is diagnosable. The
+        # real family still conforms (control), and a subclass of
+        # the real family is not the pinned exact type either.
+        class InvalidInputError(ValueError):
+            pass
+
+        def spoof(_text):
+            raise InvalidInputError("foreign class, family name")
+
+        case = _case(expected="reject", family_pin="InvalidInputError")
+        result = _eval(case, parse_json=spoof)
+        self.assertEqual(result.kind, "family_mismatch")
+        self.assertFalse(result.conform)
+        self.assertIn("InvalidInputError", result.detail)
+        self.assertIn(__name__, result.detail)
+
+        from model_protocol_lab.core import InvalidInputError as LabInvalidInputError
+
+        def real(_text):
+            raise LabInvalidInputError("the lab family itself")
+
+        self.assertTrue(_eval(case, parse_json=real).conform)
+
+        class Narrower(LabInvalidInputError):
+            pass
+
+        def subclass(_text):
+            raise Narrower("subclass is not the exact pinned type")
+
+        result = _eval(case, parse_json=subclass)
+        self.assertEqual(result.kind, "family_mismatch")
+        self.assertFalse(result.conform)
+
     def test_family_mismatch_foreign_subclass_unpinned(self):
         # BH18-5: even without a pin, a foreign ValueError subclass
         # (codec leak) is not a contract rejection.
@@ -586,7 +623,7 @@ class FixtureFuzzMutationGateTests(unittest.TestCase):
 
         self._run_gate(
             "family_pin_ignored",
-            "type(exc).__name__ != case.family_pin",
+            "type(exc) is not _FAMILY_PIN_TYPES[case.family_pin]",
             "False",
             scenario,
         )

@@ -1244,6 +1244,134 @@ def _write_dataset(path: Path, *, search: int = 24, held_out: int = 4) -> Path:
     return path
 
 
+class _ProgressStalled(AssertionError):
+    """A child made no progress within the stall budget (BH19-37)."""
+
+
+def _parse_cpu_ticks(stat_text: str) -> int | None:
+    """utime+stime ticks from a /proc/<pid>/stat line, or None.
+
+    The comm field may contain spaces and parentheses, so fields
+    are counted from the last ``)``: state is field 3, utime field
+    14 and stime field 15, i.e. remainder indices 11 and 12.
+    """
+    try:
+        remainder = stat_text.rsplit(")", 1)[1].split()
+        return int(remainder[11]) + int(remainder[12])
+    except (IndexError, ValueError):
+        return None
+
+
+def _child_cpu_ticks(pid: int) -> int | None:
+    """Child CPU ticks via /proc, or None where /proc is absent."""
+    try:
+        return _parse_cpu_ticks(Path(f"/proc/{pid}/stat").read_text(encoding="utf-8"))
+    except OSError:
+        return None
+
+
+def _await_progress(
+    observe,
+    *,
+    stall_budget: float = 180.0,
+    absolute_cap: float = 1800.0,
+    poll_interval: float = 0.1,
+    clock=time.monotonic,
+    sleep=time.sleep,
+):
+    """Wait until ``observe()`` reports done, by progress not wall time.
+
+    BH19-37: a fixed wall-clock deadline expires on a saturated
+    host even while the child is advancing — host speed is not a
+    property of the code under test. ``observe()`` returns
+    ``(done, progress)``; the wait fails only after ``stall_budget``
+    seconds with no change in the progress token, or after
+    ``absolute_cap`` seconds however much progress was made (the
+    test job's CI timeout is 180 minutes, so the cap still leaves
+    the failure attributable to this wait). An exception from
+    ``observe`` — a dead child — propagates immediately. Clock and
+    sleep are injected so the logic is unit-testable without a
+    real child.
+    """
+    if stall_budget <= 0 or absolute_cap <= 0 or poll_interval <= 0:
+        raise ValueError("stall budget, absolute cap and poll interval must be positive")
+    start = clock()
+    last_progress_at = start
+    last_token = None
+    while True:
+        done, token = observe()
+        now = clock()
+        if token != last_token:
+            last_token = token
+            last_progress_at = now
+        if done:
+            return token
+        elapsed = now - start
+        since_progress = now - last_progress_at
+        if since_progress >= stall_budget:
+            raise _ProgressStalled(
+                f"no progress for {since_progress:.1f}s "
+                f"(stall budget {stall_budget:.0f}s, elapsed {elapsed:.1f}s, "
+                f"last progress {last_token!r})"
+            )
+        if elapsed >= absolute_cap:
+            raise _ProgressStalled(
+                f"absolute cap {absolute_cap:.0f}s reached "
+                f"(elapsed {elapsed:.1f}s, {since_progress:.1f}s since last "
+                f"progress, last progress {last_token!r})"
+            )
+        sleep(poll_interval)
+
+
+class ProgressDeadlineTests(unittest.TestCase):
+    """BH19-37: the stall deadline logic, on a fake clock."""
+
+    def _run(self, observe, **kwargs):
+        now = [0.0]
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        result = _await_progress(
+            lambda: observe(now[0]),
+            clock=lambda: now[0],
+            sleep=sleep,
+            poll_interval=10.0,
+            **kwargs,
+        )
+        return result, now[0]
+
+    def test_slow_but_progressing_child_passes(self) -> None:
+        # One journal line per 100 s: 400 s total, past the old
+        # 180 s wall deadline, never stalled for 180 s.
+        token, elapsed = self._run(lambda t: (t >= 400, int(t // 100)))
+        self.assertEqual(token, 4)
+        self.assertEqual(elapsed, 400.0)
+
+    def test_stalled_child_fails_at_the_stall_budget(self) -> None:
+        with self.assertRaisesRegex(_ProgressStalled, "no progress for 180"):
+            self._run(lambda t: (False, 1))
+
+    def test_progressing_child_still_hits_the_absolute_cap(self) -> None:
+        with self.assertRaisesRegex(_ProgressStalled, "absolute cap"):
+            self._run(lambda t: (False, int(t)), stall_budget=180.0, absolute_cap=100.0)
+
+    def test_dead_child_fails_fast(self) -> None:
+        def observe(t):
+            if t >= 20:
+                raise AssertionError("run exited 3 before signalling point")
+            return False, 0
+
+        with self.assertRaisesRegex(AssertionError, "exited 3"):
+            self._run(observe)
+
+    def test_cpu_ticks_parse_past_a_parenthesised_comm(self) -> None:
+        fields = ["S"] + ["0"] * 10 + ["30", "12"] + ["0"] * 30
+        self.assertEqual(_parse_cpu_ticks(f"123 (my (odd) proc) {' '.join(fields)}"), 42)
+        self.assertIsNone(_parse_cpu_ticks("not a stat line"))
+        self.assertIsNone(_child_cpu_ticks(2**30))
+
+
 @unittest.skipUnless(_toolkit_available(), "HF toolkit not installed")
 @unittest.skipUnless(os.name == "posix", "SIGTERM delivery to a child process is POSIX-only")
 class RealSignalCliTests(unittest.TestCase):
@@ -1298,40 +1426,63 @@ class RealSignalCliTests(unittest.TestCase):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        deadline = time.monotonic() + 180
-        while not marker.exists():
+
+        def observe():
+            if marker.exists():
+                return True, _child_cpu_ticks(proc.pid)
             if proc.poll() is not None:
                 self.fail(f"run exited {proc.returncode} before the ready marker")
-            if time.monotonic() > deadline:
-                proc.kill()
-                self.fail("ready marker never appeared")
-            time.sleep(0.02)
+            # Progress is the child burning CPU towards the marker;
+            # where /proc is absent the token never changes and the
+            # stall budget is the wall deadline it replaces.
+            return False, _child_cpu_ticks(proc.pid)
+
+        try:
+            _await_progress(observe)
+        except _ProgressStalled as stalled:
+            proc.kill()
+            self.fail(f"ready marker never appeared: {stalled}")
         return proc, output
 
     def _await_cells(self, proc, output, minimum_records=4):
         """Wait until the run is observably mid-search.
 
         The progress journal gains one line per completed cell, so
-        signalling after ``minimum_records`` lines is mid-run on a
-        host of any speed. The fixed-sleep version of this trigger
-        raced the run's completion on fast CI runners: the search
-        finished inside the sleep, the decision stood, and the
-        (correct) exit code was the verdict's 2, not 130 -- the two
-        arms below failed on every GitHub leg while passing locally.
+        signalling after ``minimum_records`` lines is mid-run
+        however fast the host is. The fixed-sleep version of this
+        trigger raced the run's completion on fast CI runners: the
+        search finished inside the sleep, the decision stood, and
+        the (correct) exit code was the verdict's 2, not 130 -- the
+        two arms below failed on every GitHub leg while passing
+        locally. The wait itself is progress-based (BH19-37): it
+        fails only after 180 s with no new journal line (or a
+        generous absolute cap), so a saturated host that is still
+        advancing cells is not a failure — the old 180 s wall
+        deadline expired under CPU saturation while the run was
+        making progress.
         """
         journal = output / "progress.jsonl"
-        deadline = time.monotonic() + 180
-        while True:
-            if journal.exists():
-                lines = journal.read_text(encoding="utf-8").count("\n")
-                if lines >= minimum_records:
-                    return
+        seen = {"size": -1, "lines": 0}
+
+        def observe():
+            try:
+                size = journal.stat().st_size
+            except OSError:
+                size = -1
+            if size != seen["size"]:
+                seen["size"] = size
+                seen["lines"] = journal.read_text(encoding="utf-8").count("\n") if size >= 0 else 0
+            if seen["lines"] >= minimum_records:
+                return True, seen["lines"]
             if proc.poll() is not None:
                 self.fail(f"run exited {proc.returncode} before signalling point")
-            if time.monotonic() > deadline:
-                proc.kill()
-                self.fail("progress journal never reached the signalling point")
-            time.sleep(0.02)
+            return False, seen["lines"]
+
+        try:
+            _await_progress(observe)
+        except _ProgressStalled as stalled:
+            proc.kill()
+            self.fail(f"progress journal never reached the signalling point: {stalled}")
 
     def test_sigterm_mid_run_drains_to_a_cancelled_report(self):
         """Test sigterm mid run drains to a cancelled report."""

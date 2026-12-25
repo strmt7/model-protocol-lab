@@ -875,6 +875,41 @@ class CLITests(unittest.TestCase):
 
         return main(list(argv))
 
+    @staticmethod
+    def _write_fixtures(tmpdir):
+        """Write a valid fixtures file under the test's tmpdir.
+
+        BH19-18: these tests used the checkout's example fixtures,
+        which the sdist does not ship — from the sdist alone they
+        passed on the missing-file refusal, not on the behaviour
+        they name.
+        """
+        fixture_path = Path(tmpdir) / "fixtures.json"
+        fixture_path.write_text(
+            json.dumps(
+                {
+                    "search": [
+                        {
+                            "id": "s1",
+                            "group": "g-search",
+                            "messages": [{"role": "user", "content": "x"}],
+                            "expected": "BLUE",
+                        }
+                    ],
+                    "held_out": [
+                        {
+                            "id": "h1",
+                            "group": "g-held",
+                            "messages": [{"role": "user", "content": "y"}],
+                            "expected": "BLUE",
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        return fixture_path
+
     def test_protocol_command(self):
         """Test protocol command."""
         import io
@@ -894,30 +929,7 @@ class CLITests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="c165_cli_") as tmpdir:
             prompt_path = Path(tmpdir) / "prompt.txt"
             prompt_path.write_text("MAGICWORD please answer now", encoding="utf-8")
-            fixture_path = Path(tmpdir) / "fixtures.json"
-            fixture_path.write_text(
-                json.dumps(
-                    {
-                        "search": [
-                            {
-                                "id": "s1",
-                                "group": "g-search",
-                                "messages": [{"role": "user", "content": "x"}],
-                                "expected": "BLUE",
-                            }
-                        ],
-                        "held_out": [
-                            {
-                                "id": "h1",
-                                "group": "g-held",
-                                "messages": [{"role": "user", "content": "y"}],
-                                "expected": "BLUE",
-                            }
-                        ],
-                    }
-                ),
-                encoding="utf-8",
-            )
+            fixture_path = self._write_fixtures(tmpdir)
             out_dir = Path(tmpdir) / "out"
             import io
             from contextlib import redirect_stdout
@@ -949,6 +961,7 @@ class CLITests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="c165_cli_") as tmpdir:
             prompt_path = Path(tmpdir) / "prompt.txt"
             prompt_path.write_text("MAGICWORD", encoding="utf-8")
+            fixture_path = self._write_fixtures(tmpdir)
             out_dir = Path(tmpdir) / "out"
             out_dir.mkdir()
             code = self._run_cli(
@@ -957,7 +970,7 @@ class CLITests(unittest.TestCase):
                 "--prompt",
                 str(prompt_path),
                 "--fixtures",
-                "examples/fixtures.json",
+                str(fixture_path),
                 "--boundary-ids",
                 "7",
                 "--output",
@@ -967,19 +980,21 @@ class CLITests(unittest.TestCase):
 
     def test_probe_invalid_prompt_file(self):
         """Test probe invalid prompt file."""
-        code = self._run_cli(
-            "surface-noise",
-            "probe",
-            "--prompt",
-            "/nonexistent/prompt.txt",
-            "--fixtures",
-            "examples/fixtures.json",
-            "--boundary-ids",
-            "7",
-            "--output",
-            str(Path(tempfile.gettempdir()) / "c165_definitely_missing_xyz"),
-        )
-        self.assertEqual(code, 1)
+        with tempfile.TemporaryDirectory(prefix="c165_cli_") as tmpdir:
+            fixture_path = self._write_fixtures(tmpdir)
+            code = self._run_cli(
+                "surface-noise",
+                "probe",
+                "--prompt",
+                str(Path(tmpdir) / "absent-prompt.txt"),
+                "--fixtures",
+                str(fixture_path),
+                "--boundary-ids",
+                "7",
+                "--output",
+                str(Path(tmpdir) / "out"),
+            )
+            self.assertEqual(code, 1)
 
     def test_probe_bad_boundary(self):
         """Test probe bad boundary."""

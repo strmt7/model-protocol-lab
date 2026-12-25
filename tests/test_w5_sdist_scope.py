@@ -45,6 +45,8 @@ from unittest.mock import patch
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
+from tests._test_conventions import nonempty_glob  # noqa: E402
+from tools import artifact_census  # noqa: E402
 from tools import sdist_scope as scope  # noqa: E402
 
 TESTS_DIR = REPO_ROOT / "tests"
@@ -110,6 +112,655 @@ def _top_level_tools_imports(path: Path) -> list[str]:
     return found
 
 
+# BH19-18: checkout-taint pin. A shipped (sdist-scope) module must
+# not touch checkout-only content in any spelling: the cycle-288 pin
+# caught only nonempty_glob(REPO / "docs", ...) with the segment in
+# the first argument, and 17 of 20 mutated shapes survived it.
+# The analysis below taints path construction from checkout segment
+# / root-file literals, propagates through assignments and helper
+# summaries (local, shipped-helper, and listed-module helpers
+# reachable by import from shipped modules — listed modules
+# themselves stay exempt, they legitimately read the checkout, but
+# a shipped call into one is flagged at the call site), and flags
+# sinks: nonempty_glob/rglob in any argument position or spelling,
+# direct collections, reads, existence-skip guards, and
+# path-shaped checkout literals passed as call arguments (the
+# CLI-arg shape). Propagation is path-construction only, never
+# arbitrary calls, so an MCP method string like "tools/call"
+# returned by a helper does not taint its callers.
+_CHECKOUT_SEGMENTS = frozenset({"docs", "examples", ".github", "tools", "fuzz"})
+# Root files the sdist does not ship, derived against the artifact
+# census's shipped root set: if one of these ever ships (added to
+# artifact_census._ROOT_FILES), it leaves the taint set by
+# construction rather than by a second hand edit here.
+_CHECKOUT_ROOT_FILES = tuple(
+    name
+    for name in (
+        ".gitleaks.toml",
+        "mkdocs.yml",
+        "pylock.toml",
+        "CITATION.cff",
+        "VALIDATION.md",
+        "DEVELOPMENT_PLAN.md",
+    )
+    if name not in artifact_census._ROOT_FILES
+)
+# (module, sink kind, segment) -> reason. Empty at landing: the one
+# present-tense offence (test_gitleaks_sensitivity.py reading
+# .gitleaks.toml, BH19-17) is fixed by listing that module, not by
+# excepting it here.
+_CHECKOUT_TAINT_EXCEPTIONS: dict[tuple[str, str, str], str] = {}
+_CLI_ARG_SEGMENTS = ("docs", "examples", ".github")
+
+
+def _taint_const_str(node: ast.expr, env: dict[str, str]) -> str | None:
+    """Constant-fold a string expression (concat/f-string/join)."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name):
+        return env.get(node.id)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _taint_const_str(node.left, env)
+        right = _taint_const_str(node.right, env)
+        return left + right if left is not None and right is not None else None
+    if isinstance(node, ast.JoinedStr):
+        parts = []
+        for value in node.values:
+            part = _taint_const_str(
+                value.value if isinstance(value, ast.FormattedValue) else value, env
+            )
+            if part is None:
+                return None
+            parts.append(part)
+        return "".join(parts)
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "join"
+        and node.args
+        and isinstance(node.args[0], (ast.List, ast.Tuple))
+    ):
+        separator = _taint_const_str(node.func.value, env)
+        parts = [_taint_const_str(element, env) for element in node.args[0].elts]
+        if separator is not None and all(part is not None for part in parts):
+            return separator.join(part for part in parts if part is not None)
+    return None
+
+
+def _segment_labels(text: str) -> set[str]:
+    """Checkout labels for a literal's path segments."""
+    labels = set()
+    for part in text.replace("\\", "/").split("/"):
+        if part in _CHECKOUT_SEGMENTS or part in _CHECKOUT_ROOT_FILES:
+            labels.add(f"checkout:{part}")
+    return labels
+
+
+def _bare_string_labels(text: str) -> set[str]:
+    """Labels for a bare string value (assignment/return position).
+
+    Restricted so a non-path string that merely contains a segment
+    (the MCP method "tools/call") does not taint: the value must be
+    exactly a segment/root file, or path-shaped under a segment
+    other than tools/ (whose method-name collision is the known
+    false-positive class). A tools/ path used directly at a sink
+    still flags there; only the through-a-variable form is traded.
+    """
+    if text in _CHECKOUT_SEGMENTS or text in _CHECKOUT_ROOT_FILES:
+        return {f"checkout:{text}"}
+    head = text.replace("\\", "/").split("/", 1)[0]
+    if "/" in text and head in _CHECKOUT_SEGMENTS - {"tools"}:
+        return {f"checkout:{head}"}
+    return set()
+
+
+class _TaintModule:
+    """One parsed test module: imports, calls, assignments, functions."""
+
+    def __init__(self, filename: str, source: str) -> None:
+        self.filename = filename
+        self.tree = ast.parse(source)
+        self.imported_names: dict[str, tuple[str, str]] = {}
+        self.imported_modules: dict[str, str] = {}
+        self.referenced: set[str] = set()
+        self.sink_aliases: set[str] = set()
+        self.os_aliases: set[str] = set()
+        self.glob_aliases: set[str] = set()
+        self.bare_collection_kinds: dict[str, str] = {}
+        self.calls: list[ast.Call] = []
+        self.assignments: list[tuple[list[str], ast.expr]] = []
+        self.module_assignments: list[tuple[str, ast.expr]] = []
+        self.functions: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = {}
+        # CLI-arg labels per call, computed once: the fixpoint
+        # rescans calls, and re-walking argument subtrees for
+        # path-shaped literals each pass dominated the census cost.
+        self.cli_labels: dict[int, set[str]] = {}
+        for node in ast.walk(self.tree):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                self._collect_import(node)
+            elif isinstance(node, ast.Call):
+                self.calls.append(node)
+                cli: set[str] = set()
+                for argument in (*node.args, *(kw.value for kw in node.keywords)):
+                    for child in ast.walk(argument):
+                        if isinstance(child, ast.Constant) and isinstance(child.value, str):
+                            head = child.value.replace("\\", "/").split("/", 1)[0]
+                            if "/" in child.value and head in _CLI_ARG_SEGMENTS:
+                                cli.add(f"checkout:{head}")
+                if cli:
+                    self.cli_labels[id(node)] = cli
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                self.functions.setdefault(node.name, []).append(node)
+            if isinstance(
+                node,
+                (
+                    ast.Assign,
+                    ast.AnnAssign,
+                    ast.AugAssign,
+                    ast.NamedExpr,
+                    ast.For,
+                    ast.AsyncFor,
+                    ast.comprehension,
+                ),
+            ):
+                targets, value = self._binding(node)
+                if targets and value is not None:
+                    self.assignments.append((targets, value))
+        # Function parts are fixpoint-invariant; compute once.
+        self.function_parts = {
+            name: [_function_parts(definition) for definition in definitions]
+            for name, definitions in self.functions.items()
+        }
+        for node in self.tree.body:
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        self.module_assignments.append((target.id, node.value))
+            elif (
+                isinstance(node, ast.AnnAssign)
+                and isinstance(node.target, ast.Name)
+                and node.value is not None
+            ):
+                self.module_assignments.append((node.target.id, node.value))
+
+    @staticmethod
+    def _binding(node: ast.AST) -> tuple[list[str], ast.expr | None]:
+        """(bound names, value) for one binding node, else ([], None)."""
+        if isinstance(node, ast.Assign):
+            targets, value = list(node.targets), node.value
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)):
+            targets, value = [node.target], node.value
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+            targets, value = [node.target], node.iter
+        else:
+            return [], None
+        names: list[str] = []
+
+        def collect(target: ast.expr) -> None:
+            if isinstance(target, ast.Name):
+                names.append(target.id)
+            elif isinstance(target, (ast.Tuple, ast.List)):
+                for element in target.elts:
+                    collect(element)
+            elif isinstance(target, ast.Starred):
+                collect(target.value)
+
+        for target in targets:
+            collect(target)
+        return names, value
+
+    def _collect_import(self, node: ast.Import | ast.ImportFrom) -> None:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "os":
+                    self.os_aliases.add(alias.asname or "os")
+                elif alias.name == "glob":
+                    self.glob_aliases.add(alias.asname or "glob")
+                elif alias.name.startswith("tests."):
+                    home = f"{alias.name.split('.')[1]}.py"
+                    self.referenced.add(home)
+                    if alias.asname:
+                        self.imported_modules[alias.asname] = home
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if module == "os":
+                for alias in node.names:
+                    if alias.name in ("listdir", "scandir", "walk"):
+                        self.bare_collection_kinds[alias.asname or alias.name] = f"os.{alias.name}"
+                return
+            if module == "glob":
+                for alias in node.names:
+                    if alias.name in ("glob", "iglob"):
+                        self.bare_collection_kinds[alias.asname or alias.name] = (
+                            f"glob.{alias.name}"
+                        )
+                return
+            # tests.<mod> / <mod> (relative): a sibling test module.
+            parts = module.split(".")
+            home = None
+            if len(parts) == 2 and parts[0] == "tests":
+                home = f"{parts[1]}.py"
+            elif len(parts) == 1 and parts[0] and node.level:
+                home = f"{parts[0]}.py"
+            elif module in ("tests", "") and (node.level or module == "tests"):
+                for alias in node.names:
+                    submodule = f"{alias.name}.py"
+                    self.referenced.add(submodule)
+                    self.imported_modules[alias.asname or alias.name] = submodule
+                return
+            if home is None:
+                return
+            self.referenced.add(home)
+            for alias in node.names:
+                local = alias.asname or alias.name
+                self.imported_names[local] = (home, alias.name)
+                if alias.name in ("nonempty_glob", "nonempty_rglob") and (
+                    home == "_test_conventions.py"
+                ):
+                    self.sink_aliases.add(local)
+
+
+def _function_parts(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> tuple[list[str], list[ast.Call], list[tuple[list[str], ast.expr]], list[ast.expr]]:
+    """(params, calls, assignments, return values) of one function.
+
+    Nested function/class bodies are excluded: their calls and
+    returns belong to their own summaries.
+    """
+    params = [arg.arg for arg in (*node.args.posonlyargs, *node.args.args)]
+    params += [arg.arg for arg in node.args.kwonlyargs]
+    calls: list[ast.Call] = []
+    assignments: list[tuple[list[str], ast.expr]] = []
+    returns: list[ast.expr] = []
+
+    def visit(current: ast.AST) -> None:
+        for child in ast.iter_child_nodes(current):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if isinstance(child, ast.Call):
+                calls.append(child)
+            elif isinstance(child, ast.Return) and child.value is not None:
+                returns.append(child.value)
+            targets, value = _TaintModule._binding(child)
+            if targets and value is not None:
+                assignments.append((targets, value))
+            visit(child)
+
+    visit(node)
+    return params, calls, assignments, returns
+
+
+def _checkout_offences(
+    sources: dict[str, str],
+    shipped: set[str],
+    listed: set[str],
+) -> list[str]:
+    """Checkout-taint offences in shipped modules, sorted.
+
+    ``sources`` maps every tests/*.py filename to its source;
+    ``shipped`` modules are judged, ``listed`` (CHECKOUT_ONLY)
+    modules reachable by import from shipped ones contribute helper
+    summaries only. An unparseable shipped/reachable module is an
+    offence in itself (fail closed, never silently skipped).
+    """
+    modules: dict[str, _TaintModule] = {}
+    offences: dict[tuple[str, str, str], int] = {}
+    queue = sorted(shipped)
+    seen: set[str] = set()
+    while queue:
+        filename = queue.pop()
+        if filename in seen or filename not in sources:
+            continue
+        seen.add(filename)
+        try:
+            module = _TaintModule(filename, sources[filename])
+        except SyntaxError:
+            offences[(filename, "unparseable", "-")] = 0
+            continue
+        modules[filename] = module
+        queue.extend(sorted(module.referenced - seen))
+
+    # summaries[(file, name)]: params, return labels, sink labels.
+    summaries: dict[tuple[str, str], dict[str, object]] = {}
+    exported: dict[tuple[str, str], set[str]] = {}
+    name_labels: dict[str, dict[str, set[str]]] = {name: {} for name in modules}
+    envs: dict[str, dict[str, str]] = {name: {} for name in modules}
+
+    def call_summary(module: _TaintModule, node: ast.Call) -> dict[str, object] | None:
+        func = node.func
+        if isinstance(func, ast.Name):
+            if (module.filename, func.id) in summaries:
+                return summaries[(module.filename, func.id)]
+            home_name = module.imported_names.get(func.id)
+            if home_name is not None:
+                return summaries.get(home_name)
+        elif isinstance(func, ast.Attribute):
+            if isinstance(func.value, ast.Name):
+                home = module.imported_modules.get(func.value.id)
+                if home is not None:
+                    return summaries.get((home, func.attr))
+                if func.value.id in ("self", "cls"):
+                    return summaries.get((module.filename, func.attr))
+            elif (
+                isinstance(func.value, ast.Attribute)
+                and isinstance(func.value.value, ast.Name)
+                and func.value.value.id == "tests"
+            ):
+                return summaries.get((f"{func.value.attr}.py", func.attr))
+        return None
+
+    def labels(
+        module: _TaintModule,
+        node: ast.expr,
+        local_labels: dict[str, set[str]],
+    ) -> set[str]:
+        text = _taint_const_str(node, envs[module.filename])
+        if text is not None and isinstance(
+            node, (ast.Constant, ast.JoinedStr, ast.BinOp, ast.Call)
+        ):
+            return _segment_labels(text)
+        if isinstance(node, ast.Name):
+            return set(local_labels.get(node.id, ()))
+        if isinstance(node, ast.Attribute):
+            found = labels(module, node.value, local_labels)
+            found |= local_labels.get(node.attr, set())
+            if isinstance(node.value, ast.Name):
+                home = module.imported_modules.get(node.value.id)
+                if home is not None:
+                    found |= exported.get((home, node.attr), set())
+            return found
+        if isinstance(node, ast.BinOp):
+            return labels(module, node.left, local_labels) | labels(
+                module, node.right, local_labels
+            )
+        if isinstance(node, ast.JoinedStr):
+            found: set[str] = set()
+            for value in node.values:
+                if isinstance(value, ast.FormattedValue):
+                    found |= labels(module, value.value, local_labels)
+                elif isinstance(value, ast.Constant) and isinstance(value.value, str):
+                    found |= _segment_labels(value.value)
+            return found
+        if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+            found = set()
+            for element in node.elts:
+                found |= labels(module, element, local_labels)
+            return found
+        if isinstance(node, ast.Dict):
+            found = set()
+            for value in node.values:
+                if value is not None:
+                    found |= labels(module, value, local_labels)
+            return found
+        if isinstance(node, ast.Starred):
+            return labels(module, node.value, local_labels)
+        if isinstance(node, ast.Subscript):
+            return labels(module, node.value, local_labels)
+        if isinstance(node, ast.IfExp):
+            return labels(module, node.body, local_labels) | labels(
+                module, node.orelse, local_labels
+            )
+        if isinstance(node, ast.BoolOp):
+            found = set()
+            for value in node.values:
+                found |= labels(module, value, local_labels)
+            return found
+        if isinstance(node, ast.NamedExpr):
+            return labels(module, node.value, local_labels)
+        if isinstance(node, ast.Call):
+            func = node.func
+            func_name = (
+                func.id
+                if isinstance(func, ast.Name)
+                else func.attr
+                if isinstance(func, ast.Attribute)
+                else None
+            )
+            if func_name in ("Path", "str", "joinpath", "join"):
+                found = set()
+                if isinstance(func, ast.Attribute):
+                    found |= labels(module, func.value, local_labels)
+                for argument in (*node.args, *(kw.value for kw in node.keywords)):
+                    found |= labels(module, argument, local_labels)
+                return found
+            summary = call_summary(module, node)
+            if summary is not None:
+                return _map_param_labels(module, node, summary, local_labels, "returns")
+            return set()
+        return set()
+
+    def _map_param_labels(
+        module: _TaintModule,
+        node: ast.Call,
+        summary: dict[str, object],
+        local_labels: dict[str, set[str]],
+        field: str,
+    ) -> set[str]:
+        """Summary labels with param: labels replaced by arg labels."""
+        params = summary["params"]
+        assert isinstance(params, list)
+        wanted = summary[field]
+        assert isinstance(wanted, set)
+        found = {label for label in wanted if label.startswith("checkout:")}
+        for label in wanted:
+            if not label.startswith("param:"):
+                continue
+            param = label.removeprefix("param:")
+            argument: ast.expr | None = None
+            if param in params and params.index(param) < len(node.args):
+                argument = node.args[params.index(param)]
+            for keyword in node.keywords:
+                if keyword.arg == param:
+                    argument = keyword.value
+            if argument is not None:
+                found |= labels(module, argument, local_labels)
+            elif any(isinstance(arg, ast.Starred) for arg in node.args):
+                for arg in node.args:
+                    found |= labels(module, arg, local_labels)
+        return found
+
+    def assignment_labels(
+        module: _TaintModule,
+        value: ast.expr,
+        local_labels: dict[str, set[str]],
+    ) -> set[str]:
+        text = _taint_const_str(value, envs[module.filename])
+        if text is not None and isinstance(
+            value, (ast.Constant, ast.JoinedStr, ast.BinOp, ast.Call)
+        ):
+            return _bare_string_labels(text)
+        return labels(module, value, local_labels)
+
+    def sink_labels(
+        module: _TaintModule,
+        calls: list[ast.Call],
+        local_labels: dict[str, set[str]],
+    ) -> list[tuple[str, set[str], int]]:
+        """(kind, labels, lineno) per sink call carrying any label."""
+        found: list[tuple[str, set[str], int]] = []
+        for node in calls:
+            func = node.func
+            func_name = (
+                func.id
+                if isinstance(func, ast.Name)
+                else func.attr
+                if isinstance(func, ast.Attribute)
+                else None
+            )
+            getattr_name = None
+            if (
+                isinstance(func, ast.Call)
+                and isinstance(func.func, ast.Name)
+                and func.func.id == "getattr"
+                and len(func.args) >= 2
+            ):
+                getattr_name = _taint_const_str(func.args[1], envs[module.filename])
+            # (kind, label source) — labels computed only for the
+            # sources a classified sink actually needs.
+            specs: list[tuple[str, str]] = []
+            if (
+                func_name in ("nonempty_glob", "nonempty_rglob")
+                or (isinstance(func, ast.Name) and func.id in module.sink_aliases)
+                or getattr_name in ("nonempty_glob", "nonempty_rglob")
+            ):
+                specs.append((getattr_name or func_name or "nonempty_glob", "args"))
+            elif isinstance(func, ast.Name) and func.id in module.bare_collection_kinds:
+                specs.append((module.bare_collection_kinds[func.id], "args"))
+            elif isinstance(func, ast.Attribute):
+                base_name = func.value.id if isinstance(func.value, ast.Name) else None
+                if func.attr in ("glob", "rglob", "iterdir"):
+                    if base_name in module.glob_aliases and func.attr == "glob":
+                        specs.append(("glob.glob", "args"))
+                    else:
+                        specs.append((func.attr, "base+args"))
+                elif func.attr in ("listdir", "scandir", "walk") and (
+                    base_name in module.os_aliases or base_name == "os"
+                ):
+                    specs.append((f"os.{func.attr}", "args"))
+                elif func.attr == "iglob" and base_name in module.glob_aliases:
+                    specs.append(("glob.iglob", "args"))
+                elif func.attr in ("read_text", "read_bytes"):
+                    specs.append(("read", "base"))
+                elif func.attr == "open":
+                    specs.append(("read", "base+args"))
+            elif isinstance(func, ast.Name) and func.id == "open":
+                specs.append(("read", "args"))
+            if func_name in ("skipUnless", "skipIf"):
+                specs.append(("exists-skip", "guard"))
+            summary = call_summary(module, node)
+            if summary is not None:
+                specs.append(("helper", "helper"))
+            if (
+                not specs
+                and func_name not in ("Path", "str", "joinpath", "join")
+                and id(node) in module.cli_labels
+            ):
+                # CLI-arg shape: a path-shaped checkout literal as a
+                # call argument (precomputed; tools/ excluded — MCP
+                # method names are the known false-positive class).
+                specs.append(("cli-arg", "cli"))
+            if not specs:
+                continue
+            arguments = [*node.args, *(kw.value for kw in node.keywords)]
+            cache: dict[str, set[str]] = {}
+            for _kind, source in specs:
+                if source in cache:
+                    continue
+                if source == "args":
+                    found_labels: set[str] = set()
+                    for argument in arguments:
+                        found_labels |= labels(module, argument, local_labels)
+                elif source == "base":
+                    assert isinstance(func, ast.Attribute)
+                    found_labels = labels(module, func.value, local_labels)
+                elif source == "base+args":
+                    assert isinstance(func, ast.Attribute)
+                    found_labels = labels(module, func.value, local_labels)
+                    for argument in arguments:
+                        found_labels |= labels(module, argument, local_labels)
+                elif source == "guard":
+                    found_labels = set()
+                    for argument in arguments:
+                        for child in ast.walk(argument):
+                            if (
+                                isinstance(child, ast.Call)
+                                and isinstance(child.func, ast.Attribute)
+                                and child.func.attr in ("exists", "is_file", "is_dir")
+                            ):
+                                found_labels |= labels(module, child.func.value, local_labels)
+                elif source == "helper":
+                    assert summary is not None
+                    found_labels = _map_param_labels(module, node, summary, local_labels, "sink")
+                else:  # cli
+                    found_labels = set(module.cli_labels.get(id(node), ()))
+                cache[source] = found_labels
+            for kind, source in specs:
+                kind_labels = cache[source]
+                if kind_labels:
+                    found.append((kind, kind_labels, node.lineno))
+        return found
+
+    # Fixpoint over exported constants, name labels and summaries:
+    # labels only grow, so this terminates.
+    changed = True
+    while changed:
+        changed = False
+        for filename, module in modules.items():
+            env = envs[filename]
+            for name, value in module.module_assignments:
+                text = _taint_const_str(value, env)
+                if text is not None and env.get(name) != text:
+                    env[name] = text
+                    changed = True
+            local = name_labels[filename]
+            for local_name, home_name in module.imported_names.items():
+                imported = exported.get(home_name, set())
+                if not imported <= local.get(local_name, set()):
+                    local.setdefault(local_name, set()).update(imported)
+                    changed = True
+            for targets, value in module.assignments:
+                value_labels = assignment_labels(module, value, local)
+                for target in targets:
+                    if not value_labels <= local.get(target, set()):
+                        local.setdefault(target, set()).update(value_labels)
+                        changed = True
+            for name, value in module.module_assignments:
+                value_labels = assignment_labels(module, value, local)
+                if not value_labels <= exported.get((filename, name), set()):
+                    exported.setdefault((filename, name), set()).update(value_labels)
+                    changed = True
+            for func_name, definitions in module.function_parts.items():
+                params: list[str] = []
+                return_labels: set[str] = set()
+                sink: set[str] = set()
+                for def_params, calls, assignments, returns in definitions:
+                    params = def_params
+                    scoped = {name: set(values) for name, values in local.items()}
+                    for param in def_params:
+                        scoped.setdefault(param, set()).add(f"param:{param}")
+                    for _ in range(len(assignments) + 1):
+                        grew = False
+                        for targets, value in assignments:
+                            value_labels = assignment_labels(module, value, scoped)
+                            for target in targets:
+                                if not value_labels <= scoped.get(target, set()):
+                                    scoped.setdefault(target, set()).update(value_labels)
+                                    grew = True
+                        if not grew:
+                            break
+                    for return_value in returns:
+                        text = _taint_const_str(return_value, env)
+                        if text is not None and isinstance(
+                            return_value, (ast.Constant, ast.JoinedStr, ast.BinOp, ast.Call)
+                        ):
+                            return_labels |= _bare_string_labels(text)
+                        else:
+                            return_labels |= labels(module, return_value, scoped)
+                    for _kind, kind_labels, _lineno in sink_labels(module, calls, scoped):
+                        sink |= kind_labels
+                summary = {"params": params, "returns": return_labels, "sink": sink}
+                if summaries.get((filename, func_name)) != summary:
+                    summaries[(filename, func_name)] = summary
+                    changed = True
+
+    for filename in sorted(shipped):
+        module = modules.get(filename)
+        if module is None:
+            continue
+        for kind, kind_labels, lineno in sink_labels(module, module.calls, name_labels[filename]):
+            for label in kind_labels:
+                if label.startswith("checkout:"):
+                    segment = label.removeprefix("checkout:")
+                    key = (filename, kind, segment)
+                    if key not in _CHECKOUT_TAINT_EXCEPTIONS:
+                        offences[key] = min(offences.get(key, lineno), lineno)
+    return sorted(
+        f"{filename}:{lineno} {kind} {segment}"
+        for (filename, kind, segment), lineno in offences.items()
+    )
+
+
 class ManifestShapeTests(unittest.TestCase):
     """The manifest is a contract: sorted, reasoned, in-scope."""
 
@@ -140,37 +791,111 @@ class ManifestShapeTests(unittest.TestCase):
         self.assertEqual(missing, [])
 
     def test_no_shipped_module_globs_a_checkout_only_tree(self) -> None:
-        """Cycle 288: a shipped module that census-globs docs/,
-        examples/, .github/ or tools/ via nonempty_glob fails loudly
-        from the sdist alone (cycle133 did, once cycle 282 made the
-        empty glob fail); such modules must be declared here."""
+        """BH19-18: no shipped module touches checkout-only content.
+
+        Checkout-taint analysis over the shipped-unlisted modules
+        plus the shipped helpers, with helper summaries from listed
+        modules reachable by import (see _checkout_offences). The
+        known present-tense offence is BH19-17's
+        test_gitleaks_sensitivity.py reading .gitleaks.toml; it
+        clears when that module is listed in CHECKOUT_ONLY.
+        """
         listed = {module for module, _reason in _manifest_entries()}
         in_scope, _hf = _layers()
-        offenders = []
-        for module in in_scope:
-            if module in listed:
-                continue
-            tree = ast.parse((TESTS_DIR / module).read_text(encoding="utf-8"))
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Call):
-                    continue
-                func = node.func
-                name = func.id if isinstance(func, ast.Name) else None
-                if name not in ("nonempty_glob", "nonempty_rglob") or not node.args:
-                    continue
-                literals = [
-                    sub.value
-                    for sub in ast.walk(node.args[0])
-                    if isinstance(sub, ast.Constant) and isinstance(sub.value, str)
-                ]
-                if any(
-                    part in ("docs", "examples", ".github", "tools")
-                    for literal in literals
-                    for part in literal.split("/")
-                ):
-                    offenders.append(module)
-                    break
-        self.assertEqual(offenders, [])
+        shipped = {module for module in in_scope if module not in listed}
+        shipped |= {"_test_conventions.py", "_mutation_gate.py"}
+        sources = {
+            path.name: path.read_text(encoding="utf-8") for path in nonempty_glob(TESTS_DIR, "*.py")
+        }
+        self.assertEqual(_checkout_offences(sources, shipped, listed), [])
+
+    def test_checkout_taint_pin_detects_plants(self) -> None:
+        """BH19-18 plants: every surviving shape flags, controls clean."""
+        plants = {
+            "pattern-arg": "nonempty_glob(REPO, 'docs/*.md')",
+            "pattern rglob": "nonempty_rglob(REPO, 'docs/**/*.md')",
+            "variable root": "_DOCS = REPO / 'docs'\nnonempty_glob(_DOCS, '*.md')",
+            "variable segment": "_T = 'tools'\nnonempty_glob(REPO / _T, '*.py')",
+            "keyword root": "nonempty_glob(root=REPO / 'docs', patterns='*.md')",
+            "alias import": (
+                "from tests._test_conventions import nonempty_glob as _ng\n"
+                "_ng(REPO / 'docs', '*.md')"
+            ),
+            "attribute call": "_conv.nonempty_glob(REPO / 'docs', '*.md')",
+            "segment concat": "nonempty_glob(REPO / ('do' + 'cs'), '*.md')",
+            "segment join": "nonempty_glob(REPO / ''.join(['do', 'cs']), '*.md')",
+            "segment fstring": "nonempty_glob(REPO / f'do{\"cs\"}', '*.md')",
+            "local helper": (
+                "def _docs():\n    return REPO / 'docs'\nnonempty_glob(_docs(), '*.md')"
+            ),
+            "plain glob": "list((REPO / 'docs').glob('*.md'))",
+            "os.walk": "import os\nlist(os.walk(REPO / 'docs'))",
+            "iterdir": "list((REPO / 'docs').iterdir())",
+            "backslash pattern": "nonempty_glob(REPO, 'docs\\\\*.md')",
+            "getattr": "getattr(_c, 'nonempty_' + 'glob')(REPO / 'docs', '*.md')",
+            "root file read": "CONFIG = REPO / '.gitleaks.toml'\nCONFIG.open('rb')",
+            "starred": "nonempty_glob(*[REPO / 'docs', '*.md'])",
+            "cli arg": "run_cli('--fixtures', 'examples/fixtures.json')",
+            "exists skip": (
+                "import unittest\n"
+                "@unittest.skipUnless((REPO / 'docs').exists(), 'no docs')\n"
+                "def test_a(): pass"
+            ),
+            "parametric helper": (
+                "def _read(path):\n    return path.read_text()\n_read(REPO / 'VALIDATION.md')"
+            ),
+        }
+        for label, plant in plants.items():
+            with self.subTest(plant=label):
+                offences = _checkout_offences({"test_plant.py": plant}, {"test_plant.py"}, set())
+                self.assertNotEqual(offences, [], label)
+        # Listed-module helper indirection flags at the shipped
+        # call site; the listed module itself stays exempt, and an
+        # unreachable listed module is not judged at all.
+        sources = {
+            "test_shipped.py": ("from tests.test_listed import census_docs\ncensus_docs()"),
+            "test_listed.py": (
+                "def census_docs():\n    return nonempty_glob(REPO / 'docs', '*.md')"
+            ),
+            "test_unreached.py": "nonempty_glob(REPO / 'docs', '*.md')",
+        }
+        offences = _checkout_offences(
+            sources, {"test_shipped.py"}, {"test_listed.py", "test_unreached.py"}
+        )
+        self.assertEqual(len(offences), 1, offences)
+        self.assertTrue(offences[0].startswith("test_shipped.py:"), offences)
+        # Imported tainted constant from a listed module.
+        sources = {
+            "test_shipped.py": ("from tests.test_listed import DOCS\nnonempty_glob(DOCS, '*.md')"),
+            "test_listed.py": "DOCS = REPO / 'docs'",
+        }
+        self.assertNotEqual(
+            _checkout_offences(sources, {"test_shipped.py"}, {"test_listed.py"}), []
+        )
+        controls = {
+            "package glob": "nonempty_glob(PKG, '*.py')",
+            "tempdir iterdir": "list(tmp.iterdir())",
+            "mcp method helper": ("def _method():\n    return 'tools/call'\nrun_cli(_method())"),
+            "unparseable listed unreached": None,
+        }
+        for label, plant in controls.items():
+            with self.subTest(control=label):
+                if plant is None:
+                    sources = {
+                        "test_shipped.py": "x = 1",
+                        "test_listed.py": "def broken(:",
+                    }
+                    offences = _checkout_offences(sources, {"test_shipped.py"}, {"test_listed.py"})
+                else:
+                    offences = _checkout_offences(
+                        {"test_plant.py": plant}, {"test_plant.py"}, set()
+                    )
+                self.assertEqual(offences, [], label)
+        # Unparseable shipped module fails closed.
+        self.assertNotEqual(
+            _checkout_offences({"test_plant.py": "def broken(:"}, {"test_plant.py"}, set()),
+            [],
+        )
 
     def test_every_entry_references_checkout_content(self) -> None:
         """Test every entry references checkout content."""
