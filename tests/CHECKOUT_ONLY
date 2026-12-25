@@ -83,6 +83,7 @@ test_cycle85_readme_quickstart_audit.py | audits test-module imports against the
 test_cycle87_docs_coherence_audit.py | reads examples/ authoring files and VALIDATION.md; neither is shipped in the sdist
 test_cycle99_plan_currency.py | reads DEVELOPMENT_PLAN.md; it is not shipped in the sdist
 test_e2e.py | loads examples/fixtures.json as its dataset; examples/ is not shipped in the sdist
+test_gitleaks_sensitivity.py | reads .gitleaks.toml at repo root, which the sdist does not ship; the Secret scan workflow runs it from the checkout with the pinned binary
 test_hardening.py | runs the CLI against examples/fixtures.json; examples/ is not shipped in the sdist
 test_local_ci.py | imports tools.local_ci and verifies the checkout's pinned requirement files
 test_release_policy.py | imports tools.release_policy at module level; tools/ is not shipped in the sdist

@@ -155,6 +155,8 @@ def parse_added_lines(patch: str) -> dict[str, set[int]]:
                     raise ValueError("diff target path is malformed")
             match = _HUNK.match(line)
             if match:
+                # A new hunk of the same file reopens content lines.
+                completed_hunk = False
                 if path is None:
                     # A deletion hunk has no new-file lines to measure.
                     remaining_old = int(match.group(2) or "1")

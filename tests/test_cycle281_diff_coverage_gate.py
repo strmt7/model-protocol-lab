@@ -152,6 +152,49 @@ class DiffCoverageGateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside its declared hunks"):
             diff_coverage_gate.parse_added_lines(patch)
 
+    def test_multi_hunk_package_file_is_measured_not_an_error(self) -> None:
+        # BH19-1: two edits separated by unchanged lines form two
+        # hunks in one file; the parser must reopen content lines at
+        # the second @@ header instead of erroring on the whole diff.
+        self.module.write_text("A = 1\nB = 2\nC = 3\nD = 4\nE = 5\n", encoding="utf-8")
+        self._git("add", ".")
+        self._git("commit", "-qm", "five lines")
+        base = self._git("rev-parse", "HEAD").strip()
+        self.module.write_text("A = 10\nB = 2\nC = 3\nD = 4\nE = 50\n", encoding="utf-8")
+        self._git("add", ".")
+        self._git("commit", "-qm", "two sites")
+        head = self._git("rev-parse", "HEAD").strip()
+
+        def payload(executed: list[int], missing: list[int]) -> bytes:
+            return json.dumps(
+                {
+                    "meta": {"branch_coverage": True},
+                    "files": {
+                        "model_protocol_lab/example.py": {
+                            "executed_lines": executed,
+                            "missing_lines": missing,
+                            # Arc source is an unchanged line: branch
+                            # evidence exists without entering the diff.
+                            "executed_branches": [[2, 3]],
+                            "missing_branches": [[2, 4]],
+                        }
+                    },
+                    "totals": {
+                        "covered_lines": len(executed),
+                        "num_statements": len(executed) + len(missing),
+                        "covered_branches": 1,
+                        "num_branches": 2,
+                    },
+                }
+            ).encode()
+
+        result = diff_coverage_gate.evaluate(self.repo, base, head, payload([1, 2, 3, 4, 5], []))
+        self.assertEqual((result.covered_lines, result.executable_lines), (2, 2))
+        self.assertTrue(result.passes)
+        result = diff_coverage_gate.evaluate(self.repo, base, head, payload([1, 2, 3, 4], [5]))
+        self.assertEqual((result.covered_lines, result.executable_lines), (1, 2))
+        self.assertFalse(result.passes)
+
     def test_ci_and_local_ci_wire_the_gate(self) -> None:
         ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         test_job = ci.split("\n  test:\n", 1)[1].split("\n  security:\n", 1)[0]

@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 291, wave-19 repairs 1: BH19-1 + BH19-17 — 2026-12-25)
+
+- BH19-1: the diff-coverage gate no longer errors on a package
+  file with two or more hunks. `parse_added_lines` never reset
+  its completed-hunk flag at a second `@@` header, so an ordinary
+  multi-site edit failed the gate with exit 2 instead of being
+  measured; a multi-hunk regression test now pins the measured
+  denominator in both the covered and uncovered directions.
+- BH19-17: `test_gitleaks_sensitivity.py` is declared in
+  `tests/CHECKOUT_ONLY` — it reads `.gitleaks.toml` at the repo
+  root, which the sdist does not ship, so the CHECKOUT_ONLY
+  census claim was false and an sdist recipient with the pinned
+  binary got `FileNotFoundError` behind the binary-presence
+  skip. The module now also skips honestly when the config is
+  absent, and `.gitleaks.toml` joins the manifest tripwire
+  tokens so the entry binds for the right reason.
+
 ### Changed (cycle 290, bandit over tools — 2026-12-24)
 
 - Wired Bandit over the `tools/` tree: `bandit -r tools -q` now

@@ -85,6 +85,12 @@ class GitleaksSensitivityTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
+        if not CONFIG.is_file():
+            raise unittest.SkipTest(
+                ".gitleaks.toml is not shipped in the sdist; this module is "
+                "declared checkout-only (tests/CHECKOUT_ONLY) and the Secret "
+                "scan workflow runs it from the checkout"
+            )
         resolved = _resolve_binary()
         if resolved is None:
             raise unittest.SkipTest(

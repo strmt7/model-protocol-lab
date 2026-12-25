@@ -73,6 +73,7 @@ _CHECKOUT_TOKENS = (
     "workflows/",
     "USAGE.md",
     "marker_census.json",
+    ".gitleaks.toml",
 )
 
 
