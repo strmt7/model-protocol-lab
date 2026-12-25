@@ -230,6 +230,9 @@ class AgentContextTests(unittest.TestCase):
         (self.root / "AGENTS.md").write_bytes(agents.encode("utf-8"))
         with self.assertRaises(FileNotFoundError):
             context.startup(self.root)
+        docs = self.root / "docs/crawl4ai.md"
+        docs.parent.mkdir(parents=True)
+        docs.write_text(context.read_source(context.ROOT, "docs/crawl4ai.md")[0], encoding="utf-8")
         target = self.root / "tools/crawl4ai_tool.py"
         target.parent.mkdir()
         target.write_text(

@@ -126,6 +126,7 @@ def _definitions(
     *,
     in_class: bool = False,
     class_doc: str = "",
+    is_init_module: bool = False,
 ) -> Iterator[_Callable]:
     """Yield function and method contracts, marking nested definitions private."""
     for child in ast.iter_child_nodes(node):
@@ -164,6 +165,42 @@ def _definitions(
             )
             yield from _definitions(child, names, False)
         elif isinstance(child, ast.ClassDef):
+            decorators = {
+                d.id if isinstance(d, ast.Name) else d.attr
+                for d in child.decorator_list
+                if isinstance(d, (ast.Name, ast.Attribute))
+            } | {
+                b.id if isinstance(b, ast.Name) else b.attr
+                for b in child.bases
+                if isinstance(b, (ast.Name, ast.Attribute))
+            }
+            if (
+                public
+                and not child.name.startswith("_")
+                and decorators & {"dataclass", "NamedTuple", "TypedDict"}
+                and not any(
+                    isinstance(c, ast.FunctionDef) and c.name == "__init__" for c in child.body
+                )
+            ):
+                fields = tuple(
+                    c.target.id
+                    for c in child.body
+                    if isinstance(c, ast.AnnAssign)
+                    and isinstance(c.target, ast.Name)
+                    and not c.target.id.startswith("_")
+                )
+                doc = ast.get_docstring(child) or ""
+                yield _Callable(
+                    ".".join((*parents, child.name)),
+                    child.lineno,
+                    True,
+                    not doc,
+                    tuple(f for f in fields if f not in doc),
+                    None,
+                    False,
+                    fields,
+                    None,
+                )
             yield from _definitions(
                 child,
                 (*parents, child.name),
@@ -189,9 +226,69 @@ def _definitions(
                         parameters,
                         None,
                     )
-        elif isinstance(child, ast.Assign) and isinstance(child.value, (ast.Name, ast.Attribute)):
-            for target in child.targets:
-                if isinstance(target, ast.Name) and public and not target.id.startswith("_"):
+        elif isinstance(child, (ast.Import, ast.ImportFrom)):
+            # Re-export surface: __init__ imports, and explicit
+            # public aliases anywhere, are public callables (BH19-23).
+            # ALL-CAPS bound names are constants by convention, not
+            # callables (explicit accept); measured 2026-12-24: 17 of
+            # the 93 newly-missing were caps constant aliases.
+            for alias in child.names:
+                bound = alias.asname or alias.name.split(".")[0]
+                if (
+                    public
+                    and not bound.startswith("_")
+                    and not bound.isupper()
+                    and (alias.asname is not None or is_init_module)
+                ):
+                    yield _Callable(
+                        ".".join((*parents, bound)),
+                        child.lineno,
+                        True,
+                        True,
+                        (),
+                        None,
+                        False,
+                        (),
+                        None,
+                    )
+        elif isinstance(child, (ast.Assign, ast.AnnAssign)) and child.value is not None:
+            # Callable-shaped values only: name/attribute aliases,
+            # partial() factories, tuple-unpacked aliases. Public
+            # constants and arbitrary call results are not callables
+            # statically (explicit accept, BH19-23 design).
+            def callable_shaped(value: ast.expr) -> bool:
+                if isinstance(value, (ast.Name, ast.Attribute)):
+                    return True
+                return isinstance(value, ast.Call) and (
+                    (
+                        isinstance(value.func, ast.Name)
+                        and value.func.id in ("partial", "partialmethod")
+                    )
+                    or (
+                        isinstance(value.func, ast.Attribute)
+                        and value.func.attr in ("partial", "partialmethod")
+                    )
+                )
+
+            targets = child.targets if isinstance(child, ast.Assign) else [child.target]
+            pairs: list[tuple[ast.expr, ast.expr]] = []
+            for target in targets:
+                if (
+                    isinstance(target, ast.Tuple)
+                    and isinstance(child.value, ast.Tuple)
+                    and len(target.elts) == len(child.value.elts)
+                ):
+                    pairs.extend(zip(target.elts, child.value.elts, strict=True))
+                else:
+                    pairs.append((target, child.value))
+            for target, value in pairs:
+                if (
+                    isinstance(target, ast.Name)
+                    and public
+                    and not target.id.startswith("_")
+                    and not target.id.isupper()
+                    and callable_shaped(value)
+                ):
                     yield _Callable(
                         ".".join((*parents, target.id)),
                         child.lineno,
@@ -215,7 +312,7 @@ def _package_modules(source: Path) -> Iterator[tuple[str, list[_Callable]]]:
     for path in files:
         name = path.relative_to(source).as_posix()
         parsed = ast.parse(path.read_bytes(), filename=name)
-        yield name, list(_definitions(parsed, (), True))
+        yield name, list(_definitions(parsed, (), True, is_init_module=path.name == "__init__.py"))
 
 
 def audit(source: Path) -> dict[str, object]:
@@ -262,6 +359,8 @@ def audit(source: Path) -> dict[str, object]:
         totals["missing"] += sum(entry.missing_docstring for entry in public)
         totals["review"] += sum(bool(entry.unmentioned_parameters) for entry in public)
         modules.append({"path": module, "public": len(public), "targets": targets})
+    if totals["callables"] == 0 or totals["public"] == 0:
+        raise ValueError("callable audit denominator is zero; refusing a clean inventory")
     return {"totals": totals, "modules": modules}
 
 

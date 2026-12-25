@@ -48,6 +48,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess  # nosec B404 -- subprocess is this tool's purpose; calls audited
 import sys
@@ -228,15 +229,15 @@ def wheel_version(wheel: Path) -> str:
     except zipfile.BadZipFile as error:
         raise SmokeFailure(f"not a readable wheel (zip) file: {wheel}: {error}") from error
     headers = metadata.replace("\r\n", "\n").split("\n\n", 1)[0]
-    names = [
-        line.split(":", 1)[1].strip() for line in headers.splitlines() if line.startswith("Name:")
-    ]
-    versions = [
-        line.split(":", 1)[1].strip()
-        for line in headers.splitlines()
-        if line.startswith("Version:")
-    ]
-    if len(names) != 1 or not names[0] or len(versions) != 1 or not versions[0]:
+    fields: dict[str, list[str]] = {}
+    for line in headers.splitlines():
+        if line[:1] in (" ", "\t") or ":" not in line:
+            continue  # folded continuation, never a field
+        key, value = line.split(":", 1)
+        fields.setdefault(key.strip().lower(), []).append(value.strip())
+    names, versions = fields.get("name", []), fields.get("version", [])
+    canon = re.sub(r"[-_.]+", "-", names[0]).lower() if len(names) == 1 else ""
+    if canon != "model-protocol-lab" or len(versions) != 1 or not versions[0]:
         raise SmokeFailure(f"wheel METADATA identity is malformed: {wheel}")
     return versions[0]
 

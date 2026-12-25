@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 from collections import Counter
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import IO, TYPE_CHECKING
 
@@ -189,7 +189,8 @@ def parse_page(
             "DeepSource repository or default-branch commit does not match the requested source"
         )
     text_value(repo.get("id"), "repository identity")
-    text_value(repo.get("defaultBranch"), "default branch")
+    if repo.get("defaultBranch") != "main":
+        raise InventoryError("DeepSource default branch is not main")
     object_value(repo.get("configJson"), "analyzer configuration")
     repo["analysis"] = analysis
     connection = object_value(repo.pop("issueOccurrences", None), "occurrence connection")
@@ -383,6 +384,18 @@ def validate_capture(directory: Path, repository: str, commit: str) -> dict[str,
         or not manifest["finished_at"]
     ):
         raise InventoryError("DeepSource capture is incomplete or bound to another source")
+    try:
+        started = datetime.fromisoformat(manifest["started_at"])
+        finished = datetime.fromisoformat(manifest["finished_at"])
+    except ValueError:
+        raise InventoryError("DeepSource capture timestamps are malformed") from None
+    if (
+        started.tzinfo is None
+        or finished.tzinfo is None
+        or not started <= finished <= datetime.now(UTC) + timedelta(minutes=5)
+        or finished - started > timedelta(hours=24)
+    ):
+        raise InventoryError("DeepSource capture timestamps are inverted or future-dated")
     pages = manifest.get("pages")
     if not isinstance(pages, list) or not 1 <= len(pages) <= 1000:
         raise InventoryError("DeepSource capture has an invalid page count")

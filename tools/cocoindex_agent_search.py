@@ -323,16 +323,24 @@ def source_digest(entries: list[tuple[str, Path]]) -> str:
     Inputs: live path/source entries in any Git inventory order.
     Outputs: canonical SHA-256, unchanged by staging alone.
     """
-    digest = hashlib.sha256()
-    for name, source in sorted(entries, key=lambda entry: entry[0]):
-        digest.update(name.encode("utf-8", "surrogateescape") + b"\0")
+    digest = hashlib.sha256(b"mpl-cocoindex-source-v2\0")
+    ordered = sorted(entries, key=lambda entry: entry[0])
+    digest.update(len(ordered).to_bytes(8, "big"))
+    for name, source in ordered:
+        encoded = name.encode("utf-8", "surrogateescape")
+        size = source.stat().st_size
+        digest.update(len(encoded).to_bytes(8, "big") + encoded)
+        digest.update(size.to_bytes(8, "big"))
+        read = 0
         with source.open("rb") as stream:
             while True:
                 block = stream.read(1024 * 1024)
                 if not block:
                     break
+                read += len(block)
                 digest.update(block)
-        digest.update(b"\0")
+        if read != size:
+            raise ValueError(f"source changed while digesting: {name}")
     return digest.hexdigest()
 
 
@@ -432,13 +440,31 @@ def index(base: Path, repo: Path = ROOT) -> None:
     output = _run(
         [str(command), "index"], cwd=mirror, timeout=3600, env=_environment(base, config, runtime)
     ).stdout
-    error_counts = [int(value) for value in re.findall(r"error: (\d+)", output)]
-    if (
-        "Indexing:" not in output
-        or not error_counts
-        or any(error_counts)
-        or source_digest(tracked_files(repo)) != digest
-    ):
+    # Indexed-count binding (BH19-11), grammar pinned to captured
+    # real ccc output (0.2.42; see tests/test_cycle291_wave19_fence.py):
+    #   Indexing: N files listed | A added, D deleted, R reprocessed,
+    #   U unchanged, error: E     ...     Files:  N
+    # The marker is written only when the indexer itself reports
+    # exactly the tracked inventory, fully accounted, error-free.
+    indexing = re.findall(
+        r"^Indexing: ([0-9]+) files listed \| ([0-9]+) added, ([0-9]+) deleted, "
+        r"([0-9]+) reprocessed, ([0-9]+) unchanged, error: ([0-9]+)$",
+        output,
+        re.MULTILINE,
+    )
+    stats_files = re.findall(r"^  Files:\s+([0-9]+)$", output, re.MULTILINE)
+    counts_ok = False
+    if len(indexing) == 1 and len(stats_files) == 1:
+        listed, added, _deleted, reprocessed, unchanged, errors = (
+            int(value) for value in indexing[0]
+        )
+        counts_ok = (
+            listed == len(entries)
+            and int(stats_files[0]) == listed
+            and added + reprocessed + unchanged == listed
+            and errors == 0
+        )
+    if not counts_ok or source_digest(tracked_files(repo)) != digest:
         raise RuntimeError(
             "index errors or source changed during indexing; no active marker written"
         )
@@ -448,7 +474,7 @@ def index(base: Path, repo: Path = ROOT) -> None:
     _atomic_json(
         marker,
         {
-            "schema": 2,
+            "schema": 3,
             "source_digest": digest,
             "config_digest": CONFIG_DIGEST,
             "cocoindex_code": VERSION,
@@ -500,7 +526,7 @@ def _display_excerpt(value: str, limit: int = 160) -> str:
 
 def _validated_hits(
     output: str,
-    allowed: set[str] | dict[str, int],
+    allowed: dict[str, tuple[str, ...]],
     fetch: int,
     limit: int,
 ) -> list[tuple[str, int, int, float, str]]:
@@ -511,7 +537,10 @@ def _validated_hits(
     output
         JSON returned by the selected search process.
     allowed
-        Canonical paths in the exact indexed repository source inventory.
+        Canonical paths mapped to their exact source lines; every
+        hit's excerpt lines must appear (whitespace-normalized)
+        among the cited start..end lines (BH19-11). Score is a
+        finite-only ranking hint, not a verdict (explicit accept).
     fetch
         Requested upper bound on the tool's raw result list.
     limit
@@ -568,7 +597,7 @@ def _validated_hits(
             or type(start) is not int
             or type(end) is not int
             or not 1 <= start <= end
-            or (isinstance(allowed, dict) and end > allowed.get(name, 0))
+            or end > len(allowed.get(name, ()))
             or not finite_score
             or score_value is None
             or score_value is None
@@ -576,6 +605,10 @@ def _validated_hits(
             or not _display_excerpt(content)
         ):
             raise RuntimeError("invalid CocoIndex search result")
+        cited = {" ".join(line.split()) for line in allowed[name][start - 1 : end]}
+        excerpt_lines = [" ".join(line.split()) for line in content.splitlines() if line.strip()]
+        if not excerpt_lines or any(line not in cited for line in excerpt_lines):
+            raise RuntimeError("CocoIndex hit content does not match cited source lines")
         if name not in seen and len(distinct) < limit:
             distinct.append((name, start, end, score_value, _display_excerpt(content)))
             seen.add(name)
@@ -608,10 +641,13 @@ def search(base: Path, query: str, limit: int, repo: Path = ROOT, path: str | No
     recorded = json.loads(marker.read_text(encoding="utf-8"))
     entries = tracked_files(repo)
     current = source_digest(entries)
-    allowed = {name: len(source.read_bytes().splitlines()) for name, source in entries}
+    allowed = {
+        name: tuple(source.read_text(encoding="utf-8", errors="replace").splitlines())
+        for name, source in entries
+    }
     if (
         type(recorded) is not dict
-        or recorded.get("schema") != 2
+        or recorded.get("schema") != 3
         or recorded.get("source_digest") != current
         or recorded.get("config_digest") != CONFIG_DIGEST
         or recorded.get("cocoindex_code") != VERSION

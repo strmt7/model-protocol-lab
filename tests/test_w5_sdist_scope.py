@@ -32,6 +32,7 @@ from __future__ import annotations
 import ast
 import io
 import json
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -281,7 +282,24 @@ class RunnerGateTests(unittest.TestCase):
             artifact = root / "fake.tar.gz"
             work = root / "work"
 
+            source = root / "source"
+
             def write_archive(content):
+                # BH19-6: the sdist denominator binds to the source
+                # tree, so the fixture source mirrors the archive's
+                # declarations and shipped test modules exactly.
+                tests_dir = source / "tests"
+                if tests_dir.exists():
+                    shutil.rmtree(tests_dir)
+                tests_dir.mkdir(parents=True)
+                for name, text in content.items():
+                    (tests_dir / name).write_text(text, encoding="utf-8")
+                requirements = source / "tools" / "requirements"
+                requirements.mkdir(parents=True, exist_ok=True)
+                for name in ("pip.txt", "pip-setuptools.txt", "build.txt", "dev-hf.txt"):
+                    shutil.copyfile(
+                        REPO_ROOT / "tools" / "requirements" / name, requirements / name
+                    )
                 with tarfile.open(artifact, mode="w:gz") as archive:
                     for name, text in content.items():
                         payload = text.encode("utf-8")
@@ -304,7 +322,7 @@ class RunnerGateTests(unittest.TestCase):
                     # junit record (movement review 2026-12-16).
                     junit = next(a.split("=", 1)[1] for a in args if a.startswith("--junitxml="))
                     Path(junit).write_text(
-                        '<testsuites><testsuite tests="2">'
+                        '<testsuites><testsuite tests="2" failures="0" errors="0" skipped="0">'
                         '<testcase classname="tests.test_ok" name="test_ok"/>'
                         '<testcase classname="tests.test_missing" name="test_missing"/>'
                         "</testsuite></testsuites>",
@@ -314,7 +332,7 @@ class RunnerGateTests(unittest.TestCase):
 
             write_archive({**files, "test_missing.py": "def test_missing(): pass\n"})
             with patch.object(scope, "_run", side_effect=simulate_toolchain):
-                report = scope.run_scope(artifact, REPO_ROOT, work, "run")
+                report = scope.run_scope(artifact, source, work, "run")
                 self.assertIn("run: green", report)
                 self.assertIn(
                     "origin: model_protocol_lab/__init__.py in the isolated venv site-packages",
@@ -330,7 +348,7 @@ class RunnerGateTests(unittest.TestCase):
                 patch.object(scope, "_run", side_effect=unexpected_origin) as child,
                 self.assertRaisesRegex(scope.ScopeFailure, "installed package origin") as caught,
             ):
-                scope.run_scope(artifact, REPO_ROOT, work, "collect")
+                scope.run_scope(artifact, source, work, "collect")
             self.assertEqual(caught.exception.stage, "package origin probe")
             self.assertTrue(all("pytest" not in call.args[0] for call in child.call_args_list))
 
@@ -341,7 +359,7 @@ class RunnerGateTests(unittest.TestCase):
                     scope.ScopeFailure, "Missing modules test_missing.py"
                 ) as caught,
             ):
-                scope.run_scope(artifact, REPO_ROOT, work, "run")
+                scope.run_scope(artifact, source, work, "run")
             child.assert_not_called()
             self.assertEqual(
                 scope.failure_details(
@@ -360,7 +378,7 @@ class RunnerGateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             junit = Path(tmp) / "junit.xml"
             junit.write_text(
-                '<testsuites><testsuite tests="2">'
+                '<testsuites><testsuite tests="2" failures="0" errors="0" skipped="1">'
                 '<testcase classname="tests.test_ok" name="test_ok"/>'
                 '<testcase classname="tests.test_guarded" name="test_x">'
                 "<skipped/></testcase>"

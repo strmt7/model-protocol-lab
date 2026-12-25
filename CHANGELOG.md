@@ -6,6 +6,37 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 293, wave-19 repairs 3: fence/sdist/manifest binding — 2026-12-25)
+
+- BH19-5/24: the native-dependency fence canonicalizes
+  distribution names PEP 503-style, so `vllm--cpu` and kin can
+  no longer respell the blocked CPU closure as excluded;
+  duplicate job ids in recorded evidence refuse by name.
+- BH19-6/7/10/26/32: sdist-scope denominators are bound to the
+  source tree byte-for-byte (the sdist no longer declares its
+  own scope), receipt minimums require executed ≥ selected,
+  manifest emit refuses legacy records without a source-tree
+  digest and non-SHA commits, manifest verify refuses v1/v2
+  downgrades and shapeless SBOMs, the artifact census binds
+  member content/modes/duplicate directories, and smoke/JUnit
+  metadata seams fail closed. Verify wording now states the
+  unsigned-manifest consistency scope honestly.
+- BH19-11: CocoIndex source digest is length-framed, hit
+  content is bound to the cited source lines, and the indexed
+  count is parsed from real `ccc` output grammar (captured
+  2026-12-24; mismatch fails closed with no marker).
+- BH19-22/23/25: agent startup strips comment/blockquote/code
+  declarations and refuses revocations and 1-char skills,
+  future-dated recall notes read stale, the callable audit
+  inventories aliases/partials/dataclasses and refuses an
+  empty denominator, and DeepSource captures bind branch and
+  timestamps.
+- BH19-30/31/33: tree digest binds setuid/other-write/hardlink/
+  device distinctions without a version bump, lock-hash truth
+  binds PyPI file identity and refuses overlapping duplicate
+  pins, and release-build writes its record only after every
+  refusal point has passed.
+
 ### Fixed (cycle 292, wave-19 repairs 2: diff-gate denominator integrity — 2026-12-25)
 
 - BH19-2/3/4/8/9/12/13/14/27/28/29: the diff-coverage gate's

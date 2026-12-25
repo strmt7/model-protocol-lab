@@ -221,14 +221,28 @@ def _fake_source(root: Path) -> Path:
         "build==1.3.0 \\\n    --hash=sha256:cc\n", encoding="utf-8"
     )
     (root / "tools" / "release_build.py").write_text("# builder\n", encoding="utf-8")
+    for name in _ROOT_FILES:
+        if name in ("PKG-INFO", "setup.cfg", "pyproject.toml"):
+            continue  # generated at build time / written above
+        (root / name).write_text(f"# {name}\n", encoding="utf-8")
     tests = root / "tests"
     (tests / "data").mkdir(parents=True)
-    (tests / "test_a.py").write_text("# test\n", encoding="utf-8")
+    (tests / "test_a.py").write_text("# test a\n", encoding="utf-8")
+    (tests / "test_b.py").write_text("# test b\n", encoding="utf-8")
     (tests / "_mutation_gate.py").write_text("# helper\n", encoding="utf-8")
     (tests / "_test_conventions.py").write_text("# helper\n", encoding="utf-8")
     (tests / "data" / "UnicodeData.txt").write_text("data\n", encoding="utf-8")
-    (tests / "CHECKOUT_ONLY").write_text("none\n", encoding="utf-8")
-    (tests / "test_layers.json").write_text("{}\n", encoding="utf-8")
+    # Genuine declarations (BH19-6): the scope denominator is
+    # source-bound, so the fixture declares 1 selected of 2 dev
+    # modules with test_b.py checkout-only -- and the scope receipt
+    # below must say exactly that.
+    (tests / "CHECKOUT_ONLY").write_text(
+        "test_b.py | reads checkout-only state\n", encoding="utf-8"
+    )
+    (tests / "test_layers.json").write_text(
+        json.dumps({"layers": {"base": ["test_a.py", "test_b.py"], "posix": [], "hf": []}}) + "\n",
+        encoding="utf-8",
+    )
     return root
 
 
@@ -242,19 +256,35 @@ def _wheel_members() -> list[str]:
     return members
 
 
-def _write_wheel(path: Path, content_overrides: dict[str, str] | None = None) -> None:
-    """Write the wheel."""
+def _source_bytes(source: Path, member: str) -> str:
+    """Genuine member content: the source file's own bytes (BH19-26)."""
+    if member.endswith("/licenses/LICENSE"):
+        return (source / "LICENSE").read_text(encoding="utf-8")
+    candidate = source / member
+    if candidate.is_file():
+        return candidate.read_text(encoding="utf-8")
+    return f"generated {member}\n"
+
+
+def _write_wheel(
+    path: Path,
+    content_overrides: dict[str, str] | None = None,
+    source: Path | None = None,
+) -> None:
+    """Write the wheel, package members byte-equal to the source tree."""
     overrides = content_overrides or {}
     with zipfile.ZipFile(path, "w") as archive:
         for member in _wheel_members():
             if member.endswith("/METADATA"):
                 archive.writestr(member, overrides.get(member, _METADATA))
+            elif source is not None:
+                archive.writestr(member, overrides.get(member, _source_bytes(source, member)))
             else:
                 archive.writestr(member, overrides.get(member, f"content of {member}\n"))
 
 
-def _write_sdist(path: Path) -> None:
-    """Write the sdist."""
+def _write_sdist(path: Path, source: Path | None = None) -> None:
+    """Write the sdist, members byte-equal to the source tree."""
     top = f"model_protocol_lab-{_VERSION}"
     members = [f"{top}/{name}" for name in _ROOT_FILES]
     members += [
@@ -264,6 +294,7 @@ def _write_sdist(path: Path) -> None:
     members += [f"{top}/model_protocol_lab.egg-info/{name}" for name in _EGG_INFO_FILES]
     members += [
         f"{top}/tests/test_a.py",
+        f"{top}/tests/test_b.py",
         f"{top}/tests/_mutation_gate.py",
         f"{top}/tests/_test_conventions.py",
         f"{top}/tests/data/UnicodeData.txt",
@@ -272,10 +303,15 @@ def _write_sdist(path: Path) -> None:
     ]
     with tarfile.open(path, "w:gz") as archive:
         for member in members:
+            relative = member.split("/", 1)[1]
             data = (
                 _METADATA.encode()
                 if member.endswith("/PKG-INFO")
-                else f"content of {member}\n".encode()
+                else (
+                    _source_bytes(source, relative).encode()
+                    if source is not None
+                    else f"content of {member}\n".encode()
+                )
             )
             info = tarfile.TarInfo(member)
             info.size = len(data)
@@ -308,10 +344,10 @@ def _result_json(path: Path, tool: str, artifact: Path) -> Path:
         data.update(
             phase="run",
             report=[
-                "scope: 1 of 1 dev-layer modules (0 checkout-only, 0 hf-layer excluded by layer)",
+                "scope: 1 of 2 dev-layer modules (1 checkout-only, 0 hf-layer excluded by layer)",
                 "origin: model_protocol_lab/__init__.py in the isolated venv site-packages",
                 "collection: zero errors",
-                "run: executed 1, skipped 0",
+                "run: executed 5, skipped 1",
                 "run: green",
             ],
         )
@@ -335,8 +371,8 @@ class _Fixture(unittest.TestCase):
         self.dist.mkdir()
         self.wheel = self.dist / f"model_protocol_lab-{_VERSION}-py3-none-any.whl"
         self.sdist = self.dist / f"model_protocol_lab-{_VERSION}.tar.gz"
-        _write_wheel(self.wheel)
-        _write_sdist(self.sdist)
+        _write_wheel(self.wheel, source=self.source)
+        _write_sdist(self.sdist, source=self.source)
         self.build_record = root / "build-record.json"
         self.build_record.write_text(
             json.dumps(
@@ -355,6 +391,8 @@ class _Fixture(unittest.TestCase):
                         "sha256_run2": _sha256(self.wheel),
                     },
                     "verdict": "identical",
+                    "source_tree_digest": manifest._tree_digest(self.source),
+                    "census_findings": [],
                 }
             ),
             encoding="utf-8",
@@ -488,17 +526,19 @@ class EmitTests(_Fixture):
                 with self.assertRaisesRegex(manifest.ManifestFailure, "denominator"):
                     self.emit()
 
-    def test_emit_accepts_legacy_scope_receipt_with_run_marker(self) -> None:
+    def test_emit_refuses_legacy_scope_receipt_with_scratch_origin(self) -> None:
+        # BH19-6: the legacy scratch-path origin shape is retired; a
+        # receipt must carry the exact producer origin line.
         legacy = json.loads(self.scope_result.read_text(encoding="utf-8"))
         legacy.pop("phase")
         scratch_path = self.dist.parent / "extraction" / "model_protocol_lab" / "__init__.py"
-        legacy["report"].insert(0, f"origin: {scratch_path}")
+        legacy["report"] = [
+            f"origin: {scratch_path}" if line.startswith("origin: ") else line
+            for line in legacy["report"]
+        ]
         self.scope_result.write_text(json.dumps(legacy), encoding="utf-8")
-        path = self.emit()
-        manifest_data = json.loads(path.read_text(encoding="utf-8"))
-        report = manifest_data["verification"]["sdist_scope"]["report"]
-        self.assertNotIn(str(scratch_path), "\n".join(report))
-        self.assertEqual(self.failed_claims(self.verify()), [])
+        with self.assertRaisesRegex(manifest.ManifestFailure, "denominator"):
+            self.emit()
 
     def test_emit_refuses_mismatch_build_record(self) -> None:
         """Test emit refuses mismatch build record."""
@@ -551,13 +591,21 @@ class VerifyTests(_Fixture):
         (self.source / ".coveragerc").write_text("[run]\nbranch = True\n", encoding="utf-8")
         self.assertEqual(self.failed_claims(self.verify()), ["source-tree"])
 
-    def test_legacy_verification_preserves_ordinary_files_with_build_output_names(self) -> None:
+    def test_root_build_output_names_are_excluded_but_nested_ones_bind(self) -> None:
+        # BH19-10: legacy (v1/v2) verification is refused, so this
+        # pins v3 semantics directly: root build-output names are
+        # generated state even as ordinary files, while a nested
+        # build-output name is source content and binds.
         self.emit()
-        for name in ("dist", "tests/build", "release-input.egg-info"):
+        for name, expected in (
+            ("dist", []),
+            ("release-input.egg-info", []),
+            ("tests/build", ["source-tree"]),
+        ):
             with self.subTest(name=name):
                 added = self.source / name
                 added.write_text("source input\n", encoding="utf-8")
-                self.assertEqual(self.failed_claims(self.verify()), ["source-tree"])
+                self.assertEqual(self.failed_claims(self.verify()), expected)
                 added.unlink()
 
     def test_verify_refuses_an_unreadable_source_tree(self) -> None:

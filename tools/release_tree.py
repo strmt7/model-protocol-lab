@@ -58,20 +58,39 @@ def _raise_walk_error(error: OSError) -> NoReturn:
 
 
 def _entry_kind(path: Path) -> str:
-    mode = path.lstat().st_mode
+    info = path.lstat()
+    mode = info.st_mode
+    # Security-relevant bits beyond any-exec (setuid/gid, sticky,
+    # other write), hardlink count and device identity bind;
+    # ordinary 0644/0600/0444 collapse is accepted (git tracks only
+    # exec; sdist normalizes modes) so legit digests are unchanged.
+    extra = mode & 0o7002  # not group-write: umask 002 checkouts are legit
+    suffix = f":mode{extra:o}" if extra else ""
     if stat.S_ISLNK(mode):
-        return f"symlink:{os.readlink(path)}"
+        return f"symlink:{os.readlink(path)}{suffix}"
     if stat.S_ISDIR(mode):
-        return "directory"
+        return f"directory{suffix}"
     if stat.S_ISREG(mode):
-        return "executable" if mode & 0o111 else "file"
+        kind = "executable" if mode & 0o111 else "file"
+        if info.st_nlink > 1:
+            suffix += f":nlink{info.st_nlink}"
+        return f"{kind}{suffix}"
     if stat.S_ISFIFO(mode):
-        return "fifo"
+        return f"fifo{suffix}"
     if stat.S_ISSOCK(mode):
-        return "socket"
+        return f"socket{suffix}"
     if stat.S_ISCHR(mode) or stat.S_ISBLK(mode):
-        return "device"
-    return "non-regular"
+        kind = "char" if stat.S_ISCHR(mode) else "block"
+        # os.major/minor and st_rdev are POSIX-only in typeshed; on
+        # Windows device entries do not occur, so the raw rdev (0)
+        # is the honest binding there.
+        rdev = int(getattr(info, "st_rdev", 0))
+        major = getattr(os, "major", None)
+        minor = getattr(os, "minor", None)
+        major_id = int(major(rdev)) if callable(major) else rdev
+        minor_id = int(minor(rdev)) if callable(minor) else 0
+        return f"device:{kind}:{major_id}:{minor_id}{suffix}"
+    return f"non-regular{suffix}"
 
 
 def tree_digest(

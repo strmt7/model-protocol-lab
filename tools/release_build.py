@@ -72,6 +72,7 @@ import io
 import json
 import os
 import shutil
+import stat
 import subprocess  # nosec B404 -- subprocess is this tool's purpose; calls audited
 import sys
 import tarfile
@@ -124,6 +125,26 @@ def _find_symlinks(source: Path) -> list[Path]:
         for name in dirs + included_files:
             path = directory / name
             if path.is_symlink():
+                found.append(path)
+    return sorted(found)
+
+
+def _find_non_regular(source: Path) -> list[Path]:
+    """FIFO/device/socket entries in the buildable tree (BH19-33 lead).
+
+    The census source check covers the package tree only; a FIFO
+    elsewhere would hang copytree. Refuse by name before building.
+    """
+    found: list[Path] = []
+    for root, dirs, files in os.walk(source):
+        directory = Path(root)
+        at_root = directory == source
+        dirs[:] = [name for name in dirs if not excluded(name, at_root=at_root, directory=True)]
+        for name in files:
+            if excluded(name, at_root=at_root, directory=False):
+                continue
+            path = directory / name
+            if not path.is_symlink() and not stat.S_ISREG(path.lstat().st_mode):
                 found.append(path)
     return sorted(found)
 
@@ -398,6 +419,32 @@ def main(argv: list[str] | None = None) -> int:
         # CLI contract is a clean usage failure instead (cycle 202).
         parser.error(f"--epoch must be between 0 and {MAX_SOURCE_DATE_EPOCH}")
     source = args.source.resolve()
+    # Output/record inside the source tree would mutate the tree
+    # after its digest is taken (BH19-33 lead).
+    for label, candidate in (("output", args.output), ("build record", args.build_record)):
+        if candidate is not None and candidate.resolve().is_relative_to(source):
+            print(
+                f"release build refused: {label} is inside the source tree: {candidate}",
+                file=sys.stderr,
+            )
+            return 2
+    if args.build_record is not None and args.build_record.is_symlink():
+        print(
+            f"release build refused: build record is a symlink: {args.build_record}",
+            file=sys.stderr,
+        )
+        return 2
+    if args.build_record is not None and args.build_record.exists():
+        if not args.build_record.is_file():
+            print(
+                f"release build refused: build record is not a file: {args.build_record}",
+                file=sys.stderr,
+            )
+            return 2
+        # Never leave a stale identical record readable after a
+        # refused build (BH19-33); the fresh record is written only
+        # after copy + copy-hash verification succeed.
+        args.build_record.unlink()
     symlinks = _find_symlinks(source)
     if symlinks:
         for link in symlinks:
@@ -412,6 +459,13 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
+    non_regular = _find_non_regular(source)
+    if non_regular:
+        for path in non_regular:
+            print(
+                f"release build refused: non-regular file in source tree: {path}", file=sys.stderr
+            )
+        return 2
     source_findings = artifact_census.check_source_tree(source)
     if source_findings:
         for finding in source_findings:
@@ -444,29 +498,24 @@ def main(argv: list[str] | None = None) -> int:
             ) + artifact_census.check_sdist(sdist_a, source)
             if archive_findings:
                 ok = False
-        if args.build_record is not None:
-            record = {
-                "tool": "release_build",
-                "version": _package_version(source),
-                "epoch": args.epoch,
-                "source_tree_digest": source_tree_digest,
-                "sdist": {
-                    "name": sdist_a.name,
-                    "sha256_run1": _sha256(sdist_a),
-                    "sha256_run2": _sha256(sdist_b),
-                },
-                "wheel": {
-                    "name": wheel_a.name,
-                    "sha256_run1": _sha256(wheel_a),
-                    "sha256_run2": _sha256(wheel_b),
-                },
-                "census_findings": archive_findings,
-                "verdict": "identical" if ok else "mismatch",
-            }
-            args.build_record.parent.mkdir(parents=True, exist_ok=True)
-            args.build_record.write_text(
-                json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-            )
+        record = {
+            "tool": "release_build",
+            "version": _package_version(source),
+            "epoch": args.epoch,
+            "source_tree_digest": source_tree_digest,
+            "sdist": {
+                "name": sdist_a.name,
+                "sha256_run1": _sha256(sdist_a),
+                "sha256_run2": _sha256(sdist_b),
+            },
+            "wheel": {
+                "name": wheel_a.name,
+                "sha256_run1": _sha256(wheel_a),
+                "sha256_run2": _sha256(wheel_b),
+            },
+            "census_findings": archive_findings,
+            "verdict": "identical" if ok else "mismatch",
+        }
         if archive_findings:
             for finding in archive_findings:
                 print(f"release build refused: {finding}", file=sys.stderr)
@@ -494,11 +543,22 @@ def main(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return 1
+            if target.exists() and target.stat().st_nlink > 1:
+                print(
+                    f"release build refused: output artifact is hardlinked: {target}",
+                    file=sys.stderr,
+                )
+                return 1
             shutil.copyfile(artifact, target)
             if _sha256(target) != _sha256(artifact):
                 print(f"release build refused: copied artifact differs: {target}", file=sys.stderr)
                 return 1
             print(f"{_sha256(target)}  {target}")
+    if args.build_record is not None:
+        args.build_record.parent.mkdir(parents=True, exist_ok=True)
+        args.build_record.write_text(
+            json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
     print("reproducible: both builds produced identical artifacts")
     return 0
 

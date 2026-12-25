@@ -73,12 +73,13 @@ from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 
 if TYPE_CHECKING or __package__:
-    from tools import artifact_census
+    from tools import artifact_census, sdist_scope
     from tools.json_input import decode_json
     from tools.release_tree import DIGEST_VERSION, MAX_SOURCE_DATE_EPOCH
     from tools.release_tree import tree_digest as _tree_digest
 else:
     import artifact_census
+    import sdist_scope
     from json_input import decode_json
     from release_tree import DIGEST_VERSION, MAX_SOURCE_DATE_EPOCH
     from release_tree import tree_digest as _tree_digest
@@ -262,14 +263,19 @@ def _member_digests(path: Path) -> dict[str, str]:
 
 
 def _metadata_fields(text: str) -> dict[str, str]:
-    """First-occurrence header fields of a METADATA / PKG-INFO document."""
+    """Header fields; folded continuations unfold, identity dups refuse."""
     fields: dict[str, str] = {}
     for line in text.splitlines():
         if not line.strip():
             break
+        if line[:1] in (" ", "\t"):
+            continue  # RFC 822 continuation of the previous field
         if ":" in line:
             key, value = line.split(":", 1)
-            fields.setdefault(key.strip(), value.strip())
+            key = key.strip().title()
+            if key in ("Name", "Version", "Metadata-Version") and key in fields:
+                raise ManifestFailure(f"duplicate metadata identity field: {key}")
+            fields.setdefault(key, value.strip())
     return fields
 
 
@@ -640,8 +646,57 @@ def build_sbom(
     return sbom, sorted(unresolved)
 
 
-def _result_report_ok(tool: str, result: dict[str, Any]) -> bool:
-    """Whether a verification receipt proves its exercised denominator."""
+# Exact producer shapes (tools/artifact_smoke.py report lines). The
+# origin line also accepts the _read_result-normalized form stored in
+# emitted manifests. Bare prefixes prove nothing (BH19-6); the legacy
+# scratch-path origin shape is retired with the downgrade refusals.
+_SMOKE_PATTERNS = (
+    r"origin: (?:package, cli and mcp_server resolve in the isolated venv"
+    r"|verified in the isolated artifact environment)",
+    r"version: installed \S+ == wheel METADATA",
+    r"help: top level plus [1-9][0-9]* subcommands render",
+    r"catalog: [1-9][0-9]* bytes, byte-identical to the source tree",
+    r"fixtures build \+ inspect: round-trip on external inputs",
+    r"diff-reports: the sample report compares identical to its copy",
+    r"pack \+ verify --bundle: the sealed sample report verifies",
+    r"mcp: model-protocol-lab-mcp --self-test passes",
+)
+_SCOPE_LINE = re.compile(
+    r"scope: ([0-9]+) of ([0-9]+) dev-layer modules "
+    r"\(([0-9]+) checkout-only, ([0-9]+) hf-layer excluded by layer\)"
+)
+_EXECUTED_LINE = re.compile(r"run: executed ([0-9]+), skipped ([0-9]+)")
+
+
+def _expected_scope(source: Path) -> tuple[int, int, int, int]:
+    """(selected, dev, checkout-only, hf) recomputed from source declarations."""
+    checkout = sdist_scope.parse_checkout_only(
+        (source / "tests" / "CHECKOUT_ONLY").read_text(encoding="utf-8")
+    )
+    in_scope, hf = sdist_scope.layer_scope(
+        (source / "tests" / "test_layers.json").read_text(encoding="utf-8")
+    )
+    excluded = {module for module, _reason in checkout} | set(hf)
+    selected = [module for module in in_scope if module not in excluded]
+    return len(selected), len(in_scope), len(checkout), len(hf)
+
+
+def _result_report_ok(
+    tool: str,
+    result: dict[str, Any],
+    expected_scope: tuple[int, int, int, int] | None = None,
+) -> bool:
+    """Whether a verification receipt proves its exercised denominator.
+
+    Smoke lines must fullmatch the exact producer shapes, once each.
+    A scope receipt must carry one scope line whose arithmetic holds
+    (1 <= selected <= dev, dev-selected <= checkout-only), at least
+    one executed test per selected module, and -- when the caller
+    supplies the source-recomputed scope -- exactly that scope, so
+    the sdist cannot declare its own denominator (BH19-6). Without
+    ``expected_scope`` the check is shape+arithmetic only; that
+    residual is disclosed in the claim vocabulary (BH19-10).
+    """
     report = result.get("report")
     if (
         not isinstance(report, list)
@@ -650,26 +705,28 @@ def _result_report_ok(tool: str, result: dict[str, Any]) -> bool:
     ):
         return False
     if tool == "artifact_smoke":
-        prefixes = (
-            "origin:",
-            "version:",
-            "help:",
-            "catalog:",
-            "fixtures build",
-            "diff-reports:",
-            "pack + verify",
-            "mcp:",
+        return all(
+            sum(re.fullmatch(pattern, line) is not None for line in report) == 1
+            for pattern in _SMOKE_PATTERNS
         )
-        return all(any(line.startswith(prefix) for line in report) for prefix in prefixes)
     if tool == "sdist_scope":
-        executed = [
-            line
-            for line in report
-            if re.fullmatch(r"run: executed [1-9][0-9]*, skipped [0-9]+", line)
-        ]
+        scopes = [match for line in report if (match := _SCOPE_LINE.fullmatch(line))]
+        executed = [match for line in report if (match := _EXECUTED_LINE.fullmatch(line))]
+        if len(scopes) != 1 or len(executed) != 1:
+            return False
+        selected, dev, checkout, hf = (int(group) for group in scopes[0].groups())
+        ran = int(executed[0].group(1))
         return (
             "collection: zero errors" in report
-            and len(executed) == 1
+            and (
+                "origin: model_protocol_lab/__init__.py in the isolated venv site-packages"
+                in report
+                or "origin: verified in the isolated artifact environment" in report
+            )
+            and 1 <= selected <= dev
+            and dev - selected <= checkout
+            and ran >= selected
+            and (expected_scope is None or (selected, dev, checkout, hf) == expected_scope)
             and _scope_tests_executed(result)
         )
     return False
@@ -687,7 +744,12 @@ def _scope_tests_executed(result: dict[str, Any]) -> bool:
     return green
 
 
-def _read_result(path: Path, tool: str, artifact: Path) -> dict[str, Any]:
+def _read_result(
+    path: Path,
+    tool: str,
+    artifact: Path,
+    expected_scope: tuple[int, int, int, int] | None = None,
+) -> dict[str, Any]:
     """Load a verification tool's result JSON and check its artifact binding."""
     if not path.is_file():
         raise ManifestFailure(f"{tool} result is missing: {path}")
@@ -702,14 +764,20 @@ def _read_result(path: Path, tool: str, artifact: Path) -> dict[str, Any]:
         raise ManifestFailure(
             f"{tool} result is bound to a different artifact than {artifact.name}"
         )
-    if not _result_report_ok(tool, data):
+    if not _result_report_ok(tool, data, expected_scope):
         raise ManifestFailure(f"{tool} result does not prove its exercised denominator")
-    # Older result files put the caller's scratch paths in successful origin lines.
+    # Normalize only the exact producer origin lines (they name the
+    # caller's isolated venv); any other origin line already failed
+    # _result_report_ok above (legacy scratch-path shape retired).
     report = data.get("report")
     if isinstance(report, list):
         data["report"] = [
             "origin: verified in the isolated artifact environment"
-            if isinstance(line, str) and line.startswith("origin: ")
+            if line
+            in (
+                "origin: package, cli and mcp_server resolve in the isolated venv",
+                "origin: model_protocol_lab/__init__.py in the isolated venv site-packages",
+            )
             else line
             for line in report
         ]
@@ -816,6 +884,8 @@ def _manifest_documents(
     scope_result_path: Path,
     fetch: Callable[[str], dict[str, Any]],
 ) -> tuple[dict[str, Any], bytes]:
+    if re.fullmatch(r"[0-9a-f]{40}", commit) is None:
+        raise ManifestFailure("commit is not a full lowercase SHA")
     wheel_name, wheel_version = _wheel_identity(wheel)
     sdist_name, sdist_version = _sdist_identity(sdist)
     with (source / "pyproject.toml").open("rb") as handle:
@@ -859,12 +929,19 @@ def _manifest_documents(
             raise ManifestFailure(
                 f"build record's {label} hashes do not match the artifact in dist"
             )
-    bound_source = "source_tree_digest" in record
-    source_digest = _tree_digest(source, legacy=not bound_source)
-    if bound_source and record["source_tree_digest"] != source_digest:
+    if record.get("census_findings") != []:
+        raise ManifestFailure("build record census findings are not exactly []")
+    if "source_tree_digest" not in record:
+        raise ManifestFailure("legacy build record refused: no source_tree_digest")
+    source_digest = _tree_digest(source)
+    if record["source_tree_digest"] != source_digest:
         raise ManifestFailure("build record source tree digest does not match the source")
     smoke = _read_result(smoke_result_path, "artifact_smoke", wheel)
-    scope = _read_result(scope_result_path, "sdist_scope", sdist)
+    try:
+        expected_scope = _expected_scope(source)
+    except (OSError, UnicodeError, sdist_scope.ScopeFailure) as error:
+        raise ManifestFailure(f"source scope declaration unreadable: {error}") from error
+    scope = _read_result(scope_result_path, "sdist_scope", sdist, expected_scope)
     findings = (
         artifact_census.check_source_tree(source)
         + artifact_census.check_wheel(wheel, source)
@@ -875,7 +952,7 @@ def _manifest_documents(
     wheel_members = _member_digests(wheel)
     sdist_members = _member_digests(sdist)
     sbom, unresolved = build_sbom(source, tree_version, fetch)
-    if _tree_digest(source, legacy=not bound_source) != source_digest:
+    if _tree_digest(source) != source_digest:
         raise ManifestFailure("source tree changed during manifest generation")
     sbom_bytes = _dump(sbom)
     manifest = {
@@ -902,7 +979,7 @@ def _manifest_documents(
             "commit": commit,
             "source_date_epoch": epoch,
             "tree_digest": source_digest,
-            **({"tree_digest_version": DIGEST_VERSION} if bound_source else {}),
+            "tree_digest_version": DIGEST_VERSION,
         },
         "builder": {
             "tool": "tools/release_build.py",
@@ -915,7 +992,7 @@ def _manifest_documents(
             "epoch": epoch,
             "wheel_sha256": record["wheel"]["sha256_run1"],
             "sdist_sha256": record["sdist"]["sha256_run1"],
-            **({"source_tree_digest": source_digest} if bound_source else {}),
+            "source_tree_digest": source_digest,
             "conditions": (
                 "two builds from independent copies of the same tree on one host, "
                 "SOURCE_DATE_EPOCH-normalized (tools/release_build.py); "
@@ -1005,9 +1082,11 @@ def verify_manifest(
     source_record = _as_object(data.get("source"))
     source_epoch = source_record.get("source_date_epoch")
     source_digest = source_record.get("tree_digest")
-    legacy = "tree_digest_version" not in source_record
+    # Downgrade refusal (BH19-10): absent (v1) and 2 both fail; only
+    # the current digest version binds. Nothing published needs a
+    # legacy manifest verified.
     digest_version = source_record.get("tree_digest_version")
-    current = type(digest_version) is int and digest_version in (2, DIGEST_VERSION)
+    current = type(digest_version) is int and digest_version == DIGEST_VERSION
     raw_artifacts = data.get("artifacts")
     artifacts: dict[str, dict[str, Any]] = {}
     entries_malformed = not isinstance(raw_artifacts, list)
@@ -1089,6 +1168,12 @@ def verify_manifest(
                 for key, count in member_counts.items()
             )
         )
+        scope_expectation: tuple[int, int, int, int] | None = None
+        if source is not None:
+            try:
+                scope_expectation = _expected_scope(source)
+            except (OSError, UnicodeError, sdist_scope.ScopeFailure):
+                bindings_ok = False
         for block, tool, artifact in (
             ("origin_smoke", "artifact_smoke", wheel),
             ("sdist_scope", "sdist_scope", sdist),
@@ -1100,16 +1185,18 @@ def verify_manifest(
                 or block_data.get("result") != "passed"
                 or bound.get("name") != artifact.name
                 or bound.get("sha256") != artifacts[artifact.name].get("sha256")
-                or not _result_report_ok(tool, block_data)
+                or not _result_report_ok(
+                    tool,
+                    block_data,
+                    scope_expectation if tool == "sdist_scope" else None,
+                )
             ):
                 bindings_ok = False
         claim("verification-bindings", bindings_ok)
         reproducibility = _as_object(data.get("reproducibility"))
         built_epoch = reproducibility.get("epoch")
         source_bound = (
-            "source_tree_digest" not in reproducibility
-            if legacy
-            else current
+            current
             and isinstance(source_digest, str)
             and _TREE_DIGEST.fullmatch(source_digest) is not None
             and reproducibility.get("source_tree_digest") == source_digest
@@ -1121,9 +1208,12 @@ def verify_manifest(
             and _valid_epoch(built_epoch)
             and source_epoch == built_epoch
             and source_bound
+            and isinstance(source_record.get("commit"), str)
+            and re.fullmatch(r"[0-9a-f]{40}", source_record["commit"]) is not None
             and reproducibility.get("wheel_sha256") == artifacts[wheel.name].get("sha256")
             and reproducibility.get("sdist_sha256") == artifacts[sdist.name].get("sha256"),
         )
+    sbom_components: list[Any] = []
     sbom_block = _as_object(data.get("sbom"))
     # The declared SBOM file must be the canonical dist-local
     # name: joining an unchecked path let "../outside.json" or
@@ -1139,21 +1229,57 @@ def verify_manifest(
             sbom = decode_json(sbom_path.read_bytes())
             root = _as_object(_as_object(_as_object(sbom).get("metadata")).get("component"))
             components = sbom.get("components") if isinstance(sbom, dict) else None
+            sbom_components = components if isinstance(components, list) else []
             unresolved = sbom_block.get("unresolved_licenses")
-            noassertion = []
-            components_ok = isinstance(components, list) and bool(components)
-            if isinstance(components, list):
+            noassertion: list[str] = []
+            # Shape binding (BH19-10): a shapeless SBOM with a re-bound
+            # digest must not pass. The hf closure cannot be recomputed
+            # offline (PyPI walk); shape + uniqueness only, disclosed
+            # in the manifest sbom notes.
+            components_ok = (
+                isinstance(sbom, dict)
+                and sbom.get("bomFormat") == "CycloneDX"
+                and sbom.get("specVersion") == "1.5"
+                and sbom.get("version") == 1
+                and root.get("type") == "application"
+                and root.get("purl")
+                == f"pkg:pypi/{_normalize(str(package.get('name') or ''))}@{package.get('version')}"
+                and isinstance(components, list)
+                and bool(components)
+            )
+            seen_components: set[str] = set()
+            if components_ok and isinstance(components, list):
                 for component in components:
+                    if not isinstance(component, dict):
+                        components_ok = False
+                        break
+                    cname, cversion = component.get("name"), component.get("version")
+                    licenses = component.get("licenses")
+                    license_ok = licenses == [{"license": {"name": "NOASSERTION"}}] or (
+                        isinstance(licenses, list)
+                        and len(licenses) == 1
+                        and isinstance(licenses[0], dict)
+                        and (
+                            _as_object(licenses[0].get("license")).get("id") in _SPDX_IDS
+                            or _is_spdx_expression(str(licenses[0].get("expression") or ""))
+                        )
+                    )
                     if (
-                        not isinstance(component, dict)
-                        or not component.get("name")
-                        or not component.get("version")
+                        not isinstance(cname, str)
+                        or not cname
+                        or not isinstance(cversion, str)
+                        or not cversion
+                        or component.get("type") != "library"
+                        or component.get("scope") not in ("required", "optional", "excluded")
+                        or component.get("purl") != f"pkg:pypi/{_normalize(cname)}@{cversion}"
+                        or _normalize(cname) in seen_components
+                        or not license_ok
                     ):
                         components_ok = False
                         break
-                    licenses = component.get("licenses")
+                    seen_components.add(_normalize(cname))
                     if licenses == [{"license": {"name": "NOASSERTION"}}]:
-                        noassertion.append(component["name"])
+                        noassertion.append(cname)
             unresolved_list: list[Any] = unresolved if isinstance(unresolved, list) else []
             unresolved_names = sorted(unresolved_list) if isinstance(unresolved, list) else None
             claim(
@@ -1161,6 +1287,8 @@ def verify_manifest(
                 root.get("name") == package.get("name")
                 and root.get("version") == package.get("version")
                 and components_ok
+                and unresolved_names is not None
+                and len(set(unresolved_names)) == len(unresolved_names)
                 and unresolved_names == sorted(noassertion),
             )
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -1169,12 +1297,7 @@ def verify_manifest(
         claim("sbom-digest", False, f"missing {sbom_path.name}")
     if source is not None:
         try:
-            version = 1 if legacy else digest_version
-            matches = version in (1, 2, 3) and source_digest == _tree_digest(
-                source, version=version
-            )
-            if legacy and not matches:
-                matches = source_digest == _tree_digest(source, legacy=True, ignore_test_state=True)
+            matches = current and source_digest == _tree_digest(source)
             builder = _as_object(data.get("builder"))
             verification = _as_object(data.get("verification"))
             census_findings = []
@@ -1184,8 +1307,30 @@ def verify_manifest(
                     + artifact_census.check_wheel(wheel, source)
                     + artifact_census.check_sdist(sdist, source)
                 )
-            source_ok = (
-                matches
+            dev_expected = set()
+            try:
+                with (source / "pylock.toml").open("rb") as handle:
+                    dev_expected = {
+                        _normalize(str(pkg.get("name") or ""))
+                        for pkg in tomllib.load(handle).get("packages", [])
+                    }
+            except (OSError, tomllib.TOMLDecodeError):
+                dev_expected = set()
+            dev_actual = {
+                _normalize(str(c.get("name") or ""))
+                for c in sbom_components
+                if isinstance(c, dict)
+                and any(
+                    isinstance(pr, dict)
+                    and pr.get("name") == "mpl:closure"
+                    and pr.get("value") == "dev"
+                    for pr in c.get("properties") or []
+                )
+            }
+            source_ok = bool(
+                dev_expected
+                and dev_actual == dev_expected
+                and matches
                 and not census_findings
                 and builder.get("tool") == "tools/release_build.py"
                 and builder.get("tool_sha256")
@@ -1199,7 +1344,14 @@ def verify_manifest(
         except (OSError, UnicodeError, ManifestFailure) as error:
             claim("source-tree", False, f"unreadable source: {error}")
         else:
-            claim("source-tree", source_ok, "; ".join(census_findings))
+            claim(
+                "source-tree",
+                source_ok,
+                (
+                    "consistency with supplied source only; unsigned manifest, "
+                    "authenticity not established. " + "; ".join(census_findings)
+                ),
+            )
     return claims
 
 
@@ -1452,7 +1604,10 @@ def main(argv: list[str] | None = None) -> int:
     if failed:
         print(f"artifact manifest: {failed} claim(s) FAILED", file=sys.stderr)
         return 1
-    print("artifact manifest: all claims verified")
+    print(
+        "artifact manifest: all consistency claims verified; "
+        "unsigned manifest -- authenticity not established"
+    )
     return 0
 
 

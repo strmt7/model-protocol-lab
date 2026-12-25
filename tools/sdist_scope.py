@@ -379,6 +379,23 @@ def _venv_python(venv: Path) -> Path:
     return venv / "bin" / "python"
 
 
+def _files_byte_equal(left: Path, right: Path) -> bool:
+    """Streaming byte equality; a missing/unreadable side is unequal."""
+    try:
+        if left.stat().st_size != right.stat().st_size:
+            return False
+        with left.open("rb") as left_stream, right.open("rb") as right_stream:
+            while True:
+                left_block = left_stream.read(1024 * 1024)
+                right_block = right_stream.read(1024 * 1024)
+                if left_block != right_block:
+                    return False
+                if not left_block:
+                    return True
+    except OSError:
+        return False
+
+
 def run_scope(
     sdist: Path,
     source_tree: Path,
@@ -467,10 +484,21 @@ def run_scope(
     manifest_path = root / "tests" / "CHECKOUT_ONLY"
     if not manifest_path.is_file():
         raise ScopeFailure("the sdist does not ship tests/CHECKOUT_ONLY")
+    # BH19-6: classification + shipped test content bind to source,
+    # never to the sdist's own declaration.
+    for rel in ("tests/CHECKOUT_ONLY", "tests/test_layers.json"):
+        if not _files_byte_equal(root / rel, source_tree / rel):
+            raise ScopeFailure(f"sdist {rel} differs from the source tree")
     checkout_only = parse_checkout_only(manifest_path.read_text(encoding="utf-8"))
     layers_path = root / "tests" / "test_layers.json"
     in_scope, hf = layer_scope(layers_path.read_text(encoding="utf-8"))
     shipped = {path.name for path in (root / "tests").glob("test_*.py")}
+    source_shipped = {path.name for path in (source_tree / "tests").glob("test_*.py")}
+    if shipped != source_shipped or any(
+        not _files_byte_equal(root / "tests" / name, source_tree / "tests" / name)
+        for name in shipped
+    ):
+        raise ScopeFailure("sdist shipped test modules differ from the source tree")
     for module, _reason in checkout_only:
         if module not in shipped:
             raise ScopeFailure(f"CHECKOUT_ONLY names a module the sdist does not ship: {module}")
@@ -657,6 +685,28 @@ def _verify_executed(junit_path: Path, selected: list[str]) -> tuple[int, int]:
         # module.Class for methods; credit both readings.
         for module in {classname, classname.rsplit(".", 1)[0]}:
             executed_by_module[module] = executed_by_module.get(module, 0) + 1
+    # BH19-32: stored suite totals must agree with recomputation.
+    suites = [element for element in root.iter() if element.tag == "testsuite"]
+    declared: list[tuple[int, ...]] = []
+    for suite in suites:
+        try:
+            declared.append(
+                tuple(int(suite.get(k, "")) for k in ("tests", "failures", "errors", "skipped"))
+            )
+        except ValueError:
+            raise ScopeFailure(
+                "junit suite totals are malformed",
+                stage="sdist-only run",
+                reason="subprocess failed",
+            ) from None
+    totals = (executed + skipped, 0, 0, skipped)
+    summed = tuple(sum(d[i] for d in declared) for i in range(4)) if declared else None
+    if summed != totals:
+        raise ScopeFailure(
+            "junit suite totals disagree with testcases",
+            stage="sdist-only run",
+            reason="subprocess failed",
+        )
     if executed == 0:
         raise ScopeFailure(
             "the sdist-only run executed no tests",

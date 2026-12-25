@@ -355,7 +355,10 @@ def recall(root: Path, key: str) -> dict[str, Any]:
         raise ValueError("note timestamps require explicit timezones")
     if not timedelta(0) < expiry - created <= timedelta(hours=168):
         raise ValueError("note expiry window is outside 1-168 hours")
-    if datetime.now(UTC) >= expiry:
+    now = datetime.now(UTC)
+    if created > now + timedelta(minutes=5):
+        reasons.append({"reason": "future_dated"})
+    if now >= expiry:
         reasons.append({"reason": "expired"})
     return {
         "note": name,
@@ -547,6 +550,15 @@ def startup(root: Path) -> dict[str, Any]:
     """
     agents, agents_hash = read_source(root, "AGENTS.md")
     unfenced = re.sub(r"(?ms)^ {0,3}(`{3,}|~{3,}).*?^ {0,3}\1[^\n]*$", "", agents)
+    unfenced = re.sub(r"(?s)<!--.*?-->", "", unfenced)
+    unfenced = (
+        "\n".join(
+            line
+            for line in unfenced.splitlines()
+            if not line.lstrip().startswith(">") and not line.startswith(("    ", "\t"))
+        )
+        + "\n"
+    )
     declaration = re.search(r"caveman\s+and\s+cocoindex\s+are\s+mandatory", unfenced, re.IGNORECASE)
     if not declaration:
         raise ValueError("AGENTS.md must declare Caveman and CocoIndex mandatory")
@@ -554,7 +566,10 @@ def startup(root: Path) -> dict[str, Any]:
     # satisfied the presence regex (movement review 2026-12-16):
     # the sentence carrying the declaration must not negate it.
     paragraph_start = unfenced.rfind("\n\n", 0, declaration.start()) + 2
-    paragraph_end = unfenced.find("\n\n", declaration.end())
+    # Declaration paragraph plus the following paragraph: a
+    # revocation immediately after must not pass (BH19-22).
+    first_end = unfenced.find("\n\n", declaration.end())
+    paragraph_end = unfenced.find("\n\n", first_end + 2) if first_end != -1 else -1
     sentence = unfenced[paragraph_start : paragraph_end if paragraph_end != -1 else len(unfenced)]
     if re.search(
         r"\b(no longer|not mandatory|ignore|disregard|optional)\b", sentence, re.IGNORECASE
@@ -563,17 +578,23 @@ def startup(root: Path) -> dict[str, Any]:
     instructions = []
     for skill in SKILLS:
         name = f".agents/skills/{skill}/SKILL.md"
-        if name not in agents:
+        if name not in unfenced:
             raise ValueError("AGENTS.md must declare mandatory Caveman and CocoIndex routing")
         text, digest = read_source(root, name)
-        if not text.strip():
-            raise ValueError(f"mandatory skill is empty: {name}")
+        if len(text.strip()) < 500 or skill not in text:
+            raise ValueError(f"mandatory skill is a stub: {name}")
         instructions.append({"path": name, "sha256": digest, "instructions": text})
     research_pattern = (
         r"(?m)^- [^\n]*\[Crawl4AI research tool\]\(docs/crawl4ai\.md\)[^\n]*\n"
         r"(?:[ \t]+[^\n]*\n)*"
     )
     research = re.findall(research_pattern, unfenced)
+    _rm = re.search(research_pattern, unfenced)
+    _tail = unfenced[_rm.end() :].split("\n\n", 1)[0] if _rm else ""
+    if _rm and re.search(
+        r"\b(never use|do not use|ignore|disregard|optional)\b", _tail, re.IGNORECASE
+    ):
+        research = []
     if (
         len(research) != 1
         or not research[0].startswith("- Use the self-hosted ")
@@ -584,8 +605,13 @@ def startup(root: Path) -> dict[str, Any]:
         )
     ):
         raise ValueError("AGENTS.md must declare the mandatory self-hosted Crawl4AI research route")
+    research_text, _ = read_source(root, "docs/crawl4ai.md")
+    if len(research_text.strip()) < 500:
+        raise ValueError("Crawl4AI research doc is a stub")
     launcher = "tools/crawl4ai_tool.py"
-    _, launcher_hash = read_source(root, launcher)
+    launcher_text, launcher_hash = read_source(root, launcher)
+    if len(launcher_text.strip()) < 500:
+        raise ValueError("Crawl4AI launcher is a stub")
     return {
         "skills": instructions,
         "agents_sha256": agents_hash,

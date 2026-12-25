@@ -67,7 +67,7 @@ class CocoIndexAgentSearchTests(unittest.TestCase):
                         "source_digest": digest,
                         "config_digest": CONFIG_DIGEST,
                         "cocoindex_code": "0.2.44",
-                        "schema": 2,
+                        "schema": 3,
                         "runtime": _runtime_identity(),
                         "files": 1,
                     }
@@ -126,7 +126,7 @@ class CocoIndexAgentSearchTests(unittest.TestCase):
                         "source_digest": source_digest(entries),
                         "config_digest": CONFIG_DIGEST,
                         "cocoindex_code": "0.2.44",
-                        "schema": 2,
+                        "schema": 3,
                         "runtime": _runtime_identity(),
                         "files": 1,
                     }
@@ -285,7 +285,12 @@ class CocoIndexIndexSettingsTests(unittest.TestCase):
     def _ok_run(calls: list) -> object:
         def run(args, **kwargs):
             calls.append(args)
-            return subprocess.CompletedProcess(args, 0, stdout="Indexing: done error: 0")
+            return subprocess.CompletedProcess(
+                args,
+                0,
+                stdout="Index stats:\n  Files:  1\nIndexing: 1 files listed | 1 added, "
+                "0 deleted, 0 reprocessed, 0 unchanged, error: 0",
+            )
 
         return run
 
@@ -307,7 +312,7 @@ class CocoIndexIndexSettingsTests(unittest.TestCase):
             self.assertEqual(calls[0][1], "index")
             self.assertEqual(json.loads(marker.read_text())["config_digest"], CONFIG_DIGEST)
             self.assertEqual(json.loads(marker.read_text())["runtime"], _runtime_identity())
-            self.assertEqual(json.loads(marker.read_text())["schema"], 2)
+            self.assertEqual(json.loads(marker.read_text())["schema"], 3)
 
     def test_index_accepts_identical_project_settings(self):
         """Purpose: Regression-pin the pre-fix working path (case 2).
@@ -540,7 +545,12 @@ class CocoIndexRuntimeIdentityTests(unittest.TestCase):
 
                 def run(args, **_kwargs):
                     lock.write_text("sample==2\n", encoding="utf-8")
-                    return subprocess.CompletedProcess(args, 0, stdout="Indexing: done error: 0")
+                    return subprocess.CompletedProcess(
+                        args,
+                        0,
+                        stdout="Index stats:\n  Files:  1\nIndexing: 1 files listed | 1 added, "
+                        "0 deleted, 0 reprocessed, 0 unchanged, error: 0",
+                    )
 
                 with (
                     patch("tools.cocoindex_agent_search.tracked_files", return_value=entries),
@@ -567,7 +577,7 @@ class CocoIndexRuntimeIdentityTests(unittest.TestCase):
                 marker.write_text(
                     json.dumps(
                         {
-                            "schema": 2,
+                            "schema": 3,
                             "source_digest": source_digest(entries),
                             "config_digest": CONFIG_DIGEST,
                             "cocoindex_code": "0.2.44",
@@ -687,17 +697,20 @@ class CocoIndexSearchResultTests(unittest.TestCase):
             invalid.append(json.dumps({"success": True, "results": [self._hit(**changes)]}))
         for output in invalid:
             with self.subTest(output_kind=type(output).__name__), self.assertRaises(RuntimeError):
-                _validated_hits(output, {"source.py"}, 20, 5)
+                _validated_hits(
+                    output, {"source.py": ("ordinary source text", "second line")}, 20, 5
+                )
 
     def test_distinct_results_and_safe_operator_preview(self):
         """Preserve ranking and exact paths while bounding the displayed excerpt."""
-        hit = self._hit(content="ordinary\ntext\x00" + "x" * 300)
+        long_line = "ordinary " + "x" * 300
+        hit = self._hit(content=long_line + "\nsecond line")
         output = json.dumps({"success": True, "results": [hit, hit]})
-        rows = _validated_hits(output, {"source.py"}, 20, 5)
+        rows = _validated_hits(output, {"source.py": (long_line, "second line")}, 20, 5)
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0][:4], ("source.py", 1, 2, 0.75))
         self.assertEqual(len(rows[0][4]), 160)
-        self.assertTrue(rows[0][4].startswith("ordinary text"))
+        self.assertTrue(rows[0][4].startswith("ordinary x"))
         self.assertNotIn("\x00", rows[0][4])
         self.assertNotIn("\n", rows[0][4])
 
@@ -715,7 +728,7 @@ class CocoIndexSearchResultTests(unittest.TestCase):
             marker.write_text(
                 json.dumps(
                     {
-                        "schema": 2,
+                        "schema": 3,
                         "source_digest": source_digest(entries),
                         "config_digest": CONFIG_DIGEST,
                         "cocoindex_code": "0.2.44",

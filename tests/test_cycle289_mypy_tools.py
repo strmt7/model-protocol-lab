@@ -53,7 +53,7 @@ class ScoreNarrowingTests(unittest.TestCase):
         Outputs: the distinct row carries 2.0.
         """
         rows = cocoindex_agent_search._validated_hits(
-            _hits(2), {"tools/local_ci.py"}, fetch=4, limit=4
+            _hits(2), {"tools/local_ci.py": ("excerpt", "second")}, fetch=4, limit=4
         )
         self.assertEqual(rows[0][3], 2.0)
 
@@ -64,7 +64,7 @@ class ScoreNarrowingTests(unittest.TestCase):
         """
         with self.assertRaises(RuntimeError):
             cocoindex_agent_search._validated_hits(
-                _hits(True), {"tools/local_ci.py"}, fetch=4, limit=4
+                _hits(True), {"tools/local_ci.py": ("excerpt", "second")}, fetch=4, limit=4
             )
 
     def test_huge_int_score_rejected_not_overflow(self) -> None:
@@ -74,7 +74,7 @@ class ScoreNarrowingTests(unittest.TestCase):
         """
         with self.assertRaises(RuntimeError):
             cocoindex_agent_search._validated_hits(
-                _hits(10**400), {"tools/local_ci.py"}, fetch=4, limit=4
+                _hits(10**400), {"tools/local_ci.py": ("excerpt", "second")}, fetch=4, limit=4
             )
 
 

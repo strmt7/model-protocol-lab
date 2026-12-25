@@ -201,14 +201,14 @@ alias = len
             }
         )
         with self.assertRaisesRegex(RuntimeError, "invalid"):
-            cocoindex_agent_search._validated_hits(output, {"source.py": 1}, 20, 5)
+            cocoindex_agent_search._validated_hits(output, {"source.py": ("pass",)}, 20, 5)
         output = (
             output.replace('"start_line": 99', '"start_line": 1')
             .replace('"end_line": 99', '"end_line": 1')
             .replace('"content": "pass"', '"content": ""')
         )
         with self.assertRaisesRegex(RuntimeError, "invalid"):
-            cocoindex_agent_search._validated_hits(output, {"source.py": 1}, 20, 5)
+            cocoindex_agent_search._validated_hits(output, {"source.py": ("pass",)}, 20, 5)
 
     def test_agent_startup_and_recall_forgeries_refuse(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

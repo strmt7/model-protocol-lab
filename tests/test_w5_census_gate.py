@@ -112,6 +112,10 @@ def _fake_source(root: Path) -> Path:
         '[project]\nname = "model-protocol-lab"\nversion = "0.2.0"\n',
         encoding="utf-8",
     )
+    for name in _ROOT_FILES:
+        if name in ("PKG-INFO", "setup.cfg", "pyproject.toml"):
+            continue
+        (root / name).write_text(f"# {name}\n", encoding="utf-8")
     tests = root / "tests"
     (tests / "data").mkdir(parents=True)
     (tests / "test_a.py").write_text("# test\n", encoding="utf-8")
@@ -133,15 +137,27 @@ def _wheel_members(
     return [m for m in members if m not in drop]
 
 
-def _write_wheel(path: Path, members: list[str]) -> None:
-    """Write a synthetic wheel with the given members."""
+def _member_bytes(source: Path | None, member: str) -> bytes:
+    """Genuine member bytes: the source file's own content (BH19-26)."""
+    if source is not None:
+        relative = member.split("/", 1)[1] if member.startswith("model_protocol_lab-") else member
+        if relative.endswith("licenses/LICENSE"):
+            return (source / "LICENSE").read_bytes()
+        candidate = source / relative
+        if candidate.is_file():
+            return candidate.read_bytes()
+    return f"generated {member}\n".encode()
+
+
+def _write_wheel(path: Path, members: list[str], source: Path | None = None) -> None:
+    """Write a synthetic wheel; package members byte-equal to source."""
     with warnings.catch_warnings():
         # The duplicate-member test writes one name twice on purpose;
         # zipfile warns about that, and the warning is the test's point.
         warnings.simplefilter("ignore", UserWarning)
         with zipfile.ZipFile(path, "w") as archive:
             for member in members:
-                archive.writestr(member, f"content of {member}\n")
+                archive.writestr(member, _member_bytes(source, member))
 
 
 def _sdist_members(
@@ -166,11 +182,11 @@ def _sdist_members(
     return [m for m in members if m not in drop]
 
 
-def _write_sdist(path: Path, members: list[str]) -> None:
-    """Write a synthetic sdist with the given members."""
+def _write_sdist(path: Path, members: list[str], source: Path | None = None) -> None:
+    """Write a synthetic sdist; members byte-equal to source."""
     with tarfile.open(path, "w:gz") as archive:
         for member in members:
-            data = f"content of {member}\n".encode()
+            data = _member_bytes(source, member)
             info = tarfile.TarInfo(member)
             info.size = len(data)
             info.mtime = 1700000000
@@ -283,13 +299,13 @@ class TestWheelCensus(unittest.TestCase):
 
     def test_clean_wheel_passes(self) -> None:
         """Test clean wheel passes."""
-        _write_wheel(self.wheel, _wheel_members(self.source))
+        _write_wheel(self.wheel, _wheel_members(self.source), source=self.source)
         self.assertEqual(artifact_census.check_wheel(self.wheel, self.source), [])
 
     def test_stray_member_named(self) -> None:
         """Test stray member named."""
         members = _wheel_members(self.source, extra=("model_protocol_lab/weights.bin",))
-        _write_wheel(self.wheel, members)
+        _write_wheel(self.wheel, members, source=self.source)
         findings = artifact_census.check_wheel(self.wheel, self.source)
         self.assertEqual(len(findings), 1)
         self.assertIn("model_protocol_lab/weights.bin", findings[0])
@@ -297,7 +313,7 @@ class TestWheelCensus(unittest.TestCase):
     def test_test_in_wheel_named(self) -> None:
         """Test test in wheel named."""
         members = _wheel_members(self.source, extra=("tests/test_x.py",))
-        _write_wheel(self.wheel, members)
+        _write_wheel(self.wheel, members, source=self.source)
         findings = artifact_census.check_wheel(self.wheel, self.source)
         self.assertEqual(len(findings), 1)
         self.assertIn("tests/test_x.py", findings[0])
@@ -305,7 +321,7 @@ class TestWheelCensus(unittest.TestCase):
     def test_missing_pytyped_named(self) -> None:
         """Test missing pytyped named."""
         members = _wheel_members(self.source, drop=("model_protocol_lab/py.typed",))
-        _write_wheel(self.wheel, members)
+        _write_wheel(self.wheel, members, source=self.source)
         findings = artifact_census.check_wheel(self.wheel, self.source)
         self.assertEqual(len(findings), 1)
         self.assertIn("model_protocol_lab/py.typed", findings[0])
@@ -313,7 +329,7 @@ class TestWheelCensus(unittest.TestCase):
     def test_missing_module_named(self) -> None:
         """Test missing module named."""
         members = _wheel_members(self.source, drop=("model_protocol_lab/b.py",))
-        _write_wheel(self.wheel, members)
+        _write_wheel(self.wheel, members, source=self.source)
         findings = artifact_census.check_wheel(self.wheel, self.source)
         self.assertEqual(len(findings), 1)
         self.assertIn("model_protocol_lab/b.py", findings[0])
@@ -321,7 +337,7 @@ class TestWheelCensus(unittest.TestCase):
     def test_extra_dist_info_named(self) -> None:
         """Test extra dist info named."""
         members = _wheel_members(self.source, extra=(f"{_DIST_INFO}/extra.txt",))
-        _write_wheel(self.wheel, members)
+        _write_wheel(self.wheel, members, source=self.source)
         findings = artifact_census.check_wheel(self.wheel, self.source)
         self.assertEqual(len(findings), 1)
         self.assertIn(f"{_DIST_INFO}/extra.txt", findings[0])
@@ -330,14 +346,14 @@ class TestWheelCensus(unittest.TestCase):
         """Test wrong version named."""
         wrong = "model_protocol_lab-9.9.9.dist-info"
         members = [m.replace(_DIST_INFO, wrong) for m in _wheel_members(self.source)]
-        _write_wheel(self.wheel, members)
+        _write_wheel(self.wheel, members, source=self.source)
         findings = artifact_census.check_wheel(self.wheel, self.source)
         self.assertIn(wrong, "\n".join(findings))
 
     def test_duplicate_member_named(self) -> None:
         """Test duplicate member named."""
         members = _wheel_members(self.source) + ["model_protocol_lab/a.py"]
-        _write_wheel(self.wheel, members)
+        _write_wheel(self.wheel, members, source=self.source)
         findings = artifact_census.check_wheel(self.wheel, self.source)
         self.assertEqual(len(findings), 1)
         self.assertIn("model_protocol_lab/a.py", findings[0])
@@ -350,7 +366,7 @@ class TestWheelCensus(unittest.TestCase):
         the sdist census refuses the identical injection.
         """
         members = _wheel_members(self.source, extra=("model_protocol_lab/zz_injected.py",))
-        _write_wheel(self.wheel, members)
+        _write_wheel(self.wheel, members, source=self.source)
         findings = artifact_census.check_wheel(self.wheel, self.source)
         self.assertEqual(len(findings), 1)
         self.assertIn("wheel:unexpected", findings[0])
@@ -370,14 +386,14 @@ class TestSdistCensus(unittest.TestCase):
 
     def test_clean_sdist_passes(self) -> None:
         """Test clean sdist passes."""
-        _write_sdist(self.sdist, _sdist_members(self.source))
+        _write_sdist(self.sdist, _sdist_members(self.source), source=self.source)
         self.assertEqual(artifact_census.check_sdist(self.sdist, self.source), [])
 
     def test_docs_member_named(self) -> None:
         """Test docs member named."""
         top = f"model_protocol_lab-{_VERSION}"
         members = _sdist_members(self.source, extra=(f"{top}/docs/USAGE.md",))
-        _write_sdist(self.sdist, members)
+        _write_sdist(self.sdist, members, source=self.source)
         findings = artifact_census.check_sdist(self.sdist, self.source)
         self.assertEqual(len(findings), 1)
         self.assertIn("docs/USAGE.md", findings[0])
@@ -386,7 +402,7 @@ class TestSdistCensus(unittest.TestCase):
         """Test tools member named."""
         top = f"model_protocol_lab-{_VERSION}"
         members = _sdist_members(self.source, extra=(f"{top}/tools/x.py",))
-        _write_sdist(self.sdist, members)
+        _write_sdist(self.sdist, members, source=self.source)
         findings = artifact_census.check_sdist(self.sdist, self.source)
         self.assertEqual(len(findings), 1)
         self.assertIn("tools/x.py", findings[0])
@@ -395,7 +411,7 @@ class TestSdistCensus(unittest.TestCase):
         """Test stray test member named."""
         top = f"model_protocol_lab-{_VERSION}"
         members = _sdist_members(self.source, extra=(f"{top}/tests/stray.bin",))
-        _write_sdist(self.sdist, members)
+        _write_sdist(self.sdist, members, source=self.source)
         findings = artifact_census.check_sdist(self.sdist, self.source)
         self.assertEqual(len(findings), 1)
         self.assertIn("tests/stray.bin", findings[0])
@@ -404,7 +420,7 @@ class TestSdistCensus(unittest.TestCase):
         """Test non test py in tests named."""
         top = f"model_protocol_lab-{_VERSION}"
         members = _sdist_members(self.source, extra=(f"{top}/tests/helper.py",))
-        _write_sdist(self.sdist, members)
+        _write_sdist(self.sdist, members, source=self.source)
         findings = artifact_census.check_sdist(self.sdist, self.source)
         self.assertEqual(len(findings), 1)
         self.assertIn("tests/helper.py", findings[0])
@@ -413,7 +429,7 @@ class TestSdistCensus(unittest.TestCase):
         """Test missing test module named."""
         top = f"model_protocol_lab-{_VERSION}"
         members = _sdist_members(self.source, drop=(f"{top}/tests/test_a.py",))
-        _write_sdist(self.sdist, members)
+        _write_sdist(self.sdist, members, source=self.source)
         findings = artifact_census.check_sdist(self.sdist, self.source)
         self.assertEqual(len(findings), 1)
         self.assertIn("tests/test_a.py", findings[0])
@@ -422,7 +438,7 @@ class TestSdistCensus(unittest.TestCase):
         """Test missing root file named."""
         top = f"model_protocol_lab-{_VERSION}"
         members = _sdist_members(self.source, drop=(f"{top}/README.md",))
-        _write_sdist(self.sdist, members)
+        _write_sdist(self.sdist, members, source=self.source)
         findings = artifact_census.check_sdist(self.sdist, self.source)
         self.assertEqual(len(findings), 1)
         self.assertIn("README.md", findings[0])
@@ -431,7 +447,7 @@ class TestSdistCensus(unittest.TestCase):
         """Test unexpected root file named."""
         top = f"model_protocol_lab-{_VERSION}"
         members = _sdist_members(self.source, extra=(f"{top}/SECURITY.md",))
-        _write_sdist(self.sdist, members)
+        _write_sdist(self.sdist, members, source=self.source)
         findings = artifact_census.check_sdist(self.sdist, self.source)
         self.assertEqual(len(findings), 1)
         self.assertIn("SECURITY.md", findings[0])
@@ -442,19 +458,22 @@ class TestSdistCensus(unittest.TestCase):
         members = _sdist_members(
             self.source, drop=(f"{top}/model_protocol_lab.egg-info/requires.txt",)
         )
-        _write_sdist(self.sdist, members)
+        _write_sdist(self.sdist, members, source=self.source)
         findings = artifact_census.check_sdist(self.sdist, self.source)
         self.assertEqual(len(findings), 1)
         self.assertIn("model_protocol_lab.egg-info/requires.txt", findings[0])
 
 
 def _write_sdist_with_specials(
-    path: Path, members: list[str], specials: list[tarfile.TarInfo]
+    path: Path,
+    members: list[str],
+    specials: list[tarfile.TarInfo],
+    source: Path | None = None,
 ) -> None:
     """Write a synthetic sdist: regular members plus typed TarInfo members."""
     with tarfile.open(path, "w:gz") as archive:
         for member in members:
-            data = f"content of {member}\n".encode()
+            data = _member_bytes(source, member)
             info = tarfile.TarInfo(member)
             info.size = len(data)
             info.mtime = 1700000000
@@ -493,7 +512,9 @@ class TestSdistNonRegularMembers(unittest.TestCase):
     def test_extra_symlink_named_with_target(self) -> None:
         """Test extra symlink named with target."""
         link = _typed_member(f"{self.top}/evil_link", tarfile.SYMTYPE, "/etc/passwd")
-        _write_sdist_with_specials(self.sdist, _sdist_members(self.source), [link])
+        _write_sdist_with_specials(
+            self.sdist, _sdist_members(self.source), [link], source=self.source
+        )
         findings = artifact_census.check_sdist(self.sdist, self.source)
         self.assertEqual(len(findings), 1)
         self.assertIn("evil_link", findings[0])
@@ -505,7 +526,7 @@ class TestSdistNonRegularMembers(unittest.TestCase):
         victim = f"{self.top}/model_protocol_lab/a.py"
         members = _sdist_members(self.source, drop=(victim,))
         link = _typed_member(victim, tarfile.SYMTYPE, "/etc/passwd")
-        _write_sdist_with_specials(self.sdist, members, [link])
+        _write_sdist_with_specials(self.sdist, members, [link], source=self.source)
         findings = artifact_census.check_sdist(self.sdist, self.source)
         named = [f for f in findings if "model_protocol_lab/a.py" in f and "symlink" in f]
         self.assertEqual(len(named), 1, findings)
@@ -513,7 +534,9 @@ class TestSdistNonRegularMembers(unittest.TestCase):
     def test_extra_hardlink_named_with_target(self) -> None:
         """Test extra hardlink named with target."""
         link = _typed_member(f"{self.top}/hard_link", tarfile.LNKTYPE, "model_protocol_lab/a.py")
-        _write_sdist_with_specials(self.sdist, _sdist_members(self.source), [link])
+        _write_sdist_with_specials(
+            self.sdist, _sdist_members(self.source), [link], source=self.source
+        )
         findings = artifact_census.check_sdist(self.sdist, self.source)
         self.assertEqual(len(findings), 1)
         self.assertIn("hard_link", findings[0])
@@ -523,7 +546,9 @@ class TestSdistNonRegularMembers(unittest.TestCase):
     def test_extra_fifo_named(self) -> None:
         """Test extra fifo named."""
         fifo = _typed_member(f"{self.top}/fifo_member", tarfile.FIFOTYPE)
-        _write_sdist_with_specials(self.sdist, _sdist_members(self.source), [fifo])
+        _write_sdist_with_specials(
+            self.sdist, _sdist_members(self.source), [fifo], source=self.source
+        )
         findings = artifact_census.check_sdist(self.sdist, self.source)
         self.assertEqual(len(findings), 1)
         self.assertIn("fifo_member", findings[0])

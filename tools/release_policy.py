@@ -155,8 +155,28 @@ _NATIVE_SCOPE_DETAILS = {
     "unqualified": "native_runtime_not_reviewed",
     "unavailable": "project_metadata_unavailable",
 }
-_NATIVE_NAME = re.compile(r"^\s*vllm(?:[-_.](?:cpu|gpu|cuda))?(?=$|[\s\[<>=!~@;])", re.IGNORECASE)
-_NATIVE_PIN = re.compile(r"^\s*vllm\s*==\s*(0\.33\.0|0\.34\.0)\s*$", re.IGNORECASE)
+_REQ_NAME = re.compile(r"^\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)")
+_NATIVE_CANONICAL = frozenset({"vllm", "vllm-cpu", "vllm-gpu", "vllm-cuda"})
+_NATIVE_PIN = re.compile(r"^\s*==\s*(0\.33\.0|0\.34\.0)\s*$")
+
+
+def _canonical_name(req: str) -> str | None:
+    """PEP 503 canonical distribution name of a requirement, or None.
+
+    Separator runs canonicalize (``vllm--cpu`` == ``vllm-cpu``), so
+    respelling the blocked closure cannot read as excluded (BH19-5).
+    Transitive/wrapper dependencies stay outside this declared-name
+    fence by explicit accept: the hash-pinned locks and diff review
+    bind the closure; this fence guards the declared serve extra.
+    """
+    match = _REQ_NAME.match(req)
+    if match is None:
+        return None
+    return re.sub(r"[-_.]+", "-", match.group(1)).lower()
+
+
+def _is_native(req: str) -> bool:
+    return _canonical_name(req) in _NATIVE_CANONICAL
 
 
 def _native_scope_record(status: str, release: str | None = None) -> dict[str, str | None]:
@@ -234,11 +254,12 @@ def _native_dependency_scope(text: str | None) -> dict[str, str | None]:
         type(group) is not list or any(type(req) is not str for req in group) for group in groups
     ):
         return _native_scope_record("unqualified")
-    native = [req for group in groups for req in group if _NATIVE_NAME.match(req)]
+    native = [req for group in groups for req in group if _is_native(req)]
     if not native:
         return _native_scope_record("excluded")
-    if len(native) == 1:
-        match = _NATIVE_PIN.fullmatch(native[0])
+    name_match = _REQ_NAME.match(native[0]) if len(native) == 1 else None
+    if name_match is not None and _canonical_name(native[0]) == "vllm":
+        match = _NATIVE_PIN.fullmatch(native[0][name_match.end() :])
         if match is not None:
             return _native_scope_record("blocked", match.group(1))
     return _native_scope_record("unqualified")
@@ -738,6 +759,7 @@ def _validate_bundle_shape(bundle: Any) -> None:
         raise malformed("'workflow_jobs' must be an object with known workflows")
     job_lists = {"ci_jobs": bundle["ci_jobs"]}
     job_lists.update({f"workflow_jobs.{key}": jobs for key, jobs in workflow_jobs.items()})
+    seen_job_ids: set[int] = set()
     for path, jobs in job_lists.items():
         if jobs is None:
             continue
@@ -753,6 +775,9 @@ def _validate_bundle_shape(bundle: Any) -> None:
             for field in ("status", "conclusion", "head_sha"):
                 if job.get(field) is not None and not isinstance(job.get(field), str):
                     raise malformed(f"{path}[{index}].{field} must be a string or null")
+            if job["id"] in seen_job_ids:
+                raise malformed("jobs contain duplicate job ids")
+            seen_job_ids.add(job["id"])
             if not _is_run_id(job.get("run_id")):
                 raise malformed(f"{path}[{index}].run_id is missing or not a positive integer")
             for field in ("id", "run_attempt"):

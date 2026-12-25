@@ -64,6 +64,7 @@ With neither --wheel nor --sdist, only the source tree is checked.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import stat
 import sys
@@ -71,7 +72,7 @@ import tarfile
 import tomllib
 import zipfile
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import IO, TYPE_CHECKING
 
 if TYPE_CHECKING or __package__:
     from tools.release_tree import excluded
@@ -247,6 +248,46 @@ def check_source_tree(source: Path) -> list[str]:
     return findings
 
 
+# Same ceiling vocabulary as artifact_manifest._MAX_MEMBER_BYTES.
+_MAX_MEMBER_BYTES = 64 * 1024 * 1024
+_HASH_CHUNK = 1024 * 1024
+
+
+def _stream_digest(stream: IO[bytes]) -> tuple[str, int]:
+    """SHA-256 hexdigest and byte count of a stream, read in chunks."""
+    digest = hashlib.sha256()
+    total = 0
+    while True:
+        block = stream.read(_HASH_CHUNK)
+        if not block:
+            return digest.hexdigest(), total
+        total += len(block)
+        digest.update(block)
+
+
+def _content_finding(
+    label: str, name: str, stream: IO[bytes] | None, declared_size: int, source_file: Path
+) -> str | None:
+    """Bind one archive member's bytes to its source file, streaming.
+
+    Neither side is read whole: a hostile archive member is hashed
+    through the extract stream under the member ceiling, and the
+    source file is hashed the same way (BH19-26).
+    """
+    if declared_size > _MAX_MEMBER_BYTES:
+        return f"{label}:oversize: {name}"
+    if stream is None or not source_file.is_file() or source_file.is_symlink():
+        return f"{label}:content: {name} differs from source"
+    member_digest, member_size = _stream_digest(stream)
+    if member_size > _MAX_MEMBER_BYTES:
+        return f"{label}:oversize: {name}"
+    with source_file.open("rb") as source_stream:
+        source_digest, source_size = _stream_digest(source_stream)
+    if member_size != source_size or member_digest != source_digest:
+        return f"{label}:content: {name} differs from source"
+    return None
+
+
 def check_wheel(wheel: Path, source: Path) -> list[str]:
     """Census findings for a wheel against the source tree."""
     findings = _source_denominator_findings(source)
@@ -261,10 +302,16 @@ def check_wheel(wheel: Path, source: Path) -> list[str]:
     with zipfile.ZipFile(wheel) as archive:
         infos = archive.infolist()
     members: list[str] = []
+    seen_dirs: set[str] = set()
     for info in infos:
         name = info.filename
         mode = info.external_attr >> 16
+        if mode & 0o7000 or mode & 0o022:
+            findings.append(f"wheel:mode: {name}: {oct(mode & 0o7777)}")
         if name.endswith("/"):
+            if name in seen_dirs:
+                findings.append(f"wheel:duplicate-directory: {name}")
+            seen_dirs.add(name)
             if name.rstrip("/") not in expected_dirs:
                 findings.append(f"wheel:unexpected-directory: {name}")
             continue
@@ -306,6 +353,25 @@ def check_wheel(wheel: Path, source: Path) -> list[str]:
             findings.append(f"wheel:version: {prefix} != {expected_dist}")
     for member in sorted(expected - seen):
         findings.append(f"wheel:missing: {member}")
+    # Content binding (BH19-26): package members and the bundled
+    # license must byte-match the source tree, hashed streaming.
+    # Every occurrence is checked, so a duplicate member cannot hide
+    # foreign bytes behind a genuine first copy.
+    license_member = f"{expected_dist}/licenses/LICENSE"
+    bound = _package_files(source) | {license_member}
+    with zipfile.ZipFile(wheel) as archive:
+        for info in archive.infolist():
+            if info.filename not in bound:
+                continue
+            source_file = (
+                source / "LICENSE" if info.filename == license_member else source / info.filename
+            )
+            with archive.open(info) as stream:
+                finding = _content_finding(
+                    "wheel", info.filename, stream, info.file_size, source_file
+                )
+            if finding:
+                findings.append(finding)
     return findings
 
 
@@ -335,13 +401,19 @@ def check_sdist(sdist: Path, source: Path) -> list[str]:
     with tarfile.open(sdist, "r:gz") as archive:
         infos = archive.getmembers()
     tops: set[str] = set()
+    seen_dirs = set()
     relative: list[str] = []
     non_regular: list[tuple[str, str]] = []
     for info in infos:
         parts = info.name.split("/")
         tops.add(parts[0])
         name = "/".join(parts[1:]) if len(parts) > 1 else parts[0]
+        if info.mode & 0o7000 or info.mode & 0o022:
+            findings.append(f"sdist:mode: {name}: {oct(info.mode & 0o7777)}")
         if info.isdir():
+            if info.name.rstrip("/") in seen_dirs:
+                findings.append(f"sdist:duplicate-directory: {name}")
+            seen_dirs.add(info.name.rstrip("/"))
             expected_dirs = {
                 "/".join(member.split("/")[:index])
                 for member in expected
@@ -374,6 +446,25 @@ def check_sdist(sdist: Path, source: Path) -> list[str]:
         findings.append(f"sdist:non-regular: {name}: {kind}")
     for member in sorted(expected - seen):
         findings.append(f"sdist:missing: {member}")
+    # Content binding (BH19-26): every expected member byte-matches
+    # the source tree except generated PKG-INFO/setup.cfg/egg-info
+    # (identity-checked elsewhere). Hashed streaming, per occurrence.
+    generated = {"PKG-INFO", "setup.cfg"}
+    with tarfile.open(sdist, "r:gz") as archive:
+        for info in archive.getmembers():
+            if not info.isfile():
+                continue
+            parts = info.name.split("/")
+            member = "/".join(parts[1:]) if len(parts) > 1 else parts[0]
+            if member not in seen or member not in expected or member in generated:
+                continue
+            if member.startswith(f"{_PACKAGE}.egg-info/"):
+                continue
+            finding = _content_finding(
+                "sdist", member, archive.extractfile(info), info.size, source / member
+            )
+            if finding:
+                findings.append(finding)
     return findings
 
 

@@ -43,6 +43,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from packaging.markers import Marker
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
@@ -164,6 +165,28 @@ def parse_lock(path: Path) -> list[dict[str, Any]]:
                 f"{path.name}: duplicate pin for {pin['name']} marker {pin['marker']!r}"
             )
         seen.add(key)
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    for pin in pins:
+        by_name.setdefault(pin["name"], []).append(pin)
+    for name, group in by_name.items():
+        if len(group) < 2:
+            continue
+        # Semantic duplicates refuse unless markers are provably
+        # disjoint python_version intervals (the only legit shape
+        # in-tree: >=X / <X). Grid-evaluate 3.0..3.99.
+        for pin in group:
+            if not re.fullmatch(r'python_version\s*(?:<|<=|>|>=|==|!=)\s*"[0-9.]+"', pin["marker"]):
+                raise ValueError(
+                    f"{path.name}: duplicate {name} pins with unprovable marker {pin['marker']!r}"
+                )
+        for minor in range(100):
+            env = {"python_version": f"3.{minor}", "python_full_version": f"3.{minor}.0"}
+            hits = [p for p in group if Marker(p["marker"]).evaluate(env)]
+            if len(hits) > 1:
+                raise ValueError(
+                    f"{path.name}: overlapping duplicate pins for {name} "
+                    f"at python_version 3.{minor}"
+                )
     return pins
 
 
@@ -221,6 +244,29 @@ def fetch_release(name: str, version: str) -> dict[str, Any]:
         ):
             raise ValueError(f"PyPI metadata for {name}=={version} has a malformed file")
         filename = entry["filename"]
+        # BH19-31: filename must be this release's artifact.
+        stem = filename
+        for suffix in (".whl", ".tar.gz", ".zip", ".tar.bz2", ".tar.xz"):
+            if stem.endswith(suffix):
+                stem = stem[: -len(suffix)]
+                break
+        else:
+            raise ValueError(f"{name}=={version}: unknown artifact type: {filename}")
+        parts = stem.split("-")
+        if filename.endswith(".whl"):
+            # {dist}-{version}(-{build})?-{py}-{abi}-{plat}; dist is
+            # escaped (no hyphens) per PEP 491.
+            if len(parts) not in (5, 6):
+                raise ValueError(f"{name}=={version}: malformed wheel name: {filename}")
+            file_name, file_version = parts[0], parts[1]
+        else:
+            if len(parts) < 2:
+                raise ValueError(f"{name}=={version}: malformed sdist name: {filename}")
+            file_name, file_version = "-".join(parts[:-1]), parts[-1]
+        if canonicalize_name(file_name) != canonicalize_name(name) or Version(
+            file_version.replace("_", ".")
+        ) != Version(version):
+            raise ValueError(f"{name}=={version}: file {filename} is not this release's artifact")
         digest = entry["digests"]["sha256"]
         if filename in files:
             raise ValueError(f"{name}=={version}: duplicate file in PyPI metadata: {filename}")
