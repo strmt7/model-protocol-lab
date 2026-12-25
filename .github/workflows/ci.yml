@@ -159,9 +159,10 @@ jobs:
       # manifest, so only this networked leg catches a consistent
       # lock+manifest forgery or drift.
       - run: python tools/lock_hash_truth.py --check
-      # Static scan of the package (tests excluded: they intentionally use
-      # fake secrets and subprocess for CLI testing).
+      # Static scan of the package and tools (tests excluded: they
+      # intentionally use fake secrets and subprocess for CLI testing).
       - run: bandit -r model_protocol_lab/ -q
+      - run: bandit -r tools -q
 
   package:
     name: build and twine check

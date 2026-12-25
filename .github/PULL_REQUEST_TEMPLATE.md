@@ -9,6 +9,7 @@
 - [ ] `mypy model_protocol_lab` passes
 - [ ] `mypy -p tools` passes
 - [ ] `bandit -r model_protocol_lab -q` is clean
+- [ ] `bandit -r tools -q` is clean
 - [ ] New behavior has a regression test (or explains why not)
 
 ## Documentation

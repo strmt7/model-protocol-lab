@@ -41,7 +41,7 @@ USER_AGENT = "model-protocol-lab-release-policy/1.0"
 # Evidence keys mapped to the workflow files that produce them.
 REQUIRED_WORKFLOWS: dict[str, str] = {
     "ci": "ci.yml",
-    "secret_scan": "gitleaks.yml",
+    "secret_scan": "gitleaks.yml",  # nosec B105 -- workflow filename
     "codeql": "codeql.yml",
     "findings_guard": "findings-guard.yml",
     "windows": "windows.yml",

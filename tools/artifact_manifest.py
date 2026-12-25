@@ -61,7 +61,7 @@ import os
 import re
 import shutil
 import stat
-import subprocess
+import subprocess  # nosec B404 -- subprocess is this tool's purpose; calls audited
 import sys
 import tarfile
 import tempfile
@@ -1207,7 +1207,8 @@ def _build_wheel(package_dir: Path, out_dir: Path, epoch: int) -> Path:
     """Build the wheel from an extracted sdist tree (the pinned invocation)."""
     env = dict(os.environ)
     env["SOURCE_DATE_EPOCH"] = str(epoch)
-    subprocess.run(
+    # sys.executable -m build; paths from validated dist/source args.
+    subprocess.run(  # nosec B603 -- fixed argv, shell disabled
         [
             sys.executable,
             "-m",

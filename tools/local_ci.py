@@ -15,7 +15,7 @@ import os
 import re
 import shutil
 import signal
-import subprocess
+import subprocess  # nosec B404 -- subprocess is this tool's purpose; calls audited
 import sys
 import tempfile
 import tomllib
@@ -60,7 +60,7 @@ LANES = (
     "platforms",
     "ci-readback",
 )
-STATUS_ORDER = {"pass": 0, "missing": 1, "blocked": 2, "fail": 3}
+STATUS_ORDER = {"pass": 0, "missing": 1, "blocked": 2, "fail": 3}  # nosec B105 -- sort ranks
 SHA_PATTERN = re.compile(r"[0-9a-f]{40}")
 LOCK_ROOT = Path("tools/requirements")
 FULL_SUITE_TIMEOUT = 3 * 60 * 60
@@ -160,10 +160,16 @@ def _git_environment() -> dict[str, str]:
 
 
 def _git(source: Path, *args: str) -> str:
+    env = _git_environment()
+    git_bin = shutil.which("git", path=env.get("PATH"))
+    if git_bin is None:
+        raise SourceError("git executable not found on PATH")
     try:
-        run = subprocess.run(
-            ["git", "-C", str(source), *args],
-            env=_git_environment(),
+        # Absolute git, internally built subcommand args; the source
+        # path is the operator's checkout, one argv element after -C.
+        run = subprocess.run(  # nosec B603 -- fixed argv, shell disabled
+            [git_bin, "-C", str(source), *args],
+            env=env,
             capture_output=True,
             text=True,
             timeout=60,
@@ -270,7 +276,10 @@ class Runner:
             tempfile.TemporaryFile(dir=self.work) as stderr,
         ):
             try:
-                process = subprocess.Popen(
+                # Lane commands built internally (interpreter/tool paths
+                # from the disposable tree, SHA validated); stdin DEVNULL,
+                # output to temp files, POSIX process-group cleanup.
+                process = subprocess.Popen(  # nosec B603 -- argv list, shell disabled
                     args,
                     cwd=cwd or self.source,
                     env={**self.environment, **(env or {})},
@@ -403,6 +412,7 @@ def _static(runner: Runner, lane: Lane) -> None:
     audit = _tool_python("AUDIT")
     if _toolchain(runner, lane, audit, [LOCK_ROOT / "audit.txt"]):
         runner.command(lane, "Bandit", [audit, "-m", "bandit", "-r", "model_protocol_lab/", "-q"])
+        runner.command(lane, "Bandit (tools)", [audit, "-m", "bandit", "-r", "tools", "-q"])
 
 
 def _test_result(

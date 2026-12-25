@@ -6,6 +6,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 290, bandit over tools — 2026-12-24)
+
+- Wired Bandit over the `tools/` tree: `bandit -r tools -q` now
+  runs in the CI security-audit job, the release-readiness
+  rehearsal, and local CI's security lane, with no severity or
+  confidence filter. The census was 32 low-severity findings.
+  The two B607 partial-path `git` call sites
+  (`diff_coverage_gate`, `local_ci`) were real hardening and are
+  fixed in code: git is resolved to an absolute path against the
+  child environment and the tools fail closed when it is absent.
+  The remaining subprocess/XML/password-name findings are
+  purpose-of-tool or false positives, dispositioned per site
+  with reason-carrying `# nosec` comments after an argv-provenance
+  audit (including the crawl4ai operator-tail forwarding, named
+  explicitly) — no `skips` config, no baseline, no blanket
+  suppression. The marker census records the new comments
+  (tools nosec 6 → 36).
+
 ### Changed (cycle 289, strict mypy over tools — 2026-12-24)
 
 - Wired strict mypy over the `tools/` tree: `mypy -p tools` now runs

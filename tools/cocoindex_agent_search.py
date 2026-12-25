@@ -20,7 +20,7 @@ import os
 import platform
 import re
 import shutil
-import subprocess
+import subprocess  # nosec B404 -- subprocess is this tool's purpose; calls audited
 import sys
 import tempfile
 from datetime import UTC, datetime
@@ -193,7 +193,8 @@ def _run(
     Inputs: argv/cwd/timeout/env
     Outputs: captured result or failure.
     """
-    return subprocess.run(
+    # Callers build pinned ccc/venv/pip commands; timeout always set.
+    return subprocess.run(  # nosec B603 -- argv list, shell disabled
         args,
         cwd=cwd,
         env=env,
@@ -277,7 +278,8 @@ def tracked_files(repo: Path) -> list[tuple[str, Path]]:
     Inputs: checkout
     Outputs: safe paths without Git-confirmed deletions.
     """
-    raw = subprocess.run(
+    # _GIT_BIN is resolved absolute at import, fail-closed.
+    raw = subprocess.run(  # nosec B603 -- fixed argv, shell disabled
         [_GIT_BIN, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate"],
         cwd=repo,
         timeout=30,
@@ -295,7 +297,8 @@ def tracked_files(repo: Path) -> list[tuple[str, Path]]:
         source = safe_path(repo, name)
         if not source.exists() and not source.is_symlink():
             if deleted is None:
-                removed = subprocess.run(
+                # _GIT_BIN is resolved absolute at import, fail-closed.
+                removed = subprocess.run(  # nosec B603 -- fixed argv, shell disabled
                     [_GIT_BIN, "ls-files", "-z", "--deleted"],
                     cwd=repo,
                     timeout=30,

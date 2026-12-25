@@ -51,7 +51,7 @@ import json
 import os
 import re
 import shutil
-import subprocess
+import subprocess  # nosec B404 -- subprocess is this tool's purpose; calls audited
 import sys
 import tarfile
 import tempfile
@@ -346,7 +346,9 @@ def _run(
         The command failed, could not start, or reached its timeout.
     """
     try:
-        result = subprocess.run(
+        # Callers build venv/pip/pytest commands; env scrubbed by
+        # _environment; timeout always set.
+        result = subprocess.run(  # nosec B603 -- argv list, shell disabled
             argv, cwd=cwd, env=env, capture_output=True, timeout=timeout, check=False
         )
     except subprocess.TimeoutExpired as error:
@@ -596,7 +598,9 @@ def _verify_executed(junit_path: Path, selected: list[str]) -> tuple[int, int]:
     a missing/unreadable junit record and any failure or error
     the exit code somehow masked.
     """
-    import xml.etree.ElementTree as element_tree
+    # DTD/entity declarations are rejected below before parsing;
+    # keep this comment paired with the B314 note at the parse.
+    import xml.etree.ElementTree as element_tree  # nosec B405 -- DTD rejected below
 
     try:
         raw = junit_path.read_bytes()

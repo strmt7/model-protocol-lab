@@ -15,7 +15,8 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import subprocess
+import shutil
+import subprocess  # nosec B404 -- subprocess is this tool's purpose; calls audited
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -92,9 +93,14 @@ def _git(repo: Path, *args: str) -> str:
         **{key: value for key, value in os.environ.items() if key not in _GIT_ENV_OVERRIDES},
         "GIT_NO_REPLACE_OBJECTS": "1",
     }
+    git_bin = shutil.which("git", path=env.get("PATH"))
+    if git_bin is None:
+        raise ValueError("git executable not found on PATH")
     try:
-        run = subprocess.run(
-            ["git", "-C", str(repo), "-c", "core.quotePath=false", *args],
+        # Absolute git, internally built rev-parse/diff args; the repo
+        # path is the operator's checkout, one argv element after -C.
+        run = subprocess.run(  # nosec B603 -- fixed argv, shell disabled
+            [git_bin, "-C", str(repo), "-c", "core.quotePath=false", *args],
             env=env,
             capture_output=True,
             text=True,

@@ -22,7 +22,7 @@ import hashlib
 import json
 import os
 import platform
-import subprocess
+import subprocess  # nosec B404 -- subprocess is this tool's purpose; calls audited
 import sys
 import tempfile
 import venv
@@ -126,7 +126,8 @@ def _run(args: list[str], env: dict[str, str], timeout: float = 900) -> None:
 
     Capture UTF-8 output, including stderr, for a nonzero-exit exception.
     """
-    subprocess.run(
+    # Callers build venv python/pip/playwright commands from the lock.
+    subprocess.run(  # nosec B603 -- argv list, shell disabled
         args,
         env=env,
         timeout=timeout,
@@ -156,7 +157,8 @@ def verify_versions(python: Path, env: dict[str, str]) -> None:
     subprocess.SubprocessError
         The version probe exits unsuccessfully or exceeds its deadline.
     """
-    output = subprocess.run(
+    # Pinned crawl4ai venv interpreter, literal version probe.
+    output = subprocess.run(  # nosec B603 -- fixed argv, shell disabled
         [
             str(python),
             "-c",
@@ -203,7 +205,8 @@ def _pinned_chromium_revisions(python: Path, env: dict[str, str]) -> tuple[str, 
         "print((pathlib.Path(playwright.__file__).parent"
         " / 'driver' / 'package' / 'browsers.json').read_text(encoding='utf-8'))"
     )
-    completed = subprocess.run(
+    # Pinned crawl4ai venv interpreter, literal browsers.json probe.
+    completed = subprocess.run(  # nosec B603 -- fixed argv, shell disabled
         [str(python), "-c", probe],
         env=env,
         timeout=120,
@@ -499,7 +502,13 @@ def main(argv: list[str] | None = None) -> int:
         command = [str(python), "-m", "crawl4ai.cli", "crawl", *remaining]
     else:
         command = [str(python), "-m", "tools.crawl4ai_research", args.command, *remaining]
-    completed = subprocess.run(command, env=env, timeout=1800, check=False)
+    # Operator-tail forwarding: executable/module are fixed (pinned
+    # venv python -m crawl4ai.cli / tools.crawl4ai_research); the
+    # remaining argv is the operator's own CLI tail, argv-list form
+    # so no shell interpretation. Intentional, not fixed-argv.
+    completed = subprocess.run(  # nosec B603 -- operator tail, shell disabled
+        command, env=env, timeout=1800, check=False
+    )
     return completed.returncode
 
 

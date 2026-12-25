@@ -25,7 +25,7 @@ import argparse
 import json
 import os
 import re
-import subprocess
+import subprocess  # nosec B404 -- CompletedProcess/TimeoutExpired types + runner default
 import sys
 import time
 import urllib.error

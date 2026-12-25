@@ -1944,6 +1944,7 @@ ruff format --check model_protocol_lab tests examples tools
 mypy --strict model_protocol_lab
 mypy -p tools
 bandit -r model_protocol_lab/ -q
+bandit -r tools -q
 coverage run -m unittest discover -s tests -t .
 coverage report --fail-under=95
 coverage json -o "$MPL_EVIDENCE/coverage.json"

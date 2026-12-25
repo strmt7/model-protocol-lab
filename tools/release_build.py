@@ -72,7 +72,7 @@ import io
 import json
 import os
 import shutil
-import subprocess
+import subprocess  # nosec B404 -- subprocess is this tool's purpose; calls audited
 import sys
 import tarfile
 import tempfile
@@ -329,7 +329,8 @@ def _build_once(source: Path, work: Path, epoch: int, expected_tree: str) -> tup
     dist.mkdir(parents=True)
     env = dict(os.environ)
     env["SOURCE_DATE_EPOCH"] = str(epoch)
-    subprocess.run(
+    # sys.executable -m build (sdist, then wheel from unpacked sdist).
+    subprocess.run(  # nosec B603 -- fixed argv, shell disabled
         [
             sys.executable,
             "-m",
@@ -350,7 +351,8 @@ def _build_once(source: Path, work: Path, epoch: int, expected_tree: str) -> tup
     with tarfile.open(sdist, "r:gz") as archive:
         archive.extractall(unpacked, filter="data")
     package_dir = _first(unpacked.iterdir(), "unpacked package directory")
-    subprocess.run(
+    # sys.executable -m build (sdist, then wheel from unpacked sdist).
+    subprocess.run(  # nosec B603 -- fixed argv, shell disabled
         [
             sys.executable,
             "-m",

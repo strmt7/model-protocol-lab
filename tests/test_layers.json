@@ -320,6 +320,7 @@
       "test_cycle286_tools_architecture.py",
       "test_cycle289_mypy_tools.py",
       "test_cycle28_docstring_contract.py",
+      "test_cycle290_bandit_tools.py",
       "test_cycle29_fixtures_verify.py",
       "test_cycle3.py",
       "test_cycle30_datasets_verify.py",
@@ -459,10 +460,10 @@
     ]
   },
   "module_counts": {
-    "base": 294,
+    "base": 295,
     "hf": 12,
     "posix": 1,
-    "total": 307
+    "total": 308
   },
   "posix_classes": {
     "test_cycle132_security_findings.py": [

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
+import subprocess  # nosec B404 -- subprocess is this tool's purpose; calls audited
 import sys
 import tempfile
 from pathlib import Path
@@ -71,7 +71,8 @@ def run_child(args: list[str], log: Path, timeout: float = TIMEOUT_SECONDS) -> d
         (directory / "tmp").mkdir()
         (directory / "cache").mkdir()
         try:
-            result = subprocess.run(
+            # sys.executable precision child; args built internally.
+            result = subprocess.run(  # nosec B603 -- fixed argv, shell disabled
                 [sys.executable, "-X", "faulthandler", *args],
                 cwd=ROOT,
                 env=_environment(ROOT, directory),

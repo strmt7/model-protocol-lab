@@ -138,6 +138,7 @@ class ReadinessRehearsalWiringTests(unittest.TestCase):
             "python -m pip install --require-hashes -r tools/requirements/audit.txt",
             "pip-audit --desc",
             "bandit -r model_protocol_lab/ -q",
+            "bandit -r tools -q",
         ]
         for command in required:
             self.assertIn(command, runs)

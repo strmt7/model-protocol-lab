@@ -49,7 +49,7 @@ import hashlib
 import json
 import os
 import shutil
-import subprocess
+import subprocess  # nosec B404 -- subprocess is this tool's purpose; calls audited
 import sys
 import tempfile
 import zipfile
@@ -265,7 +265,9 @@ def _run(
 ) -> subprocess.CompletedProcess[bytes]:
     """Run one smoke subprocess; any failure is a SmokeFailure."""
     try:
-        result = subprocess.run(
+        # Callers build venv python/CLI/MCP commands from the built
+        # wheel; env is the allowlisted smoke_env(); timeout set.
+        result = subprocess.run(  # nosec B603 -- argv list, shell disabled
             argv, cwd=cwd, env=env, capture_output=True, timeout=timeout, check=False
         )
     except (OSError, subprocess.TimeoutExpired) as error:
@@ -296,7 +298,8 @@ def create_venv(venv: Path) -> Path:
         The environment creation command returned a failure status.
     """
     try:
-        result = subprocess.run(
+        # sys.executable -m venv into the tool's own temp dir.
+        result = subprocess.run(  # nosec B603 -- fixed argv, shell disabled
             [sys.executable, "-m", "venv", str(venv)],
             capture_output=True,
             timeout=_INSTALL_TIMEOUT,

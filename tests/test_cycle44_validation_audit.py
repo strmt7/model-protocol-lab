@@ -242,6 +242,14 @@ class ValidationToolchainTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout[-1000:])
         self.assertIn("No issues identified.", proc.stdout)
 
+    def test_bandit_tools_zero_issues_at_any_severity(self):
+        """Bandit over tools reports zero issues at any severity."""
+        if shutil.which("bandit") is None:
+            self.skipTest("bandit binary not installed in this job")
+        proc = run_tool("bandit", "-r", "tools")
+        self.assertEqual(proc.returncode, 0, proc.stdout[-1000:])
+        self.assertIn("No issues identified.", proc.stdout)
+
 
 class ValidationCliSurfaceTests(unittest.TestCase):
     """Validation cli surface tests."""
