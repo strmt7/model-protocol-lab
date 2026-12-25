@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 297, wave-20 repairs 1: diff-gate denominator — 2026-12-25)
+
+- BH20-1/2/3/7: the diff-coverage gate's denominator no
+  longer overstates — exclusion is token-contained and
+  missing evidence wins over soft exclusion (annotated
+  assignments under future-annotations are measured),
+  compound-header one-liner body continuations are deferred,
+  TYPE_CHECKING exclusion binds to the typing import
+  (shadowed names are measured, aliases honoured), and
+  chained-comparison comparators join the deferred classes.
+- BH20-8/26/27: `.coveragerc.toml` joins the coverage-config
+  pin, branch arcs in changed files are bound to AST branch
+  structure, and git C-quoted paths plus latin-1
+  coding-cookie sources are measured instead of refused.
+- BH20-9/18/19: the false-refusal side is repaired in the
+  same pass — a deferred expression costs at most one
+  uncovered unit (capped lines stated in the summary),
+  TYPE_CHECKING alias/decorator shapes are excluded, and
+  `# pragma: no branch` is a named refusal with a source
+  pin instead of an opaque evidence error.
+
 ### Fixed (cycle 296, specials branch tests — 2026-12-25)
 
 - The repaired diff-coverage gate correctly refused cycle

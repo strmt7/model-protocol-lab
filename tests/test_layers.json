@@ -322,6 +322,7 @@
       "test_cycle28_docstring_contract.py",
       "test_cycle290_bandit_tools.py",
       "test_cycle291_wave19_fence.py",
+      "test_cycle297_diffgate_wave20.py",
       "test_cycle29_fixtures_verify.py",
       "test_cycle3.py",
       "test_cycle30_datasets_verify.py",
@@ -461,10 +462,10 @@
     ]
   },
   "module_counts": {
-    "base": 296,
+    "base": 297,
     "hf": 12,
     "posix": 1,
-    "total": 309
+    "total": 310
   },
   "posix_classes": {
     "test_cycle132_security_findings.py": [

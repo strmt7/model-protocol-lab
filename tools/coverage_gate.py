@@ -9,6 +9,13 @@ omitting report is an evidence error, not a pass. Non-regular or
 non-Python payloads under the package (symlink, gitlink, bytecode,
 archive) are refused while computing that roster, because they are
 importable code the coverage evidence cannot name.
+
+``# pragma: no branch`` is not admitted evidence (BH20-19):
+coverage.py counts a pragma-suppressed arc as a covered branch in
+its summary while omitting it from the arc lists, so the summary
+cannot be recomputed from the evidence. That shape is refused with
+a named reason rather than a generic disagreement, and a pin test
+keeps the pragma out of the package source.
 """
 
 from __future__ import annotations
@@ -246,12 +253,45 @@ class CoverageTotals:
                     "num_branches": len(arc_sets[0]) + len(arc_sets[1]),
                 }
                 if any(summary.get(key) != value for key, value in expected_summary.items()):
+                    # BH20-19: a '# pragma: no branch' arc is counted
+                    # covered in the summary but omitted from the arc
+                    # lists; name that shape instead of reporting a
+                    # generic evidence disagreement.
+                    covered_excess = summary.get("covered_branches")
+                    total_excess = summary.get("num_branches")
+                    if (
+                        summary.get("covered_lines") == expected_summary["covered_lines"]
+                        and summary.get("num_statements") == expected_summary["num_statements"]
+                        and type(covered_excess) is int
+                        and type(total_excess) is int
+                        and covered_excess - expected_summary["covered_branches"]
+                        == total_excess - expected_summary["num_branches"]
+                        > 0
+                    ):
+                        suppressed = covered_excess - expected_summary["covered_branches"]
+                        raise ValueError(
+                            f"coverage summary for {path} counts {suppressed} branch(es) "
+                            "suppressed by '# pragma: no branch'; suppressed branches "
+                            "are not admitted evidence -- remove the pragma"
+                        )
                     raise ValueError(f"coverage summary for {path} disagrees with its evidence")
             recomputed[0] += len(line_sets[0])
             recomputed[1] += len(line_sets[0]) + len(line_sets[1])
             recomputed[2] += len(arc_sets[0])
             recomputed[3] += len(arc_sets[0]) + len(arc_sets[1])
         if recomputed != counts:
+            # Same pragma shape at totals level when per-file
+            # summaries are absent (BH20-19).
+            if (
+                recomputed[0] == counts[0]
+                and recomputed[1] == counts[1]
+                and counts[2] - recomputed[2] == counts[3] - recomputed[3] > 0
+            ):
+                raise ValueError(
+                    f"coverage totals count {counts[2] - recomputed[2]} branch(es) "
+                    "suppressed by '# pragma: no branch'; suppressed branches "
+                    "are not admitted evidence -- remove the pragma"
+                )
             raise ValueError("coverage totals disagree with per-file evidence")
         return cls(lines, statements, covered_branches, branches)
 

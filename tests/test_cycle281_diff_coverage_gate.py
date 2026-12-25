@@ -166,11 +166,13 @@ class DiffCoverageGateTests(unittest.TestCase):
         # BH19-1: two edits separated by unchanged lines form two
         # hunks in one file; the parser must reopen content lines at
         # the second @@ header instead of erroring on the whole diff.
-        self.module.write_text("A = 1\nB = 2\nC = 3\nD = 4\nE = 5\n", encoding="utf-8")
+        # Line 2 is a real branch so the synthetic arcs below are
+        # bound to the source structure (BH20-26).
+        self.module.write_text("A = 1\nif A:\n    C = 3\nD = 4\nE = 5\n", encoding="utf-8")
         self._git("add", ".")
         self._git("commit", "-qm", "five lines")
         base = self._git("rev-parse", "HEAD").strip()
-        self.module.write_text("A = 10\nB = 2\nC = 3\nD = 4\nE = 50\n", encoding="utf-8")
+        self.module.write_text("A = 10\nif A:\n    C = 3\nD = 4\nE = 50\n", encoding="utf-8")
         self._git("add", ".")
         self._git("commit", "-qm", "two sites")
         head = self._git("rev-parse", "HEAD").strip()
@@ -422,6 +424,9 @@ class DenominatorPlantTests(unittest.TestCase):
         # coverage config requires a deliberate pin edit in the same push.
         config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         coverage = config["tool"]["coverage"]
+        # BH20-8: no extra coverage sections (paths/html/aliases/...)
+        # may ride along unpinned.
+        self.assertEqual(set(coverage), {"run", "report"})
         self.assertEqual(coverage["run"], {"source": ["model_protocol_lab"], "branch": True})
         self.assertEqual(coverage["report"], {"show_missing": True, "skip_covered": False})
 
@@ -433,8 +438,10 @@ class DenominatorPlantTests(unittest.TestCase):
             return set()
 
         self.assertNotIn("exclude_lines", keys(config))
-        # A .coveragerc would take precedence over pyproject entirely.
-        for name in (".coveragerc", "setup.cfg", "tox.ini"):
+        # A .coveragerc would take precedence over pyproject entirely;
+        # coverage.py 7.x tries .coveragerc.toml next, before
+        # setup.cfg/tox.ini/pyproject (BH20-8).
+        for name in (".coveragerc", ".coveragerc.toml", "setup.cfg", "tox.ini"):
             self.assertFalse((ROOT / name).exists(), name)
 
     def test_gitattributes_binary_cannot_erase_hunks(self) -> None:
