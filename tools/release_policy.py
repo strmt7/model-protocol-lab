@@ -414,7 +414,7 @@ def _api_get(url: str, token: str | None) -> dict[str, Any]:
     }
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    request = urllib.request.Request(url, headers=headers)  # noqa: S310  # nosec B310 -- URL asserted to the fixed https GitHub host above
+    request = urllib.request.Request(url, headers=headers)  # noqa: S310
     try:
         with OPENER.open(request, timeout=60) as response:
             payload = json.load(response)

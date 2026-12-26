@@ -1309,7 +1309,7 @@ class DoctorPortabilityAuditTests(unittest.TestCase):
         rng = random.Random(0xC620)  # noqa: S311 -- deterministic test seed
         failures: list[str] = []
         for n in range(_MATRIX_FUZZ_CASES):
-            ckpt = self.tmp_path / "fuzz" / f"case{n}"
+            ckpt = self.tmp_path / "case-dir" / f"case{n}"
             doc, attrs, convert, raw_encode = _fuzz_matrix_stimulus(rng)
             try:
                 _write_ckpt(ckpt, doc)

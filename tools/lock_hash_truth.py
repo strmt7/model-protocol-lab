@@ -227,10 +227,10 @@ def fetch_release(name: str, version: str) -> dict[str, Any]:
     if parsed.scheme != "https" or parsed.netloc != "pypi.org":
         raise ValueError(f"refusing non-PyPI URL: {url!r}")
     # S310/B310: scheme and host validated above; fixed endpoint.
-    request = urllib.request.Request(  # noqa: S310 # nosec B310
+    request = urllib.request.Request(  # noqa: S310
         url, headers={"User-Agent": "model-protocol-lab lock audit"}
     )
-    with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310 # nosec B310
+    with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310 # nosec B310 -- scheme and host validated above; fixed PyPI endpoint
         try:
             payload = json.load(response, object_pairs_hook=_unique_object)
         except ValueError as exc:

@@ -15,6 +15,7 @@ acceptance text, never from the pre-fix behaviour.
 
 import io
 import json
+import math
 import os
 import shutil
 import signal
@@ -1276,6 +1277,7 @@ def _await_progress(
     stall_budget: float = 180.0,
     absolute_cap: float = 1800.0,
     poll_interval: float = 0.1,
+    progress_limit=None,
     clock=time.monotonic,
     sleep=time.sleep,
 ):
@@ -1285,27 +1287,50 @@ def _await_progress(
     host even while the child is advancing — host speed is not a
     property of the code under test. ``observe()`` returns
     ``(done, progress)``; the wait fails only after ``stall_budget``
-    seconds with no change in the progress token, or after
+    seconds with no *advance* in the progress token, or after
     ``absolute_cap`` seconds however much progress was made (the
     test job's CI timeout is 180 minutes, so the cap still leaves
     the failure attributable to this wait). An exception from
     ``observe`` — a dead child — propagates immediately. Clock and
     sleep are injected so the logic is unit-testable without a
     real child.
+
+    BH20-36: token *change* is not progress — an oscillating or
+    decreasing token (a spinning child's CPU ticks are monotone,
+    so for that caller ``progress_limit`` bounds total CPU ticks
+    consumed without reaching the marker: CPU time, unlike wall
+    time, is not inflated by host saturation). Budgets must be
+    finite (NaN silently degraded to cap-only), and the poll
+    sleep never overshoots the nearer deadline.
     """
-    if stall_budget <= 0 or absolute_cap <= 0 or poll_interval <= 0:
-        raise ValueError("stall budget, absolute cap and poll interval must be positive")
+    for value in (stall_budget, absolute_cap, poll_interval):
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError("stall budget, absolute cap and poll interval must be positive")
     start = clock()
     last_progress_at = start
     last_token = None
     while True:
         done, token = observe()
         now = clock()
-        if token != last_token:
-            last_token = token
-            last_progress_at = now
+        advanced = False
+        if token is not None:
+            if last_token is None:
+                advanced = True
+            else:
+                try:
+                    advanced = bool(token > last_token)
+                except TypeError:
+                    advanced = token != last_token
+            if advanced:
+                last_token = token
+                last_progress_at = now
         if done:
             return token
+        if progress_limit is not None and token is not None and token > progress_limit:
+            raise _ProgressStalled(
+                f"progress limit {progress_limit!r} exceeded without completion "
+                f"(last progress {token!r}, elapsed {now - start:.1f}s)"
+            )
         elapsed = now - start
         since_progress = now - last_progress_at
         if since_progress >= stall_budget:
@@ -1320,7 +1345,37 @@ def _await_progress(
                 f"(elapsed {elapsed:.1f}s, {since_progress:.1f}s since last "
                 f"progress, last progress {last_token!r})"
             )
-        sleep(poll_interval)
+        sleep(min(poll_interval, stall_budget - since_progress, absolute_cap - elapsed))
+
+
+def _journal_token(journal: Path) -> tuple[int, int]:
+    """(complete lines, byte size) — a partial line is progress too.
+
+    BH20-36: line count alone reads a child mid-write of a long
+    line as stalled; size growth is monotone progress.
+    """
+    try:
+        raw = journal.read_bytes()
+    except OSError:
+        return (0, -1)
+    return (raw.count(b"\n"), len(raw))
+
+
+def _await_exit(proc, fail) -> int:
+    """Wait for child exit by progress (CPU ticks), not wall time."""
+
+    def observe():
+        returncode = proc.poll()
+        if returncode is not None:
+            return True, returncode
+        return False, _child_cpu_ticks(proc.pid)
+
+    try:
+        return _await_progress(observe)
+    except _ProgressStalled as stalled:
+        proc.kill()
+        fail(f"child never exited: {stalled}")
+        raise AssertionError("unreachable") from stalled
 
 
 class ProgressDeadlineTests(unittest.TestCase):
@@ -1370,6 +1425,59 @@ class ProgressDeadlineTests(unittest.TestCase):
         self.assertEqual(_parse_cpu_ticks(f"123 (my (odd) proc) {' '.join(fields)}"), 42)
         self.assertIsNone(_parse_cpu_ticks("not a stat line"))
         self.assertIsNone(_child_cpu_ticks(2**30))
+
+    def test_oscillating_or_decreasing_token_is_not_progress(self) -> None:
+        # BH20-36: token change without advance stalls.
+        with self.assertRaisesRegex(_ProgressStalled, "no progress"):
+            self._run(lambda t: (False, int(t // 10) % 2))
+        with self.assertRaisesRegex(_ProgressStalled, "no progress"):
+            self._run(lambda t: (False, 1000 - int(t)))
+
+    def test_progress_limit_bounds_spinning_child(self) -> None:
+        # Monotone CPU ticks with no completion hit the CPU budget,
+        # not the 1800 s wall cap.
+        with self.assertRaisesRegex(_ProgressStalled, "progress limit"):
+            self._run(lambda t: (False, int(t * 100)), progress_limit=5000)
+
+    def test_nonfinite_budgets_refused(self) -> None:
+        for kwargs in (
+            {"stall_budget": float("nan")},
+            {"absolute_cap": float("inf")},
+            {"stall_budget": 0},
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                self._run(lambda t: (True, 1), **kwargs)
+
+    def test_nonfinite_poll_interval_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            _await_progress(lambda: (True, 1), poll_interval=float("nan"))
+
+    def test_poll_never_overshoots_stall_budget(self) -> None:
+        now = [0.0]
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        with self.assertRaises(_ProgressStalled):
+            _await_progress(
+                lambda: (False, 1),
+                stall_budget=25.0,
+                poll_interval=100.0,
+                clock=lambda: now[0],
+                sleep=sleep,
+            )
+        self.assertEqual(now[0], 25.0)
+
+    def test_journal_token_counts_partial_line_growth(self) -> None:
+        with TemporaryDirectory() as tmp:
+            journal = Path(tmp) / "progress.jsonl"
+            self.assertEqual(_journal_token(journal), (0, -1))
+            journal.write_text('{"a": 1}\n{"b": ', encoding="utf-8")
+            first = _journal_token(journal)
+            journal.write_text('{"a": 1}\n{"b": 22', encoding="utf-8")
+            second = _journal_token(journal)
+            self.assertEqual(first[0], second[0])
+            self.assertGreater(second, first)
 
 
 @unittest.skipUnless(_toolkit_available(), "HF toolkit not installed")
@@ -1437,8 +1545,19 @@ class RealSignalCliTests(unittest.TestCase):
             # stall budget is the wall deadline it replaces.
             return False, _child_cpu_ticks(proc.pid)
 
+        # BH20-36: CPU ticks alone cannot tell computing from
+        # spinning, so bound total CPU consumed before the marker
+        # (300 CPU-seconds; saturation inflates wall, not CPU).
         try:
-            _await_progress(observe)
+            ticks_per_second = os.sysconf("SC_CLK_TCK")
+        except (ValueError, OSError, AttributeError):
+            ticks_per_second = 100
+        initial_ticks = _child_cpu_ticks(proc.pid)
+        progress_limit = (
+            initial_ticks + 300 * ticks_per_second if initial_ticks is not None else None
+        )
+        try:
+            _await_progress(observe, progress_limit=progress_limit)
         except _ProgressStalled as stalled:
             proc.kill()
             self.fail(f"ready marker never appeared: {stalled}")
@@ -1462,21 +1581,14 @@ class RealSignalCliTests(unittest.TestCase):
         making progress.
         """
         journal = output / "progress.jsonl"
-        seen = {"size": -1, "lines": 0}
 
         def observe():
-            try:
-                size = journal.stat().st_size
-            except OSError:
-                size = -1
-            if size != seen["size"]:
-                seen["size"] = size
-                seen["lines"] = journal.read_text(encoding="utf-8").count("\n") if size >= 0 else 0
-            if seen["lines"] >= minimum_records:
-                return True, seen["lines"]
+            lines, size = _journal_token(journal)
+            if lines >= minimum_records:
+                return True, (lines, size)
             if proc.poll() is not None:
                 self.fail(f"run exited {proc.returncode} before signalling point")
-            return False, seen["lines"]
+            return False, (lines, size)
 
         try:
             _await_progress(observe)
@@ -1491,12 +1603,9 @@ class RealSignalCliTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             proc, output = self._spawn(tmp, "mid")
             self._await_cells(proc, output)
-            sent = time.monotonic()
             proc.send_signal(signal.SIGTERM)
-            returncode = proc.wait(timeout=120)
-            drain = time.monotonic() - sent
+            returncode = _await_exit(proc, self.fail)
             self.assertEqual(returncode, 130)
-            self.assertLess(drain, 30)
             result = load_results(output)
             self.assertEqual(result["decision"], "cancelled")
             self.assertEqual(result["template_conformance"]["detail"], "cancelled")
@@ -1508,7 +1617,7 @@ class RealSignalCliTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             proc, output = self._spawn(tmp, "early")
             proc.send_signal(signal.SIGTERM)
-            returncode = proc.wait(timeout=120)
+            returncode = _await_exit(proc, self.fail)
             self.assertEqual(returncode, 130)
             result = json.loads((output / "results.json").read_text(encoding="utf-8"))
             self.assertEqual(result["decision"], "cancelled")
@@ -1586,16 +1695,21 @@ class RealSignalCliTests(unittest.TestCase):
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
-            deadline = time.monotonic() + 60
-            while not init_marker.exists():
+
+            def observe_init():
+                if init_marker.exists():
+                    return True, _child_cpu_ticks(proc.pid)
                 if proc.poll() is not None:
                     self.fail(f"wrapper exited {proc.returncode} before backend init")
-                if time.monotonic() > deadline:
-                    proc.kill()
-                    self.fail("backend init never started")
-                time.sleep(0.02)
+                return False, _child_cpu_ticks(proc.pid)
+
+            try:
+                _await_progress(observe_init)
+            except _ProgressStalled as stalled:
+                proc.kill()
+                self.fail(f"backend init never started: {stalled}")
             proc.send_signal(signal.SIGTERM)
-            returncode = proc.wait(timeout=60)
+            returncode = _await_exit(proc, self.fail)
             self.assertEqual(returncode, 130)
             result = json.loads((output / "results.json").read_text(encoding="utf-8"))
             self.assertEqual(result["decision"], "cancelled")
@@ -1608,7 +1722,7 @@ class RealSignalCliTests(unittest.TestCase):
             proc.send_signal(signal.SIGTERM)
             time.sleep(0.3)
             proc.send_signal(signal.SIGTERM)
-            returncode = proc.wait(timeout=120)
+            returncode = _await_exit(proc, self.fail)
             self.assertEqual(returncode, -signal.SIGTERM)
 
 

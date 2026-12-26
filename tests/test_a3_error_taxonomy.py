@@ -8110,7 +8110,21 @@ def _evasive_raises_in_source(source: str, module: str) -> list[tuple[int, str]]
         if isinstance(node, ast.Name):
             return node.id in tracked or node.id in reparented or node.id in tainted
         if isinstance(node, ast.Attribute):
-            return node.attr in tracked or node.attr in reparented
+            # BH20-24: class/instance attribute alias (C.E, self.E)
+            # — the attribute name itself is tainted by its binding.
+            return node.attr in tracked or node.attr in reparented or node.attr in tainted
+        if isinstance(node, ast.Subscript):
+            # vars(core)['InvalidInputError'] / core.__dict__[...]
+            name = _const_str(node.slice)
+            if name in tracked | reparented or name in tainted:
+                base = node.value
+                if (
+                    isinstance(base, ast.Call)
+                    and isinstance(base.func, ast.Name)
+                    and base.func.id == "vars"
+                ) or (isinstance(base, ast.Attribute) and base.attr == "__dict__"):
+                    return True
+            return False
         return (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
@@ -8131,7 +8145,12 @@ def _evasive_raises_in_source(source: str, module: str) -> list[tuple[int, str]]
                 name = child.id
             elif isinstance(child, ast.Attribute) and isinstance(child.ctx, ast.Store):
                 # ``obj.x = ValueError``: taint the base, so raising
-                # anything through it is seen.
+                # anything through it is seen, and the attribute
+                # name itself (BH20-24: raise C().E(...) carries no
+                # tainted base name).
+                if child.attr not in tracked and child.attr not in tainted:
+                    tainted.add(child.attr)
+                    added = True
                 base = child.value
                 while isinstance(base, (ast.Attribute, ast.Subscript)):
                     base = base.value
@@ -8148,6 +8167,10 @@ def _evasive_raises_in_source(source: str, module: str) -> list[tuple[int, str]]
                 added = True
         return added
 
+    function_defs: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = {}
+    for node in nodes:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            function_defs.setdefault(node.name, []).append(node)
     # Fixpoint: taint only grows, so this terminates; each pass
     # propagates one more binding hop (alias of an alias, helper
     # returning a helper's tracked result, subclass of a subclass).
@@ -8207,16 +8230,44 @@ def _evasive_raises_in_source(source: str, module: str) -> list[tuple[int, str]]
                     ):
                         tainted.add(argument.arg)
                         changed = True
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    returns_tracked = any(
-                        isinstance(child, ast.Return)
-                        and child.value is not None
-                        and contains_ref(child.value)
-                        for child in ast.walk(node)
-                    )
-                    if returns_tracked and node.name not in tainted:
-                        tainted.add(node.name)
-                        changed = True
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                # BH20-24: helper parameter without a default —
+                # def f(E): raise E(...); f(InvalidInputError).
+                # A tracked/tainted argument taints the parameter.
+                for definition in function_defs.get(node.func.id, []):
+                    positional = [
+                        arg.arg
+                        for arg in (
+                            *definition.args.posonlyargs,
+                            *definition.args.args,
+                        )
+                    ]
+                    for index, argument in enumerate(node.args):
+                        if (
+                            index < len(positional)
+                            and contains_ref(argument)
+                            and positional[index] not in tainted
+                        ):
+                            tainted.add(positional[index])
+                            changed = True
+                    for keyword in node.keywords:
+                        if (
+                            keyword.arg is not None
+                            and contains_ref(keyword.value)
+                            and keyword.arg not in tainted
+                        ):
+                            tainted.add(keyword.arg)
+                            changed = True
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                returns_tracked = any(
+                    isinstance(child, ast.Return)
+                    and child.value is not None
+                    and contains_ref(child.value)
+                    for child in ast.walk(node)
+                )
+                if returns_tracked and node.name not in tainted:
+                    tainted.add(node.name)
+                    changed = True
 
     for node in nodes:
         if isinstance(node, ast.ClassDef) and any(contains_ref(base) for base in node.bases):
@@ -8241,6 +8292,27 @@ def _evasive_raises_in_source(source: str, module: str) -> list[tuple[int, str]]
             )
             if not counted and contains_ref(exc):
                 evasive.append((node.lineno, f"raise {ast.unparse(exc)[:80]}"))
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in ("throw", "athrow")
+            and any(contains_ref(argument) for argument in node.args)
+        ):
+            # BH20-24: generator.throw(E(...)) raises without a
+            # Raise node.
+            evasive.append((node.lineno, f"{node.func.attr} of a tracked exception"))
+        elif isinstance(node, ast.Assert) and node.msg is not None and contains_ref(node.msg):
+            # assert False, ValueError(...) raises the tracked type.
+            evasive.append((node.lineno, "assert with a tracked exception message"))
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in ("exec", "eval")
+            and node.args
+        ):
+            text = _const_str(node.args[0])
+            if text is None or any(name in text for name in tracked | reparented):
+                evasive.append((node.lineno, f"{node.func.id} may raise a tracked type"))
     return sorted(set(evasive))
 
 
@@ -8818,6 +8890,18 @@ class TaxonomyShapeTests(unittest.TestCase):
             "raise core.InvalidInputError('p')",
             "_A = ValueError\n_B = _A\nraise _B('p')",
             "raise (ValueError if flag else RuntimeError)('p')",
+            # BH20-24 plants.
+            "class C:\n    E = InvalidInputError\nraise C.E('p')",
+            "class C:\n    def __init__(self):\n"
+            "        self.E = InvalidInputError\nraise C().E('p')",
+            "def f(E):\n    raise E('p')\nf(InvalidInputError)",
+            "def f(*, E):\n    raise E('p')\nf(E=InvalidInputError)",
+            "raise vars(core)['InvalidInputError']('p')",
+            "raise core.__dict__['InvalidInputError']('p')",
+            "def g():\n    yield 1\ng().throw(InvalidInputError('p'))",
+            "assert False, ValueError('p')",
+            "exec(\"raise ValueError('p')\")",
+            "eval(\"ValueError('p')\")",
         ]
         for plant in plants:
             with self.subTest(plant=plant.splitlines()[0]):

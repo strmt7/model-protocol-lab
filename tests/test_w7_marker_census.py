@@ -108,6 +108,16 @@ class MarkerCensusTests(unittest.TestCase):
                         "package marker distribution drifted from the "
                         "pinned census (see tests/marker_census.json)",
                     )
+                if tree == "tools":
+                    # BH20-37: tools distribution was count-only, so
+                    # code/reason/placement drift inside tools was
+                    # census-invisible.
+                    self.assertEqual(
+                        per_file,
+                        pinned["tools_per_file"],
+                        "tools marker distribution drifted from the "
+                        "pinned census (see tests/marker_census.json)",
+                    )
 
     def test_withdrawn_marker_class_is_zero_everywhere(self):
         """The withdrawn DeepSource marker class stays at zero."""
@@ -156,6 +166,71 @@ class FileLevelDirectiveCensusTests(unittest.TestCase):
         for name in PATTERNS:
             if name.startswith("file_noqa"):
                 self.assertEqual(counts[name], 0, name)
+
+
+_NOSEC_FORM = re.compile(r"#\s*nosec\s+B\d+(?:\s*,\s*B\d+)*")
+_NOSEC_REASON = re.compile(r"#\s*nosec\s+B\d+(?:\s*,\s*B\d+)*\s+--\s+\S")
+
+
+def _nosec_form_violations(tree: str, text: str) -> list[str]:
+    """Bare/lowercase/reasonless nosec comments (BH20-37).
+
+    Bandit accepts a bare ``# nosec`` and lowercase codes, both
+    suppressing without naming a check; the census counted them
+    without judging form. Comments are tokenized so string
+    literals carrying marker text (plants) are not judged. Tools
+    markers must also carry an inline ``-- reason``; package
+    markers carry their justification in the preceding comment
+    block by convention, so only the code form is pinned there.
+    """
+    import io
+    import tokenize
+
+    violations: list[str] = []
+    try:
+        tokens = tokenize.generate_tokens(io.StringIO(text).readline)
+        comments = [token for token in tokens if token.type == tokenize.COMMENT]
+    except (tokenize.TokenError, SyntaxError, IndentationError):
+        return ["unparseable source"]
+    for token in comments:
+        if "nosec" not in token.string:
+            continue
+        if not _NOSEC_FORM.search(token.string):
+            violations.append(f"line {token.start[0]}: bare/lowercase nosec")
+        elif tree == "tools" and not _NOSEC_REASON.search(token.string):
+            violations.append(f"line {token.start[0]}: nosec without -- reason")
+    return violations
+
+
+class NosecFormTests(unittest.TestCase):
+    """Every nosec names its check; tools nosec carries a reason."""
+
+    def test_nosec_form_across_trees(self):
+        for tree in ("model_protocol_lab", "tools", "tests"):
+            base = ROOT / tree
+            for path in sorted(nonempty_rglob(base, "*.py")):
+                if "__pycache__" in path.parts:
+                    continue
+                rel = path.relative_to(ROOT).as_posix()
+                if rel == SELF:
+                    continue
+                violations = _nosec_form_violations(
+                    tree, path.read_text(encoding="utf-8", errors="replace")
+                )
+                self.assertEqual(violations, [], f"{rel}: {violations}")
+
+    def test_nosec_form_detects_plants(self):
+        plants = {
+            "bare": "x = 1  # nosec\n",
+            "lowercase": "x = 1  # nosec b603\n",
+            "reasonless tools": "x = 1  # nosec B603\n",
+        }
+        for label, plant in plants.items():
+            with self.subTest(plant=label):
+                self.assertNotEqual(_nosec_form_violations("tools", plant), [], label)
+        self.assertEqual(_nosec_form_violations("tools", "x = 1  # nosec B603 -- fixed argv\n"), [])
+        # String literals are not comments.
+        self.assertEqual(_nosec_form_violations("tools", "s = '# nosec'\n"), [])
 
 
 if __name__ == "__main__":

@@ -232,9 +232,14 @@ def classify_headline(
         type(control_passes) is not int
         or type(wrong_values) is not int
         or type(n_incomplete) is not int
-        or control_passes < 0
+        or type(min_d) is not int
+        or type(min_j) is not int
+        or type(max_incomplete) is not int
         or wrong_values < 0
         or n_incomplete < 0
+        or min_d < 1
+        or min_j < 1
+        or max_incomplete < 0
         or wrong_values > control_passes
     ):
         raise ProtocolViolationError("invalid_discordance_counts")

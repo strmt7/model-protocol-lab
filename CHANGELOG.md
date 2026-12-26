@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 300, wave-20 repairs 4: pins and discrimination — 2026-12-26)
+
+- BH20-16/17/37: workflow wiring pins parse the workflows
+  (exact required steps, no continue-on-error/if/paths
+  weakening, no COVERAGE_ env route), the full mypy/ruff
+  config sections are pinned with absence pins for
+  shadowing config files, and nosec form plus the tools
+  per-file marker census are pinned.
+- BH20-14/15/22/23/24: census/taint/closure discrimination
+  resolves indirection (aliases, getattr, importlib, star,
+  subscript, partial), the checkout-taint root set is
+  derived instead of hand-listed, FUZZ rebinding forms are
+  counted, and A3 evasions (attribute alias, helper
+  parameter, vars/__dict__, throw, assert, exec/eval) fail.
+- BH20-25/35/36/38: the sdist-scope junit DTD guard is
+  decode-aware (UTF-16 entity expansion refused), kernel
+  count/threshold validation is pinned (dead clause
+  removed), the stall deadline requires monotone CPU
+  progress, and dead nosec markers are removed with the
+  indirect subprocess/opener surface pinned.
+
 ### Fixed (cycle 299, wave-20 repairs 3: fence binding — 2026-12-26)
 
 - BH20-4/28: the artifact census binds generated-member

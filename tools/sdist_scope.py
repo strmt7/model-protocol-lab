@@ -769,15 +769,44 @@ def _verify_executed(junit_path: Path, selected: list[str]) -> tuple[int, int]:
         raw = junit_path.read_bytes()
         # The junit record is pytest's own output in our temp
         # dir; reject any DTD/entity machinery outright so the
-        # parse below has no XXE or expansion surface.
-        if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
+        # parse below has no XXE or expansion surface. BH20-25:
+        # the guard is decode-aware — a byte-substring check is
+        # blind to UTF-16/32 encodings ElementTree auto-detects,
+        # so only strict UTF-8 (pytest's own output encoding) is
+        # accepted, and the markers are checked in the decoded
+        # text. A non-UTF-8 encoding declaration is refused too.
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            raise ScopeFailure(
+                "the sdist-only run record is not UTF-8",
+                stage="sdist-only run",
+                reason="subprocess failed",
+            ) from None
+        if "\x00" in text:
+            # BOM-less UTF-16/32 decodes as NUL-interleaved UTF-8.
+            raise ScopeFailure(
+                "the sdist-only run record is not UTF-8",
+                stage="sdist-only run",
+                reason="subprocess failed",
+            )
+        declaration = text[:200].lower()
+        if "encoding=" in declaration and not any(
+            marker in declaration for marker in ("utf-8", "utf8", "us-ascii", "ascii")
+        ):
+            raise ScopeFailure(
+                "the sdist-only run record declares a non-UTF-8 encoding",
+                stage="sdist-only run",
+                reason="subprocess failed",
+            )
+        if "<!DOCTYPE" in text or "<!ENTITY" in text:
             raise ScopeFailure(
                 "the sdist-only run record carries a document type declaration",
                 stage="sdist-only run",
                 reason="subprocess failed",
             )
         tree = element_tree.ElementTree(
-            element_tree.fromstring(raw)  # noqa: S314 # nosec B314 -- DTD rejected above
+            element_tree.fromstring(text)  # noqa: S314 # nosec B314 -- DTD rejected above
         )
     except (OSError, element_tree.ParseError) as error:
         raise ScopeFailure(

@@ -446,6 +446,7 @@
       "test_wave14_repairs.py",
       "test_wave15_repairs.py",
       "test_wave20_specials_parity.py",
+      "test_wave20_wiring_pins.py",
       "test_workflows.py"
     ],
     "hf": [
@@ -467,10 +468,10 @@
     ]
   },
   "module_counts": {
-    "base": 299,
+    "base": 300,
     "hf": 12,
     "posix": 1,
-    "total": 312
+    "total": 313
   },
   "posix_classes": {
     "test_cycle132_security_findings.py": [

@@ -231,7 +231,7 @@ class ValidationToolchainTests(unittest.TestCase):
 
     def test_bandit_zero_issues_at_any_severity(self):
         # Doc claims a remaining Low/Medium B105 false positive; actual:
-        # the literal now carries a targeted # nosec with justification,
+        # the literal now carries a targeted suppression with justification,
         # so bandit reports zero issues at any severity.
         # Bandit is only installed in the security-audit job, not the test
         # jobs: skip there instead of failing on a missing binary.

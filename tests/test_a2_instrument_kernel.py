@@ -212,6 +212,25 @@ class RecordHelperPinTests(unittest.TestCase):
             k.classify_headline(3, 4, 0, **kw)
         with self.assertRaises(ProtocolViolationError):
             k.classify_headline(True, 0, 0, **kw)
+        # BH20-35: every count's negative and type validation is
+        # pinned (control_passes < 0 is implied by wrong >= 0 and
+        # wrong <= control_passes; that dead clause was removed), and
+        # the thresholds themselves are validated.
+        for args in ((-1, 0, 0), (0, -1, 0), (0, 0, -1)):
+            with self.subTest(args=args), self.assertRaises(ProtocolViolationError):
+                k.classify_headline(*args, **kw)
+        for args in ((10.0, 0, 0), (10, 0.0, 0), (10, 0, 0.0), (10, True, 0), (10, 0, True)):
+            with self.subTest(args=args), self.assertRaises(ProtocolViolationError):
+                k.classify_headline(*args, **kw)
+        for thresholds in (
+            {"min_d": 0, "min_j": 6, "max_incomplete": 6},
+            {"min_d": 10, "min_j": 0, "max_incomplete": 6},
+            {"min_d": 10, "min_j": 6, "max_incomplete": -1},
+            {"min_d": True, "min_j": 6, "max_incomplete": 6},
+            {"min_d": 10, "min_j": 6.0, "max_incomplete": 6},
+        ):
+            with self.subTest(thresholds=thresholds), self.assertRaises(ProtocolViolationError):
+                k.classify_headline(10, 0, 0, **thresholds)
 
     def test_classify_headline_small_grid_oracle(self) -> None:
         # BH19-36: exhaustive small grid against an independent

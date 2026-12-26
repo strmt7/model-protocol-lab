@@ -598,7 +598,7 @@ def _pypi_fetch(url: str) -> dict[str, Any]:
     # guard keeps that true if the construction ever changes.
     if not url.startswith("https://pypi.org/"):
         raise ManifestFailure("PyPI URL left the fixed PyPI host")
-    request = urllib.request.Request(url, headers={"User-Agent": "model-protocol-lab-manifest"})  # noqa: S310  # nosec B310 -- URL asserted to the fixed https PyPI host above
+    request = urllib.request.Request(url, headers={"User-Agent": "model-protocol-lab-manifest"})  # noqa: S310
     with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310  # nosec B310 -- URL asserted to the fixed https PyPI host above
         data = decode_json(response.read())
     if not isinstance(data, dict):
