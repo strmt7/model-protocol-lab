@@ -68,6 +68,7 @@ import tempfile
 import tomllib
 import urllib.request
 import zipfile
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
@@ -120,6 +121,90 @@ _SPDX_IDS = {
     "Apache-1.1",
     "Python-2.0",
 }
+
+# SPDX exception identifiers a WITH term may name (BH20-11): an
+# invented exception ("MIT WITH EvilException") is not an SPDX
+# expression this tool will assert; the cascade falls through to
+# NOASSERTION instead of recording a fabricated license term.
+_SPDX_EXCEPTIONS = {
+    "389-exception",
+    "Asterisk-exception",
+    "Autoconf-exception-2.0",
+    "Autoconf-exception-3.0",
+    "Autoconf-exception-macro",
+    "Bison-exception-1.24",
+    "Bison-exception-2.2",
+    "Bootloader-exception",
+    "CLISP-exception-2.0",
+    "Classpath-exception-2.0",
+    "DigiRule-FOSS-exception",
+    "FLTK-exception",
+    "Fawkes-Runtime-exception",
+    "Font-exception-2.0",
+    "GCC-exception-2.0",
+    "GCC-exception-2.0-note",
+    "GPL-3.0-389-ds-base-exception",
+    "GPL-3.0-autoconf-exception",
+    "GPL-3.0-bison-exception",
+    "GPL-3.0-interface-exception",
+    "GPL-3.0-linking-exception",
+    "GPL-3.0-linking-source-exception",
+    "GPL-CC-1.0",
+    "GStreamer-exception-2005",
+    "GStreamer-exception-2018",
+    "KiCad-libraries-exception",
+    "LGPL-3.0-linking-exception",
+    "LLVM-exception",
+    "LZMA-exception",
+    "Libtool-exception",
+    "Linux-syscall-note",
+    "Nokia-Qt-exception-1.1",
+    "OCaml-LGPL-linking-exception",
+    "OpenJDK-assembly-exception-1.0",
+    "PS-or-PDF-font-exception-20170817",
+    "QPL-GPL-INRIA-exception",
+    "Qt-GPL-exception-1.0",
+    "Qt-LGPL-exception-1.1",
+    "Qwt-exception-1.0",
+    "SHL-2.0",
+    "SHL-2.1",
+    "SWI-exception",
+    "Swift-exception",
+    "Universal-FOSS-exception-1.0",
+    "WxWindows-exception-3.1",
+    "cryptsetup-OpenSSL-exception",
+    "eCos-exception-2.0",
+    "freertos-exception-2.0",
+    "mif-exception",
+    "openvpn-openssl-exception",
+    "u-boot-exception-2.0",
+    "x11vnc-openssl-exception",
+}
+
+# Canonical manifest prose (BH20-20): verify requires these exact
+# strings, so a re-bound manifest cannot upgrade the conditions or
+# the SBOM notes into claims emit never made.
+_CONDITIONS = (
+    "two builds from independent copies of the same tree on one host, "
+    "SOURCE_DATE_EPOCH-normalized (tools/release_build.py); "
+    "cross-platform reproducibility is not claimed"
+)
+_SBOM_FORMAT = "CycloneDX 1.5"
+_SBOM_NOTES = (
+    "runtime closure of the wheel is empty (no Requires-Dist outside "
+    "extras); dev closure is exactly pylock.toml; hf inventory is "
+    "enumerated from PyPI JSON at generation time and each hf "
+    "component's version is the release whose metadata was read"
+)
+_ARCHIVE_ERRORS = (
+    zipfile.BadZipFile,
+    zipfile.LargeZipFile,
+    tarfile.TarError,
+    EOFError,
+    OSError,
+    RuntimeError,
+    zlib.error,
+)
 
 _LICENSE_TEXT = {
     "Apache 2.0 License": "Apache-2.0",
@@ -203,8 +288,20 @@ def _member_digests(path: Path) -> dict[str, str]:
     Reads are ceiling-bound (see _MAX_MEMBER_BYTES and siblings):
     a member over the member ceiling, more members than the count
     ceiling, or an aggregate over the total ceiling refuses by name
-    instead of reading unbounded content into memory.
+    instead of reading unbounded content into memory. Hostile
+    archives (bad CRC, truncation, lying sizes) raise
+    ManifestFailure, never a raw archive traceback (BH20-21).
     """
+    try:
+        return _member_digests_read(path)
+    except ManifestFailure:
+        raise
+    except _ARCHIVE_ERRORS as error:
+        raise ManifestFailure(f"unreadable archive {path.name}: {error}") from error
+
+
+def _member_digests_read(path: Path) -> dict[str, str]:
+    """Member digests; archive errors propagate to the wrapper."""
     members: dict[str, str] = {}
     total = 0
 
@@ -237,6 +334,11 @@ def _member_digests(path: Path) -> dict[str, str]:
                     raise ManifestFailure(
                         f"non-regular archive member {info.filename}: {path.name}"
                     )
+                if info.file_size > _MAX_MEMBER_BYTES:
+                    raise ManifestFailure(
+                        f"archive member exceeds the {_MAX_MEMBER_BYTES}-byte "
+                        f"member ceiling: {info.filename}"
+                    )
                 with zip_archive.open(info) as stream:
                     digest, size = _digest_stream(stream, info.filename)
                 add(info.filename, digest, size)
@@ -253,6 +355,11 @@ def _member_digests(path: Path) -> dict[str, str]:
                     continue
                 if not member.isfile():
                     raise ManifestFailure(f"non-regular archive member {member.name}: {path.name}")
+                if member.size > _MAX_MEMBER_BYTES:
+                    raise ManifestFailure(
+                        f"archive member exceeds the {_MAX_MEMBER_BYTES}-byte "
+                        f"member ceiling: {member.name}"
+                    )
                 extracted = tar_archive.extractfile(member)
                 if extracted is None:
                     raise ManifestFailure(f"unreadable archive member {member.name}: {path.name}")
@@ -301,6 +408,16 @@ def _metadata_header_text(raw: bytes, label: str) -> str:
 
 def _wheel_identity(wheel: Path) -> tuple[str, str]:
     """(name, version) from the wheel's own METADATA."""
+    try:
+        return _wheel_identity_read(wheel)
+    except ManifestFailure:
+        raise
+    except _ARCHIVE_ERRORS as error:
+        raise ManifestFailure(f"unreadable wheel {wheel.name}: {error}") from error
+
+
+def _wheel_identity_read(wheel: Path) -> tuple[str, str]:
+    """Wheel identity; archive errors propagate to the wrapper."""
     with zipfile.ZipFile(wheel) as archive:
         for name in archive.namelist():
             if name.endswith(".dist-info/METADATA"):
@@ -314,6 +431,16 @@ def _wheel_identity(wheel: Path) -> tuple[str, str]:
 
 def _sdist_identity(sdist: Path) -> tuple[str, str]:
     """(name, version) from the sdist's top-level PKG-INFO."""
+    try:
+        return _sdist_identity_read(sdist)
+    except ManifestFailure:
+        raise
+    except _ARCHIVE_ERRORS as error:
+        raise ManifestFailure(f"unreadable sdist {sdist.name}: {error}") from error
+
+
+def _sdist_identity_read(sdist: Path) -> tuple[str, str]:
+    """Sdist identity; archive errors propagate to the wrapper."""
     with tarfile.open(sdist, "r:gz") as archive:
         for member in archive.getmembers():
             if (
@@ -426,11 +553,7 @@ def _is_spdx_expression(text: str) -> bool:
         if peek() == "WITH":
             pos += 1
             exception = peek()
-            if (
-                exception is None
-                or exception in ("AND", "OR", "WITH", "(", ")")
-                or not re.fullmatch(r"[A-Za-z0-9.-]+", exception)
-            ):
+            if exception not in _SPDX_EXCEPTIONS:
                 return False
             pos += 1
         return True
@@ -628,6 +751,8 @@ def build_sbom(
                 queue.append(dep)
 
     components.sort(key=lambda c: str(c["name"]).lower())
+    declared_license = project.get("project", {}).get("license")
+    root_license = declared_license if isinstance(declared_license, str) else "MIT"
     sbom = {
         "bomFormat": "CycloneDX",
         "specVersion": "1.5",
@@ -637,7 +762,7 @@ def build_sbom(
                 "type": "application",
                 "name": "model-protocol-lab",
                 "version": package_version,
-                "licenses": [{"license": {"id": "MIT"}}],
+                "licenses": [{"license": {"id": root_license}}],
                 "purl": f"pkg:pypi/model-protocol-lab@{package_version}",
             }
         },
@@ -993,11 +1118,7 @@ def _manifest_documents(
             "wheel_sha256": record["wheel"]["sha256_run1"],
             "sdist_sha256": record["sdist"]["sha256_run1"],
             "source_tree_digest": source_digest,
-            "conditions": (
-                "two builds from independent copies of the same tree on one host, "
-                "SOURCE_DATE_EPOCH-normalized (tools/release_build.py); "
-                "cross-platform reproducibility is not claimed"
-            ),
+            "conditions": _CONDITIONS,
         },
         "verification": {
             "census": {
@@ -1012,15 +1133,10 @@ def _manifest_documents(
         },
         "sbom": {
             "file": _SBOM_NAME,
-            "format": "CycloneDX 1.5",
+            "format": _SBOM_FORMAT,
             "sha256": _sha256_bytes(sbom_bytes),
             "unresolved_licenses": unresolved,
-            "notes": (
-                "runtime closure of the wheel is empty (no Requires-Dist outside "
-                "extras); dev closure is exactly pylock.toml; hf inventory is "
-                "enumerated from PyPI JSON at generation time and each hf "
-                "component's version is the release whose metadata was read"
-            ),
+            "notes": _SBOM_NOTES,
         },
     }
     return manifest, sbom_bytes
@@ -1066,7 +1182,7 @@ def verify_manifest(
 
     try:
         data = decode_json(manifest_path.read_bytes())
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+    except (OSError, ValueError, RecursionError) as error:
         return [("manifest-readable", False, str(error))]
     if not isinstance(data, dict):
         return [
@@ -1115,6 +1231,60 @@ def verify_manifest(
         }
     )
     claim("artifacts-present", present, ", ".join(sorted(artifacts)))
+    builder_record = _as_object(data.get("builder"))
+    reproducibility_record = _as_object(data.get("reproducibility"))
+    verification_record = _as_object(data.get("verification"))
+    sbom_record = _as_object(data.get("sbom"))
+    dist_name = re.sub(r"[-_.]+", "_", _normalize(str(package.get("name") or "")))
+    canonical_names = {
+        f"{dist_name}-{package.get('version')}-py3-none-any.whl": "application/zip",
+        f"{dist_name}-{package.get('version')}.tar.gz": "application/gzip",
+    }
+    shape_ok = bool(
+        set(data)
+        == {
+            "schema",
+            "package",
+            "artifacts",
+            "source",
+            "builder",
+            "reproducibility",
+            "verification",
+            "sbom",
+        }
+        and set(package) == {"name", "version"}
+        and set(source_record)
+        == {"repository", "commit", "source_date_epoch", "tree_digest", "tree_digest_version"}
+        and set(builder_record) == {"tool", "tool_sha256", "interpreter", "pinned_requirements"}
+        and isinstance(builder_record.get("interpreter"), str)
+        and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+([a-z]+[0-9]*)?", builder_record["interpreter"])
+        and set(reproducibility_record)
+        == {
+            "verdict",
+            "epoch",
+            "wheel_sha256",
+            "sdist_sha256",
+            "source_tree_digest",
+            "conditions",
+        }
+        and reproducibility_record.get("conditions") == _CONDITIONS
+        and set(verification_record) == {"census", "origin_smoke", "sdist_scope", "pack_ceilings"}
+        and set(sbom_record) == {"file", "format", "sha256", "unresolved_licenses", "notes"}
+        and sbom_record.get("format") == _SBOM_FORMAT
+        and sbom_record.get("notes") == _SBOM_NOTES
+        and set(artifacts) == set(canonical_names)
+        and all(
+            set(entry) == {"name", "sha256", "size", "media_type", "members"}
+            and entry.get("media_type") == canonical_names[name]
+            for name, entry in artifacts.items()
+        )
+    )
+    claim(
+        "document-shape",
+        shape_ok,
+        "exact key sets, canonical artifact filenames/media types, "
+        "builder interpreter shape, canonical conditions and SBOM notes",
+    )
     if present:
         wheel, sdist = wheels[0], sdists[0]
         sizes_ok = all(
@@ -1214,6 +1384,7 @@ def verify_manifest(
             and reproducibility.get("sdist_sha256") == artifacts[sdist.name].get("sha256"),
         )
     sbom_components: list[Any] = []
+    sbom_root: dict[str, Any] = {}
     sbom_block = _as_object(data.get("sbom"))
     # The declared SBOM file must be the canonical dist-local
     # name: joining an unchecked path let "../outside.json" or
@@ -1228,6 +1399,7 @@ def verify_manifest(
         try:
             sbom = decode_json(sbom_path.read_bytes())
             root = _as_object(_as_object(_as_object(sbom).get("metadata")).get("component"))
+            sbom_root = root
             components = sbom.get("components") if isinstance(sbom, dict) else None
             sbom_components = components if isinstance(components, list) else []
             unresolved = sbom_block.get("unresolved_licenses")
@@ -1238,10 +1410,18 @@ def verify_manifest(
             # in the manifest sbom notes.
             components_ok = (
                 isinstance(sbom, dict)
+                and set(sbom) == {"bomFormat", "specVersion", "version", "metadata", "components"}
                 and sbom.get("bomFormat") == "CycloneDX"
                 and sbom.get("specVersion") == "1.5"
+                and type(sbom.get("version")) is int
                 and sbom.get("version") == 1
+                and set(_as_object(sbom.get("metadata"))) == {"component"}
+                and set(root) == {"type", "name", "version", "licenses", "purl"}
                 and root.get("type") == "application"
+                and isinstance(root.get("licenses"), list)
+                and len(root["licenses"]) == 1
+                and _as_object(_as_object(root["licenses"][0]).get("license")).get("id")
+                in _SPDX_IDS
                 and root.get("purl")
                 == f"pkg:pypi/{_normalize(str(package.get('name') or ''))}@{package.get('version')}"
                 and isinstance(components, list)
@@ -1264,13 +1444,42 @@ def verify_manifest(
                             or _is_spdx_expression(str(licenses[0].get("expression") or ""))
                         )
                     )
+                    properties = component.get("properties")
+                    property_map = (
+                        {
+                            pr.get("name"): pr.get("value")
+                            for pr in properties
+                            if isinstance(pr, dict) and set(pr) == {"name", "value"}
+                        }
+                        if isinstance(properties, list)
+                        else {}
+                    )
+                    closure = property_map.get("mpl:closure")
+                    license_source = property_map.get("mpl:license-source")
+                    noassertion_license = licenses == [{"license": {"name": "NOASSERTION"}}]
                     if (
-                        not isinstance(cname, str)
-                        or not cname
+                        set(component)
+                        != {"type", "name", "version", "scope", "licenses", "purl", "properties"}
+                        or not isinstance(cname, str)
+                        or re.fullmatch(
+                            r"[A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9._-]*[A-Za-z0-9]", cname or ""
+                        )
+                        is None
                         or not isinstance(cversion, str)
-                        or not cversion
+                        or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+!-]*", cversion or "") is None
                         or component.get("type") != "library"
-                        or component.get("scope") not in ("required", "optional", "excluded")
+                        or closure not in ("dev", "hf")
+                        or component.get("scope")
+                        != ("excluded" if closure == "dev" else "optional")
+                        or license_source
+                        not in (
+                            "pypi:license_expression",
+                            "pypi:license",
+                            "pypi:classifier",
+                            "unresolved",
+                        )
+                        or noassertion_license != (license_source == "unresolved")
+                        or len(property_map) != 2
                         or component.get("purl") != f"pkg:pypi/{_normalize(cname)}@{cversion}"
                         or _normalize(cname) in seen_components
                         or not license_ok
@@ -1280,8 +1489,14 @@ def verify_manifest(
                     seen_components.add(_normalize(cname))
                     if licenses == [{"license": {"name": "NOASSERTION"}}]:
                         noassertion.append(cname)
-            unresolved_list: list[Any] = unresolved if isinstance(unresolved, list) else []
-            unresolved_names = sorted(unresolved_list) if isinstance(unresolved, list) else None
+            # BH20-21: type-check before sort/set; [1, "a"] and [[1]]
+            # are a failed claim, not a TypeError out of verify.
+            unresolved_names = (
+                sorted(unresolved)
+                if isinstance(unresolved, list)
+                and all(isinstance(name, str) and name for name in unresolved)
+                else None
+            )
             claim(
                 "sbom-package",
                 root.get("name") == package.get("name")
@@ -1291,7 +1506,7 @@ def verify_manifest(
                 and len(set(unresolved_names)) == len(unresolved_names)
                 and unresolved_names == sorted(noassertion),
             )
-        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        except (OSError, ValueError, RecursionError) as error:
             claim("sbom-package", False, str(error))
     else:
         claim("sbom-digest", False, f"missing {sbom_path.name}")
@@ -1307,29 +1522,71 @@ def verify_manifest(
                     + artifact_census.check_wheel(wheel, source)
                     + artifact_census.check_sdist(sdist, source)
                 )
-            dev_expected = set()
+            dev_expected: set[tuple[str, str]] = set()
             try:
                 with (source / "pylock.toml").open("rb") as handle:
                     dev_expected = {
-                        _normalize(str(pkg.get("name") or ""))
+                        (
+                            _normalize(str(pkg.get("name") or "")),
+                            str(pkg.get("version") or ""),
+                        )
                         for pkg in tomllib.load(handle).get("packages", [])
+                        if isinstance(pkg, dict)
                     }
             except (OSError, tomllib.TOMLDecodeError):
                 dev_expected = set()
+
+            def closure_of(component: Any) -> str | None:
+                """The component's mpl:closure value, if well-formed."""
+                if not isinstance(component, dict):
+                    return None
+                for pr in component.get("properties") or []:
+                    if isinstance(pr, dict) and pr.get("name") == "mpl:closure":
+                        value = pr.get("value")
+                        return value if isinstance(value, str) else None
+                return None
+
             dev_actual = {
+                (
+                    _normalize(str(c.get("name") or "")),
+                    str(c.get("version") or ""),
+                )
+                for c in sbom_components
+                if isinstance(c, dict) and closure_of(c) == "dev"
+            }
+            hf_actual = {
                 _normalize(str(c.get("name") or ""))
                 for c in sbom_components
-                if isinstance(c, dict)
-                and any(
-                    isinstance(pr, dict)
-                    and pr.get("name") == "mpl:closure"
-                    and pr.get("value") == "dev"
-                    for pr in c.get("properties") or []
-                )
+                if isinstance(c, dict) and closure_of(c) == "hf"
             }
+            # BH20-11: the hf closure cannot be recomputed offline,
+            # but its direct dependencies are declared in pyproject
+            # and must be present; a vanished hf closure fails here.
+            hf_direct: set[str] = set()
+            root_license_ok = True
+            try:
+                with (source / "pyproject.toml").open("rb") as handle:
+                    project_table = tomllib.load(handle).get("project") or {}
+                optional = project_table.get("optional-dependencies") or {}
+                for requirement in optional.get("hf") or []:
+                    dep = _requirement_name(requirement) if isinstance(requirement, str) else None
+                    if dep is None:
+                        hf_direct = set()
+                        break
+                    hf_direct.add(_normalize(dep))
+                declared_license = project_table.get("license")
+                if isinstance(declared_license, str):
+                    root_licenses = sbom_root.get("licenses")
+                    root_license_ok = root_licenses == [{"license": {"id": declared_license}}]
+            except (OSError, tomllib.TOMLDecodeError, AttributeError):
+                hf_direct = set()
+                root_license_ok = False
             source_ok = bool(
                 dev_expected
                 and dev_actual == dev_expected
+                and bool(hf_direct)
+                and hf_direct <= hf_actual
+                and root_license_ok
                 and matches
                 and not census_findings
                 and builder.get("tool") == "tools/release_build.py"

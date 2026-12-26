@@ -24,7 +24,10 @@ Tiers are advisory -- they warn, never fail a run:
 * ``duplicate``: ratio >= 0.98
 * ``near_duplicate``: ratio >= 0.90
 * ``paraphrase_suspect``: ratio >= 0.80 or Jaccard >= 0.85
-* ``clean``: anything below
+* ``clean``: anything below, over at least one evaluated pair
+* ``unavailable``: zero pairs evaluated (empty or invalid input,
+  or the budget died before the first held-out fixture) -- a
+  zero-denominator sweep is never ``clean`` (BH20-39)
 
 Unicode confusables must not evade detection: normalization applies NFKC
 and strips format characters (category Cf: zero-width space, word
@@ -234,14 +237,27 @@ def contamination_report(
         paraphrase tier. Ties on tier and ratio retain the first search fixture.
         Pairs sort by severity, descending character similarity, and IDs.
         ``budget_exhausted`` appears when the report covers a completed prefix
-        of the held-out fixtures. Missing fixture attributes or invalid iterable
-        types yield an empty report with a ``clean`` tier.
+        of the held-out fixtures. Zero evaluated pairs -- empty input on
+        either side, missing fixture attributes, invalid iterable types, or
+        a budget exhausted before the first held-out fixture completes --
+        yields ``worst_tier`` ``unavailable`` with an ``evaluated`` count
+        block, never ``clean`` (BH20-39).
     """
     try:
         search_sigs = [(str(fixture.id), fixture_signature(fixture)) for fixture in search or ()]
         held_sigs = [(str(fixture.id), fixture_signature(fixture)) for fixture in held_out or ()]
     except (TypeError, AttributeError):
-        return {"worst_tier": "clean", "pairs": []}
+        return {
+            "worst_tier": "unavailable",
+            "pairs": [],
+            "evaluated": {"search": 0, "held_out": 0},
+        }
+    if not search_sigs or not held_sigs:
+        return {
+            "worst_tier": "unavailable",
+            "pairs": [],
+            "evaluated": {"search": len(search_sigs), "held_out": len(held_sigs)},
+        }
     deadline = time.monotonic() + _deadline_s
     search_grams = [_trigrams(sig) for _sig_id, sig in search_sigs]
     pairs: list[dict[str, Any]] = []
@@ -250,6 +266,7 @@ def contamination_report(
     # race against the platform's clock granularity (on Windows
     # a pair completed under _deadline_s=0 — RR-18 follow-up).
     exhausted = _deadline_s <= 0
+    completed = 0
     for held_id, held_sig in held_sigs:
         if exhausted:
             break
@@ -273,6 +290,7 @@ def contamination_report(
                 best = (ratio, jaccard, search_id, tier)
         if exhausted:
             break
+        completed += 1
         if best is not None and _TIERS.index(best[3]) >= _TIERS.index("paraphrase_suspect"):
             ratio, jaccard, search_id, tier = best
             pairs.append(
@@ -294,6 +312,11 @@ def contamination_report(
     )
     worst = max((_TIERS.index(pair["tier"]) for pair in pairs), default=0)
     report: dict[str, Any] = {"worst_tier": _TIERS[worst], "pairs": pairs}
+    if completed == 0:
+        # The budget died before any pair was evaluated: the
+        # denominator is zero, so no tier was earned (BH20-39).
+        report["worst_tier"] = "unavailable"
+        report["evaluated"] = {"search": len(search_sigs), "held_out": 0}
     if exhausted:
         report["budget_exhausted"] = True
     return report

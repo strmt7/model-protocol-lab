@@ -326,6 +326,7 @@
       "test_cycle290_bandit_tools.py",
       "test_cycle291_wave19_fence.py",
       "test_cycle297_diffgate_wave20.py",
+      "test_cycle299_wave20_fence.py",
       "test_cycle29_fixtures_verify.py",
       "test_cycle3.py",
       "test_cycle30_datasets_verify.py",
@@ -466,10 +467,10 @@
     ]
   },
   "module_counts": {
-    "base": 298,
+    "base": 299,
     "hf": 12,
     "posix": 1,
-    "total": 311
+    "total": 312
   },
   "posix_classes": {
     "test_cycle132_security_findings.py": [

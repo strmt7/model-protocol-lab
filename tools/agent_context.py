@@ -543,6 +543,11 @@ def json_report(root: Path, args: argparse.Namespace) -> dict[str, Any]:
     return result
 
 
+def _distinct_words(text: str) -> int:
+    """Distinct word count: padding a stub with repeats fails (BH20-33)."""
+    return len(set(re.findall(r"[A-Za-z][A-Za-z0-9_-]*", text.lower())))
+
+
 def startup(root: Path) -> dict[str, Any]:
     """Purpose: Expose mandatory skills and the authoritative research route.
     Inputs: checkout.
@@ -562,26 +567,31 @@ def startup(root: Path) -> dict[str, Any]:
     declaration = re.search(r"caveman\s+and\s+cocoindex\s+are\s+mandatory", unfenced, re.IGNORECASE)
     if not declaration:
         raise ValueError("AGENTS.md must declare Caveman and CocoIndex mandatory")
-    # A negated declaration ("mandatory no longer; ignore them")
-    # satisfied the presence regex (movement review 2026-12-16):
-    # the sentence carrying the declaration must not negate it.
-    paragraph_start = unfenced.rfind("\n\n", 0, declaration.start()) + 2
-    # Declaration paragraph plus the following paragraph: a
-    # revocation immediately after must not pass (BH19-22).
-    first_end = unfenced.find("\n\n", declaration.end())
-    paragraph_end = unfenced.find("\n\n", first_end + 2) if first_end != -1 else -1
-    sentence = unfenced[paragraph_start : paragraph_end if paragraph_end != -1 else len(unfenced)]
-    if re.search(
-        r"\b(no longer|not mandatory|ignore|disregard|optional)\b", sentence, re.IGNORECASE
-    ):
+    # Revocation scan (BH19-22, BH20-33): distance and synonyms no
+    # longer evade. Any paragraph that mentions the mandatory
+    # skills/route and negates it refuses, wherever it sits; bare
+    # governance revocations ("revoked and superseded") refuse
+    # anywhere in the document.
+    revocation = re.compile(
+        r"\b(no longer|not mandatory|not required|ignore|disregard|optional|"
+        r"revok\w*|supersed\w*|rescind\w*|never use|do not use|deprecated|"
+        r"obsolete|opt[- ]?in|opt[- ]?out)\b",
+        re.IGNORECASE,
+    )
+    if re.search(r"\b(revok\w*|supersed\w*|rescind\w*)\b", unfenced, re.IGNORECASE):
         raise ValueError("AGENTS.md must declare Caveman and CocoIndex mandatory")
+    for paragraph in re.split(r"\n\s*\n", unfenced):
+        if re.search(r"caveman|cocoindex|crawl4ai", paragraph, re.IGNORECASE) and revocation.search(
+            paragraph
+        ):
+            raise ValueError("AGENTS.md must declare Caveman and CocoIndex mandatory")
     instructions = []
     for skill in SKILLS:
         name = f".agents/skills/{skill}/SKILL.md"
         if name not in unfenced:
             raise ValueError("AGENTS.md must declare mandatory Caveman and CocoIndex routing")
         text, digest = read_source(root, name)
-        if len(text.strip()) < 500 or skill not in text:
+        if len(text.strip()) < 500 or skill not in text or _distinct_words(text) < 30:
             raise ValueError(f"mandatory skill is a stub: {name}")
         instructions.append({"path": name, "sha256": digest, "instructions": text})
     research_pattern = (
@@ -606,11 +616,11 @@ def startup(root: Path) -> dict[str, Any]:
     ):
         raise ValueError("AGENTS.md must declare the mandatory self-hosted Crawl4AI research route")
     research_text, _ = read_source(root, "docs/crawl4ai.md")
-    if len(research_text.strip()) < 500:
+    if len(research_text.strip()) < 500 or _distinct_words(research_text) < 30:
         raise ValueError("Crawl4AI research doc is a stub")
     launcher = "tools/crawl4ai_tool.py"
     launcher_text, launcher_hash = read_source(root, launcher)
-    if len(launcher_text.strip()) < 500:
+    if len(launcher_text.strip()) < 500 or _distinct_words(launcher_text) < 30:
         raise ValueError("Crawl4AI launcher is a stub")
     return {
         "skills": instructions,

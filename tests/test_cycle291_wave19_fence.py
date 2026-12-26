@@ -29,6 +29,7 @@ float ``score`` (0.8495... for the capture query).
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
@@ -225,16 +226,31 @@ class ReceiptDenominatorTests(unittest.TestCase):
 
 
 def _scope_fixture(root: Path, sdist_checkout: str) -> tuple[Path, Path]:
-    """Sdist + source whose declarations differ only as directed."""
-    pkg = root / "pkg-1.0"
-    (pkg / "tests").mkdir(parents=True)
-    (pkg / "model_protocol_lab").mkdir()
-    (pkg / "model_protocol_lab/__init__.py").write_text("", encoding="utf-8")
-    for module in ("test_a.py", "test_b.py"):
-        (pkg / "tests" / module).write_text("def test_x():\n    assert True\n", encoding="utf-8")
-    (pkg / "tests/CHECKOUT_ONLY").write_text(sdist_checkout, encoding="utf-8")
+    """Sdist + source whose declarations differ only as directed.
+
+    Genuine sdist shape (BH20-10): the execution-tree binding
+    requires the declared members with source-equal pyproject,
+    package and test-helper bytes and the inert setup.cfg stub.
+    """
     layers = json.dumps({"layers": {"base": ["test_a.py", "test_b.py"], "posix": [], "hf": []}})
-    (pkg / "tests/test_layers.json").write_text(layers, encoding="utf-8")
+    shared = {
+        "pyproject.toml": '[project]\nname="model-protocol-lab"\nversion="0.2.0"\n',
+        "model_protocol_lab/__init__.py": "",
+        "model_protocol_lab/py.typed": "",
+        "tests/test_a.py": "def test_x():\n    assert True\n",
+        "tests/test_b.py": "def test_x():\n    assert True\n",
+        "tests/_mutation_gate.py": "# helper\n",
+        "tests/_test_conventions.py": "# helper\n",
+        "tests/data/UnicodeData.txt": "data\n",
+        "tests/test_layers.json": layers,
+    }
+    pkg = root / "pkg-1.0"
+    for relative, text in shared.items():
+        path = pkg / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    (pkg / "tests/CHECKOUT_ONLY").write_text(sdist_checkout, encoding="utf-8")
+    (pkg / "setup.cfg").write_text("[egg_info]\ntag_build = \ntag_date = 0\n\n", encoding="utf-8")
     sdist = root / "pkg-1.0.tar.gz"
     with tarfile.open(sdist, "w:gz") as archive:
         archive.add(pkg, arcname="pkg-1.0")
@@ -243,11 +259,11 @@ def _scope_fixture(root: Path, sdist_checkout: str) -> tuple[Path, Path]:
     requirements.mkdir(parents=True)
     for name in ("pip.txt", "pip-setuptools.txt", "build.txt", "dev-hf.txt"):
         (requirements / name).write_text("x==1\n", encoding="utf-8")
-    (source / "tests").mkdir()
-    for module in ("test_a.py", "test_b.py"):
-        (source / "tests" / module).write_text("def test_x():\n    assert True\n", encoding="utf-8")
+    for relative, text in shared.items():
+        path = source / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
     (source / "tests/CHECKOUT_ONLY").write_text("test_b.py | because\n", encoding="utf-8")
-    (source / "tests/test_layers.json").write_text(layers, encoding="utf-8")
     return sdist, source
 
 
@@ -326,23 +342,46 @@ def _genuine_manifest(root: Path) -> tuple[Path, Path, Path, Path, Path, dict, d
     dist = root / "dist"
     dist.mkdir()
     wheel = dist / "model_protocol_lab-0.2.0-py3-none-any.whl"
-    metadata = "Metadata-Version: 2.4\nName: model-protocol-lab\nVersion: 0.2.0\n"
-    with zipfile.ZipFile(wheel, "w") as archive:
+    # Genuine generated content (BH20-4): hf extra declared above.
+    metadata = (
+        "Metadata-Version: 2.4\nName: model-protocol-lab\nVersion: 0.2.0\n"
+        'Provides-Extra: hf\nRequires-Dist: alpha>=1; extra == "hf"\n'
+    )
+    generated = {
+        "METADATA": metadata,
+        "WHEEL": (
+            "Wheel-Version: 1.0\nGenerator: setuptools (84.2.1)\n"
+            "Root-Is-Purelib: true\nTag: py3-none-any\n"
+        ),
+        "entry_points.txt": "",
+        "top_level.txt": "model_protocol_lab\n",
+        "licenses/LICENSE": files["LICENSE"],
+    }
+    wheel_contents: dict[str, bytes] = {
+        relative: files[relative].encode()
         for relative in (
             "model_protocol_lab/__init__.py",
             "model_protocol_lab/py.typed",
             "model_protocol_lab/pack.py",
-        ):
-            archive.writestr(relative, files[relative])
-        for name in ac._DIST_FILES:
-            archive.writestr(
-                f"model_protocol_lab-0.2.0.dist-info/{name}",
-                metadata
-                if name == "METADATA"
-                else files["LICENSE"]
-                if name.endswith("LICENSE")
-                else "x\n",
+        )
+    }
+    for name in ac._DIST_FILES:
+        if name != "RECORD":
+            wheel_contents[f"model_protocol_lab-0.2.0.dist-info/{name}"] = generated[name].encode()
+    record_member = "model_protocol_lab-0.2.0.dist-info/RECORD"
+    rows = []
+    for member in sorted([*wheel_contents, record_member]):
+        if member == record_member:
+            rows.append(f"{member},,")
+        else:
+            digest = base64.urlsafe_b64encode(hashlib.sha256(wheel_contents[member]).digest())
+            rows.append(
+                f"{member},sha256={digest.rstrip(b'=').decode()},{len(wheel_contents[member])}"
             )
+    wheel_contents[record_member] = ("\n".join(rows) + "\n").encode()
+    with zipfile.ZipFile(wheel, "w") as archive:
+        for member, data in wheel_contents.items():
+            archive.writestr(member, data)
     sdist = dist / "model_protocol_lab-0.2.0.tar.gz"
     members = (
         list(ac._ROOT_FILES)
@@ -362,9 +401,21 @@ def _genuine_manifest(root: Path) -> tuple[Path, Path, Path, Path, Path, dict, d
             "tests/test_layers.json",
         ]
     )
+    sdist_generated = {
+        "PKG-INFO": metadata,
+        "setup.cfg": "[egg_info]\ntag_build = \ntag_date = 0\n\n",
+        "model_protocol_lab.egg-info/PKG-INFO": metadata,
+        "model_protocol_lab.egg-info/SOURCES.txt": (
+            "\n".join(sorted(m for m in members if m not in ("PKG-INFO", "setup.cfg"))) + "\n"
+        ),
+        "model_protocol_lab.egg-info/dependency_links.txt": "\n",
+        "model_protocol_lab.egg-info/entry_points.txt": "",
+        "model_protocol_lab.egg-info/requires.txt": "\n[hf]\nalpha>=1\n",
+        "model_protocol_lab.egg-info/top_level.txt": "model_protocol_lab\n",
+    }
     with tarfile.open(sdist, "w:gz") as archive:
         for relative in members:
-            data = (metadata if relative == "PKG-INFO" else files.get(relative, "gen\n")).encode()
+            data = sdist_generated.get(relative, files.get(relative, "gen\n")).encode()
             info = tarfile.TarInfo(f"model_protocol_lab-0.2.0/{relative}")
             info.size = len(data)
             info.mode = 0o644
@@ -638,8 +689,14 @@ class AgentStartupTests(unittest.TestCase):
         self,
         root: Path,
         agents: str,
-        skill: str = "caveman " + "x" * 600,
-        skill2: str = "cocoindex-code-search " + "y" * 600,
+        skill: str = (
+            "caveman "
+            + " ".join(f"compression{i} rule{i} keeps{i} evidence{i} exact{i}" for i in range(40))
+        ),
+        skill2: str = (
+            "cocoindex-code-search "
+            + " ".join(f"semantic{i} routing{i} step{i} confirms{i} paths{i}" for i in range(40))
+        ),
     ) -> Path:
         (root / "AGENTS.md").write_text(agents, encoding="utf-8")
         for name, text in (("caveman", skill), ("cocoindex-code-search", skill2)):
@@ -647,9 +704,19 @@ class AgentStartupTests(unittest.TestCase):
             path.mkdir(parents=True)
             (path / "SKILL.md").write_text(text, encoding="utf-8")
         (root / "docs").mkdir(exist_ok=True)
-        (root / "docs/crawl4ai.md").write_text("d" * 600, encoding="utf-8")
+        (root / "docs/crawl4ai.md").write_text(
+            " ".join(
+                f"research{i} route{i} section{i} describes{i} crawling{i}" for i in range(60)
+            ),
+            encoding="utf-8",
+        )
         (root / "tools").mkdir(exist_ok=True)
-        (root / "tools/crawl4ai_tool.py").write_text("t" * 600, encoding="utf-8")
+        (root / "tools/crawl4ai_tool.py").write_text(
+            " ".join(
+                f"launcher{i} function{i} handles{i} requests{i} safely{i}" for i in range(60)
+            ),
+            encoding="utf-8",
+        )
         return root
 
     def test_genuine_startup_passes(self) -> None:

@@ -538,9 +538,12 @@ def _validated_hits(
         JSON returned by the selected search process.
     allowed
         Canonical paths mapped to their exact source lines; every
-        hit's excerpt lines must appear (whitespace-normalized)
-        among the cited start..end lines (BH19-11). Score is a
-        finite-only ranking hint, not a verdict (explicit accept).
+        hit's excerpt must be a contiguous slice (whitespace-
+        normalized, order and multiplicity preserved) of the cited
+        start..end lines (BH19-11, BH20-30: set membership let a
+        reordered or duplicated excerpt pass). Score is a ranking
+        hint bounded to the cosine range [-1, 1] the captured
+        output exhibits; 1e308/-999 scores refuse.
     fetch
         Requested upper bound on the tool's raw result list.
     limit
@@ -586,7 +589,11 @@ def _validated_hits(
                 if isinstance(score, (int, float)) and not isinstance(score, bool)
                 else None
             )
-            finite_score = score_value is not None and math.isfinite(score_value)
+            finite_score = (
+                score_value is not None
+                and math.isfinite(score_value)
+                and -1.0 <= score_value <= 1.0
+            )
         except OverflowError:
             score_value = None
             finite_score = False
@@ -605,9 +612,17 @@ def _validated_hits(
             or not _display_excerpt(content)
         ):
             raise RuntimeError("invalid CocoIndex search result")
-        cited = {" ".join(line.split()) for line in allowed[name][start - 1 : end]}
-        excerpt_lines = [" ".join(line.split()) for line in content.splitlines() if line.strip()]
-        if not excerpt_lines or any(line not in cited for line in excerpt_lines):
+        cited = [" ".join(line.split()) for line in allowed[name][start - 1 : end]]
+        excerpt_lines = [" ".join(line.split()) for line in content.splitlines()]
+        while excerpt_lines and not excerpt_lines[0]:
+            excerpt_lines.pop(0)
+        while excerpt_lines and not excerpt_lines[-1]:
+            excerpt_lines.pop()
+        contiguous = bool(excerpt_lines) and any(
+            cited[offset : offset + len(excerpt_lines)] == excerpt_lines
+            for offset in range(len(cited) - len(excerpt_lines) + 1)
+        )
+        if not contiguous:
             raise RuntimeError("CocoIndex hit content does not match cited source lines")
         if name not in seen and len(distinct) < limit:
             distinct.append((name, start, end, score_value, _display_excerpt(content)))

@@ -1013,22 +1013,41 @@ class RunnerGateTests(unittest.TestCase):
                 # BH19-6: the sdist denominator binds to the source
                 # tree, so the fixture source mirrors the archive's
                 # declarations and shipped test modules exactly.
+                # BH20-10: genuine sdist shape -- shared execution
+                # files byte-equal in source and archive.
+                shared = {
+                    "pyproject.toml": '[project]\nname="model-protocol-lab"\nversion="0.2.0"\n',
+                    "model_protocol_lab/__init__.py": "",
+                    "model_protocol_lab/py.typed": "",
+                    "tests/_mutation_gate.py": "# helper\n",
+                    "tests/_test_conventions.py": "# helper\n",
+                    "tests/data/UnicodeData.txt": "data\n",
+                }
                 tests_dir = source / "tests"
                 if tests_dir.exists():
                     shutil.rmtree(tests_dir)
                 tests_dir.mkdir(parents=True)
                 for name, text in content.items():
                     (tests_dir / name).write_text(text, encoding="utf-8")
+                for relative, text in shared.items():
+                    path = source / relative
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(text, encoding="utf-8")
                 requirements = source / "tools" / "requirements"
                 requirements.mkdir(parents=True, exist_ok=True)
                 for name in ("pip.txt", "pip-setuptools.txt", "build.txt", "dev-hf.txt"):
                     shutil.copyfile(
                         REPO_ROOT / "tools" / "requirements" / name, requirements / name
                     )
+                members = {
+                    **{f"tests/{name}": text for name, text in content.items()},
+                    **shared,
+                    "setup.cfg": "[egg_info]\ntag_build = \ntag_date = 0\n\n",
+                }
                 with tarfile.open(artifact, mode="w:gz") as archive:
-                    for name, text in content.items():
+                    for relative, text in members.items():
                         payload = text.encode("utf-8")
-                        entry = tarfile.TarInfo(f"model_protocol_lab-0.2.0/tests/{name}")
+                        entry = tarfile.TarInfo(f"model_protocol_lab-0.2.0/{relative}")
                         entry.size = len(payload)
                         archive.addfile(entry, io.BytesIO(payload))
 

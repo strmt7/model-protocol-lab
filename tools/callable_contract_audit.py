@@ -119,6 +119,47 @@ def _value_annotation(annotation: ast.expr | None) -> str | None:
     return value
 
 
+def _dotted_name(node: ast.expr) -> str | None:
+    """Trailing name of a Name/Attribute/Call decorator or base.
+
+    ``@dataclass(frozen=True)`` is a Call whose func carries the
+    name; the bare-name-only reading missed every call-form
+    decorator (BH20-33).
+    """
+    if isinstance(node, ast.Call):
+        node = node.func
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return None
+
+
+_FUNCTIONAL_CLASSES = {"NamedTuple", "TypedDict", "Enum", "IntEnum", "StrEnum", "Flag", "IntFlag"}
+_CLASS_CALLABLES = {"dataclass", "NamedTuple", "TypedDict"} | _FUNCTIONAL_CLASSES
+
+
+def _functional_fields(value: ast.Call) -> tuple[str, ...]:
+    """Field/member names of a functional class construction, if literal."""
+    if len(value.args) < 2:
+        return ()
+    second = value.args[1]
+    fields: list[str] = []
+    if isinstance(second, (ast.List, ast.Tuple)):
+        for element in second.elts:
+            if isinstance(element, ast.Tuple) and element.elts:
+                first = element.elts[0]
+                if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                    fields.append(first.value)
+            elif isinstance(element, ast.Constant) and isinstance(element.value, str):
+                fields.append(element.value)
+    elif isinstance(second, ast.Dict):
+        for key in second.keys:
+            if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                fields.append(key.value)
+    return tuple(name for name in fields if not name.startswith("_"))
+
+
 def _definitions(
     node: ast.AST,
     parents: tuple[str, ...],
@@ -140,9 +181,9 @@ def _definitions(
             if is_init and not doc:
                 doc = class_doc
             decorators = {
-                decorator.id if isinstance(decorator, ast.Name) else decorator.attr
+                name
                 for decorator in child.decorator_list
-                if isinstance(decorator, (ast.Name, ast.Attribute))
+                if (name := _dotted_name(decorator)) is not None
             }
             parameters = tuple(
                 _parameter_names(
@@ -166,22 +207,19 @@ def _definitions(
             yield from _definitions(child, names, False)
         elif isinstance(child, ast.ClassDef):
             decorators = {
-                d.id if isinstance(d, ast.Name) else d.attr
-                for d in child.decorator_list
-                if isinstance(d, (ast.Name, ast.Attribute))
-            } | {
-                b.id if isinstance(b, ast.Name) else b.attr
-                for b in child.bases
-                if isinstance(b, (ast.Name, ast.Attribute))
+                name
+                for node in (*child.decorator_list, *child.bases)
+                if (name := _dotted_name(node)) is not None
             }
             if (
                 public
                 and not child.name.startswith("_")
-                and decorators & {"dataclass", "NamedTuple", "TypedDict"}
+                and decorators & _CLASS_CALLABLES
                 and not any(
                     isinstance(c, ast.FunctionDef) and c.name == "__init__" for c in child.body
                 )
             ):
+                is_enum = bool(decorators & _FUNCTIONAL_CLASSES - {"NamedTuple", "TypedDict"})
                 fields = tuple(
                     c.target.id
                     for c in child.body
@@ -189,6 +227,14 @@ def _definitions(
                     and isinstance(c.target, ast.Name)
                     and not c.target.id.startswith("_")
                 )
+                if is_enum:
+                    fields += tuple(
+                        target.id
+                        for c in child.body
+                        if isinstance(c, ast.Assign)
+                        for target in c.targets
+                        if isinstance(target, ast.Name) and not target.id.startswith("_")
+                    )
                 doc = ast.get_docstring(child) or ""
                 yield _Callable(
                     ".".join((*parents, child.name)),
@@ -259,15 +305,19 @@ def _definitions(
             def callable_shaped(value: ast.expr) -> bool:
                 if isinstance(value, (ast.Name, ast.Attribute)):
                     return True
-                return isinstance(value, ast.Call) and (
-                    (
-                        isinstance(value.func, ast.Name)
-                        and value.func.id in ("partial", "partialmethod")
+                if isinstance(value, ast.NamedExpr):
+                    return callable_shaped(value.value)
+                if isinstance(value, ast.Subscript):
+                    # g = globals()["f"] / vars()["f"] dynamic alias.
+                    return isinstance(value.value, ast.Call) and _dotted_name(value.value) in (
+                        "globals",
+                        "vars",
+                        "locals",
                     )
-                    or (
-                        isinstance(value.func, ast.Attribute)
-                        and value.func.attr in ("partial", "partialmethod")
-                    )
+                return isinstance(value, ast.Call) and _dotted_name(value) in (
+                    "partial",
+                    "partialmethod",
+                    "getattr",
                 )
 
             targets = child.targets if isinstance(child, ast.Assign) else [child.target]
@@ -282,24 +332,72 @@ def _definitions(
                 else:
                     pairs.append((target, child.value))
             for target, value in pairs:
+                # Functional class constructions (BH20-33):
+                # Point = NamedTuple(...), Cfg = TypedDict(...),
+                # Color = Enum(...) are public callable classes.
                 if (
                     isinstance(target, ast.Name)
                     and public
                     and not target.id.startswith("_")
-                    and not target.id.isupper()
-                    and callable_shaped(value)
+                    and isinstance(value, ast.Call)
+                    and _dotted_name(value) in _FUNCTIONAL_CLASSES
                 ):
+                    fields = _functional_fields(value)
                     yield _Callable(
                         ".".join((*parents, target.id)),
                         child.lineno,
                         True,
                         True,
-                        (),
+                        fields,
                         None,
                         False,
-                        (),
+                        fields,
                         None,
                     )
+                    continue
+                targets = [target]
+                if isinstance(value, ast.NamedExpr):
+                    # h = (alias := f): both names bind the callable.
+                    targets.append(value.target)
+                for alias_target in targets:
+                    if (
+                        isinstance(alias_target, ast.Name)
+                        and public
+                        and not alias_target.id.startswith("_")
+                        and not alias_target.id.isupper()
+                        and callable_shaped(value)
+                    ):
+                        yield _Callable(
+                            ".".join((*parents, alias_target.id)),
+                            child.lineno,
+                            True,
+                            True,
+                            (),
+                            None,
+                            False,
+                            (),
+                            None,
+                        )
+        elif (
+            isinstance(child, ast.Expr)
+            and isinstance(child.value, ast.NamedExpr)
+            and isinstance(child.value.target, ast.Name)
+            and public
+            and not child.value.target.id.startswith("_")
+            and not child.value.target.id.isupper()
+            and isinstance(child.value.value, (ast.Name, ast.Attribute))
+        ):
+            yield _Callable(
+                ".".join((*parents, child.value.target.id)),
+                child.lineno,
+                True,
+                True,
+                (),
+                None,
+                False,
+                (),
+                None,
+            )
         else:
             yield from _definitions(child, parents, public, in_class=in_class, class_doc=class_doc)
 

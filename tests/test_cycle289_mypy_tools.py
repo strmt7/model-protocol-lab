@@ -49,13 +49,13 @@ class ScoreNarrowingTests(unittest.TestCase):
 
     def test_numeric_score_accepted_as_float(self) -> None:
         """Purpose: an int score still validates and records as float
-        Inputs: one hit with score 2
-        Outputs: the distinct row carries 2.0.
+        Inputs: one hit with score 1
+        Outputs: the distinct row carries 1.0 (BH20-30 bounds scores to [-1, 1]).
         """
         rows = cocoindex_agent_search._validated_hits(
-            _hits(2), {"tools/local_ci.py": ("excerpt", "second")}, fetch=4, limit=4
+            _hits(1), {"tools/local_ci.py": ("excerpt", "second")}, fetch=4, limit=4
         )
-        self.assertEqual(rows[0][3], 2.0)
+        self.assertEqual(rows[0][3], 1.0)
 
     def test_bool_score_rejected(self) -> None:
         """Purpose: bool is not a score even though isinstance(bool, int)

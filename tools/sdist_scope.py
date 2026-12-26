@@ -29,6 +29,17 @@ tarball:
   directory, pytest collects the declared scope from the extracted
   source and runs it when ``--phase run`` is requested.
 
+The execution environment is bound before anything runs
+(BH20-10): the extracted tree may contain only the declared
+sdist members (root files, package, egg-info, shipped tests and
+their named helpers), ``pyproject.toml`` and the package/test
+helper bytes must match the source tree, and ``setup.cfg`` must
+be the inert ``[egg_info]`` stub. A ``conftest.py`` that deselects
+tests, a ``pytest.ini``/addopts override, a ``setup.py``, a
+``tests/__init__.py`` or a foreign package therefore refuses
+pre-venv instead of running green; pytest is additionally invoked
+with ``-o addopts=`` so no config file can inject options.
+
 The declared scope is the dev test layers (base + posix from
 ``tests/test_layers.json``) minus ``tests/CHECKOUT_ONLY``. The hf
 layer is the [hf] extra's environment scope, declared in the layer
@@ -396,6 +407,116 @@ def _files_byte_equal(left: Path, right: Path) -> bool:
         return False
 
 
+_SCOPE_ROOT_FILES = frozenset(
+    {
+        "CHANGELOG.md",
+        "CODE_OF_CONDUCT.md",
+        "CONTRIBUTING.md",
+        "LICENSE",
+        "MANIFEST.in",
+        "PKG-INFO",
+        "README.md",
+        "pyproject.toml",
+        "setup.cfg",
+    }
+)
+_SCOPE_EGG_INFO = frozenset(
+    {
+        "PKG-INFO",
+        "SOURCES.txt",
+        "dependency_links.txt",
+        "entry_points.txt",
+        "requires.txt",
+        "top_level.txt",
+    }
+)
+_SCOPE_TEST_FILES = frozenset(
+    {
+        "tests/_mutation_gate.py",
+        "tests/_test_conventions.py",
+        "tests/data/UnicodeData.txt",
+        "tests/CHECKOUT_ONLY",
+        "tests/test_layers.json",
+    }
+)
+_SCOPE_DIRS = frozenset(
+    {"model_protocol_lab", "model_protocol_lab.egg-info", "tests", "tests/data"}
+)
+_SETUP_CFG_STUB = "[egg_info]\ntag_build = \ntag_date = 0\n\n"
+
+
+def _bind_execution_tree(root: Path, source_tree: Path) -> None:
+    """Refuse an extracted sdist whose execution files diverge (BH20-10).
+
+    The denominator and shipped test bytes were already source-bound;
+    this binds everything else pytest/pip would execute or obey:
+    the member allowlist (no conftest, pytest.ini, setup.py,
+    tests/__init__.py, foreign package or top-level extra), the
+    pyproject bytes (addopts/markers), the package bytes, the test
+    helper bytes, and the inert setup.cfg stub.
+    """
+    offenders: list[str] = []
+    for current, dirs, files in os.walk(root):
+        current_path = Path(current)
+        for name in dirs:
+            entry = current_path / name
+            relative = entry.relative_to(root).as_posix()
+            if entry.is_symlink() or relative not in _SCOPE_DIRS:
+                offenders.append(relative + "/")
+        for name in files:
+            entry = current_path / name
+            relative = entry.relative_to(root).as_posix()
+            if entry.is_symlink() or not entry.is_file():
+                offenders.append(relative)
+                continue
+            if relative in _SCOPE_ROOT_FILES or relative in _SCOPE_TEST_FILES:
+                continue
+            if relative.startswith("model_protocol_lab.egg-info/") and (
+                relative.split("/", 1)[1] in _SCOPE_EGG_INFO
+            ):
+                continue
+            if relative.startswith("model_protocol_lab/") and (
+                relative.endswith(".py") or relative == "model_protocol_lab/py.typed"
+            ):
+                continue
+            if re.fullmatch(r"tests/test_[A-Za-z0-9_.-]*\.py", relative):
+                continue
+            offenders.append(relative)
+    if offenders:
+        raise ScopeFailure(
+            "sdist carries undeclared execution files: " + ", ".join(sorted(offenders)[:8]),
+            stage="select sdist test modules",
+            reason="invalid input",
+        )
+    # Byte-bind the files that configure execution or are imported.
+    bound = ["pyproject.toml", *_SCOPE_TEST_FILES]
+    package_dir = source_tree / "model_protocol_lab"
+    if package_dir.is_dir():
+        bound += [
+            f"model_protocol_lab/{path.name}"
+            for path in sorted(package_dir.iterdir())
+            if path.is_file() and (path.suffix == ".py" or path.name == "py.typed")
+        ]
+    for relative in bound:
+        if not _files_byte_equal(root / relative, source_tree / relative):
+            raise ScopeFailure(
+                f"sdist {relative} differs from the source tree",
+                stage="select sdist test modules",
+                reason="invalid input",
+            )
+    setup_cfg = root / "setup.cfg"
+    try:
+        setup_text = setup_cfg.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        setup_text = ""
+    if setup_text != _SETUP_CFG_STUB:
+        raise ScopeFailure(
+            "sdist setup.cfg is not the inert [egg_info] stub",
+            stage="select sdist test modules",
+            reason="invalid input",
+        )
+
+
 def run_scope(
     sdist: Path,
     source_tree: Path,
@@ -484,6 +605,7 @@ def run_scope(
     manifest_path = root / "tests" / "CHECKOUT_ONLY"
     if not manifest_path.is_file():
         raise ScopeFailure("the sdist does not ship tests/CHECKOUT_ONLY")
+    _bind_execution_tree(root, source_tree)
     # BH19-6: classification + shipped test content bind to source,
     # never to the sdist's own declaration.
     for rel in ("tests/CHECKOUT_ONLY", "tests/test_layers.json"):
@@ -586,7 +708,20 @@ def run_scope(
         f"({len(checkout_only)} checkout-only, {len(hf)} hf-layer excluded by layer)",
         "origin: model_protocol_lab/__init__.py in the isolated venv site-packages",
     ]
-    pytest = [str(python), "-m", "pytest", "-q", "-p", "no:cacheprovider", *selected]
+    # -o addopts= : no config file in the extraction may inject
+    # pytest options (BH20-10 defense in depth behind the byte
+    # binding of pyproject.toml above).
+    pytest = [
+        str(python),
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "-o",
+        "addopts=",
+        *selected,
+    ]
     _run(
         [*pytest, "--collect-only"],
         cwd=root,

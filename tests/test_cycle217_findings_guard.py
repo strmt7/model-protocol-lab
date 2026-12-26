@@ -18,6 +18,7 @@ import urllib.error
 import urllib.request
 import urllib.response
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import UTC, datetime, timedelta
 from email.message import Message
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -321,6 +322,10 @@ def _fetch(pages):
 
 def _runner(total: int | None, complete: bool = True, *, status="SUCCESS", commit=COMMIT):
     """Build a runner stub writing a replayable DeepSource capture."""
+    # One instant for every page/manifest stamp: replay requires the
+    # final observation to match the pages byte-for-byte, and the
+    # BH20-31 freshness bound requires current stamps.
+    instant = datetime.now(UTC) - timedelta(minutes=1)
 
     def page(repository: str, *, first: int) -> bytes:
         occurrence = {
@@ -347,7 +352,7 @@ def _runner(total: int | None, complete: bool = True, *, status="SUCCESS", commi
                         "id": "run-1",
                         "commitOid": commit,
                         "status": status,
-                        "finishedAt": "2026-12-24T00:00:00Z",
+                        "finishedAt": instant.isoformat().replace("+00:00", "Z"),
                     },
                     "repository": {
                         "id": "repo-1",
@@ -379,7 +384,7 @@ def _runner(total: int | None, complete: bool = True, *, status="SUCCESS", commi
             "user_agent": deepsource_inventory.USER_AGENT,
             "requested_repository": repository,
             "requested_commit": commit,
-            "started_at": "2026-12-24T00:00:00+00:00",
+            "started_at": instant.isoformat(),
             "query_sha256": hashlib.sha256(deepsource_inventory.QUERY.encode()).hexdigest(),
             "tool_sha256": hashlib.sha256(
                 Path(deepsource_inventory.__file__).read_bytes()
@@ -392,12 +397,22 @@ def _runner(total: int | None, complete: bool = True, *, status="SUCCESS", commi
                 destination.write_bytes(raw)
                 return raw
 
-            manifest.update(
-                deepsource_inventory.collect_pages(fetch, repository, commit, out, 1000)
-            )
+            try:
+                manifest.update(
+                    deepsource_inventory.collect_pages(fetch, repository, commit, out, 1000)
+                )
+            except deepsource_inventory.InventoryError:
+                # The real tool exits nonzero on a refused analysis
+                # (BH20-31); the guard must read that as error.
+                class Failed:
+                    returncode = 1
+                    stdout = ""
+                    stderr = "refused"
+
+                return Failed()
         elif total is not None:
             manifest["total_count"] = total
-        manifest["finished_at"] = "2026-12-24T00:00:01+00:00"
+        manifest["finished_at"] = (instant + timedelta(seconds=1)).isoformat()
         (out / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
         class Proc:

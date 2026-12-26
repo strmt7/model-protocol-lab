@@ -5,6 +5,16 @@ findings or changes provider settings. Raw pages remain in a new local directory
 only a fully reconciled traversal receives a complete manifest. The API does not
 provide snapshot isolation, so commit/count checks detect, but cannot rule out
 every possible concurrent reanalysis.
+
+Replay validation binds freshness and shape (BH20-31): a capture
+whose manifest finished more than ``max_age`` ago (default 30
+days; archival replay must pass a larger bound explicitly), an
+analysis run that did not succeed, a ``finishedAt`` that is
+unparseable, future-dated or implausibly older than the capture,
+an analyzer config carrying exclusion patterns, occurrence paths
+escaping the repository, duplicate occurrence content under
+different ids, a non-integer schema version, or extra files in
+the capture directory all refuse instead of validating.
 """
 
 from __future__ import annotations
@@ -156,6 +166,32 @@ class ApiClient:
         return raw
 
 
+def _config_excludes(value: object) -> bool:
+    """True when an analyzer config carries exclusion semantics.
+
+    The real config shape is uncaptured while the DeepSource quota
+    is parked, so this is a denylist over exclusion-shaped keys
+    (exclude/ignore/skip with a non-empty value) at any depth,
+    not an allowlist invented without evidence (BH20-31).
+    """
+    if isinstance(value, dict):
+        for key, item in value.items():
+            lowered = key.lower() if isinstance(key, str) else ""
+            if any(word in lowered for word in ("exclude", "ignore", "skip")) and item not in (
+                None,
+                False,
+                "",
+                [],
+                {},
+            ):
+                return True
+            if _config_excludes(item):
+                return True
+    elif isinstance(value, list):
+        return any(_config_excludes(item) for item in value)
+    return False
+
+
 def parse_page(
     raw: bytes, repository: str, commit: str
 ) -> tuple[dict[str, object], dict[str, object]]:
@@ -171,13 +207,19 @@ def parse_page(
         raise InventoryError("DeepSource returned GraphQL errors; inspect the retained response")
     data = object_value(envelope.get("data"), "GraphQL data")
     analysis = object_value(data.get("run"), "analysis run")
-    if analysis.get("commitOid") != commit or analysis.get("status") not in ("SUCCESS", "FAILURE"):
+    if analysis.get("commitOid") != commit or analysis.get("status") != "SUCCESS":
         raise InventoryError(
-            "DeepSource analysis is unfinished or unavailable; "
+            "DeepSource analysis is unfinished, failed or unavailable; "
             "retain the response and wait for completion"
         )
     text_value(analysis.get("id"), "analysis identity")
-    text_value(analysis.get("finishedAt"), "analysis completion time")
+    finished_raw = text_value(analysis.get("finishedAt"), "analysis completion time")
+    try:
+        finished_at = datetime.fromisoformat(finished_raw.replace("Z", "+00:00"))
+    except ValueError:
+        raise InventoryError("DeepSource analysis completion time is malformed") from None
+    if finished_at.tzinfo is None or finished_at > datetime.now(UTC) + timedelta(minutes=5):
+        raise InventoryError("DeepSource analysis completion time is future-dated")
     repo = object_value(data.get("repository"), "repository")
     if (
         repo.get("vcsUrl") != f"https://github.com/{repository}"
@@ -191,7 +233,9 @@ def parse_page(
     text_value(repo.get("id"), "repository identity")
     if repo.get("defaultBranch") != "main":
         raise InventoryError("DeepSource default branch is not main")
-    object_value(repo.get("configJson"), "analyzer configuration")
+    config = object_value(repo.get("configJson"), "analyzer configuration")
+    if _config_excludes(config):
+        raise InventoryError("DeepSource analyzer configuration carries exclusion patterns")
     repo["analysis"] = analysis
     connection = object_value(repo.pop("issueOccurrences", None), "occurrence connection")
     return repo, connection
@@ -202,13 +246,30 @@ def occurrence(value: object) -> dict[str, object]:
     item = object_value(value, "occurrence")
     for field in ("id", "path", "title"):
         text_value(item.get(field), field)
-    for field in ("beginLine", "endLine", "beginColumn", "endColumn"):
-        count_value(item.get(field), field)
+    path = item["path"]
+    if (
+        not isinstance(path, str)
+        or path.startswith(("/", "\\"))
+        or "\\" in path
+        or "\x00" in path
+        or ".." in path.split("/")
+    ):
+        raise InventoryError("DeepSource occurrence path escapes the repository")
+    counts = {
+        field: count_value(item.get(field), field)
+        for field in ("beginLine", "endLine", "beginColumn", "endColumn")
+    }
+    if counts["beginLine"] < 1 or counts["endLine"] < counts["beginLine"]:
+        raise InventoryError("DeepSource occurrence line range is malformed")
     rule = object_value(item.get("issue"), "issue")
     for field in ("shortcode", "category", "severity"):
-        text_value(rule.get(field), field)
+        value_text = text_value(rule.get(field), field)
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", value_text):
+            raise InventoryError(f"DeepSource occurrence {field} is malformed")
     analyzer = object_value(rule.get("analyzer"), "analyzer")
-    text_value(analyzer.get("shortcode"), "analyzer shortcode")
+    analyzer_code = text_value(analyzer.get("shortcode"), "analyzer shortcode")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", analyzer_code):
+        raise InventoryError("DeepSource occurrence analyzer shortcode is malformed")
     return item
 
 
@@ -259,6 +320,7 @@ def collect_pages(
     after = None
     cursors: set[str] = set()
     ids: set[str] = set()
+    contents: set[str] = set()
     findings: list[dict[str, object]] = []
     pages = []
     variables: dict[str, object] = dict(
@@ -280,6 +342,14 @@ def collect_pages(
             if item_id in ids:
                 raise InventoryError("Duplicate occurrence ID across pages")
             ids.add(item_id)
+            content_key = json.dumps(
+                {key: value for key, value in item.items() if key != "id"},
+                sort_keys=True,
+                default=str,
+            )
+            if content_key in contents:
+                raise InventoryError("Duplicate occurrence content under different IDs")
+            contents.add(content_key)
             findings.append(item)
         pages.append(
             {"file": path.name, "sha256": hashlib.sha256(raw).hexdigest(), "count": len(entries)}
@@ -333,13 +403,21 @@ def _read_capture_file(path: Path) -> bytes:
     return payload
 
 
-def validate_capture(directory: Path, repository: str, commit: str) -> dict[str, object]:
+def validate_capture(
+    directory: Path,
+    repository: str,
+    commit: str,
+    *,
+    max_age: timedelta = timedelta(days=30),
+) -> dict[str, object]:
     """Replay a retained capture and return its recomputed manifest fields.
 
     The stored ``total_count`` is never trusted: retained pages and the
     final observation are traversed again, and the manifest, findings
     bytes, page hashes/counts, query identity and tool identity must all
-    agree with that replay.
+    agree with that replay. A capture older than ``max_age`` refuses:
+    ancient evidence must not validate as current (BH20-31); archival
+    replay passes a larger bound explicitly.
     """
     raw = _read_capture_file(directory / "manifest.json")
     try:
@@ -370,7 +448,8 @@ def validate_capture(directory: Path, repository: str, commit: str) -> dict[str,
     if set(manifest) != expected_keys:
         raise InventoryError("DeepSource capture manifest keys are not exact")
     if (
-        manifest.get("schema_version") != 1
+        type(manifest.get("schema_version")) is not int
+        or manifest.get("schema_version") != 1
         or manifest.get("complete") is not True
         or manifest.get("endpoint") != ENDPOINT
         or manifest.get("user_agent") != USER_AGENT
@@ -396,9 +475,27 @@ def validate_capture(directory: Path, repository: str, commit: str) -> dict[str,
         or finished - started > timedelta(hours=24)
     ):
         raise InventoryError("DeepSource capture timestamps are inverted or future-dated")
+    if finished < datetime.now(UTC) - max_age:
+        raise InventoryError(
+            "DeepSource capture is stale; re-capture instead of replaying ancient evidence"
+        )
     pages = manifest.get("pages")
     if not isinstance(pages, list) or not 1 <= len(pages) <= 1000:
         raise InventoryError("DeepSource capture has an invalid page count")
+    # Directory census (BH20-31): exactly the manifest, findings,
+    # final observation and the numbered pages; nothing else.
+    expected_entries = {"manifest.json", "findings.json", "final-observation.json"} | {
+        f"page-{number:04d}.json" for number in range(1, len(pages) + 1)
+    }
+    try:
+        actual_entries = {entry.name for entry in directory.iterdir()}
+        non_regular = [
+            entry.name for entry in directory.iterdir() if entry.is_symlink() or not entry.is_file()
+        ]
+    except OSError as error:
+        raise InventoryError("DeepSource capture directory is unreadable") from error
+    if actual_entries != expected_entries or non_regular:
+        raise InventoryError("DeepSource capture directory carries undeclared entries")
 
     def read(_variables: dict[str, object], path: Path) -> bytes:
         return _read_capture_file(directory / path.name)
@@ -408,6 +505,20 @@ def validate_capture(directory: Path, repository: str, commit: str) -> dict[str,
         generated = (Path(tmp) / "findings.json").read_bytes()
     if any(manifest.get(key) != value for key, value in replay.items()):
         raise InventoryError("DeepSource capture does not match its retained pages")
+    # The analysis must have finished inside a plausible window
+    # around the capture, not decades before it (BH20-31).
+    analysis = object_value(
+        object_value(replay.get("repository"), "repository").get("analysis"), "analysis run"
+    )
+    analysis_finished = datetime.fromisoformat(
+        str(analysis.get("finishedAt")).replace("Z", "+00:00")
+    )
+    if (
+        not started - max(timedelta(days=366), max_age)
+        <= analysis_finished
+        <= finished + max(timedelta(minutes=5), max_age)
+    ):
+        raise InventoryError("DeepSource analysis completion predates the capture implausibly")
     findings = _read_capture_file(directory / "findings.json")
     if findings != generated or hashlib.sha256(findings).hexdigest() != replay["findings_sha256"]:
         raise InventoryError("DeepSource finding inventory differs from its capture")

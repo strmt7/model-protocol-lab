@@ -485,7 +485,20 @@ def _possible_arcs(tree: ast.Module) -> tuple[dict[int, set[int]], set[int]]:
 
     def walk_suite(stmts: list[ast.stmt], after: set[int]) -> None:
         for index, stmt in enumerate(stmts):
-            following = {_stmt_start(stmts[index + 1])} if index + 1 < len(stmts) else set(after)
+            following: set[int] = set()
+            cursor = index + 1
+            while cursor < len(stmts):
+                following.add(_stmt_start(stmts[cursor]))
+                # An annotation-only assignment emits no bytecode:
+                # coverage.py arcs jump over it to the next real
+                # statement (cycle 298 CI evidence error).
+                nxt = stmts[cursor]
+                if isinstance(nxt, ast.AnnAssign) and nxt.value is None:
+                    cursor += 1
+                    continue
+                break
+            if cursor >= len(stmts):
+                following |= after
             walk_stmt(stmt, following)
 
     def walk_stmt(node: ast.stmt, after: set[int]) -> None:

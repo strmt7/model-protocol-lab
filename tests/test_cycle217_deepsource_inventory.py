@@ -11,6 +11,7 @@ import json
 import tempfile
 import unittest
 import urllib.error
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -18,6 +19,7 @@ from tools import deepsource_inventory as inventory
 
 REPOSITORY = "fixture/project"
 COMMIT = "a" * 40
+_FINISHED_AT = datetime.now(UTC).isoformat()
 
 # Distinct from every page payload (pages are dicts): marks iterator
 # exhaustion in InventoryTests.capture without an exception handler.
@@ -52,8 +54,8 @@ def page(ids: range, total: int, more: bool = False, cursor: str | None = None) 
             "run": {
                 "id": "analysis-identity",
                 "commitOid": COMMIT,
-                "status": "FAILURE",
-                "finishedAt": "completed",
+                "status": "SUCCESS",
+                "finishedAt": _FINISHED_AT,
             },
             "repository": {
                 "id": "repository-identity",

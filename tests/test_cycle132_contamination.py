@@ -198,15 +198,33 @@ class TestContaminationReport(unittest.TestCase):
         self.assertNotEqual(first["pairs"], second["pairs"])
 
     def test_empty_inputs_fail_closed(self):
-        """Test empty inputs fail closed."""
-        self.assertEqual(contamination_report((), ()), {"worst_tier": "clean", "pairs": []})
+        """Zero evaluated pairs is unavailable, never clean (BH20-39)."""
+        self.assertEqual(
+            contamination_report((), ()),
+            {
+                "worst_tier": "unavailable",
+                "pairs": [],
+                "evaluated": {"search": 0, "held_out": 0},
+            },
+        )
 
     def test_hostile_inputs_fail_closed(self):
-        """Test hostile inputs fail closed."""
-        self.assertEqual(contamination_report(None, None), {"worst_tier": "clean", "pairs": []})
+        """Invalid input is unavailable, never clean (BH20-39)."""
+        self.assertEqual(
+            contamination_report(None, None),
+            {
+                "worst_tier": "unavailable",
+                "pairs": [],
+                "evaluated": {"search": 0, "held_out": 0},
+            },
+        )
         self.assertEqual(
             contamination_report("junk", [{"id": 1}]),
-            {"worst_tier": "clean", "pairs": []},
+            {
+                "worst_tier": "unavailable",
+                "pairs": [],
+                "evaluated": {"search": 0, "held_out": 0},
+            },
         )
 
     def test_worst_tier_is_max(self):

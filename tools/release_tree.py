@@ -1,4 +1,16 @@
-"""Select and hash the same source inputs for building and verification."""
+"""Select and hash the same source inputs for building and verification.
+
+Digest version 4 (BH20-29) length-frames every entry field as
+bytes: the v3 text format ``symlink:{target}{suffix}  {path}``
+was not injective (a crafted name/target pair collided), xattrs
+and hardlink topology were unbound, and a non-UTF-8 filename
+crashed the UTF-8 payload encode. V4 binds symlink targets,
+xattr names/values, hardlink grouping (the group's first path),
+mode extras and content digests, each length-framed, with paths
+and targets as raw filesystem bytes. Versions 1-3 remain
+readable byte-for-byte for old records; new digests are v4 and
+manifest verify refuses older versions (downgrade refusal).
+"""
 
 from __future__ import annotations
 
@@ -8,7 +20,7 @@ import stat
 from pathlib import Path
 from typing import NoReturn
 
-DIGEST_VERSION = 3
+DIGEST_VERSION = 4
 MAX_SOURCE_DATE_EPOCH = 253402300799
 
 _BUILD_OUTPUTS = frozenset(
@@ -103,8 +115,10 @@ def tree_digest(
     """Hash the sorted relative paths and bytes of the selected files."""
     if version is None:
         version = 1 if legacy else DIGEST_VERSION
-    if version not in (1, 2, 3):
+    if version not in (1, 2, 3, 4):
         raise ValueError(f"unsupported tree digest version: {version}")
+    if version == 4:
+        return _tree_digest_v4(source)
     entries = []
     for location, directories, filenames in os.walk(source, onerror=_raise_walk_error):
         directory = Path(location)
@@ -155,4 +169,101 @@ def tree_digest(
             entries.append(f"{prefix}{digest}  {path.relative_to(source).as_posix()}")
     separator = "\n" if version == 1 else "\x00"
     payload = (separator.join(sorted(entries)) + separator).encode("utf-8")
+    return f"sha256:{hashlib.sha256(payload).hexdigest()}"
+
+
+def _framed(data: bytes) -> bytes:
+    """Length-framed field: injective concatenation by construction."""
+    return str(len(data)).encode("ascii") + b":" + data
+
+
+def _xattr_frame(path: Path) -> bytes:
+    """Framed xattr name/value set of one entry (BH20-29)."""
+    listxattr = getattr(os, "listxattr", None)
+    getxattr = getattr(os, "getxattr", None)
+    if listxattr is None or getxattr is None:
+        return _framed(b"xattr-unavailable")
+    try:
+        names = sorted(listxattr(path, follow_symlinks=False))
+    except OSError as error:
+        return _framed(f"xattr-error:{error.errno}".encode("ascii"))
+    parts = []
+    for name in names:
+        try:
+            value = getxattr(path, name, follow_symlinks=False)
+        except OSError as error:
+            value = f"xattr-error:{error.errno}".encode("ascii")
+        parts.append(_framed(os.fsencode(name)) + _framed(value))
+    return _framed(b"".join(parts))
+
+
+def _tree_digest_v4(source: Path) -> str:
+    """Version-4 digest: length-framed byte entries, xattrs bound."""
+    collected: list[tuple[Path, bytes, bool]] = []
+    for location, directories, filenames in os.walk(source, onerror=_raise_walk_error):
+        directory = Path(location)
+        at_root = directory == source
+        directories[:] = [
+            name for name in directories if not excluded(name, at_root=at_root, directory=True)
+        ]
+        filenames = [
+            name for name in filenames if not excluded(name, at_root=at_root, directory=False)
+        ]
+        for name in directories:
+            path = directory / name
+            collected.append((path, os.fsencode(path.relative_to(source).as_posix()), True))
+        for name in filenames:
+            path = directory / name
+            collected.append((path, os.fsencode(path.relative_to(source).as_posix()), False))
+    # Hardlink topology: group regular files by inode identity; the
+    # group's representative is its first path, so rewiring which
+    # paths share an inode changes the digest (BH20-29).
+    groups: dict[tuple[int, int], bytes] = {}
+    for path, relative, is_directory in collected:
+        if is_directory:
+            continue
+        info = path.lstat()
+        if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+            key = (info.st_dev, info.st_ino)
+            if key not in groups or relative < groups[key]:
+                groups[key] = relative
+    entries: list[bytes] = []
+    for path, relative, _is_directory in collected:
+        info = path.lstat()
+        mode = info.st_mode
+        extra = mode & 0o7002
+        if stat.S_ISLNK(mode):
+            kind = b"symlink"
+            detail = os.fsencode(os.readlink(path))
+        elif stat.S_ISDIR(mode):
+            kind = b"directory"
+            detail = b""
+        elif stat.S_ISREG(mode):
+            kind = b"executable" if mode & 0o111 else b"file"
+            with path.open("rb") as stream:
+                detail = hashlib.file_digest(stream, "sha256").hexdigest().encode("ascii")
+            if info.st_nlink > 1:
+                detail += _framed(b"nlink" + str(info.st_nlink).encode("ascii"))
+                detail += _framed(groups.get((info.st_dev, info.st_ino), b""))
+        elif stat.S_ISFIFO(mode):
+            kind = b"fifo"
+            detail = b""
+        elif stat.S_ISSOCK(mode):
+            kind = b"socket"
+            detail = b""
+        elif stat.S_ISCHR(mode) or stat.S_ISBLK(mode):
+            kind = b"char" if stat.S_ISCHR(mode) else b"block"
+            detail = str(int(getattr(info, "st_rdev", 0))).encode("ascii")
+        else:
+            kind = b"non-regular"
+            detail = b""
+        entries.append(
+            b"v4"
+            + _framed(kind)
+            + _framed(relative)
+            + _framed(detail)
+            + _framed(oct(extra).encode("ascii") if extra else b"")
+            + _xattr_frame(path)
+        )
+    payload = b"\x00".join(sorted(entries)) + b"\x00"
     return f"sha256:{hashlib.sha256(payload).hexdigest()}"

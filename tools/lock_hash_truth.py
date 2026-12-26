@@ -173,19 +173,37 @@ def parse_lock(path: Path) -> list[dict[str, Any]]:
             continue
         # Semantic duplicates refuse unless markers are provably
         # disjoint python_version intervals (the only legit shape
-        # in-tree: >=X / <X). Grid-evaluate 3.0..3.99.
+        # in-tree: >=X / <X). BH20-32: the old grid ended at 3.99,
+        # so overlaps at >=3.100 parsed. Evaluate at every bound
+        # the markers mention (plus neighbours and far sentinels):
+        # interval/excluded-point sets over (major, minor) change
+        # membership only at their bounds, so bound-centred
+        # candidates decide overlap at any version.
+        bounds: set[tuple[int, int]] = {(2, 7), (3, 0), (3, 99), (4, 0)}
         for pin in group:
-            if not re.fullmatch(r'python_version\s*(?:<|<=|>|>=|==|!=)\s*"[0-9.]+"', pin["marker"]):
+            match = re.fullmatch(
+                r'python_version\s*(?:<|<=|>|>=|==|!=)\s*"([0-9]+)\.([0-9]+)"', pin["marker"]
+            )
+            if match is None:
                 raise ValueError(
                     f"{path.name}: duplicate {name} pins with unprovable marker {pin['marker']!r}"
                 )
-        for minor in range(100):
-            env = {"python_version": f"3.{minor}", "python_full_version": f"3.{minor}.0"}
-            hits = [p for p in group if Marker(p["marker"]).evaluate(env)]
+            major, minor = int(match.group(1)), int(match.group(2))
+            for delta in (-2, -1, 0, 1, 2):
+                if minor + delta >= 0:
+                    bounds.add((major, minor + delta))
+            bounds.add((major - 1, 0))
+            bounds.add((major + 1, 0))
+        for major, minor in sorted(bounds):
+            env = {
+                "python_version": f"{major}.{minor}",
+                "python_full_version": f"{major}.{minor}.0",
+            }
+            hits = [pin for pin in group if Marker(pin["marker"]).evaluate(env)]
             if len(hits) > 1:
                 raise ValueError(
                     f"{path.name}: overlapping duplicate pins for {name} "
-                    f"at python_version 3.{minor}"
+                    f"at python_version {major}.{minor}"
                 )
     return pins
 
@@ -258,6 +276,14 @@ def fetch_release(name: str, version: str) -> dict[str, Any]:
             # escaped (no hyphens) per PEP 491.
             if len(parts) not in (5, 6):
                 raise ValueError(f"{name}=={version}: malformed wheel name: {filename}")
+            # BH20-32: tag fields must be present and well-formed;
+            # "pkg-1.0---.whl" (empty py/abi/platform) is not a wheel.
+            tags = parts[2:] if len(parts) == 5 else parts[3:]
+            build_tag = parts[2] if len(parts) == 6 else None
+            if any(re.fullmatch(r"[A-Za-z0-9_.]+", tag) is None for tag in tags) or (
+                build_tag is not None and re.fullmatch(r"[0-9][A-Za-z0-9_.]*", build_tag) is None
+            ):
+                raise ValueError(f"{name}=={version}: malformed wheel tags: {filename}")
             file_name, file_version = parts[0], parts[1]
         else:
             if len(parts) < 2:
@@ -294,6 +320,10 @@ def fetch_release(name: str, version: str) -> dict[str, Any]:
                 "extras": sorted(requirement.extras),
                 "specifier": str(requirement.specifier),
                 "marker": str(requirement.marker) if requirement.marker else "",
+                # Direct-reference URL (BH20-32 lead): recorded, so
+                # a URL dependency cannot masquerade as a bare name
+                # in the truth manifest.
+                "url": requirement.url or "",
             }
         )
     return {
@@ -396,23 +426,31 @@ def load_manifest(path: Path) -> dict[str, Any]:
         if type(requires_dist) is not list:
             raise ValueError(f"hash truth manifest: {key} requires_dist malformed")
         for dep in requires_dist:
-            if type(dep) is not dict or set(dep) != {"name", "extras", "specifier", "marker"}:
+            if type(dep) is not dict or set(dep) not in (
+                {"name", "extras", "specifier", "marker"},
+                {"name", "extras", "specifier", "marker", "url"},
+            ):
                 raise ValueError(f"hash truth manifest: {key} requires_dist entry malformed")
             if (
                 type(dep["name"]) is not str
                 or canonicalize_name(dep["name"]) != dep["name"]
                 or type(dep["specifier"]) is not str
                 or type(dep["marker"]) is not str
+                or type(dep.get("url", "")) is not str
                 or type(dep["extras"]) is not list
                 or dep["extras"] != sorted(set(dep["extras"]))
                 or any(type(extra) is not str or not extra for extra in dep["extras"])
             ):
                 raise ValueError(f"hash truth manifest: {key} requires_dist entry malformed")
+            # Recorded manifests predate the url field; normalize
+            # absence to "" so --check flags any real direct
+            # reference as drift instead of silently dropping it.
+            dep.setdefault("url", "")
             try:
                 Requirement(
                     dep["name"]
                     + (f"[{','.join(dep['extras'])}]" if dep["extras"] else "")
-                    + dep["specifier"]
+                    + (f" @ {dep['url']}" if dep["url"] else dep["specifier"])
                     + (f"; {dep['marker']}" if dep["marker"] else "")
                 )
             except Exception as exc:

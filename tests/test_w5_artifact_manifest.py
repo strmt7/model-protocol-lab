@@ -23,6 +23,7 @@ manifest — never silently dropped and never guessed.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
@@ -68,7 +69,21 @@ _EGG_INFO_FILES = (
     "requires.txt",
     "top_level.txt",
 )
-_METADATA = f"Metadata-Version: 2.4\nName: model-protocol-lab\nVersion: {_VERSION}\n"
+# Genuine generated-member content (BH20-4): the fake pyproject
+# declares only the hf extra, so METADATA/PKG-INFO carry exactly
+# that extra and its two requirements, entry_points is empty, and
+# RECORD/SOURCES are computed from the members actually written.
+_METADATA = (
+    f"Metadata-Version: 2.4\nName: model-protocol-lab\nVersion: {_VERSION}\n"
+    "Provides-Extra: hf\n"
+    'Requires-Dist: alpha>=1; extra == "hf"\n'
+    'Requires-Dist: beta>=2; extra == "hf"\n'
+)
+_WHEEL_FILE = (
+    "Wheel-Version: 1.0\nGenerator: setuptools (84.2.1)\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
+)
+_SETUP_CFG = "[egg_info]\ntag_build = \ntag_date = 0\n\n"
+_REQUIRES_TXT = "\n[hf]\nalpha>=1\nbeta>=2\n"
 _COMMIT = "a" * 40
 _EPOCH = 1794481907
 
@@ -266,6 +281,37 @@ def _source_bytes(source: Path, member: str) -> str:
     return f"generated {member}\n"
 
 
+def _generated_bytes(member: str) -> str | None:
+    """Genuine generated content for one dist-info/egg-info member."""
+    if member.endswith(("/METADATA", "/PKG-INFO")) or member == "PKG-INFO":
+        return _METADATA
+    if member.endswith("/WHEEL"):
+        return _WHEEL_FILE
+    if member.endswith("/entry_points.txt"):
+        return ""
+    if member.endswith("/top_level.txt"):
+        return "model_protocol_lab\n"
+    if member.endswith("/dependency_links.txt"):
+        return "\n"
+    if member.endswith("/requires.txt"):
+        return _REQUIRES_TXT
+    if member == "setup.cfg":
+        return _SETUP_CFG
+    return None
+
+
+def _record_text(contents: dict[str, bytes], record_member: str) -> str:
+    """RECORD rows binding every member's hash and size."""
+    rows = []
+    for member in sorted(contents):
+        if member == record_member:
+            rows.append(f"{member},,")
+            continue
+        digest = base64.urlsafe_b64encode(hashlib.sha256(contents[member]).digest())
+        rows.append(f"{member},sha256={digest.rstrip(b'=').decode()},{len(contents[member])}")
+    return "\n".join(rows) + "\n"
+
+
 def _write_wheel(
     path: Path,
     content_overrides: dict[str, str] | None = None,
@@ -273,14 +319,22 @@ def _write_wheel(
 ) -> None:
     """Write the wheel, package members byte-equal to the source tree."""
     overrides = content_overrides or {}
+    contents: dict[str, bytes] = {}
+    for member in _wheel_members():
+        if member in overrides:
+            contents[member] = overrides[member].encode()
+        elif (generated := _generated_bytes(member)) is not None:
+            contents[member] = generated.encode()
+        elif source is not None:
+            contents[member] = _source_bytes(source, member).encode()
+        else:
+            contents[member] = f"content of {member}\n".encode()
+    record_member = f"{_DIST_INFO}/RECORD"
+    if record_member not in overrides:
+        contents[record_member] = _record_text(contents, record_member).encode()
     with zipfile.ZipFile(path, "w") as archive:
         for member in _wheel_members():
-            if member.endswith("/METADATA"):
-                archive.writestr(member, overrides.get(member, _METADATA))
-            elif source is not None:
-                archive.writestr(member, overrides.get(member, _source_bytes(source, member)))
-            else:
-                archive.writestr(member, overrides.get(member, f"content of {member}\n"))
+            archive.writestr(member, contents[member])
 
 
 def _write_sdist(path: Path, source: Path | None = None) -> None:
@@ -301,18 +355,30 @@ def _write_sdist(path: Path, source: Path | None = None) -> None:
         f"{top}/tests/CHECKOUT_ONLY",
         f"{top}/tests/test_layers.json",
     ]
+    contents: dict[str, bytes] = {}
+    for member in members:
+        relative = member.split("/", 1)[1]
+        generated = _generated_bytes(relative)
+        if generated is not None:
+            contents[member] = generated.encode()
+        elif source is not None:
+            contents[member] = _source_bytes(source, relative).encode()
+        else:
+            contents[member] = f"content of {member}\n".encode()
+    sources_member = f"{top}/model_protocol_lab.egg-info/SOURCES.txt"
+    contents[sources_member] = (
+        "\n".join(
+            sorted(
+                member.split("/", 1)[1]
+                for member in members
+                if member.split("/", 1)[1] not in ("PKG-INFO", "setup.cfg")
+            )
+        )
+        + "\n"
+    ).encode()
     with tarfile.open(path, "w:gz") as archive:
         for member in members:
-            relative = member.split("/", 1)[1]
-            data = (
-                _METADATA.encode()
-                if member.endswith("/PKG-INFO")
-                else (
-                    _source_bytes(source, relative).encode()
-                    if source is not None
-                    else f"content of {member}\n".encode()
-                )
-            )
+            data = contents[member]
             info = tarfile.TarInfo(member)
             info.size = len(data)
             archive.addfile(info, io.BytesIO(data))
@@ -643,7 +709,7 @@ class VerifyTests(_Fixture):
         self.build_record.write_text(json.dumps(record), encoding="utf-8")
         path = self.emit()
         data = json.loads(path.read_bytes())
-        self.assertEqual(data["source"]["tree_digest_version"], 3)
+        self.assertEqual(data["source"]["tree_digest_version"], 4)
         self.assertEqual(data["source"]["tree_digest"], record["source_tree_digest"])
         self.assertEqual(self.failed_claims(self.verify()), [])
         data["reproducibility"]["source_tree_digest"] = "sha256:" + "a" * 64

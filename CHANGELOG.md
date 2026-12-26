@@ -6,6 +6,29 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 299, wave-20 repairs 3: fence binding — 2026-12-26)
+
+- BH20-4/28: the artifact census binds generated-member
+  content (METADATA, entry_points, WHEEL, RECORD, egg-info)
+  to the declared project, so the native and artifact
+  fences meet; duplicate-directory spelling variants refuse.
+- BH20-10/11/20/21: sdist-scope binds its execution tree
+  before creating the venv, SBOM verify binds closure,
+  versions, scope, and root license, manifest document
+  shape is a named claim, and hostile shapes fail claims
+  instead of crashing.
+- BH20-29/30/31/32: tree digest v4 is length-framed over raw
+  bytes (symlink collision pair distinct, xattrs and
+  hardlink topology bound; v1–v3 readable), CocoIndex
+  excerpts must be contiguous with bounded scores,
+  DeepSource replay requires a fresh successful capture,
+  and lock overlap is decided beyond the 3.99 grid.
+- BH20-33/39: agent startup revocation and callable-audit
+  forms (dataclass(), functional NamedTuple/TypedDict, Enum,
+  dynamic aliases) are inventoried; empty or invalid
+  contamination input reports `unavailable` with evaluated
+  counts instead of clean.
+
 ### Fixed (cycle 298, wave-20 repairs 2: specials parity — 2026-12-26)
 
 - BH20-5/12: `special_tokens_map.json` dict-form flags and

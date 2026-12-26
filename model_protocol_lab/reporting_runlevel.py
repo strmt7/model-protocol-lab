@@ -293,6 +293,8 @@ def _contamination_line(contamination: Any) -> str:
             "partial: sweep stopped at its time budget -- "
             "unevaluated held-out fixtures are not cleared (advisory)"
         )
+    if worst == "unavailable":
+        return "unavailable: no search/held-out pairs were evaluated"
     if worst == "clean":
         return "clean: no search/held-out near-duplicate pairs"
     if type(worst) is str and count:

@@ -88,7 +88,15 @@ class TestContaminationBudget(unittest.TestCase):
         Outputs: Empty pairs plus budget_exhausted, key present.
         """
         report = contamination_report([_fx("s1", "alpha")], [_fx("h1", "alpha")], _deadline_s=0)
-        self.assertEqual(report, {"worst_tier": "clean", "pairs": [], "budget_exhausted": True})
+        self.assertEqual(
+            report,
+            {
+                "worst_tier": "unavailable",
+                "pairs": [],
+                "evaluated": {"search": 1, "held_out": 0},
+                "budget_exhausted": True,
+            },
+        )
 
     def test_zero_deadline_exhausts_even_with_a_frozen_clock(self) -> None:
         """Purpose: A zero budget is exhausted by definition, not by clock luck
@@ -105,7 +113,15 @@ class TestContaminationBudget(unittest.TestCase):
 
         with mock.patch.object(contamination.time, "monotonic", lambda: 1000.0):
             report = contamination_report([_fx("s1", "alpha")], [_fx("h1", "alpha")], _deadline_s=0)
-        self.assertEqual(report, {"worst_tier": "clean", "pairs": [], "budget_exhausted": True})
+        self.assertEqual(
+            report,
+            {
+                "worst_tier": "unavailable",
+                "pairs": [],
+                "evaluated": {"search": 1, "held_out": 0},
+                "budget_exhausted": True,
+            },
+        )
 
     def test_completed_sweep_shape_unchanged(self) -> None:
         """Purpose: Pin the long-standing exact shape on completed sweeps
@@ -178,7 +194,13 @@ class TestContaminationBudget(unittest.TestCase):
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
             cli._warn_contamination(
-                "inspect", {"worst_tier": "clean", "pairs": [], "budget_exhausted": True}
+                "inspect",
+                {
+                    "worst_tier": "unavailable",
+                    "pairs": [],
+                    "evaluated": {"search": 1, "held_out": 0},
+                    "budget_exhausted": True,
+                },
             )
         self.assertIn("partial prefix", stderr.getvalue())
         # And a completed clean report stays silent.
@@ -222,7 +244,12 @@ class TestContaminationBudget(unittest.TestCase):
         Outputs: A "partial" line, never the completed-clean claim.
         """
         line = reporting._contamination_line(
-            {"worst_tier": "clean", "pairs": [], "budget_exhausted": True}
+            {
+                "worst_tier": "unavailable",
+                "pairs": [],
+                "evaluated": {"search": 1, "held_out": 0},
+                "budget_exhausted": True,
+            }
         )
         self.assertTrue(line.startswith("partial:"))
         clean = reporting._contamination_line({"worst_tier": "clean", "pairs": []})

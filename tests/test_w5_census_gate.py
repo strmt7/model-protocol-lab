@@ -31,6 +31,8 @@ runs this census on every build before publishing its output.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import io
 import os
 import shutil
@@ -137,8 +139,35 @@ def _wheel_members(
     return [m for m in members if m not in drop]
 
 
+_METADATA = f"Metadata-Version: 2.4\nName: model-protocol-lab\nVersion: {_VERSION}\n"
+_WHEEL_FILE = (
+    "Wheel-Version: 1.0\nGenerator: setuptools (84.2.1)\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
+)
+
+
+def _generated_bytes(member: str) -> bytes | None:
+    """Genuine generated content (BH20-4); fake project has no extras."""
+    relative = member.split("/", 1)[1] if member.startswith("model_protocol_lab-") else member
+    if relative.endswith(("METADATA", "PKG-INFO")):
+        return _METADATA.encode()
+    if relative == "WHEEL" or relative.endswith("/WHEEL"):
+        return _WHEEL_FILE.encode()
+    if relative.endswith(("entry_points.txt", "requires.txt")):
+        return b""
+    if relative.endswith("top_level.txt"):
+        return b"model_protocol_lab\n"
+    if relative.endswith("dependency_links.txt"):
+        return b"\n"
+    if relative == "setup.cfg":
+        return b"[egg_info]\ntag_build = \ntag_date = 0\n\n"
+    return None
+
+
 def _member_bytes(source: Path | None, member: str) -> bytes:
     """Genuine member bytes: the source file's own content (BH19-26)."""
+    generated = _generated_bytes(member)
+    if generated is not None:
+        return generated
     if source is not None:
         relative = member.split("/", 1)[1] if member.startswith("model_protocol_lab-") else member
         if relative.endswith("licenses/LICENSE"):
@@ -149,15 +178,31 @@ def _member_bytes(source: Path | None, member: str) -> bytes:
     return f"generated {member}\n".encode()
 
 
+def _record_bytes(contents: dict[str, bytes], record_member: str) -> bytes:
+    """RECORD rows binding every written member."""
+    rows = []
+    for member in sorted(contents):
+        if member == record_member:
+            rows.append(f"{member},,")
+            continue
+        digest = base64.urlsafe_b64encode(hashlib.sha256(contents[member]).digest())
+        rows.append(f"{member},sha256={digest.rstrip(b'=').decode()},{len(contents[member])}")
+    return ("\n".join(rows) + "\n").encode()
+
+
 def _write_wheel(path: Path, members: list[str], source: Path | None = None) -> None:
     """Write a synthetic wheel; package members byte-equal to source."""
+    contents = {member: _member_bytes(source, member) for member in members}
+    record_member = f"{_DIST_INFO}/RECORD"
+    if record_member in contents:
+        contents[record_member] = _record_bytes(contents, record_member)
     with warnings.catch_warnings():
         # The duplicate-member test writes one name twice on purpose;
         # zipfile warns about that, and the warning is the test's point.
         warnings.simplefilter("ignore", UserWarning)
         with zipfile.ZipFile(path, "w") as archive:
             for member in members:
-                archive.writestr(member, _member_bytes(source, member))
+                archive.writestr(member, contents[member])
 
 
 def _sdist_members(
@@ -184,9 +229,23 @@ def _sdist_members(
 
 def _write_sdist(path: Path, members: list[str], source: Path | None = None) -> None:
     """Write a synthetic sdist; members byte-equal to source."""
+    contents = {member: _member_bytes(source, member) for member in members}
+    top = f"model_protocol_lab-{_VERSION}"
+    sources_member = f"{top}/model_protocol_lab.egg-info/SOURCES.txt"
+    if sources_member in contents:
+        contents[sources_member] = (
+            "\n".join(
+                sorted(
+                    member.split("/", 1)[1]
+                    for member in members
+                    if member.split("/", 1)[1] not in ("PKG-INFO", "setup.cfg")
+                )
+            )
+            + "\n"
+        ).encode()
     with tarfile.open(path, "w:gz") as archive:
         for member in members:
-            data = _member_bytes(source, member)
+            data = contents[member]
             info = tarfile.TarInfo(member)
             info.size = len(data)
             info.mtime = 1700000000
@@ -471,9 +530,23 @@ def _write_sdist_with_specials(
     source: Path | None = None,
 ) -> None:
     """Write a synthetic sdist: regular members plus typed TarInfo members."""
+    contents = {member: _member_bytes(source, member) for member in members}
+    top = f"model_protocol_lab-{_VERSION}"
+    sources_member = f"{top}/model_protocol_lab.egg-info/SOURCES.txt"
+    if sources_member in contents:
+        contents[sources_member] = (
+            "\n".join(
+                sorted(
+                    member.split("/", 1)[1]
+                    for member in members
+                    if member.split("/", 1)[1] not in ("PKG-INFO", "setup.cfg")
+                )
+            )
+            + "\n"
+        ).encode()
     with tarfile.open(path, "w:gz") as archive:
         for member in members:
-            data = _member_bytes(source, member)
+            data = contents[member]
             info = tarfile.TarInfo(member)
             info.size = len(data)
             info.mtime = 1700000000
