@@ -228,20 +228,32 @@ def classify_headline(
     so a future protocol revision moves one instrument's guard
     without touching the others.
     """
-    if (
-        type(control_passes) is not int
-        or type(wrong_values) is not int
-        or type(n_incomplete) is not int
-        or type(min_d) is not int
-        or type(min_j) is not int
-        or type(max_incomplete) is not int
-        or wrong_values < 0
-        or n_incomplete < 0
-        or min_d < 1
-        or min_j < 1
-        or max_incomplete < 0
-        or wrong_values > control_passes
-    ):
+    # Sequential single-condition checks (cycle 301): each guard
+    # line and arc is individually measured, where a wrapped
+    # BoolOp chain's operand lines are deferred-class evidence.
+    if type(control_passes) is not int:
+        raise ProtocolViolationError("invalid_discordance_counts")
+    if type(wrong_values) is not int:
+        raise ProtocolViolationError("invalid_discordance_counts")
+    if type(n_incomplete) is not int:
+        raise ProtocolViolationError("invalid_discordance_counts")
+    if type(min_d) is not int:
+        raise ProtocolViolationError("invalid_discordance_counts")
+    if type(min_j) is not int:
+        raise ProtocolViolationError("invalid_discordance_counts")
+    if type(max_incomplete) is not int:
+        raise ProtocolViolationError("invalid_discordance_counts")
+    if wrong_values < 0:
+        raise ProtocolViolationError("invalid_discordance_counts")
+    if n_incomplete < 0:
+        raise ProtocolViolationError("invalid_discordance_counts")
+    if min_d < 1:
+        raise ProtocolViolationError("invalid_discordance_counts")
+    if min_j < 1:
+        raise ProtocolViolationError("invalid_discordance_counts")
+    if max_incomplete < 0:
+        raise ProtocolViolationError("invalid_discordance_counts")
+    if wrong_values > control_passes:
         raise ProtocolViolationError("invalid_discordance_counts")
     if n_incomplete > max_incomplete:
         return "insufficient"

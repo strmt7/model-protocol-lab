@@ -7888,10 +7888,77 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "InternalInvariantError",
         ),
     ),
-    # BH18-10: the kernel module postdates A3; its one family site
-    # joins the census so the classification is pinned, not merely
-    # mitigated by test_a2's assertRaises.
+    # BH18-10: the kernel module postdates A3; its family sites
+    # join the census so the classification is pinned, not merely
+    # mitigated by test_a2's assertRaises. Cycle 301 split the
+    # classify_headline guard into twelve single-condition checks.
     "instrumentkernel.py": (
+        (
+            "classify_headline",
+            "literal",
+            "invalid_discordance_counts",
+            "ProtocolViolationError",
+        ),
+        (
+            "classify_headline",
+            "literal",
+            "invalid_discordance_counts",
+            "ProtocolViolationError",
+        ),
+        (
+            "classify_headline",
+            "literal",
+            "invalid_discordance_counts",
+            "ProtocolViolationError",
+        ),
+        (
+            "classify_headline",
+            "literal",
+            "invalid_discordance_counts",
+            "ProtocolViolationError",
+        ),
+        (
+            "classify_headline",
+            "literal",
+            "invalid_discordance_counts",
+            "ProtocolViolationError",
+        ),
+        (
+            "classify_headline",
+            "literal",
+            "invalid_discordance_counts",
+            "ProtocolViolationError",
+        ),
+        (
+            "classify_headline",
+            "literal",
+            "invalid_discordance_counts",
+            "ProtocolViolationError",
+        ),
+        (
+            "classify_headline",
+            "literal",
+            "invalid_discordance_counts",
+            "ProtocolViolationError",
+        ),
+        (
+            "classify_headline",
+            "literal",
+            "invalid_discordance_counts",
+            "ProtocolViolationError",
+        ),
+        (
+            "classify_headline",
+            "literal",
+            "invalid_discordance_counts",
+            "ProtocolViolationError",
+        ),
+        (
+            "classify_headline",
+            "literal",
+            "invalid_discordance_counts",
+            "ProtocolViolationError",
+        ),
         (
             "classify_headline",
             "literal",

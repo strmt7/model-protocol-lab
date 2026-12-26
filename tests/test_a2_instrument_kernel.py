@@ -228,6 +228,7 @@ class RecordHelperPinTests(unittest.TestCase):
             {"min_d": 10, "min_j": 6, "max_incomplete": -1},
             {"min_d": True, "min_j": 6, "max_incomplete": 6},
             {"min_d": 10, "min_j": 6.0, "max_incomplete": 6},
+            {"min_d": 10, "min_j": 6, "max_incomplete": True},
         ):
             with self.subTest(thresholds=thresholds), self.assertRaises(ProtocolViolationError):
                 k.classify_headline(10, 0, 0, **thresholds)

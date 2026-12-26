@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 301, diff-gate refusal repaired forward — 2026-12-26)
+
+- The repaired diff-coverage gate correctly refused cycle
+  300's own package diff in CI: six added BoolOp-operand
+  lines in `classify_headline` are deferred-class evidence
+  costing one uncovered unit on a tiny denominator. The
+  guard is split into sequential single-condition checks,
+  each line and arc individually branch-covered (including
+  the previously unpinned `max_incomplete` type check);
+  the gate is not weakened.
+
 ### Fixed (cycle 300, wave-20 repairs 4: pins and discrimination — 2026-12-26)
 
 - BH20-16/17/37: workflow wiring pins parse the workflows
