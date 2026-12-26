@@ -550,7 +550,7 @@
       "nosec": 5,
       "pragma_no_cover": 15,
       "skipcq": 0,
-      "type_ignore": 362
+      "type_ignore": 363
     },
     "tools": {
       "file_noqa_flake8": 0,

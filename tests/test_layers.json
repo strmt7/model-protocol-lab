@@ -141,6 +141,9 @@
       "resource",
       "tokenizers",
       "transformers"
+    ],
+    "test_wave20_specials_parity.py": [
+      "transformers"
     ]
   },
   "layers": {
@@ -441,6 +444,7 @@
       "test_w8_release_wiring.py",
       "test_wave14_repairs.py",
       "test_wave15_repairs.py",
+      "test_wave20_specials_parity.py",
       "test_workflows.py"
     ],
     "hf": [
@@ -462,10 +466,10 @@
     ]
   },
   "module_counts": {
-    "base": 297,
+    "base": 298,
     "hf": 12,
     "posix": 1,
-    "total": 310
+    "total": 311
   },
   "posix_classes": {
     "test_cycle132_security_findings.py": [

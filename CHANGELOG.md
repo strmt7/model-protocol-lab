@@ -6,6 +6,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 298, wave-20 repairs 2: specials parity — 2026-12-26)
+
+- BH20-5/12: `special_tokens_map.json` dict-form flags and
+  config `model_specific_special_tokens` are plumbed with
+  serving precedence instead of silently dropped; config
+  `{"__type": "AddedToken"}` forms keep their flags too.
+- BH20-6: a `chat_template` declared inside
+  `special_tokens_map.json` is the serving-live template —
+  it now beats config/root/additional templates in the lab
+  and is firewall/conformance-scanned.
+- BH20-13: the flag-restore step is deleted; existing added
+  entries are never re-registered and named forcing flips
+  implicit `normalized`, matching serving.
+- BH20-34: the fail-closed availability cluster is
+  adjudicated shape by shape against transformers 5.27.1 —
+  serving-loadable shapes load, fourteen internal keys stay
+  documented-stricter via the denylist.
+
 ### Fixed (cycle 297, wave-20 repairs 1: diff-gate denominator — 2026-12-25)
 
 - BH20-1/2/3/7: the diff-coverage gate's denominator no

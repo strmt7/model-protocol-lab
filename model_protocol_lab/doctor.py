@@ -221,21 +221,27 @@ def _additional_chat_templates(root: Path) -> tuple[dict[str, str] | None, str]:
     This directory is serving's named-template surface (BH19-35,
     execute-verified): any ``*.jinja`` file there makes the
     serving load build a named set that overwrites the config
-    template. Returns ``({}, "")`` when the directory is absent,
-    else the stem-to-text map (an empty stem registers under
-    ``""``, as serving does), or ``(None, detail)`` when a present
-    surface is invalid: a symlinked or non-directory
-    ``additional_chat_templates``, a symlinked or non-regular
-    ``*.jinja`` entry, more than
+    template. Returns ``({}, "")`` when the directory is absent
+    or a regular file (serving's discovery ignores a
+    non-directory, BH20-34), else the stem-to-text map (an empty
+    stem registers under ``""``, as serving does), or
+    ``(None, detail)`` when a present surface is invalid: a
+    symlinked ``additional_chat_templates`` or ``*.jinja`` entry
+    (adjudicated stricter: the lab never reads through checkpoint
+    symlinks), more than
     :data:`_ADDITIONAL_CHAT_TEMPLATES_MAX` templates, or an
-    unreadable/oversize file. Non-``.jinja`` entries are ignored,
-    as serving ignores them.
+    unreadable/oversize file. Non-``.jinja`` entries and
+    non-regular ``*.jinja`` entries (a directory named
+    ``default.jinja``) are ignored, as serving ignores them
+    (BH20-34).
     """
     directory = root / "additional_chat_templates"
     if not directory.exists() and not directory.is_symlink():
         return {}, ""
-    if directory.is_symlink() or not directory.is_dir():
+    if directory.is_symlink():
         return None, "chat_template_unreadable"
+    if not directory.is_dir():
+        return {}, ""
     try:
         entries = sorted(directory.iterdir(), key=lambda entry: entry.name)
     except OSError:
@@ -246,8 +252,10 @@ def _additional_chat_templates(root: Path) -> tuple[dict[str, str] | None, str]:
             continue
         if len(named) >= _ADDITIONAL_CHAT_TEMPLATES_MAX:
             return None, "chat_template_unreadable"
-        if entry.is_symlink() or not entry.is_file():
+        if entry.is_symlink():
             return None, "chat_template_unreadable"
+        if not entry.is_file():
+            continue
         text, detail = _read_template_file(entry)
         if text is None:
             return None, detail
@@ -258,8 +266,24 @@ def _additional_chat_templates(root: Path) -> tuple[dict[str, str] | None, str]:
 def _resolve_chat_template(root: Path) -> tuple[str | None, str]:
     """The checkpoint's chat template and its declaration detail.
 
-    Template files win over the config value (execute-verified
-    against the serving load, BH17-31/BH19-35):
+    A ``chat_template`` key in ``special_tokens_map.json`` wins
+    over every other surface (BH20-6, execute-verified): serving
+    merges any map key into its init kwargs after the template
+    files, so the map value beats the config value,
+    ``chat_template.jinja``, and ``additional_chat_templates/``
+    alike — and it is therefore the template the
+    firewall/conformance scan must see. A string is verbatim
+    (empty included), a list is the legacy named form, null
+    declares no template, and any other shape (a dict becomes an
+    ``AddedToken`` in serving and rendering raises TypeError)
+    fails closed as ``chat_template_unreadable``. A config
+    carrying ``added_tokens_decoder`` makes serving skip the map
+    entirely, template key included. Template files are still
+    read first, as serving reads them before the map merge, so an
+    unreadable file fails closed even under a map template.
+
+    Otherwise template files win over the config value
+    (execute-verified against the serving load, BH17-31/BH19-35):
     ``chat_template.jinja`` is the default template verbatim
     (empty/whitespace included, BH18-1), and any
     ``additional_chat_templates/*.jinja`` file makes the
@@ -281,9 +305,13 @@ def _resolve_chat_template(root: Path) -> tuple[str | None, str]:
     is ``no_chat_template_declared``,
     ``chat_template_no_default``, ``chat_template_too_large`` or
     ``chat_template_unreadable``. A present-but-invalid
-    tokenizer_config raises ``tokenizer_config_unreadable``.
+    tokenizer_config or special_tokens_map raises
+    ``tokenizer_config_unreadable``.
     """
     config_doc = _optional_json_doc(root, "tokenizer_config.json")
+    map_doc: dict[str, Any] | None = None
+    if config_doc is None or "added_tokens_decoder" not in config_doc:
+        map_doc = _optional_json_doc(root, "special_tokens_map.json")
     jinja = root / "chat_template.jinja"
     root_template: str | None = None
     if jinja.exists() or jinja.is_symlink():
@@ -297,6 +325,17 @@ def _resolve_chat_template(root: Path) -> tuple[str | None, str]:
     additional, detail = _additional_chat_templates(root)
     if additional is None:
         return None, detail
+    if map_doc is not None and "chat_template" in map_doc:
+        value = map_doc["chat_template"]
+        if value is None:
+            return None, "no_chat_template_declared"
+        if type(value) is str:
+            if len(value) > _CHAT_TEMPLATE_MAX_CHARS:
+                return None, "chat_template_too_large"
+            return value, ""
+        if type(value) is list:
+            return _template_from_config_value(value)
+        return None, "chat_template_unreadable"
     if additional:
         named: dict[str, str] = {}
         if root_template is not None:
@@ -1178,6 +1217,8 @@ def template_conformance(
             extra_special_tokens=tuple(extra),
             model_specific_special_tokens=tuple(declared.model_specific.items()),
             added_tokens=tuple(declared.added_tokens),
+            named_specs=tuple((declared.named_specs or {}).items()),
+            extra_specs=tuple((declared.extra_specs or {}).items()),
             budget_s=_RENDER_CPU_BUDGET_S,
         )
         try:
@@ -1350,6 +1391,8 @@ def template_probe_section(
                 extra_special_tokens=tuple(extra),
                 model_specific_special_tokens=tuple(declared.model_specific.items()),
                 added_tokens=tuple(declared.added_tokens),
+                named_specs=tuple((declared.named_specs or {}).items()),
+                extra_specs=tuple((declared.extra_specs or {}).items()),
                 budget_s=_RENDER_CPU_BUDGET_S,
             )
             session.start()

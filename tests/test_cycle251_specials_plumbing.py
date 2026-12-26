@@ -431,7 +431,6 @@ class DeclarationShapeBranchTests(unittest.TestCase):
 
         bad_docs = [
             ({"extra_special_tokens": "not-a-list"}, None),
-            ({"extra_special_tokens": [""]}, None),
             ({"extra_special_tokens": [7]}, None),
             (None, {"additional_special_tokens": [{}]}),
             ({"eos_token": 7}, None),

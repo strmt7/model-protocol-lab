@@ -447,7 +447,15 @@ class MalformedDeclarationBranchTests(_UnplumbableMixin):
         self.assert_unplumbable({"added_tokens_decoder": {"5": "<added>"}})
 
     def test_added_tokens_decoder_content_missing(self) -> None:
-        self.assert_unplumbable({"added_tokens_decoder": {"5": {"special": True}}})
+        # BH20-34: serving defaults missing decoder content to "";
+        # the lab matches serving instead of refusing.
+        from model_protocol_lab.render_worker import declared_specials_from_docs
+
+        declared = declared_specials_from_docs(
+            {"added_tokens_decoder": {"5": {"special": True}}}, None
+        )
+        self.assertEqual([spec.content for spec in declared.added_tokens], [""])
+        self.assertTrue(declared.added_tokens[0].special)
 
     def test_added_tokens_decoder_attr_not_bool(self) -> None:
         self.assert_unplumbable(
@@ -455,9 +463,14 @@ class MalformedDeclarationBranchTests(_UnplumbableMixin):
         )
 
     def test_added_tokens_decoder_unknown_key(self) -> None:
-        self.assert_unplumbable(
-            {"added_tokens_decoder": {"5": {"content": "<added>", "bogus": True}}}
+        # BH20-34: serving ignores unknown decoder keys; match it.
+        from model_protocol_lab.render_worker import declared_specials_from_docs
+
+        declared = declared_specials_from_docs(
+            {"added_tokens_decoder": {"5": {"content": "<added>", "bogus": True}}},
+            None,
         )
+        self.assertEqual([spec.content for spec in declared.added_tokens], ["<added>"])
 
     def test_config_extra_dict_entry_not_a_string(self) -> None:
         self.assert_unplumbable({"extra_special_tokens": {"image_token": 7}})
@@ -1306,8 +1319,10 @@ class Wave19BranchCoverageTests(unittest.TestCase):
             added_tokens=[AddedTokenSpec(content="<image>", special=False, normalized=True)],
         )
         plumb_declared_specials(fake, declared)
-        # Restore re-adds the named added spec with special=True.
-        self.assertEqual(fake.added[-1], (["<image>"], False))
+        # BH20-13: no restore step — existing added entries are
+        # never re-registered; the extra registration is last.
+        self.assertEqual(fake.added[-1], (["<e1>"], False))
+        self.assertNotIn((["<image>"], True), fake.added)
         self.assertEqual(fake.image_token, "<image>")  # type: ignore[attr-defined]
         self.assertEqual(fake.empty_token, "")  # type: ignore[attr-defined]
         self.assertIn("image_token", fake.SPECIAL_TOKENS_ATTRIBUTES)  # type: ignore[attr-defined]
