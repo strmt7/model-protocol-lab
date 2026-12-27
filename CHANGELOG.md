@@ -6,6 +6,28 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 305, wave-21 repairs 3: diff-coverage gate — 2026-12-27)
+
+- BH21-6: deferred regions become column regions. A deferred
+  sub-expression inside a covered line is charged:
+  provably-not-evaluated regions (constant-guarded,
+  empty-iterable, lazy lambda/type-alias/PEP 695,
+  compound-header body, after-terminator) as uncovered units
+  outright; runtime-conditional call-bearing regions at one
+  unit per started three per changed file, remainder capped
+  and stated. Same-line packing no longer passes 1/1.
+- BH21-7: walrus targets are collected from the whole
+  comprehension subtree (plus def annotations), so a
+  TYPE_CHECKING walrus in a comprehension no longer
+  hard-excludes the body it actually binds.
+- BH21-16: the deferred cap is itself capped — one uncovered
+  unit per ten added deferred lines per expression; a
+  200-line lambda body costs 20 units, not 1.
+- A-4/A-5/A-6: after-terminator semicolon statements
+  deferred; lambda-default region and handler-type merge
+  fixed; `not/else`, `while TYPE_CHECKING`, and equality
+  forms recognised with binding proof still gating.
+
 ### Fixed (cycle 304, wave-21 repairs 2: wiring pins — 2026-12-27)
 
 - BH21-1/2/4/13/14: the line-in-script workflow pin is
