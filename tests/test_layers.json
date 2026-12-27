@@ -451,6 +451,7 @@
       "test_wave20_specials_parity.py",
       "test_wave20_wiring_pins.py",
       "test_wave21_specials_parity.py",
+      "test_wave21_wiring_pins.py",
       "test_workflows.py"
     ],
     "hf": [
@@ -472,10 +473,10 @@
     ]
   },
   "module_counts": {
-    "base": 301,
+    "base": 302,
     "hf": 12,
     "posix": 1,
-    "total": 314
+    "total": 315
   },
   "posix_classes": {
     "test_cycle132_security_findings.py": [

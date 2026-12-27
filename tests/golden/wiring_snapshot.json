@@ -1,0 +1,9539 @@
+{
+ "comments": {
+  ".github/ISSUE_TEMPLATE/bug_report.yml": {},
+  ".github/ISSUE_TEMPLATE/config.yml": {
+   "# Issue chooser (cycle 210). Blank issues are off: every report goes": 1,
+   "# present from the start. Security reports never go in issues \u2014 see the": 1,
+   "# private route below (also documented in docs/SECURITY.md).": 1,
+   "# through a form so the reproduction details the maintainers need are": 1
+  },
+  ".github/ISSUE_TEMPLATE/feature_request.yml": {},
+  ".github/dependabot.yml": {
+   "# (tools/requirements/*.txt, --require-hashes). Dependabot's pip": 1,
+   "# Cycle 210: a 7-day cooldown is the cheap defence against a": 1,
+   "# Cycle 217: the hash-pinned workflow installs live here": 1,
+   "# Patterns-only grouping (the pydantic shape, fetched live at": 1,
+   "# Scorecard hash pins move weekly instead of freezing the tree.": 1,
+   "# These dependency families have coupled runtime constraints or": 1,
+   "# compromised fresh release \u2014 a version published yesterday is not": 1,
+   "# cycle-210 build time): update-types restrictions are not used": 1,
+   "# distinct qualification steps. Dependabot uses the first match.": 1,
+   "# documentation updates so each can qualify against its own contract.": 1,
+   "# here because this ecosystem's grouping semantics differ from pip's.": 1,
+   "# proposed today. Keep the optional serving runtime separate from": 1,
+   "# updater refreshes both the versions and their hashes, so the": 1
+  },
+  ".github/workflows/ci.yml": {
+   "# (--no-isolation fails unless the ambient setuptools is exactly": 1,
+   "# (wave-17 BH17-33): the offline guards compare locks to the": 1,
+   "# API-accessible). pipefail preserves unittest's exit status.": 1,
+   "# CVE posture is tracked manually in docs/SECURITY.md.": 1,
+   "# Capture the full unittest output to a file so CI-only failures are": 1,
+   "# Codecov OIDC upload": 1,
+   "# Coverage upload (owner-mandated, mirrors the codecov-action setup": 1,
+   "# Cycle 210: least-privilege default for every job. Jobs that need more": 1,
+   "# Cycle 215 (zizmor template-injection): the matrix value": 1,
+   "# Cycle 228 (audit B-02): build against the pinned backend": 1,
+   "# Deliberately WITHOUT the hf extra: mypy must pass on the optional": 1,
+   "# Fails on any known vulnerability in the installed dependency set.": 1,
+   "# Keep the evidence for a release candidate when a newer commit is pushed.": 1,
+   "# Least privilege: checkout needs contents:read; the Codecov OIDC": 1,
+   "# Pinned to SHAs (comments name the tag). Verify at": 1,
+   "# Re-verify every lock and the recorded manifest against PyPI": 1,
+   "# Static scan of the package and tools (tests excluded: they": 1,
+   "# The diff-coverage gate needs the base commit object.": 1,
+   "# Weekly regression sweep (Mondays 06:00 UTC). Scheduled runs execute on": 1,
+   "# actions:write grant rested on a justification the tree itself": 1,
+   "# checkout": 1,
+   "# contents:read alone (cycle 228, audit A-L1: the earlier": 1,
+   "# declare their own permissions block, which replaces (never extends)": 1,
+   "# diagnosable via the uploaded artifact (job logs are not": 1,
+   "# disproves, so it is removed).": 1,
+   "# failure-artifact upload run on the Actions runtime token, not on": 1,
+   "# https://github.com/actions/checkout and": 1,
+   "# https://github.com/actions/setup-python before bumping.": 1,
+   "# in his other repos): OIDC tokenless upload, fails the job when": 1,
+   "# inside the script. The values are repo-controlled literals": 1,
+   "# intentionally use fake secrets and subprocess for CLI testing).": 1,
+   "# lock+manifest forgery or drift.": 1,
+   "# manifest, so only this networked leg catches a consistent": 1,
+   "# other jobs get nothing beyond contents:read.": 1,
+   "# reaches the script through env, never by template expansion": 1,
+   "# the default branch only.": 1,
+   "# the matrix ever takes a less trusted value.": 1,
+   "# the upload itself errors. Pinned to SHA (comment names the tag).": 1,
+   "# the version pyproject.toml's [build-system] requires).": 1,
+   "# this one \u2014 the test job keeps its id-token grant, and the": 1,
+   "# this token's scopes \u2014 the docs build job performs both under": 1,
+   "# today; the env route keeps the script expansion-free if": 1,
+   "# torch CPU (+cpu local tag) is invisible to pip-audit's index; its": 1,
+   "# torch/transformers imports via the per-module override.": 1,
+   "# upload needs id-token:write. Nothing else: the pip cache and the": 1,
+   "# v7.0.1": 4,
+   "# v7.0.2": 1,
+   "# v7.1.0": 4,
+   "# v7.1.1": 1
+  },
+  ".github/workflows/codeql.yml": {
+   "# Before this cycle the repo's only static security signal was bandit +": 1,
+   "# CodeQL static analysis (cycle 210) \u2014 MPL's first code-scanning engine.": 1,
+   "# Cycle 215 (zizmor excessive-permissions): the default every job": 1,
+   "# Pinned to SHAs (comments name the tag). Verify at": 1,
+   "# Weekly sweep (Mondays 07:00 UTC), offset from ci.yml's 06:00 sweep.": 1,
+   "# a future job added here inherits nothing beyond this.": 1,
+   "# analyze is the whole job. Findings land in the Security tab and are": 1,
+   "# cannot do. Python is interpreted, so there is no build step: init +": 1,
+   "# checkout": 1,
+   "# https://github.com/actions/checkout and": 1,
+   "# https://github.com/github/codeql-action before bumping.": 1,
+   "# inherits is read-only; the analyze job declares its own grants, so": 1,
+   "# pip-audit in ci.yml; the code-scanning alerts endpoint had never": 1,
+   "# produced an analysis (404). CodeQL adds taint/dataflow queries bandit": 1,
+   "# run metadata for the CodeQL action": 1,
+   "# triaged like any other CI signal; they do not gate ci.yml.": 1,
+   "# upload results to code scanning": 1,
+   "# v4.39.6": 2,
+   "# v7.0.1": 1
+  },
+  ".github/workflows/dependency-review.yml": {
+   "#": 1,
+   "# (ruff, mypy, mkdocs, the HF extra) and any future dependency a PR": 1,
+   "# AND development scopes (upstream's default is runtime only),": 1,
+   "# Dependency review (cycle 215) \u2014 pull requests only. Compares the": 1,
+   "# PR's dependency graph against the base branch and fails the check": 1,
+   "# Pinned to SHAs (comments name the tag). Verify at": 1,
+   "# Posture, stated plainly: the shipped package has zero runtime": 1,
+   "# a dependency under one of those would change what shipping this": 1,
+   "# action must re-decide the license posture rather than inherit it.": 1,
+   "# action's own documentation: a dependency whose license cannot be": 1,
+   "# bumping.": 1,
+   "# deny-licenses option is deprecated upstream in v5 (still": 1,
+   "# dependencies, so today's real surface is the dev/docs tooling": 1,
+   "# dependency-graph comparison API + checkout": 1,
+   "# detected is reported but does not fail the check, and the": 1,
+   "# failing on new vulnerabilities of severity high or above. The": 1,
+   "# functional in the pinned v5.0.0) \u2014 a future major bump of this": 1,
+   "# https://github.com/actions/checkout and": 1,
+   "# https://github.com/actions/dependency-review-action before": 1,
+   "# license check denies the copyleft families (GPL/AGPL/LGPL):": 1,
+   "# never block the autonomous push pipeline, and a dependency change": 1,
+   "# not inside a transitive bump. Two honest limits, from the": 1,
+   "# on what the PR would introduce. Deliberately NOT on push: it can": 1,
+   "# only ever enters this repo through a PR (Dependabot's, in": 1,
+   "# practice).": 1,
+   "# project's code obliges, and that decision belongs in the open,": 1,
+   "# proposes. The vulnerability check therefore covers the runtime": 1,
+   "# v5.0.1": 1,
+   "# v7.0.1": 1
+  },
+  ".github/workflows/docs.yml": {
+   "#": 2,
+   "# (actions/upload-pages-artifact + actions/deploy-pages). Pages is": 1,
+   "# (agents_out/cycle236/); the reverse migration's runbook is": 1,
+   "# --strict already fails the build on any real warning.": 1,
+   "# Deliberately a separate workflow, not a ci.yml job: ci.yml's job": 1,
+   "# Documentation site \u2014 builds docs/ with MkDocs Material in strict": 1,
+   "# History: cycle 214 shipped this Actions pipeline. Cycle 222": 1,
+   "# Least privilege default: read-only. Each job declares the Pages": 1,
+   "# NO_MKDOCS_2_WARNING silences the theme's end-of-life banner in": 1,
+   "# OIDC token for the Pages artifact attestation": 1,
+   "# OIDC token for the Pages deployment": 1,
+   "# One Pages deployment at a time; a newer push supersedes the": 1,
+   "# One consequence is stated plainly: every deploy-pages run mints": 1,
+   "# Pinned to SHAs (comments name the tag). Verify at": 1,
+   "# Pinned to a SHA (comment names the tag). Verify at": 2,
+   "# a Deployment record in the github-pages environment. Under the": 1,
+   "# agents_out/docs_publishing/IMPLEMENTATION.md.": 1,
+   "# block or be mistaken for the verification gate.": 1,
+   "# branch was deleted once the workflow publish verified live.": 1,
+   "# branch.": 1,
+   "# bumping.": 1,
+   "# checkout": 1,
+   "# configured with build_type=workflow, so this workflow is the": 1,
+   "# count is pinned at 4 by the suite, and a docs failure must never": 1,
+   "# deploy-pages publishes the deployment": 1,
+   "# grants it needs in its own block \u2014 workflow-level write grants": 1,
+   "# https://github.com/actions/checkout and": 1,
+   "# https://github.com/actions/deploy-pages before bumping.": 1,
+   "# https://github.com/actions/setup-python before bumping.": 1,
+   "# https://github.com/actions/upload-pages-artifact before": 1,
+   "# immediately after its publish is verified and the deployments": 1,
+   "# list is re-checked empty \u2014 the same end state the branch route": 1,
+   "# maintained, since branch publishes also produced platform-side": 1,
+   "# mode and publishes it through GitHub Actions": 1,
+   "# owner's standing deployments duty, each record is deleted": 1,
+   "# publishing mechanism and the repository keeps no publishing": 1,
+   "# queue, never cancels a deployment mid-flight.": 1,
+   "# records that were deleted after each publish. The migration": 1,
+   "# replaced it with a plain git push to a gh-pages branch so that no": 1,
+   "# repo automation touched the Pages deployment API, and Pages": 1,
+   "# repository keep exactly one branch (main), and the gh-pages": 1,
+   "# restored the Actions pipeline on the owner's order that the": 1,
+   "# sat at this top level).": 1,
+   "# served the branch (build_type=legacy). Cycle 236 (2026-11-06)": 1,
+   "# steps and verification evidence live in the cycle-236 report": 1,
+   "# the log; it is a console notice, not a build warning, and": 1,
+   "# upload-pages-artifact publishes the site artifact": 1,
+   "# v5.0.0": 1,
+   "# v5.0.1": 1,
+   "# v7.0.1": 1,
+   "# v7.1.0": 1,
+   "# would be inherited by every job, present and future (cycle 215,": 1,
+   "# zizmor excessive-permissions; through cycle 214 the Pages grants": 1
+  },
+  ".github/workflows/findings-guard.yml": {
+   "#": 2,
+   "#     findings and are excluded by the tool-name filter);": 1,
+   "#     number more than two (Scorecard posture checks are not code": 1,
+   "#     through tools/deepsource_inventory.py (complete manifest,": 1,
+   "#     total_count >= 1).": 1,
+   "#   - any DeepSource finding exists for the audited commit, read": 1,
+   "#   - open CodeQL code findings (tool.name == \"CodeQL\", state open)": 1,
+   "# CodeQL leg: open code-scanning alerts": 1,
+   "# DEEPSOURCE_TOKEN secret is only for the complete findings inventory.": 1,
+   "# DeepSource GitHub App: exact-commit analysis availability": 1,
+   "# FAILS when either leg fails:": 1,
+   "# Findings guard (cycle 217) \u2014 Stratos's thresholds, enforced in CI.": 1,
+   "# Missing or incomplete inventory evidence still fails closed.": 1,
+   "# Pinned to SHAs (comments name the tag). Verify at": 1,
+   "# The GitHub App reports analysis availability through checks:read using": 1,
+   "# The script is standard-library only, so this workflow installs": 1,
+   "# Tokens reach the script through env only, never by template": 1,
+   "# Weekly findings sweep (Mondays 07:00 UTC, after the CI sweep).": 1,
+   "# checkout": 1,
+   "# counting alerts. The existing security-events grant covers both reads.": 1,
+   "# discipline). An absent DEEPSOURCE_TOKEN secret yields an": 1,
+   "# empty value; GitHub App status remains independently observable.": 1,
+   "# expansion inside the script (cycle-215 template-injection": 1,
+   "# for GitHub to process the exact main commit's Python analysis before": 1,
+   "# https://github.com/actions/checkout and": 1,
+   "# https://github.com/actions/setup-python before bumping.": 1,
+   "# not a missing connection or a zero-findings result. The optional": 1,
+   "# nothing. CodeQL and this guard start independently. The guard waits": 1,
+   "# the existing GitHub token. An explicit quota skip is QUOTA-EXHAUSTED,": 1,
+   "# v7.0.1": 1,
+   "# v7.0.2": 1,
+   "# v7.1.0": 1
+  },
+  ".github/workflows/fuzz.yml": {
+   "#": 1,
+   "# (.clusterfuzzlite/build.sh compiles the same file); this job is": 1,
+   "# Pinned to SHAs (comments name the tag). Verify at": 1,
+   "# Runs fuzz/fuzz_parse_results.py (atheris, coverage-guided) against": 1,
+   "# Scheduled fuzzing (cycle 217) \u2014 the results-loader fuzz target.": 1,
+   "# The atheris install is hash-pinned like every other workflow": 1,
+   "# Weekly fuzz budget (Sundays 06:00 UTC).": 1,
+   "# any fuzzer crash. The target is also the ClusterFuzzLite target": 1,
+   "# checkout only": 1,
+   "# https://github.com/actions/checkout and": 1,
+   "# https://github.com/actions/setup-python before bumping.": 1,
+   "# install (tools/requirements/fuzz.txt, --require-hashes).": 1,
+   "# model_protocol_lab.diffreports.parse_results_bytes on a bounded": 1,
+   "# so only a non-ValueError escape is a finding: the job fails on": 1,
+   "# the continuously-exercised complement, not a second target.": 1,
+   "# v7.0.1": 1,
+   "# v7.1.0": 1,
+   "# weekly budget. Every loader rejection is a fixed ValueError code,": 1
+  },
+  ".github/workflows/gitleaks.yml": {
+   "# Deliberately NOT the gitleaks-action: this workflow downloads the": 1,
+   "# Pinned to SHAs (comments name the tag). Verify at": 1,
+   "# SHA-256 of gitleaks_8.30.1_linux_x64.tar.gz, verified against": 1,
+   "# Secret scanning (cycle 210) \u2014 gitleaks over the full git history.": 1,
+   "# Weekly (Mondays 09:00 UTC), offset from the other sweeps.": 1,
+   "# checksums before running it, so no third-party action executes in": 1,
+   "# directory and history modes, or the job fails before the scan.": 1,
+   "# https://github.com/actions/checkout before bumping.": 1,
+   "# never-issued canary must be detected by this exact invocation, in": 1,
+   "# patterns are two verified-synthetic test fixtures, pinned by exact": 1,
+   "# pinned gitleaks binary and verifies its SHA-256 against the release": 1,
+   "# regex in .gitleaks.toml (never by path \u2014 a path allowlist would blind": 1,
+   "# the job at all. The scan fails on any finding; the only allowlisted": 1,
+   "# the job runs the scanner-sensitivity self-test (RR-01, W1): a planted": 1,
+   "# the release checksums file at cycle-210 build time.": 1,
+   "# the scanner to future real secrets in those files). Before scanning,": 1,
+   "# v7.0.1": 1
+  },
+  ".github/workflows/release-readiness.yml": {
+   "#": 1,
+   "# Least-privilege default: the verifier only reads workflow runs,": 1,
+   "# Match CI's full-suite environment after static checks have run without HF.": 1,
+   "# Non-publishing release readiness (audit RR-06, W1).": 1,
+   "# Pinned to SHAs (comments name the tag), matching ci.yml.": 1,
+   "# The audit lock adjusts overlapping pins, so install it after the suite.": 1,
+   "# Use the gate and policy from this workflow's revision for historical candidates.": 1,
+   "# checkout the supplied SHA and read the candidate version": 1,
+   "# checks out the supplied commit and runs the Python 3.12 static,": 1,
+   "# coverage and audit checks before asking tools/release_policy.py": 1,
+   "# environment, no credentials beyond the read-only API token. The job": 1,
+   "# for the exact-SHA workflow evidence. The policy decision is": 1,
+   "# jobs and file contents through the API.": 1,
+   "# retained as a workflow artifact for review.": 1,
+   "# the verifier reads workflow runs and jobs for the supplied SHA": 1,
+   "# v7.0.1": 2,
+   "# v7.0.2": 1,
+   "# v7.1.0": 1,
+   "# workflow_dispatch only: no tag triggers, no publish steps, no PyPI": 1
+  },
+  ".github/workflows/release.yml": {
+   "#": 2,
+   "# (cycle 202 \u2014 before this, any v* tag published the tree's": 1,
+   "# (tarfile data-filter extraction, epoch-normalized mtimes,": 1,
+   "# (tools/release_build.py's documented convention), not a": 1,
+   "# 2023 epoch. The checkout of a tag points at its commit,": 1,
+   "# Any gap or version mismatch stops the run before the build starts.": 1,
+   "# Bind the tag to the package version before anything is": 1,
+   "# Creating the tag is the owner's decision (see AGENTS.md); this workflow": 1,
+   "# Cycle 208 (M1): the pipeline used to publish artifacts it": 1,
+   "# Cycle 208 (S6): the publish job needs the tree to read the": 1,
+   "# Cycle 208 (S6): use the versioned release notes when the": 1,
+   "# Cycle 208: the epoch is the tagged commit's timestamp": 1,
+   "# Cycle 215 (zizmor concurrency-limits): one release run per tag,": 1,
+   "# Cycle 228 (audit B-02): the pinned PEP 517 backend. The build": 1,
+   "# Cycle 228 (audit B-05): this job was the one workflow not": 1,
+   "# Findings guard, the portable Windows suite, and cross-OS smoke.": 1,
+   "# GitHub release attachments cover them with the artifacts.": 1,
+   "# It builds the artifacts with the pinned reproducible": 1,
+   "# One-time owner setup on PyPI (before the first tag): register the": 1,
+   "# PYTHONPATH, every command still exited 0. The smoke is": 1,
+   "# Publishing (OIDC \u2014 no long-lived PyPI token exists in CI; PEP 740": 1,
+   "# RR-06 (wired in the W8 follow-up cycle): until this step": 1,
+   "# RR-06: exactly the least-privilege block": 1,
+   "# RR-12: the sdist ships the test suite minus a declared": 1,
+   "# Release pipeline \u2014 runs only when the owner pushes a version tag.": 1,
+   "# Trusted Publishing (OIDC) + attestations": 1,
+   "# W5 (RR-11): that smoke ran the venv's console scripts": 1,
+   "# W5-5 (RR-11 receipt): bind the readiness evidence to the": 1,
+   "# W5-6: the from-sdist rebuild under the declared conditions": 1,
+   "# a metadata-only delta (zip timestamps) is named as such from": 1,
+   "# accepts, nothing is built and nothing publishes \u2014 the": 1,
+   "# against it, plus the shipped MCP server's self-test \u2014": 1,
+   "# an empty external directory, and asserts the imported": 1,
+   "# ancestry and version through the GitHub API. A rejected": 1,
+   "# and a release is never cancelled mid-flight \u2014 a half-published": 1,
+   "# artifact otherwise. Cycle 210: persist-credentials false is": 1,
+   "# artifacts' hashes. The manifest records the double-build": 1,
+   "# attestations are generated by the publish action), and attaches build": 1,
+   "# bootstrapping the pinned pip first \u2014 the installer's own": 1,
+   "# bound to the artifact hash it ran against) and references": 1,
+   "# build job needs this job, and the publish job needs the": 1,
+   "# build-provenance attestations for dist/*": 1,
+   "# build. The verifier checks the required Actions runs, jobs,": 1,
+   "# built or uploaded: a tag vX.Y.Z whose tree carries a": 1,
+   "# candidate exits 1. Unreadable evidence exits 2.": 1,
+   "# checkout the tagged tree; the verifier reads its version via the API": 1,
+   "# checkout-only scope (tests/CHECKOUT_ONLY). The runner": 1,
+   "# commit. The candidate must be reachable from main and have": 1,
+   "# create the GitHub release for the tag": 1,
+   "# credential a checkout would persist into .git/config.": 1,
+   "# cycle-215 pattern) so the build and publish jobs inherit": 1,
+   "# different version fails here, not after publishing": 1,
+   "# epoch-stamped build) must reproduce the wheel byte-for-byte;": 1,
+   "# executes the declared scope from the sdist alone \u2014 a module": 1,
+   "# exists the publish step fails closed and nothing is uploaded.": 1,
+   "# failing opaquely.": 1,
+   "# fixed constant \u2014 every release used to claim the same": 1,
+   "# fresh venv and the zero-dependency commands are run": 1,
+   "# from this checkout, and the readiness lane proved by": 1,
+   "# installation fails here, not at a customer's install.": 1,
+   "# manifest fails here, at release time at the latest.": 1,
+   "# never creates one. Before anything is built, the readiness job runs": 1,
+   "# never installed or ran. The wheel is installed into a": 1,
+   "# nothing new.": 1,
+   "# now tools/artifact_smoke.py: it creates its own venv,": 1,
+   "# package resolves under that venv's site-packages at": 1,
+   "# procedure (tools/release_build.py: SOURCE_DATE_EPOCH-normalized, built": 1,
+   "# project name and add a Trusted Publisher for this repository, this": 1,
+   "# provenance attestations to the artifacts for the GitHub release.": 1,
+   "# pyproject.toml's [build-system] requires.": 1,
+   "# record, the census result and the smoke/scope results (each": 1,
+   "# release is worse than a queued one.": 1,
+   "# release-readiness.yml documents, held on this job (the": 1,
+   "# release/v1": 1,
+   "# runs --no-isolation (tools/release_build.py), which fails": 1,
+   "# sabotage that it could not tell the artifact from the": 1,
+   "# safe here because `gh` below uses GH_TOKEN from env, not the": 1,
+   "# scrubs the environment of every subprocess, runs from": 1,
+   "# so `git log -1` reports exactly that commit.": 1,
+   "# so a packaging regression that only appears after": 1,
+   "# successful workflow and job evidence at that exact SHA, including": 1,
+   "# that gains a checkout dependency without joining the": 1,
+   "# the CycloneDX SBOM by digest; both files land in dist/ so": 1,
+   "# the RR-06 verifier (tools/release_policy.py) against the tagged": 1,
+   "# the manifest's per-member digests instead of passing or": 1,
+   "# the publish job's attestation (subject-path dist/*) and the": 1,
+   "# the release.": 1,
+   "# the template so an unwritten notes file never blocks": 1,
+   "# the verifier reads workflow runs and jobs for the tagged SHA": 1,
+   "# the wheel's own version before any output is trusted.": 1,
+   "# tree carries them for this tag; otherwise fall back to": 1,
+   "# tree \u2014 with nothing installed and the checkout on": 1,
+   "# twice, identical SHA-256 required), publishes to PyPI through Trusted": 1,
+   "# unless the ambient setuptools is exactly the version": 1,
+   "# v4.2.2": 1,
+   "# v7.0.1": 3,
+   "# v7.0.2": 2,
+   "# v7.1.0": 2,
+   "# v8.0.2": 1,
+   "# version stayed unpinned in the highest-value job.": 1,
+   "# version under the tag's name).": 1,
+   "# versioned release notes; it downloads only the dist": 1,
+   "# workflow file (release.yml), and the `pypi` environment. Until that": 1
+  },
+  ".github/workflows/scorecard.yml": {
+   "# Cycle 215 (zizmor excessive-permissions): read-only default; the": 1,
+   "# OIDC token for publish_results": 1,
+   "# OpenSSF Scorecard (cycle 210) \u2014 the machine-readable supply-chain": 1,
+   "# Pinned to SHAs (comments name the tag). Verify at": 1,
+   "# README carries the resulting badge. Known honest deductions are": 1,
+   "# Weekly (Mondays 08:00 UTC), offset from the ci.yml/CodeQL sweeps.": 1,
+   "# because the v0.1.0 tag is the owner's decision alone.": 1,
+   "# checkout": 1,
+   "# deliberately has required reviews/status checks OFF (it would block": 1,
+   "# dispositioned in VALIDATION.md, not hidden: branch protection": 1,
+   "# https://github.com/actions/checkout,": 1,
+   "# https://github.com/github/codeql-action before bumping.": 1,
+   "# https://github.com/ossf/scorecard-action and": 1,
+   "# publishes the score to the OpenSSF API (public repos only); the": 1,
+   "# run metadata for the Scorecard action": 1,
+   "# score enterprise security reviewers query. publish_results: true": 1,
+   "# single analysis job declares its own grants below.": 1,
+   "# the autonomous push pipeline), and there are no signed releases yet": 1,
+   "# upload the SARIF results": 1,
+   "# v2.6.0": 1,
+   "# v4.39.6": 1,
+   "# v7.0.1": 1
+  },
+  ".github/workflows/smoke.yml": {
+   "# (a documented residual), so it is not a cross-platform signal.": 1,
+   "# CI package job \u2014 --no-isolation against the hashed setuptools": 1,
+   "# Cross-OS smoke (cycle 210) \u2014 install + offline CLI only, NOT the": 1,
+   "# Cycle 228 (audit B-02): same pinned-backend discipline as the": 1,
+   "# Deliberately a separate workflow, not a ci.yml job: ci.yml's job": 1,
+   "# Install the built wheel (not an editable checkout) through a": 1,
+   "# Pinned to SHAs (comments name the tag). Verify at": 1,
+   "# Python cell; a 3-OS \u00d7 3-Python matrix would triple it). This lane": 1,
+   "# Python glob so the step is identical on pwsh, bash and sh.": 1,
+   "# and do its zero-dependency commands run on macOS and Windows?": 1,
+   "# answers the narrower procurement question: does the package install": 1,
+   "# count is pinned at 4 by the suite, and this lane must never be": 1,
+   "# full suite. The full suite stays Linux-only (it runs ~55 minutes per": 1,
+   "# https://github.com/actions/checkout and": 1,
+   "# https://github.com/actions/setup-python before bumping.": 1,
+   "# is excluded on purpose: the SIGALRM budget degrades on non-Unix": 1,
+   "# mistaken for (or delay) the full gate. The MCP server's --self-test": 1,
+   "# pin pyproject.toml's [build-system] requires.": 1,
+   "# v7.0.1": 1,
+   "# v7.1.0": 1
+  },
+  ".github/workflows/windows.yml": {
+   "#": 2,
+   "# 2026-11-23) plus the hashed install and the Phase-1 steps, with": 1,
+   "# A chunk that fails or is interrupted records status=1 and": 1,
+   "# A native fault must not erase the other control or the base-layer": 1,
+   "# Capture the collect output so a Windows-only collection": 1,
+   "# Cycle 215 pattern: the matrix value reaches the script": 1,
+   "# Each chunk below is its own pytest invocation whose": 1,
+   "# Phase 2 (RR-18): run the layer the collect step just proved": 1,
+   "# Phase-2 run was a single -q invocation whose bare dot": 1,
+   "# The CI test job's exact hashed route (ci.yml), unchanged.": 1,
+   "# The run is CHUNKED (RR-18 follow-up, 2026-11-23): the first": 1,
+   "# This workflow is a layer check, NOT the gate: the full suite and": 1,
+   "# Windows portable \u2014 Phase 1 (W3-6) proved the portable-setup": 1,
+   "# and methods skip through their own platform guards; nothing": 1,
+   "# and then runs that same layer with pytest.": 1,
+   "# are not API-accessible). shell: bash (Git Bash on the runner)": 1,
+   "# by aligning the stream against the collect log by hand.": 1,
+   "# cell from collecting the base test layer to running it. The job": 1,
+   "# claims on a real Windows runner; Phase 2 (RR-18) promotes the": 1,
+   "# collectible \u2014 same discovery (the layer_paths.py expansion),": 1,
+   "# collects the W3-3 base test layer with pytest --collect-only,": 1,
+   "# contributor runs; pipefail preserves pytest's exit status.": 1,
+   "# discovery. The support matrix in docs/STABILITY_CONTRACT.md": 1,
+   "# evidence. Each ordinary precision test runs in its own process;": 1,
+   "# failure is diagnosable via the uploaded artifact (job logs": 1,
+   "# failures are named twice over: -rf prints the short": 1,
+   "# headroom for a first-of-kind platform run; it is a cap, not a": 1,
+   "# installs the hashed dev-hf lock (the exact route the CI test job": 1,
+   "# is deselected here.": 1,
+   "# its coverage floor stay Linux-only in ci.yml, and the run here is": 1,
+   "# names and tracebacks to a file pytest produces itself.": 1,
+   "# prove. The 120-minute timeout is sized from the timed local": 1,
+   "# reference run the Phase-2 promotion requires (the base layer": 1,
+   "# remaining chunks' evidence nor let the step pass.": 1,
+   "# runs `pip check`, type-checks with native mypy (win32 typeshed \u2014": 1,
+   "# same shell. The layer manifest's recorded POSIX classes": 1,
+   "# so the layer_paths.py expansion is the same command a Linux": 1,
+   "# stream named no failure, and it was interrupted at 88%": 1,
+   "# summary into the chunk's own log, and --junitxml writes": 1,
+   "# target.": 1,
+   "# the W3-2 platform-capability module is what makes this pass),": 1,
+   "# the base layer only, under pytest, without coverage or unittest": 1,
+   "# the loop continues, so one bad chunk can neither hide the": 1,
+   "# the step fails unless both pass and a capability receipt exists.": 1,
+   "# through env, never by template expansion inside the script.": 1,
+   "# took 1,850 s on the project's throttled 1.5-CPU Linux host,": 1,
+   "# uses, made installable on Windows by the W3-1 platform markers),": 1,
+   "# v7.0.1": 1,
+   "# v7.0.2": 2,
+   "# v7.1.0": 1,
+   "# with no summary at all \u2014 the failures had to be recovered": 1,
+   "# \u00a71.5.1 records exactly which cells this job does and does not": 1
+  },
+  ".github/workflows/zizmor.yml": {
+   "# Dependabot proposes bumps, and a bump that adds audits is": 1,
+   "# Every main push runs the lint: the release fence requires a": 1,
+   "# Pinned to SHAs (comments name the tag). Verify at": 1,
+   "# The version is pinned like every other tool in the tree;": 1,
+   "# The workflows are this repo's supply chain: they hold the OIDC": 1,
+   "# Workflow security lint (cycle 215) \u2014 zizmor over .github/workflows/.": 1,
+   "# checkout only": 1,
+   "# deterministic: action-version freshness is Dependabot's job,": 1,
+   "# grants for PyPI publishing, Codecov and Pages, so a sloppy": 1,
+   "# https://github.com/actions/checkout and": 1,
+   "# https://github.com/actions/setup-python before bumping.": 1,
+   "# no inline ignore in the tree), so any future finding fails here.": 1,
+   "# not this lane's.": 1,
+   "# permissions block or a template expansion in a run script is a": 1,
+   "# persona at the lowest severity/confidence floor: under the pinned": 1,
+   "# push) skip the lane entirely (movement review 2026-12-16).": 1,
+   "# real attack surface, not style. zizmor runs in the pedantic": 1,
+   "# reviewed like any other change. --offline keeps the lane": 1,
+   "# tools/requirements/zizmor.txt bumps (and every non-workflow": 1,
+   "# v7.0.1": 1,
+   "# v7.1.0": 1,
+   "# version the tree is clean at that floor (every cycle-215 finding": 1,
+   "# was fixed, none suppressed \u2014 there is no zizmor config file and": 1,
+   "# zizmor run at the candidate SHA, and a paths filter let": 1
+  },
+  ".pre-commit-config.yaml": {
+   "# CI and the dev extra; Dependabot (pre-commit ecosystem) proposes updates.": 1,
+   "# Pre-commit hooks. Install with `pre-commit install`; run manually with": 1,
+   "# `pre-commit run --all-files`. The ruff rev is pinned to the line verified in": 1
+  }
+ },
+ "configs": [
+  ".codecov.yml",
+  ".gitleaks.toml",
+  ".pre-commit-config.yaml",
+  "MANIFEST.in",
+  "mkdocs.yml",
+  "pyproject.toml"
+ ],
+ "github_files": [
+  ".github/CODEOWNERS",
+  ".github/ISSUE_TEMPLATE/bug_report.yml",
+  ".github/ISSUE_TEMPLATE/config.yml",
+  ".github/ISSUE_TEMPLATE/feature_request.yml",
+  ".github/PULL_REQUEST_TEMPLATE.md",
+  ".github/dependabot.yml",
+  ".github/workflows/ci.yml",
+  ".github/workflows/codeql.yml",
+  ".github/workflows/dependency-review.yml",
+  ".github/workflows/docs.yml",
+  ".github/workflows/findings-guard.yml",
+  ".github/workflows/fuzz.yml",
+  ".github/workflows/gitleaks.yml",
+  ".github/workflows/release-readiness.yml",
+  ".github/workflows/release.yml",
+  ".github/workflows/scorecard.yml",
+  ".github/workflows/smoke.yml",
+  ".github/workflows/windows.yml",
+  ".github/workflows/zizmor.yml"
+ ],
+ "gitignore": "2de8d7d099324a17b2d858bc234473a741eeb900a8ac351faecb876a8cd76b2f",
+ "local_ci_argv": {
+  "assigns": {
+   "DOCS_TESTS": 1,
+   "FULL_SUITE_TIMEOUT": 1,
+   "GIT_LOCAL_OVERRIDES": 1,
+   "LANES": 1,
+   "LOCK_ROOT": 1,
+   "OUTPUT_LIMIT": 1,
+   "REPOSITORY": 1,
+   "SDIST_DIAGNOSTIC_TAIL": 1,
+   "SHA_PATTERN": 1,
+   "STATUS_ORDER": 1,
+   "TEST_SCRIPTS": 1,
+   "TOOL_VERSION": 1,
+   "_ENV_PROBE": 1,
+   "_SUITE_PROBE": 1,
+   "args": 1,
+   "audit": 1,
+   "base": 1,
+   "bin_dir": 1,
+   "binary": 2,
+   "build": 1,
+   "built": 1,
+   "bundle": 1,
+   "check": 2,
+   "clean": 2,
+   "command": 1,
+   "conclusion": 1,
+   "configured": 1,
+   "controls": 1,
+   "count": 1,
+   "coverage": 1,
+   "data": 3,
+   "dest": 3,
+   "diagnostics": 2,
+   "diff": 1,
+   "differences": 1,
+   "digest": 1,
+   "digests": 1,
+   "display": 1,
+   "env": 1,
+   "environment": 1,
+   "epoch": 1,
+   "evidence": 3,
+   "excluded": 1,
+   "expected": 3,
+   "failure": 1,
+   "findings": 1,
+   "fuzz_job": 1,
+   "git_bin": 1,
+   "git_dirs": 1,
+   "healthy": 1,
+   "hidden": 1,
+   "identity": 1,
+   "installation": 1,
+   "jobs": 4,
+   "lanes": 1,
+   "launch": 1,
+   "leftovers": 1,
+   "manifest": 1,
+   "manifest_args": 1,
+   "manifest_matches": 2,
+   "matches": 1,
+   "missing": 1,
+   "names": 1,
+   "origin": 1,
+   "output": 2,
+   "packages": 1,
+   "parser": 1,
+   "passed": 1,
+   "path": 2,
+   "paths": 1,
+   "payload": 1,
+   "prefix": 2,
+   "probe": 2,
+   "process": 1,
+   "pytest": 1,
+   "python": 4,
+   "ready": 1,
+   "reasons": 1,
+   "receipt": 1,
+   "record": 1,
+   "relative": 1,
+   "report": 1,
+   "result": 9,
+   "results": 1,
+   "returncode": 1,
+   "run": 4,
+   "run_id": 1,
+   "runner": 1,
+   "sbom": 1,
+   "sbom_digest": 1,
+   "scope": 2,
+   "scope_matches": 1,
+   "scope_path": 1,
+   "scope_result": 2,
+   "size": 1,
+   "smoke": 1,
+   "source": 2,
+   "status": 4,
+   "temporary": 1,
+   "tests": 1,
+   "token": 1,
+   "totals": 1,
+   "tree": 1,
+   "unittest": 1,
+   "valid": 2,
+   "valid_scope": 1,
+   "version": 1,
+   "work": 1,
+   "workflow": 1
+  },
+  "seqs": [
+   [
+    [
+     "$OSError",
+     "$ValueError",
+     "$KeyError",
+     "$TypeError"
+    ],
+    3
+   ],
+   [
+    [
+     "$OSError",
+     "$ValueError",
+     "$KeyError",
+     "$TypeError",
+     "$RecursionError"
+    ],
+    2
+   ],
+   [
+    [
+     "$OSError",
+     "$ValueError",
+     "$RecursionError"
+    ],
+    3
+   ],
+   [
+    [
+     "$OSError",
+     "$ValueError",
+     "$TypeError",
+     "$KeyError"
+    ],
+    1
+   ],
+   [
+    [
+     "$ValueError",
+     "$KeyError",
+     "$TypeError"
+    ],
+    1
+   ],
+   [
+    [
+     "$ValueError",
+     "$RecursionError"
+    ],
+    1
+   ],
+   [
+    [
+     "$analysis",
+     "$alerts"
+    ],
+    1
+   ],
+   [
+    [
+     "$audit",
+     "-m",
+     "bandit",
+     "-r",
+     "model_protocol_lab/",
+     "-q"
+    ],
+    1
+   ],
+   [
+    [
+     "$audit",
+     "-m",
+     "bandit",
+     "-r",
+     "tools",
+     "-q"
+    ],
+    1
+   ],
+   [
+    [
+     "$bytes"
+    ],
+    1
+   ],
+   [
+    [
+     "$errors",
+     "$stderr_record"
+    ],
+    1
+   ],
+   [
+    [
+     "$k",
+     "$path"
+    ],
+    1
+   ],
+   [
+    [
+     "$key",
+     "$action"
+    ],
+    1
+   ],
+   [
+    [
+     "$key",
+     "$cells"
+    ],
+    1
+   ],
+   [
+    [
+     "$key",
+     "$value"
+    ],
+    2
+   ],
+   [
+    [
+     "$kind",
+     "$path"
+    ],
+    1
+   ],
+   [
+    [
+     "$label",
+     "$args"
+    ],
+    2
+   ],
+   [
+    [
+     "$manifests",
+     "$pins"
+    ],
+    1
+   ],
+   [
+    [
+     "$name",
+     "$flag"
+    ],
+    1
+   ],
+   [
+    [
+     "$name",
+     "$version"
+    ],
+    3
+   ],
+   [
+    [
+     "$name",
+     "$versions"
+    ],
+    1
+   ],
+   [
+    [
+     "$output",
+     "$stdout_record"
+    ],
+    1
+   ],
+   [
+    [
+     "$python",
+     "-c",
+     "$_ENV_PROBE"
+    ],
+    1
+   ],
+   [
+    [
+     "$python",
+     "-m",
+     "*args"
+    ],
+    1
+   ],
+   [
+    [
+     "$python",
+     "tools/artifact_manifest.py"
+    ],
+    1
+   ],
+   [
+    [
+     "$python",
+     "tools/lock_hash_truth.py",
+     "--check"
+    ],
+    1
+   ],
+   [
+    [
+     "$stage",
+     "$reason"
+    ],
+    1
+   ],
+   [
+    [
+     "$str",
+     "$Any"
+    ],
+    11
+   ],
+   [
+    [
+     "$str",
+     "$Lane"
+    ],
+    2
+   ],
+   [
+    [
+     "$str",
+     "$int"
+    ],
+    2
+   ],
+   [
+    [
+     "$str",
+     "$str"
+    ],
+    4
+   ],
+   [
+    [
+     "$wheel",
+     "$sdist"
+    ],
+    1
+   ],
+   [
+    [
+     "$wheels",
+     "$sdists"
+    ],
+    1
+   ],
+   [
+    [
+     "*coverage",
+     "report",
+     "--fail-under=95"
+    ],
+    1
+   ],
+   [
+    [
+     "*coverage",
+     "run",
+     "-m",
+     "unittest",
+     "discover",
+     "-s",
+     "tests",
+     "-t",
+     "."
+    ],
+    1
+   ],
+   [
+    [
+     "--version",
+     "--self-test"
+    ],
+    1
+   ],
+   [
+    [
+     "cancelled",
+     "skipped"
+    ],
+    1
+   ],
+   [
+    [
+     "docs",
+     "$_docs"
+    ],
+    1
+   ],
+   [
+    [
+     "model-protocol-lab",
+     "model-protocol-lab-mcp"
+    ],
+    1
+   ],
+   [
+    [
+     "model_protocol_lab",
+     "tests",
+     "examples",
+     "tools"
+    ],
+    1
+   ],
+   [
+    [
+     "mypy",
+     "--strict",
+     "model_protocol_lab"
+    ],
+    1
+   ],
+   [
+    [
+     "mypy",
+     "-p",
+     "tools"
+    ],
+    1
+   ],
+   [
+    [
+     "mypy",
+     "model_protocol_lab"
+    ],
+    1
+   ],
+   [
+    [
+     "ruff",
+     "check",
+     "*scope"
+    ],
+    1
+   ],
+   [
+    [
+     "ruff",
+     "check",
+     "."
+    ],
+    1
+   ],
+   [
+    [
+     "ruff",
+     "format",
+     "--check",
+     "*scope"
+    ],
+    1
+   ],
+   [
+    [
+     "ruff",
+     "format",
+     "--check",
+     "."
+    ],
+    1
+   ],
+   [
+    [
+     "sdist",
+     "$sdist"
+    ],
+    2
+   ],
+   [
+    [
+     "sdist-collection-failure.log",
+     "sdist-run-failure.log"
+    ],
+    1
+   ],
+   [
+    [
+     "security",
+     "$_audit"
+    ],
+    1
+   ],
+   [
+    [
+     "security",
+     "$_scanner"
+    ],
+    1
+   ],
+   [
+    [
+     "static",
+     "$_static"
+    ],
+    1
+   ],
+   [
+    [
+     "static",
+     "suite",
+     "docs",
+     "security",
+     "analyzers",
+     "artifacts",
+     "platforms",
+     "ci-readback"
+    ],
+    1
+   ],
+   [
+    [
+     "tests.test_cycle87_docs_coherence_audit",
+     "tests.test_cycle133_docs_coherence_audit",
+     "tests.test_cycle178_docs_currency",
+     "tests.test_cycle214_docs_site"
+    ],
+    1
+   ],
+   [
+    [
+     "verify",
+     "--source",
+     "."
+    ],
+    1
+   ],
+   [
+    [
+     "wheel",
+     "$wheel"
+    ],
+    2
+   ]
+  ]
+ },
+ "locks": {
+  "audit.txt": [
+   [
+    "bandit",
+    "1.9.4"
+   ],
+   [
+    "boolean.py",
+    "5.0"
+   ],
+   [
+    "CacheControl",
+    "0.15.0"
+   ],
+   [
+    "certifi",
+    "2026.11.20"
+   ],
+   [
+    "charset-normalizer",
+    "3.5.3"
+   ],
+   [
+    "colorama",
+    "0.4.6"
+   ],
+   [
+    "cyclonedx-python-lib",
+    "11.13.0"
+   ],
+   [
+    "defusedxml",
+    "0.7.1"
+   ],
+   [
+    "filelock",
+    "4.3.2"
+   ],
+   [
+    "idna",
+    "3.20"
+   ],
+   [
+    "license-expression",
+    "30.4.4"
+   ],
+   [
+    "markdown-it-py",
+    "4.3.0"
+   ],
+   [
+    "mdurl",
+    "0.1.2"
+   ],
+   [
+    "msgpack",
+    "1.2.4"
+   ],
+   [
+    "packageurl-python",
+    "0.17.6"
+   ],
+   [
+    "packaging",
+    "26.4"
+   ],
+   [
+    "pip-requirements-parser",
+    "32.0.1"
+   ],
+   [
+    "pip",
+    "26.3"
+   ],
+   [
+    "pip_api",
+    "0.0.35"
+   ],
+   [
+    "pip_audit",
+    "2.10.1"
+   ],
+   [
+    "platformdirs",
+    "4.14.9"
+   ],
+   [
+    "py-serializable",
+    "2.2.0"
+   ],
+   [
+    "Pygments",
+    "2.21.0"
+   ],
+   [
+    "pyparsing",
+    "3.3.3"
+   ],
+   [
+    "PyYAML",
+    "6.0.4"
+   ],
+   [
+    "requests",
+    "2.34.2"
+   ],
+   [
+    "rich",
+    "15.0.0"
+   ],
+   [
+    "sortedcontainers",
+    "2.4.0"
+   ],
+   [
+    "stevedore",
+    "5.10.0"
+   ],
+   [
+    "tomli",
+    "2.5.0"
+   ],
+   [
+    "tomli_w",
+    "1.2.0"
+   ],
+   [
+    "typing_extensions",
+    "4.16.0"
+   ],
+   [
+    "urllib3",
+    "2.8.0"
+   ]
+  ],
+  "build.txt": [
+   [
+    "backports.tarfile",
+    "1.2.0"
+   ],
+   [
+    "build",
+    "1.6.1"
+   ],
+   [
+    "certifi",
+    "2026.11.20"
+   ],
+   [
+    "cffi",
+    "2.1.1"
+   ],
+   [
+    "charset-normalizer",
+    "3.5.3"
+   ],
+   [
+    "colorama",
+    "0.4.6"
+   ],
+   [
+    "cryptography",
+    "50.0.2"
+   ],
+   [
+    "docutils",
+    "0.23.1"
+   ],
+   [
+    "id",
+    "1.6.1"
+   ],
+   [
+    "idna",
+    "3.20"
+   ],
+   [
+    "importlib_metadata",
+    "10.1.0"
+   ],
+   [
+    "jaraco.classes",
+    "3.4.0"
+   ],
+   [
+    "jaraco.context",
+    "6.1.2"
+   ],
+   [
+    "jaraco.functools",
+    "4.6.0"
+   ],
+   [
+    "jeepney",
+    "0.9.0"
+   ],
+   [
+    "keyring",
+    "25.7.0"
+   ],
+   [
+    "markdown-it-py",
+    "4.3.0"
+   ],
+   [
+    "mdurl",
+    "0.1.2"
+   ],
+   [
+    "more-itertools",
+    "11.2.1"
+   ],
+   [
+    "nh3",
+    "0.3.8"
+   ],
+   [
+    "packaging",
+    "26.4"
+   ],
+   [
+    "pycparser",
+    "3.12"
+   ],
+   [
+    "Pygments",
+    "2.21.0"
+   ],
+   [
+    "pyproject_hooks",
+    "1.3.3"
+   ],
+   [
+    "pywin32-ctypes",
+    "0.2.3"
+   ],
+   [
+    "readme_renderer",
+    "46.0"
+   ],
+   [
+    "requests",
+    "2.34.2"
+   ],
+   [
+    "requests-toolbelt",
+    "1.0.0"
+   ],
+   [
+    "rfc3986",
+    "2.0.0"
+   ],
+   [
+    "rich",
+    "15.0.0"
+   ],
+   [
+    "SecretStorage",
+    "3.5.0"
+   ],
+   [
+    "twine",
+    "7.0.0"
+   ],
+   [
+    "urllib3",
+    "2.8.0"
+   ],
+   [
+    "zipp",
+    "4.1.2"
+   ]
+  ],
+  "cocoindex.txt": [
+   [
+    "aiohappyeyeballs",
+    "2.7.1"
+   ],
+   [
+    "aiohttp",
+    "3.14.5"
+   ],
+   [
+    "aiosignal",
+    "1.4.0"
+   ],
+   [
+    "annotated-doc",
+    "0.0.7"
+   ],
+   [
+    "annotated-types",
+    "0.8.0"
+   ],
+   [
+    "anyio",
+    "4.16.0"
+   ],
+   [
+    "attrs",
+    "26.1.0"
+   ],
+   [
+    "boto3",
+    "1.44.13"
+   ],
+   [
+    "botocore",
+    "1.44.13"
+   ],
+   [
+    "certifi",
+    "2026.11.20"
+   ],
+   [
+    "cffi",
+    "2.1.1"
+   ],
+   [
+    "charset-normalizer",
+    "3.5.3"
+   ],
+   [
+    "click",
+    "8.5.1"
+   ],
+   [
+    "cloudpickle",
+    "3.1.3"
+   ],
+   [
+    "cocoindex",
+    "1.0.26"
+   ],
+   [
+    "cocoindex-code",
+    "0.2.44"
+   ],
+   [
+    "colorama",
+    "0.4.6"
+   ],
+   [
+    "cryptography",
+    "50.0.2"
+   ],
+   [
+    "cuda-bindings",
+    "13.5.1"
+   ],
+   [
+    "cuda-pathfinder",
+    "1.9.1"
+   ],
+   [
+    "cuda-toolkit",
+    "13.2.2"
+   ],
+   [
+    "einops",
+    "0.8.2"
+   ],
+   [
+    "fastuuid",
+    "0.14.0"
+   ],
+   [
+    "filelock",
+    "4.3.2"
+   ],
+   [
+    "frozenlist",
+    "1.8.0"
+   ],
+   [
+    "fsspec",
+    "2026.9.0"
+   ],
+   [
+    "h11",
+    "0.16.0"
+   ],
+   [
+    "h2",
+    "4.4.1"
+   ],
+   [
+    "hf-xet",
+    "1.8.0"
+   ],
+   [
+    "hpack",
+    "4.2.0"
+   ],
+   [
+    "httpcore",
+    "1.0.9"
+   ],
+   [
+    "httpcore2",
+    "2.16.2"
+   ],
+   [
+    "httpx",
+    "0.29.0"
+   ],
+   [
+    "httpx2",
+    "2.16.2"
+   ],
+   [
+    "huggingface_hub",
+    "2.7.0"
+   ],
+   [
+    "hyperframe",
+    "6.1.0"
+   ],
+   [
+    "idna",
+    "3.20"
+   ],
+   [
+    "importlib_metadata",
+    "8.9.0"
+   ],
+   [
+    "Jinja2",
+    "3.1.6"
+   ],
+   [
+    "jiter",
+    "0.19.0"
+   ],
+   [
+    "jmespath",
+    "1.1.0"
+   ],
+   [
+    "joblib",
+    "1.6.0"
+   ],
+   [
+    "jsonschema",
+    "4.26.0"
+   ],
+   [
+    "jsonschema-specifications",
+    "2025.9.1"
+   ],
+   [
+    "kernels",
+    "0.19.3"
+   ],
+   [
+    "litellm",
+    "1.113.4"
+   ],
+   [
+    "markdown-it-py",
+    "4.3.0"
+   ],
+   [
+    "MarkupSafe",
+    "3.0.4"
+   ],
+   [
+    "mcp",
+    "2.3.0"
+   ],
+   [
+    "mcp-types",
+    "2.3.0"
+   ],
+   [
+    "mdurl",
+    "0.1.2"
+   ],
+   [
+    "mpmath",
+    "1.3.0"
+   ],
+   [
+    "msgspec",
+    "0.23.0"
+   ],
+   [
+    "multidict",
+    "7.2.1"
+   ],
+   [
+    "narwhals",
+    "2.29.0"
+   ],
+   [
+    "networkx",
+    "3.7"
+   ],
+   [
+    "networkx",
+    "3.6.1"
+   ],
+   [
+    "numpy",
+    "2.5.5"
+   ],
+   [
+    "numpy",
+    "2.4.6"
+   ],
+   [
+    "nvidia-cublas",
+    "13.4.3.11"
+   ],
+   [
+    "nvidia-cuda-cccl",
+    "13.3.5.0.6"
+   ],
+   [
+    "nvidia-cuda-cupti",
+    "13.2.86"
+   ],
+   [
+    "nvidia-cuda-nvrtc",
+    "13.2.86"
+   ],
+   [
+    "nvidia-cuda-runtime",
+    "13.2.86"
+   ],
+   [
+    "nvidia-cudnn-cu13",
+    "9.28.1.4"
+   ],
+   [
+    "nvidia-cufft",
+    "12.2.0.57"
+   ],
+   [
+    "nvidia-cufile",
+    "1.17.1.22"
+   ],
+   [
+    "nvidia-cusolver",
+    "12.2.0.11"
+   ],
+   [
+    "nvidia-cusparse",
+    "12.7.10.12"
+   ],
+   [
+    "nvidia-cusparselt-cu13",
+    "0.8.1.post1"
+   ],
+   [
+    "nvidia-nccl-cu13",
+    "2.32.3"
+   ],
+   [
+    "nvidia-nvjitlink",
+    "13.5.79"
+   ],
+   [
+    "nvidia-nvshmem-cu13",
+    "3.8.0"
+   ],
+   [
+    "nvidia-nvtx",
+    "13.2.86"
+   ],
+   [
+    "openai",
+    "3.60.0"
+   ],
+   [
+    "opentelemetry-api",
+    "1.45.2"
+   ],
+   [
+    "packaging",
+    "26.4"
+   ],
+   [
+    "pathspec",
+    "0.12.1"
+   ],
+   [
+    "prompt_toolkit",
+    "3.0.53"
+   ],
+   [
+    "propcache",
+    "0.5.4"
+   ],
+   [
+    "psutil",
+    "7.2.2"
+   ],
+   [
+    "pycparser",
+    "3.12"
+   ],
+   [
+    "pydantic",
+    "2.14.4"
+   ],
+   [
+    "pydantic_core",
+    "2.50.5"
+   ],
+   [
+    "pydantic-settings",
+    "2.16.3"
+   ],
+   [
+    "Pygments",
+    "2.21.0"
+   ],
+   [
+    "PyJWT",
+    "2.15.1"
+   ],
+   [
+    "python-dateutil",
+    "2.9.0.post0"
+   ],
+   [
+    "python-dotenv",
+    "1.2.4"
+   ],
+   [
+    "python-multipart",
+    "0.0.34"
+   ],
+   [
+    "pywin32",
+    "312"
+   ],
+   [
+    "PyYAML",
+    "6.0.4"
+   ],
+   [
+    "questionary",
+    "2.1.1"
+   ],
+   [
+    "referencing",
+    "0.37.0"
+   ],
+   [
+    "regex",
+    "2026.11.25"
+   ],
+   [
+    "requests",
+    "2.34.2"
+   ],
+   [
+    "rich",
+    "15.0.0"
+   ],
+   [
+    "rpds-py",
+    "2026.9.1"
+   ],
+   [
+    "s3transfer",
+    "0.19.3"
+   ],
+   [
+    "safetensors",
+    "0.8.0"
+   ],
+   [
+    "scikit-learn",
+    "1.9.1"
+   ],
+   [
+    "scipy",
+    "1.18.1"
+   ],
+   [
+    "scipy",
+    "1.17.1"
+   ],
+   [
+    "sentence-transformers",
+    "6.3.0"
+   ],
+   [
+    "setuptools",
+    "84.2.1"
+   ],
+   [
+    "shellingham",
+    "1.5.4"
+   ],
+   [
+    "six",
+    "1.17.0"
+   ],
+   [
+    "sniffio",
+    "1.3.1"
+   ],
+   [
+    "sqlite-vec",
+    "0.1.9"
+   ],
+   [
+    "sse-starlette",
+    "3.7.1"
+   ],
+   [
+    "starlette",
+    "1.10.0"
+   ],
+   [
+    "sympy",
+    "1.14.0"
+   ],
+   [
+    "threadpoolctl",
+    "3.8.0"
+   ],
+   [
+    "tiktoken",
+    "0.14.0"
+   ],
+   [
+    "tokenizers",
+    "0.23.3"
+   ],
+   [
+    "tomlkit",
+    "0.15.3"
+   ],
+   [
+    "torch",
+    "2.16.0"
+   ],
+   [
+    "tqdm",
+    "4.70.1"
+   ],
+   [
+    "transformers",
+    "5.27.1"
+   ],
+   [
+    "triton",
+    "3.9.0"
+   ],
+   [
+    "truststore",
+    "0.10.5"
+   ],
+   [
+    "typer",
+    "0.29.3"
+   ],
+   [
+    "typing_extensions",
+    "4.16.0"
+   ],
+   [
+    "typing-inspection",
+    "0.4.5"
+   ],
+   [
+    "urllib3",
+    "2.8.0"
+   ],
+   [
+    "uvicorn",
+    "0.55.0"
+   ],
+   [
+    "watchdog",
+    "7.1.1"
+   ],
+   [
+    "wcwidth",
+    "0.9.5"
+   ],
+   [
+    "yarl",
+    "1.25.1"
+   ],
+   [
+    "zipp",
+    "4.1.2"
+   ]
+  ],
+  "crawl4ai.txt": [
+   [
+    "aiofiles",
+    "25.1.0"
+   ],
+   [
+    "aiohappyeyeballs",
+    "2.7.1"
+   ],
+   [
+    "aiohttp",
+    "3.14.5"
+   ],
+   [
+    "aiosignal",
+    "1.4.0"
+   ],
+   [
+    "aiosqlite",
+    "0.22.1"
+   ],
+   [
+    "alphashape",
+    "1.3.1"
+   ],
+   [
+    "annotated-types",
+    "0.8.0"
+   ],
+   [
+    "anyio",
+    "4.16.0"
+   ],
+   [
+    "attrs",
+    "26.1.0"
+   ],
+   [
+    "beautifulsoup4",
+    "4.15.0"
+   ],
+   [
+    "brotli",
+    "1.2.1"
+   ],
+   [
+    "certifi",
+    "2026.11.20"
+   ],
+   [
+    "cffi",
+    "2.1.1"
+   ],
+   [
+    "chardet",
+    "7.7.0"
+   ],
+   [
+    "charset-normalizer",
+    "3.5.3"
+   ],
+   [
+    "click",
+    "8.5.1"
+   ],
+   [
+    "click-log",
+    "0.4.0"
+   ],
+   [
+    "cloudpickle",
+    "3.1.3"
+   ],
+   [
+    "colorama",
+    "0.4.6"
+   ],
+   [
+    "Crawl4AI",
+    "0.9.5"
+   ],
+   [
+    "cryptography",
+    "50.0.2"
+   ],
+   [
+    "cssselect",
+    "1.6.0"
+   ],
+   [
+    "defusedxml",
+    "0.7.1"
+   ],
+   [
+    "fake-useragent",
+    "2.2.0"
+   ],
+   [
+    "fastuuid",
+    "0.14.0"
+   ],
+   [
+    "filelock",
+    "4.3.2"
+   ],
+   [
+    "frozenlist",
+    "1.8.0"
+   ],
+   [
+    "fsspec",
+    "2026.9.0"
+   ],
+   [
+    "greenlet",
+    "3.5.6"
+   ],
+   [
+    "h11",
+    "0.16.0"
+   ],
+   [
+    "h2",
+    "4.4.1"
+   ],
+   [
+    "hf-xet",
+    "1.8.0"
+   ],
+   [
+    "hpack",
+    "4.2.0"
+   ],
+   [
+    "httpcore",
+    "1.0.9"
+   ],
+   [
+    "httpcore2",
+    "2.16.2"
+   ],
+   [
+    "httpx",
+    "0.29.0"
+   ],
+   [
+    "httpx2",
+    "2.16.2"
+   ],
+   [
+    "huggingface_hub",
+    "2.7.0"
+   ],
+   [
+    "humanize",
+    "4.17.0"
+   ],
+   [
+    "hyperframe",
+    "6.1.0"
+   ],
+   [
+    "idna",
+    "3.20"
+   ],
+   [
+    "importlib_metadata",
+    "10.1.0"
+   ],
+   [
+    "Jinja2",
+    "3.1.6"
+   ],
+   [
+    "jiter",
+    "0.19.0"
+   ],
+   [
+    "joblib",
+    "1.6.0"
+   ],
+   [
+    "jsonschema",
+    "4.26.0"
+   ],
+   [
+    "jsonschema-specifications",
+    "2025.9.1"
+   ],
+   [
+    "lark",
+    "1.3.1"
+   ],
+   [
+    "lxml",
+    "6.2.0"
+   ],
+   [
+    "markdown-it-py",
+    "4.3.0"
+   ],
+   [
+    "MarkupSafe",
+    "3.0.4"
+   ],
+   [
+    "mdurl",
+    "0.1.2"
+   ],
+   [
+    "multidict",
+    "7.2.1"
+   ],
+   [
+    "networkx",
+    "3.7"
+   ],
+   [
+    "networkx",
+    "3.6.1"
+   ],
+   [
+    "nltk",
+    "3.10.4"
+   ],
+   [
+    "numpy",
+    "2.5.5"
+   ],
+   [
+    "numpy",
+    "2.4.6"
+   ],
+   [
+    "openai",
+    "3.60.0"
+   ],
+   [
+    "packaging",
+    "26.4"
+   ],
+   [
+    "patchright",
+    "1.64.4"
+   ],
+   [
+    "pillow",
+    "13.0.0"
+   ],
+   [
+    "playwright",
+    "1.66.0"
+   ],
+   [
+    "playwright-stealth",
+    "2.0.3"
+   ],
+   [
+    "propcache",
+    "0.5.4"
+   ],
+   [
+    "psutil",
+    "7.2.2"
+   ],
+   [
+    "pycparser",
+    "3.12"
+   ],
+   [
+    "pydantic",
+    "2.14.4"
+   ],
+   [
+    "pydantic_core",
+    "2.50.5"
+   ],
+   [
+    "pyee",
+    "14.0.0"
+   ],
+   [
+    "pyee",
+    "13.0.1"
+   ],
+   [
+    "Pygments",
+    "2.21.0"
+   ],
+   [
+    "pyOpenSSL",
+    "26.4.0"
+   ],
+   [
+    "python-dotenv",
+    "1.2.4"
+   ],
+   [
+    "PyYAML",
+    "6.0.4"
+   ],
+   [
+    "rank-bm25",
+    "0.2.2"
+   ],
+   [
+    "referencing",
+    "0.37.0"
+   ],
+   [
+    "regex",
+    "2026.11.25"
+   ],
+   [
+    "requests",
+    "2.34.2"
+   ],
+   [
+    "rich",
+    "15.0.0"
+   ],
+   [
+    "rpds-py",
+    "2026.9.1"
+   ],
+   [
+    "rtree",
+    "1.4.1"
+   ],
+   [
+    "scipy",
+    "1.18.1"
+   ],
+   [
+    "scipy",
+    "1.17.1"
+   ],
+   [
+    "shapely",
+    "2.2.0"
+   ],
+   [
+    "sniffio",
+    "1.3.1"
+   ],
+   [
+    "snowballstemmer",
+    "2.2.0"
+   ],
+   [
+    "soupsieve",
+    "4.1.5"
+   ],
+   [
+    "tiktoken",
+    "0.14.0"
+   ],
+   [
+    "tokenizers",
+    "0.23.3"
+   ],
+   [
+    "tqdm",
+    "4.70.1"
+   ],
+   [
+    "trimesh",
+    "5.2.2"
+   ],
+   [
+    "truststore",
+    "0.10.5"
+   ],
+   [
+    "typing_extensions",
+    "4.16.0"
+   ],
+   [
+    "typing-inspection",
+    "0.4.5"
+   ],
+   [
+    "unclecode-litellm",
+    "1.81.13"
+   ],
+   [
+    "urllib3",
+    "2.8.0"
+   ],
+   [
+    "xxhash",
+    "3.8.2"
+   ],
+   [
+    "yarl",
+    "1.25.1"
+   ],
+   [
+    "zipp",
+    "4.1.2"
+   ]
+  ],
+  "dev-hf.txt": [
+   [
+    "annotated-doc",
+    "0.0.7"
+   ],
+   [
+    "anyio",
+    "4.16.0"
+   ],
+   [
+    "ast_serialize",
+    "0.13.1"
+   ],
+   [
+    "click",
+    "8.5.1"
+   ],
+   [
+    "colorama",
+    "0.4.6"
+   ],
+   [
+    "coverage",
+    "7.18.0"
+   ],
+   [
+    "cuda-bindings",
+    "13.5.1"
+   ],
+   [
+    "cuda-pathfinder",
+    "1.9.1"
+   ],
+   [
+    "cuda-toolkit",
+    "13.2.2"
+   ],
+   [
+    "filelock",
+    "4.3.2"
+   ],
+   [
+    "fsspec",
+    "2026.9.0"
+   ],
+   [
+    "h11",
+    "0.16.0"
+   ],
+   [
+    "hf-xet",
+    "1.8.0"
+   ],
+   [
+    "httpcore2",
+    "2.16.2"
+   ],
+   [
+    "httpx2",
+    "2.16.2"
+   ],
+   [
+    "huggingface_hub",
+    "2.7.0"
+   ],
+   [
+    "hypothesis",
+    "6.170.29"
+   ],
+   [
+    "idna",
+    "3.20"
+   ],
+   [
+    "iniconfig",
+    "2.3.1"
+   ],
+   [
+    "Jinja2",
+    "3.1.6"
+   ],
+   [
+    "kernels",
+    "0.19.3"
+   ],
+   [
+    "librt",
+    "0.17.0"
+   ],
+   [
+    "markdown-it-py",
+    "4.3.0"
+   ],
+   [
+    "MarkupSafe",
+    "3.0.4"
+   ],
+   [
+    "mdurl",
+    "0.1.2"
+   ],
+   [
+    "mpmath",
+    "1.3.0"
+   ],
+   [
+    "mypy",
+    "2.4.1"
+   ],
+   [
+    "mypy_extensions",
+    "1.2.0"
+   ],
+   [
+    "networkx",
+    "3.7"
+   ],
+   [
+    "networkx",
+    "3.6.1"
+   ],
+   [
+    "numpy",
+    "2.5.5"
+   ],
+   [
+    "numpy",
+    "2.4.6"
+   ],
+   [
+    "nvidia-cublas",
+    "13.4.3.11"
+   ],
+   [
+    "nvidia-cuda-cccl",
+    "13.3.5.0.6"
+   ],
+   [
+    "nvidia-cuda-cupti",
+    "13.2.86"
+   ],
+   [
+    "nvidia-cuda-nvrtc",
+    "13.2.86"
+   ],
+   [
+    "nvidia-cuda-runtime",
+    "13.2.86"
+   ],
+   [
+    "nvidia-cudnn-cu13",
+    "9.28.1.4"
+   ],
+   [
+    "nvidia-cufft",
+    "12.2.0.57"
+   ],
+   [
+    "nvidia-cufile",
+    "1.17.1.22"
+   ],
+   [
+    "nvidia-cusolver",
+    "12.2.0.11"
+   ],
+   [
+    "nvidia-cusparse",
+    "12.7.10.12"
+   ],
+   [
+    "nvidia-cusparselt-cu13",
+    "0.8.1.post1"
+   ],
+   [
+    "nvidia-nccl-cu13",
+    "2.32.3"
+   ],
+   [
+    "nvidia-nvjitlink",
+    "13.5.79"
+   ],
+   [
+    "nvidia-nvshmem-cu13",
+    "3.8.0"
+   ],
+   [
+    "nvidia-nvtx",
+    "13.2.86"
+   ],
+   [
+    "packaging",
+    "26.4"
+   ],
+   [
+    "pathspec",
+    "1.1.1"
+   ],
+   [
+    "pluggy",
+    "1.7.0"
+   ],
+   [
+    "Pygments",
+    "2.21.0"
+   ],
+   [
+    "pytest",
+    "9.2.0"
+   ],
+   [
+    "PyYAML",
+    "6.0.4"
+   ],
+   [
+    "regex",
+    "2026.11.25"
+   ],
+   [
+    "rich",
+    "15.0.0"
+   ],
+   [
+    "ruff",
+    "0.17.7"
+   ],
+   [
+    "safetensors",
+    "0.8.0"
+   ],
+   [
+    "setuptools",
+    "84.2.1"
+   ],
+   [
+    "shellingham",
+    "1.5.4"
+   ],
+   [
+    "sortedcontainers",
+    "2.4.0"
+   ],
+   [
+    "sympy",
+    "1.14.0"
+   ],
+   [
+    "tokenizers",
+    "0.23.3"
+   ],
+   [
+    "tomlkit",
+    "0.15.3"
+   ],
+   [
+    "torch",
+    "2.16.0"
+   ],
+   [
+    "tqdm",
+    "4.70.1"
+   ],
+   [
+    "transformers",
+    "5.27.1"
+   ],
+   [
+    "triton",
+    "3.9.0"
+   ],
+   [
+    "truststore",
+    "0.10.5"
+   ],
+   [
+    "typer",
+    "0.27.3"
+   ],
+   [
+    "typing_extensions",
+    "4.16.0"
+   ]
+  ],
+  "dev.txt": [
+   [
+    "ast_serialize",
+    "0.13.1"
+   ],
+   [
+    "colorama",
+    "0.4.6"
+   ],
+   [
+    "coverage",
+    "7.18.0"
+   ],
+   [
+    "hypothesis",
+    "6.170.29"
+   ],
+   [
+    "iniconfig",
+    "2.3.1"
+   ],
+   [
+    "librt",
+    "0.17.0"
+   ],
+   [
+    "mypy",
+    "2.4.1"
+   ],
+   [
+    "mypy_extensions",
+    "1.2.0"
+   ],
+   [
+    "packaging",
+    "26.4"
+   ],
+   [
+    "pathspec",
+    "1.1.1"
+   ],
+   [
+    "pluggy",
+    "1.7.0"
+   ],
+   [
+    "Pygments",
+    "2.21.0"
+   ],
+   [
+    "pytest",
+    "9.2.0"
+   ],
+   [
+    "ruff",
+    "0.17.7"
+   ],
+   [
+    "sortedcontainers",
+    "2.4.0"
+   ],
+   [
+    "typing_extensions",
+    "4.16.0"
+   ]
+  ],
+  "fuzz.txt": [
+   [
+    "atheris",
+    "3.1.0"
+   ]
+  ],
+  "pip-setuptools.txt": [
+   [
+    "pip",
+    "26.3"
+   ],
+   [
+    "setuptools",
+    "84.2.1"
+   ]
+  ],
+  "pip.txt": [
+   [
+    "pip",
+    "26.3"
+   ]
+  ],
+  "zizmor.txt": [
+   [
+    "zizmor",
+    "1.33.1"
+   ]
+  ]
+ },
+ "markers": {
+  "model_protocol_lab/backends.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B615"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B615"
+    ]
+   ]
+  ],
+  "model_protocol_lab/boundary_audit.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ]
+  ],
+  "model_protocol_lab/cacheprofile.py": [
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ]
+  ],
+  "model_protocol_lab/choiceaudit.py": [
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ]
+  ],
+  "model_protocol_lab/cli.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B615"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B615"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B615"
+    ]
+   ]
+  ],
+  "model_protocol_lab/collision.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ]
+  ],
+  "model_protocol_lab/compatibilityform.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ]
+  ],
+  "model_protocol_lab/confidence.py": [
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ]
+  ],
+  "model_protocol_lab/confusableskeleton.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ]
+  ],
+  "model_protocol_lab/core.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ]
+  ],
+  "model_protocol_lab/debug.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B615"
+    ]
+   ]
+  ],
+  "model_protocol_lab/deliforge.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ]
+  ],
+  "model_protocol_lab/determinism.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ]
+  ],
+  "model_protocol_lab/diffbackends.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ]
+  ],
+  "model_protocol_lab/diffreports_core.py": [
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B405"
+    ]
+   ]
+  ],
+  "model_protocol_lab/diffreports_forms.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ]
+  ],
+  "model_protocol_lab/diffreports_probes.py": [
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ]
+  ],
+  "model_protocol_lab/diffreports_runlevel.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ]
+  ],
+  "model_protocol_lab/diffreports_text.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B311"
+    ]
+   ]
+  ],
+  "model_protocol_lab/doctor.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B615"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B615"
+    ]
+   ]
+  ],
+  "model_protocol_lab/enumerationconvention.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ]
+  ],
+  "model_protocol_lab/experiments_core.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ]
+  ],
+  "model_protocol_lab/experiments_forms.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ]
+  ],
+  "model_protocol_lab/experiments_probes.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ]
+  ],
+  "model_protocol_lab/experiments_runlevel.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ]
+  ],
+  "model_protocol_lab/experiments_text.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ]
+  ],
+  "model_protocol_lab/fixturefuzz.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ]
+  ],
+  "model_protocol_lab/healing.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ]
+  ],
+  "model_protocol_lab/invisiblechars.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ]
+  ],
+  "model_protocol_lab/mcp_server.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ]
+  ],
+  "model_protocol_lab/multiturn.py": [
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ]
+  ],
+  "model_protocol_lab/needle.py": [
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ]
+  ],
+  "model_protocol_lab/numform.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ]
+  ],
+  "model_protocol_lab/perturbation.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B311"
+    ]
+   ]
+  ],
+  "model_protocol_lab/position.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B311"
+    ]
+   ]
+  ],
+  "model_protocol_lab/precision.py": [
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ]
+  ],
+  "model_protocol_lab/prunesweep.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ]
+  ],
+  "model_protocol_lab/recordnotation.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B311"
+    ]
+   ]
+  ],
+  "model_protocol_lab/render_worker.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S603"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B404"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B603"
+    ]
+   ]
+  ],
+  "model_protocol_lab/scoring.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ]
+  ],
+  "model_protocol_lab/servingbackends.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S310"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B615"
+    ]
+   ]
+  ],
+  "model_protocol_lab/surfacenoise.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B615"
+    ]
+   ]
+  ],
+  "model_protocol_lab/template_audit.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S701"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B701"
+    ]
+   ]
+  ],
+  "model_protocol_lab/template_contract.py": [
+   [
+    ":nosec",
+    [
+     "B615"
+    ]
+   ]
+  ],
+  "model_protocol_lab/typographicemphasis.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ]
+  ],
+  "model_protocol_lab/verify.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ]
+  ],
+  "tests/_blocked_collect.py": [
+   [
+    ":noqa",
+    [
+     "ANN001",
+     "ANN202"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "ANN202"
+    ]
+   ]
+  ],
+  "tests/_mutation_gate.py": [
+   [
+    ":noqa",
+    [
+     "S314"
+    ]
+   ]
+  ],
+  "tests/test_a5_probe_table.py": [
+   [
+    ":noqa",
+    [
+     "ANN001",
+     "ANN202"
+    ]
+   ]
+  ],
+  "tests/test_ci_portability_guard.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ]
+  ],
+  "tests/test_cycle1.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle105_optional_dependency_audit.py": [
+   [
+    ":noqa",
+    [
+     "ANN001",
+     "ANN202"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "F401"
+    ]
+   ]
+  ],
+  "tests/test_cycle10_security.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ]
+  ],
+  "tests/test_cycle127_flip_attribution_audit.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle144_perturbation.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B311"
+    ]
+   ]
+  ],
+  "tests/test_cycle145_wave2_hardening.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle146_token_healing.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle147_hierarchy.py": [
+   [
+    ":noqa",
+    [
+     "E501"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E501"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E501"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E501"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle148_prefill.py": [
+   [
+    ":noqa",
+    [
+     "E501"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E501"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle149_portfolio.py": [
+   [
+    ":noqa",
+    [
+     "E501"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E501"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E501"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E501"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle14_hfstop.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle14_holdback.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle14_scoring_verify.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "SLF001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "SLF001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "SLF001"
+    ]
+   ]
+  ],
+  "tests/test_cycle14_sglang_verify.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle150_synthhistory.py": [
+   [
+    ":noqa",
+    [
+     "E501"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E501"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle153_batchinv.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle154_position.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle155_stopcause.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle156_wscanonical.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle157_structured.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle159_deliforge.py": [
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle15_budget_frontier.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle15_divergence_verify.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle160_fewshot.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle162_faketurn.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle163_toolcall.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle164_verbosity.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle168_cacheprofile.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle16_stop_matrix_verify.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle172_fixturefuzz.py": [
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ]
+  ],
+  "tests/test_cycle173_determinism.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "SLF001"
+    ]
+   ]
+  ],
+  "tests/test_cycle179_cli_dispatch.py": [
+   [
+    ":noqa",
+    [
+     "ANN001",
+     "ANN202"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "ANN001",
+     "ANN202"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "ANN001",
+     "ANN202"
+    ]
+   ]
+  ],
+  "tests/test_cycle17_sensitivity_sweep_verify.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle180_scorerlens.py": [
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ]
+  ],
+  "tests/test_cycle181_aliasing.py": [
+   [
+    ":noqa",
+    [
+     "ANN001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "ANN001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "ANN001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "ANN001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "ANN001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "ANN001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "ANN001",
+     "ANN202"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "ANN001",
+     "ANN202"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle182_templateprobe.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle184_distraction.py": [
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ]
+  ],
+  "tests/test_cycle18_logprob_diagnostic_verify.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle190_numform_f3.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ]
+  ],
+  "tests/test_cycle192_batchpath.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ]
+  ],
+  "tests/test_cycle195_choiceaudit.py": [
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ]
+  ],
+  "tests/test_cycle19_failure_taxonomy_verify.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle201_readiness.py": [
+   [
+    ":noqa",
+    [
+     "SLF001"
+    ]
+   ]
+  ],
+  "tests/test_cycle204_density.py": [
+   [
+    ":noqa",
+    [
+     "ANN202"
+    ]
+   ]
+  ],
+  "tests/test_cycle205_fieldorder.py": [
+   [
+    ":noqa",
+    [
+     "ANN202"
+    ]
+   ]
+  ],
+  "tests/test_cycle206_depth.py": [
+   [
+    ":noqa",
+    [
+     "ANN001",
+     "ANN202"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "ANN001",
+     "ANN202"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "ANN001",
+     "ANN202"
+    ]
+   ]
+  ],
+  "tests/test_cycle20_evaluate_verify.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle212_negation.py": [
+   [
+    ":noqa",
+    [
+     "F401"
+    ]
+   ]
+  ],
+  "tests/test_cycle216_corrections.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ]
+  ],
+  "tests/test_cycle218_instructiondistance.py": [
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ]
+  ],
+  "tests/test_cycle21_run_experiment_verify.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle221_recordnotation.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B311"
+    ]
+   ]
+  ],
+  "tests/test_cycle223_invisiblechars.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle224_confusableskeleton.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle227_findings.py": [
+   [
+    ":noqa",
+    [
+     "ANN001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "ANN001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "ANN001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "ANN001",
+     "ANN202"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "ANN001",
+     "ANN202"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "ANN001",
+     "ANN202"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "ANN001",
+     "ANN202"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "ANN001",
+     "ANN202"
+    ]
+   ]
+  ],
+  "tests/test_cycle228_package_fixes.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle22_reporting_verify.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle231_compatibilityform.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle233_enumerationconvention.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle237_typographicemphasis.py": [
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle23_debug_helpers_verify.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle243_serving_backends.py": [
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "N802"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "N802"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle24_leak_sweep.py": [
+   [
+    ":noqa",
+    [
+     "N802"
+    ]
+   ]
+  ],
+  "tests/test_cycle25_doctor_assets_verify.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001",
+     "S112"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "F401"
+    ]
+   ]
+  ],
+  "tests/test_cycle27_diffreports_verify.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle291_wave19_fence.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ]
+  ],
+  "tests/test_cycle299_wave20_fence.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ]
+  ],
+  "tests/test_cycle29_fixtures_verify.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle3.py": [
+   [
+    ":noqa",
+    [
+     "F401"
+    ]
+   ]
+  ],
+  "tests/test_cycle30_datasets_verify.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle32_core_verify.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S108"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle33_reporting_verify.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle34_experiments_verify.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E501"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E501"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle35_backends_verify.py": [
+   [
+    ":noqa",
+    [
+     "B018"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle37_diffbackends_verify.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S108"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S603"
+    ]
+   ]
+  ],
+  "tests/test_cycle38_scoring_verify.py": [
+   [
+    ":noqa",
+    [
+     "ANN001",
+     "ANN202"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "ANN001",
+     "ANN202"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "ANN001",
+     "ANN202"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "ANN003"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle39_catalog_integrity.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle40_doctor_verify.py": [
+   [
+    ":noqa",
+    [
+     "ANN001",
+     "ANN202"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "ANN001",
+     "ANN202"
+    ]
+   ]
+  ],
+  "tests/test_cycle41_api_surface_verify.py": [
+   [
+    ":noqa",
+    [
+     "F401"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "F401"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S108"
+    ]
+   ]
+  ],
+  "tests/test_cycle42_core_helpers_verify.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S108"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle43_leak_sweep.py": [
+   [
+    ":noqa",
+    [
+     "N802"
+    ]
+   ]
+  ],
+  "tests/test_cycle44_validation_audit.py": [
+   [
+    ":noqa",
+    [
+     "F401"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ]
+  ],
+  "tests/test_cycle45_run_experiment_audit.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle46_docs_accuracy_audit.py": [
+   [
+    ":noqa",
+    [
+     "SLF001"
+    ]
+   ]
+  ],
+  "tests/test_cycle48_evidence_leak_sweep3.py": [
+   [
+    ":noqa",
+    [
+     "N802"
+    ]
+   ]
+  ],
+  "tests/test_cycle49_logprob_numerics_audit.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle50_stop_emulation_adversarial.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle55_evaluate_audit.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle56_sensitivity_sweep_audit.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle57_budget_frontier_audit.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle59_boundary_portability_audit.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle60_concurrency_robustness.py": [
+   [
+    ":noqa",
+    [
+     "S603"
+    ]
+   ]
+  ],
+  "tests/test_cycle62_doctor_portability_audit.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle63_heldout_separation_audit.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle64_cli_surface_audit.py": [
+   [
+    ":noqa",
+    [
+     "F401"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "PLC0415"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "PLC0415"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "PLC0415"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "PLC0415"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "SLF001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "SLF001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "SLF001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "SLF001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "SLF001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "SLF001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "SLF001"
+    ]
+   ]
+  ],
+  "tests/test_cycle67_diffreports_audit.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E731"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B311"
+    ]
+   ]
+  ],
+  "tests/test_cycle72_doctor_integration_audit.py": [
+   [
+    ":noqa",
+    [
+     "ANN003"
+    ]
+   ]
+  ],
+  "tests/test_cycle73_diffbackends_audit.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle76_scoring_semantics_audit.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_cycle77_classification_taxonomy_audit.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ]
+  ],
+  "tests/test_cycle81_localhf_backend_audit.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ]
+  ],
+  "tests/test_cycle83_cli_wiring_audit.py": [
+   [
+    ":noqa",
+    [
+     "SLF001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "SLF001"
+    ]
+   ]
+  ],
+  "tests/test_cycle87_docs_coherence_audit.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S603"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S603"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "SLF001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "SLF001"
+    ]
+   ]
+  ],
+  "tests/test_cycle88_parser_hostile_properties.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ]
+  ],
+  "tests/test_cycle8_selection.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ]
+  ],
+  "tests/test_cycle91_hostile_backend_audit.py": [
+   [
+    ":noqa",
+    [
+     "ANN401"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "F841"
+    ]
+   ]
+  ],
+  "tests/test_cycle9_diagnostics.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ]
+  ],
+  "tests/test_hardening.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S103"
+    ]
+   ]
+  ],
+  "tests/test_w2_input_boundary.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ]
+  ],
+  "tests/test_w2_negation.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ]
+  ],
+  "tests/test_w2_projection.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ]
+  ],
+  "tests/test_w2_section_states.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ]
+  ],
+  "tests/test_w2_wave10.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ]
+  ],
+  "tests/test_w4_cache_trie.py": [
+   [
+    ":noqa",
+    [
+     "S311"
+    ]
+   ]
+  ],
+  "tests/test_w4_cancellation.py": [
+   [
+    ":noqa",
+    [
+     "F401"
+    ]
+   ]
+  ],
+  "tests/test_w4_progress_resume.py": [
+   [
+    ":noqa",
+    [
+     "F401"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "F401"
+    ]
+   ]
+  ],
+  "tests/test_w5_artifact_manifest.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ]
+  ],
+  "tests/test_w5_artifact_smoke.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ]
+  ],
+  "tests/test_w5_rebuild_check.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ]
+  ],
+  "tests/test_w5_sdist_scope.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ]
+   ]
+  ],
+  "tests/test_w7_marker_census.py": [
+   [
+    ":noqa",
+    [
+     "F401"
+    ]
+   ],
+   [
+    ":nosec",
+    []
+   ],
+   [
+    ":nosec",
+    []
+   ],
+   [
+    ":nosec",
+    []
+   ],
+   [
+    ":nosec",
+    []
+   ],
+   [
+    ":nosec",
+    [
+     "B603"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B603"
+    ]
+   ],
+   [
+    "flake8:noqa",
+    []
+   ],
+   [
+    "flake8:noqa",
+    []
+   ],
+   [
+    "flake8:noqa",
+    [
+     "F401"
+    ]
+   ],
+   [
+    "ruff:noqa",
+    []
+   ],
+   [
+    "ruff:noqa",
+    []
+   ],
+   [
+    "ruff:noqa",
+    []
+   ],
+   [
+    "ruff:noqa",
+    []
+   ],
+   [
+    "ruff:noqa",
+    [
+     "F401"
+    ]
+   ]
+  ],
+  "tests/test_w7_r4_gate.py": [
+   [
+    ":noqa",
+    [
+     "S314"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S314"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S314"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S314"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S314"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S314"
+    ]
+   ]
+  ],
+  "tests/test_wave21_specials_parity.py": [
+   [
+    ":noqa",
+    [
+     "F401"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "F401"
+    ]
+   ]
+  ],
+  "tests/test_wave21_wiring_pins.py": [
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S108"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S108"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S108"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S108"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B404"
+    ]
+   ]
+  ],
+  "tools/artifact_manifest.py": [
+   [
+    ":noqa",
+    [
+     "S310"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S310"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B310"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B404"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B603"
+    ]
+   ]
+  ],
+  "tools/artifact_smoke.py": [
+   [
+    ":nosec",
+    [
+     "B404"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B603"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B603"
+    ]
+   ]
+  ],
+  "tools/cocoindex_agent_search.py": [
+   [
+    ":nosec",
+    [
+     "B404"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B603"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B603"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B603"
+    ]
+   ]
+  ],
+  "tools/coverage_gate.py": [
+   [
+    ":nosec",
+    [
+     "B404"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B603"
+    ]
+   ]
+  ],
+  "tools/crawl4ai_tool.py": [
+   [
+    ":nosec",
+    [
+     "B404"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B603"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B603"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B603"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B603"
+    ]
+   ]
+  ],
+  "tools/findings_guard.py": [
+   [
+    ":nosec",
+    [
+     "B404"
+    ]
+   ]
+  ],
+  "tools/local_ci.py": [
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B404"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B603"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B603"
+    ]
+   ]
+  ],
+  "tools/lock_hash_truth.py": [
+   [
+    ":noqa",
+    [
+     "S310"
+    ]
+   ],
+   [
+    ":noqa",
+    [
+     "S310"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B310"
+    ]
+   ]
+  ],
+  "tools/native_precision_check.py": [
+   [
+    ":nosec",
+    [
+     "B404"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B603"
+    ]
+   ]
+  ],
+  "tools/release_build.py": [
+   [
+    ":nosec",
+    [
+     "B404"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B603"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B603"
+    ]
+   ]
+  ],
+  "tools/release_policy.py": [
+   [
+    ":noqa",
+    [
+     "S310"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ]
+   ]
+  ],
+  "tools/sdist_scope.py": [
+   [
+    ":noqa",
+    [
+     "S314"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B314"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B404"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B405"
+    ]
+   ],
+   [
+    ":nosec",
+    [
+     "B603"
+    ]
+   ]
+  ]
+ },
+ "pyproject": {
+  "build-system": {
+   "build-backend": "setuptools.build_meta",
+   "requires": [
+    "setuptools==84.2.1"
+   ]
+  },
+  "project": {
+   "classifiers": [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed"
+   ],
+   "dependencies": [],
+   "description": "Local conversation protocol experiments with held-out evidence",
+   "keywords": [
+    "llm",
+    "evaluation",
+    "tokenizer",
+    "chat-template",
+    "experiment"
+   ],
+   "license": "MIT",
+   "license-files": [
+    "LICEN[CS]E*"
+   ],
+   "maintainers": [
+    {
+     "name": "Stratos"
+    }
+   ],
+   "name": "model-protocol-lab",
+   "optional-dependencies": {
+    "dev": [
+     "ruff>=0.17.7",
+     "mypy>=2.4.1",
+     "coverage>=7.17.0",
+     "hypothesis>=6.170.14",
+     "pytest>=9.2.0"
+    ],
+    "hf": [
+     "torch>=2.6,<3",
+     "transformers>=4.57.1,<6",
+     "safetensors>=0.6",
+     "jinja2>=3.1.6"
+    ],
+    "serve": [
+     "vllm==0.33.0"
+    ]
+   },
+   "readme": "README.md",
+   "requires-python": ">=3.11",
+   "scripts": {
+    "model-protocol-lab": "model_protocol_lab.cli:console_main",
+    "model-protocol-lab-mcp": "model_protocol_lab.mcp_server:serve"
+   },
+   "urls": {
+    "Changelog": "https://github.com/strmt7/model-protocol-lab/blob/main/CHANGELOG.md",
+    "Homepage": "https://github.com/strmt7/model-protocol-lab",
+    "Issues": "https://github.com/strmt7/model-protocol-lab/issues",
+    "Repository": "https://github.com/strmt7/model-protocol-lab"
+   },
+   "version": "0.2.0"
+  },
+  "tool": {
+   "coverage": {
+    "report": {
+     "show_missing": true,
+     "skip_covered": false
+    },
+    "run": {
+     "branch": true,
+     "source": [
+      "model_protocol_lab"
+     ]
+    }
+   },
+   "mypy": {
+    "overrides": [
+     {
+      "ignore_missing_imports": true,
+      "module": [
+       "torch",
+       "transformers",
+       "tokenizers",
+       "tokenizers.*",
+       "jinja2",
+       "vllm",
+       "vllm.*",
+       "crawl4ai"
+      ]
+     }
+    ],
+    "python_version": "3.11",
+    "show_error_codes": true,
+    "strict": true,
+    "warn_redundant_casts": true,
+    "warn_return_any": true,
+    "warn_unused_configs": true
+   },
+   "pytest": {
+    "ini_options": {
+     "markers": [
+      "hf: requires the .[hf] extra (top-level torch/transformers import); see tests/test_layers.json",
+      "posix: requires POSIX (resource/RLIMIT/SIGALRM semantics); see tests/test_layers.json"
+     ]
+    }
+   },
+   "ruff": {
+    "format": {
+     "quote-style": "double"
+    },
+    "line-length": 100,
+    "lint": {
+     "per-file-ignores": {
+      "tests/*": [
+       "S101",
+       "S105",
+       "S106",
+       "S603"
+      ],
+      "tools/*": [
+       "S603",
+       "S607"
+      ]
+     },
+     "select": [
+      "E",
+      "F",
+      "I",
+      "B",
+      "C4",
+      "S",
+      "SIM",
+      "BLE",
+      "UP"
+     ]
+    },
+    "target-version": "py311"
+   },
+   "setuptools": {
+    "packages": {
+     "find": {
+      "exclude": [
+       "tests*",
+       "docs*",
+       "examples*"
+      ],
+      "include": [
+       "model_protocol_lab*"
+      ]
+     }
+    }
+   }
+  }
+ },
+ "yaml": {
+  ".github/ISSUE_TEMPLATE/bug_report.yml": {
+   "body": [
+    {
+     "attributes": {
+      "description": "Package version (`python -c \"import model_protocol_lab; print(model_protocol_lab.__version__)\"`)",
+      "label": "Version",
+      "placeholder": "e.g. 0.1.0, or the git commit for an unreleased checkout"
+     },
+     "id": "version",
+     "type": "input",
+     "validations": {
+      "required": true
+     }
+    },
+    {
+     "attributes": {
+      "description": "Output of `python --version`",
+      "label": "Python version",
+      "placeholder": "3.12.3"
+     },
+     "id": "python",
+     "type": "input",
+     "validations": {
+      "required": true
+     }
+    },
+    {
+     "attributes": {
+      "description": "The exact command, with placeholder paths (do not paste secrets or private prompts)",
+      "label": "Command run",
+      "placeholder": "python -m model_protocol_lab run --model ... --dataset ... --family chatml --boundary-ids ... --output ..."
+     },
+     "id": "command",
+     "type": "textarea",
+     "validations": {
+      "required": true
+     }
+    },
+    {
+     "attributes": {
+      "description": "What the docs (README, USAGE.md, VALIDATION.md) led you to expect",
+      "label": "What you expected"
+     },
+     "id": "expected",
+     "type": "textarea",
+     "validations": {
+      "required": true
+     }
+    },
+    {
+     "attributes": {
+      "description": "Full error output or the unexpected behavior",
+      "label": "What happened instead"
+     },
+     "id": "actual",
+     "type": "textarea",
+     "validations": {
+      "required": true
+     }
+    },
+    {
+     "attributes": {
+      "label": "Checks",
+      "options": [
+       {
+        "label": "I ran `python -m model_protocol_lab doctor` on the inputs where applicable and include its verdict below"
+       },
+       {
+        "label": "I have not attached model weights, credentials, or private prompts"
+       }
+      ]
+     },
+     "id": "checks",
+     "type": "checkboxes"
+    }
+   ],
+   "description": "Something behaved differently than documented",
+   "labels": [
+    "bug"
+   ],
+   "name": "Bug report"
+  },
+  ".github/ISSUE_TEMPLATE/config.yml": {
+   "blank_issues_enabled": false,
+   "contact_links": [
+    {
+     "about": "Check whether your question is already answered.",
+     "name": "Frequently asked questions",
+     "url": "https://github.com/strmt7/model-protocol-lab/blob/main/docs/FAQ.md"
+    },
+    {
+     "about": "Full command, flag and output contracts.",
+     "name": "Usage documentation",
+     "url": "https://github.com/strmt7/model-protocol-lab/blob/main/docs/USAGE.md"
+    },
+    {
+     "about": "Private vulnerability reporting. Reports are visible only to the maintainer until a fix ships \u2014 never file security defects as public issues.",
+     "name": "Report a security vulnerability (private)",
+     "url": "https://github.com/strmt7/model-protocol-lab/security/advisories/new"
+    }
+   ]
+  },
+  ".github/ISSUE_TEMPLATE/feature_request.yml": {
+   "body": [
+    {
+     "attributes": {
+      "description": "What experiment can you not run today, and why does it matter?",
+      "label": "Problem"
+     },
+     "id": "problem",
+     "type": "textarea",
+     "validations": {
+      "required": true
+     }
+    },
+    {
+     "attributes": {
+      "description": "The smallest change that would solve it",
+      "label": "Proposal"
+     },
+     "id": "proposal",
+     "type": "textarea",
+     "validations": {
+      "required": true
+     }
+    },
+    {
+     "attributes": {
+      "description": "The lab's guarantees are load-bearing; confirm your proposal respects them",
+      "label": "Design constraints",
+      "options": [
+       {
+        "label": "No model downloads and no remote code execution by the adapter"
+       },
+       {
+        "label": "Local-only outputs; raw evidence stays opt-in"
+       },
+       {
+        "label": "Deterministic, byte-identical reports for identical inputs"
+       },
+       {
+        "label": "The conservative selection rule (abstain on ties/failures) is preserved, or the proposal explains why it should change"
+       }
+      ]
+     },
+     "id": "constraints",
+     "type": "checkboxes"
+    }
+   ],
+   "description": "Propose a change to the lab's behavior or scope",
+   "labels": [
+    "enhancement"
+   ],
+   "name": "Feature request"
+  },
+  ".github/dependabot.yml": {
+   "updates": [
+    {
+     "cooldown": {
+      "default-days": 7
+     },
+     "directory": "/",
+     "groups": {
+      "minor-patch": {
+       "exclude-patterns": [
+        "vllm"
+       ],
+       "patterns": [
+        "*"
+       ],
+       "update-types": [
+        "minor",
+        "patch"
+       ]
+      }
+     },
+     "package-ecosystem": "pip",
+     "schedule": {
+      "interval": "weekly"
+     }
+    },
+    {
+     "cooldown": {
+      "default-days": 7
+     },
+     "directory": "/tools/requirements",
+     "groups": {
+      "browser-runtime": {
+       "patterns": [
+        "crawl4ai",
+        "playwright",
+        "patchright",
+        "beautifulsoup4",
+        "soupsieve"
+       ],
+       "update-types": [
+        "minor",
+        "patch"
+       ]
+      },
+      "cocoindex-runtime": {
+       "patterns": [
+        "cocoindex",
+        "cocoindex-code",
+        "litellm"
+       ],
+       "update-types": [
+        "minor",
+        "patch"
+       ]
+      },
+      "minor-patch": {
+       "patterns": [
+        "*"
+       ],
+       "update-types": [
+        "minor",
+        "patch"
+       ]
+      },
+      "python-cli": {
+       "patterns": [
+        "typer",
+        "pydantic",
+        "pydantic-core",
+        "annotated-types"
+       ],
+       "update-types": [
+        "minor",
+        "patch"
+       ]
+      },
+      "torch-runtime": {
+       "patterns": [
+        "torch",
+        "triton",
+        "cuda-*",
+        "nvidia-*",
+        "sympy",
+        "mpmath"
+       ],
+       "update-types": [
+        "minor",
+        "patch"
+       ]
+      },
+      "transformers-runtime": {
+       "patterns": [
+        "transformers",
+        "tokenizers",
+        "huggingface-hub",
+        "safetensors",
+        "accelerate",
+        "numpy"
+       ],
+       "update-types": [
+        "minor",
+        "patch"
+       ]
+      }
+     },
+     "package-ecosystem": "pip",
+     "schedule": {
+      "interval": "weekly"
+     }
+    },
+    {
+     "cooldown": {
+      "default-days": 7
+     },
+     "directory": "/",
+     "groups": {
+      "actions": {
+       "patterns": [
+        "*"
+       ]
+      }
+     },
+     "package-ecosystem": "github-actions",
+     "schedule": {
+      "interval": "weekly"
+     }
+    },
+    {
+     "cooldown": {
+      "default-days": 7
+     },
+     "directory": "/",
+     "groups": {
+      "pre-commit": {
+       "patterns": [
+        "*"
+       ]
+      }
+     },
+     "package-ecosystem": "pre-commit",
+     "schedule": {
+      "interval": "weekly"
+     }
+    }
+   ],
+   "version": 2
+  },
+  ".github/workflows/ci.yml": {
+   "True": {
+    "pull_request": null,
+    "push": {
+     "branches": [
+      "main"
+     ]
+    },
+    "schedule": [
+     {
+      "cron": "0 6 * * 1"
+     }
+    ],
+    "workflow_dispatch": null
+   },
+   "concurrency": {
+    "cancel-in-progress": true,
+    "group": "${{ github.workflow }}-${{ github.ref }}-${{ github.sha }}"
+   },
+   "jobs": {
+    "package": {
+     "name": "build and twine check",
+     "runs-on": "ubuntu-latest",
+     "steps": [
+      {
+       "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+       "with": {
+        "persist-credentials": false
+       }
+      },
+      {
+       "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+       "with": {
+        "cache": "pip",
+        "cache-dependency-path": "pyproject.toml",
+        "python-version": "3.12"
+       }
+      },
+      {
+       "run": "python -m pip install --require-hashes -r tools/requirements/pip.txt"
+      },
+      {
+       "run": "python -m pip install --require-hashes -r tools/requirements/pip-setuptools.txt"
+      },
+      {
+       "run": "pip install --require-hashes -r tools/requirements/build.txt"
+      },
+      {
+       "run": "python -m build --no-isolation"
+      },
+      {
+       "run": "twine check dist/*"
+      }
+     ],
+     "timeout-minutes": 30
+    },
+    "security": {
+     "name": "dependency and static security audit",
+     "runs-on": "ubuntu-latest",
+     "steps": [
+      {
+       "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+       "with": {
+        "persist-credentials": false
+       }
+      },
+      {
+       "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+       "with": {
+        "cache": "pip",
+        "cache-dependency-path": "pyproject.toml",
+        "python-version": "3.12"
+       }
+      },
+      {
+       "run": "python -m pip install --require-hashes -r tools/requirements/pip.txt"
+      },
+      {
+       "run": "python -m pip install --require-hashes -r tools/requirements/pip-setuptools.txt"
+      },
+      {
+       "run": "pip install --require-hashes -r tools/requirements/dev-hf.txt"
+      },
+      {
+       "run": "pip install --no-deps -e ."
+      },
+      {
+       "run": "pip install --require-hashes -r tools/requirements/audit.txt"
+      },
+      {
+       "run": "pip-audit --desc"
+      },
+      {
+       "run": "python tools/lock_hash_truth.py --check"
+      },
+      {
+       "run": "bandit -r model_protocol_lab/ -q"
+      },
+      {
+       "run": "bandit -r tools -q"
+      }
+     ],
+     "timeout-minutes": 30
+    },
+    "static": {
+     "name": "lint and typecheck (no optional deps)",
+     "runs-on": "ubuntu-latest",
+     "steps": [
+      {
+       "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+       "with": {
+        "persist-credentials": false
+       }
+      },
+      {
+       "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+       "with": {
+        "cache": "pip",
+        "cache-dependency-path": "pyproject.toml",
+        "python-version": "3.12"
+       }
+      },
+      {
+       "run": "python -m pip install --require-hashes -r tools/requirements/pip.txt"
+      },
+      {
+       "run": "pip install --require-hashes -r tools/requirements/dev.txt"
+      },
+      {
+       "run": "pip install --no-deps -e ."
+      },
+      {
+       "run": "ruff check model_protocol_lab tests examples tools"
+      },
+      {
+       "run": "ruff format --check model_protocol_lab tests examples tools"
+      },
+      {
+       "run": "mypy model_protocol_lab"
+      },
+      {
+       "run": "mypy -p tools"
+      }
+     ],
+     "timeout-minutes": 30
+    },
+    "test": {
+     "name": "tests (Python ${{ matrix.python-version }}, hashed dev-hf lock)",
+     "permissions": {
+      "contents": "read",
+      "id-token": "write"
+     },
+     "runs-on": "ubuntu-latest",
+     "steps": [
+      {
+       "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+       "with": {
+        "fetch-depth": 0,
+        "persist-credentials": false
+       }
+      },
+      {
+       "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+       "with": {
+        "cache": "pip",
+        "cache-dependency-path": "pyproject.toml",
+        "python-version": "${{ matrix.python-version }}"
+       }
+      },
+      {
+       "run": "python -m pip install --require-hashes -r tools/requirements/pip.txt"
+      },
+      {
+       "run": "pip install --require-hashes -r tools/requirements/dev-hf.txt"
+      },
+      {
+       "run": "pip install --no-deps -e ."
+      },
+      {
+       "env": {
+        "PYTHON_VERSION": "${{ matrix.python-version }}"
+       },
+       "name": "run tests (output captured)",
+       "run": "set -o pipefail\ncoverage run -m unittest discover -s tests -t . 2>&1 | tee \"$RUNNER_TEMP/unittest-py$PYTHON_VERSION.log\"\n"
+      },
+      {
+       "run": "coverage report --fail-under=95"
+      },
+      {
+       "name": "Enforce exact coverage floor",
+       "run": "coverage json -o \"$RUNNER_TEMP/coverage.json\"\npython tools/coverage_gate.py \"$RUNNER_TEMP/coverage.json\" --repo . --head \"$GITHUB_SHA\"\n"
+      },
+      {
+       "env": {
+        "DIFF_BASE_SHA": "${{ github.event.pull_request.base.sha || github.event.before }}",
+        "EVENT_NAME": "${{ github.event_name }}",
+        "PR_HEAD_SHA": "${{ github.event.pull_request.head.sha }}"
+       },
+       "name": "Enforce diff coverage floor",
+       "run": "base=\"$DIFF_BASE_SHA\"\nif [ \"$EVENT_NAME\" = \"pull_request\" ]; then\n  base=\"$(git merge-base \"$DIFF_BASE_SHA\" \"$PR_HEAD_SHA\")\"\nelif [ -z \"$base\" ] || [ \"$base\" = \"0000000000000000000000000000000000000000\" ]; then\n  base=\"$(git rev-parse HEAD^)\"\nfi\npython tools/diff_coverage_gate.py \"$RUNNER_TEMP/coverage.json\" --base \"$base\" --head \"$GITHUB_SHA\"\n"
+      },
+      {
+       "if": "always()",
+       "name": "coverage xml",
+       "run": "coverage xml -o coverage.xml"
+      },
+      {
+       "if": "always()",
+       "name": "upload coverage to Codecov",
+       "uses": "codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5",
+       "with": {
+        "fail_ci_if_error": true,
+        "files": "./coverage.xml",
+        "name": "model-protocol-lab",
+        "use_oidc": true
+       }
+      },
+      {
+       "if": "failure()",
+       "name": "upload test log on failure",
+       "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+       "with": {
+        "if-no-files-found": "warn",
+        "name": "unittest-log-py${{ matrix.python-version }}",
+        "path": "${{ runner.temp }}/unittest-py${{ matrix.python-version }}.log",
+        "retention-days": 7
+       }
+      }
+     ],
+     "strategy": {
+      "fail-fast": false,
+      "matrix": {
+       "python-version": [
+        "3.11",
+        "3.12",
+        "3.13"
+       ]
+      }
+     },
+     "timeout-minutes": 180
+    }
+   },
+   "name": "CI",
+   "permissions": {
+    "contents": "read"
+   }
+  },
+  ".github/workflows/codeql.yml": {
+   "True": {
+    "pull_request": null,
+    "push": {
+     "branches": [
+      "main"
+     ]
+    },
+    "schedule": [
+     {
+      "cron": "0 7 * * 1"
+     }
+    ],
+    "workflow_dispatch": null
+   },
+   "concurrency": {
+    "cancel-in-progress": true,
+    "group": "${{ github.workflow }}-${{ github.ref }}"
+   },
+   "jobs": {
+    "analyze": {
+     "name": "CodeQL (Python)",
+     "permissions": {
+      "actions": "read",
+      "contents": "read",
+      "security-events": "write"
+     },
+     "runs-on": "ubuntu-latest",
+     "steps": [
+      {
+       "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+       "with": {
+        "persist-credentials": false
+       }
+      },
+      {
+       "uses": "github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3",
+       "with": {
+        "languages": "python"
+       }
+      },
+      {
+       "uses": "github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3"
+      }
+     ],
+     "timeout-minutes": 120
+    }
+   },
+   "name": "CodeQL",
+   "permissions": {
+    "contents": "read"
+   }
+  },
+  ".github/workflows/dependency-review.yml": {
+   "True": {
+    "pull_request": null
+   },
+   "concurrency": {
+    "cancel-in-progress": true,
+    "group": "${{ github.workflow }}-${{ github.ref }}"
+   },
+   "jobs": {
+    "review": {
+     "name": "dependency review",
+     "runs-on": "ubuntu-latest",
+     "steps": [
+      {
+       "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+       "with": {
+        "persist-credentials": false
+       }
+      },
+      {
+       "uses": "actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec",
+       "with": {
+        "deny-licenses": "AGPL-1.0, AGPL-3.0, GPL-1.0, GPL-2.0, GPL-3.0, LGPL-2.0, LGPL-2.1, LGPL-3.0",
+        "fail-on-scopes": "runtime, development",
+        "fail-on-severity": "high"
+       }
+      }
+     ],
+     "timeout-minutes": 15
+    }
+   },
+   "name": "Dependency review",
+   "permissions": {
+    "contents": "read"
+   }
+  },
+  ".github/workflows/docs.yml": {
+   "True": {
+    "push": {
+     "branches": [
+      "main"
+     ]
+    },
+    "workflow_dispatch": null
+   },
+   "concurrency": {
+    "cancel-in-progress": false,
+    "group": "pages"
+   },
+   "jobs": {
+    "build": {
+     "name": "build site (mkdocs --strict)",
+     "permissions": {
+      "contents": "read",
+      "id-token": "write",
+      "pages": "write"
+     },
+     "runs-on": "ubuntu-latest",
+     "steps": [
+      {
+       "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+       "with": {
+        "persist-credentials": false
+       }
+      },
+      {
+       "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+       "with": {
+        "cache": "pip",
+        "cache-dependency-path": "requirements-docs.txt",
+        "python-version": "3.12"
+       }
+      },
+      {
+       "run": "python -m pip install --require-hashes -r tools/requirements/pip.txt"
+      },
+      {
+       "run": "python -m pip install --require-hashes -r requirements-docs.txt"
+      },
+      {
+       "env": {
+        "NO_MKDOCS_2_WARNING": "1"
+       },
+       "run": "mkdocs build --strict"
+      },
+      {
+       "uses": "actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9",
+       "with": {
+        "path": "site"
+       }
+      }
+     ],
+     "timeout-minutes": 30
+    },
+    "deploy": {
+     "environment": {
+      "name": "github-pages",
+      "url": "${{ steps.deployment.outputs.page_url }}"
+     },
+     "name": "deploy to GitHub Pages",
+     "needs": "build",
+     "permissions": {
+      "id-token": "write",
+      "pages": "write"
+     },
+     "runs-on": "ubuntu-latest",
+     "steps": [
+      {
+       "id": "deployment",
+       "uses": "actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346"
+      }
+     ],
+     "timeout-minutes": 30
+    }
+   },
+   "name": "Docs",
+   "permissions": {
+    "contents": "read"
+   }
+  },
+  ".github/workflows/findings-guard.yml": {
+   "True": {
+    "push": {
+     "branches": [
+      "main"
+     ]
+    },
+    "schedule": [
+     {
+      "cron": "0 7 * * 1"
+     }
+    ],
+    "workflow_dispatch": null
+   },
+   "concurrency": {
+    "cancel-in-progress": true,
+    "group": "${{ github.workflow }}-${{ github.ref }}"
+   },
+   "jobs": {
+    "findings-guard": {
+     "name": "findings guard (CodeQL + DeepSource thresholds)",
+     "runs-on": "ubuntu-latest",
+     "steps": [
+      {
+       "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+       "with": {
+        "persist-credentials": false
+       }
+      },
+      {
+       "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+       "with": {
+        "python-version": "3.12"
+       }
+      },
+      {
+       "env": {
+        "DEEPSOURCE_TOKEN": "${{ secrets.DEEPSOURCE_TOKEN }}",
+        "GITHUB_TOKEN": "${{ github.token }}"
+       },
+       "id": "guard",
+       "name": "enforce findings thresholds after CodeQL processing",
+       "run": "python tools/findings_guard.py --wait-for-analysis 720 \\\n  --codeql-receipt \"$RUNNER_TEMP/codeql-receipt.json\"\n"
+      },
+      {
+       "continue-on-error": true,
+       "if": "${{ !cancelled() && (steps.guard.outcome == 'success' || steps.guard.outcome == 'failure') }}",
+       "name": "Upload the CodeQL observation",
+       "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+       "with": {
+        "if-no-files-found": "warn",
+        "name": "codeql-receipt-${{ github.run_attempt }}",
+        "path": "${{ runner.temp }}/codeql-receipt.json",
+        "retention-days": 7
+       }
+      }
+     ],
+     "timeout-minutes": 30
+    }
+   },
+   "name": "Findings guard",
+   "permissions": {
+    "checks": "read",
+    "contents": "read",
+    "security-events": "read"
+   }
+  },
+  ".github/workflows/fuzz.yml": {
+   "True": {
+    "schedule": [
+     {
+      "cron": "0 6 * * 0"
+     }
+    ],
+    "workflow_dispatch": null
+   },
+   "concurrency": {
+    "cancel-in-progress": true,
+    "group": "${{ github.workflow }}-${{ github.ref }}"
+   },
+   "jobs": {
+    "fuzz": {
+     "name": "fuzz results loader (atheris)",
+     "runs-on": "ubuntu-latest",
+     "steps": [
+      {
+       "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+       "with": {
+        "persist-credentials": false
+       }
+      },
+      {
+       "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+       "with": {
+        "python-version": "3.12"
+       }
+      },
+      {
+       "run": "python -m pip install --require-hashes -r tools/requirements/fuzz.txt"
+      },
+      {
+       "run": "python fuzz/fuzz_parse_results.py -runs=20000 -max_total_time=600 -max_len=1048576"
+      }
+     ],
+     "timeout-minutes": 30
+    }
+   },
+   "name": "Fuzz",
+   "permissions": {
+    "contents": "read"
+   }
+  },
+  ".github/workflows/gitleaks.yml": {
+   "True": {
+    "pull_request": null,
+    "push": {
+     "branches": [
+      "main"
+     ]
+    },
+    "schedule": [
+     {
+      "cron": "0 9 * * 1"
+     }
+    ],
+    "workflow_dispatch": null
+   },
+   "concurrency": {
+    "cancel-in-progress": true,
+    "group": "${{ github.workflow }}-${{ github.ref }}"
+   },
+   "jobs": {
+    "gitleaks": {
+     "env": {
+      "GITLEAKS_SHA256": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb",
+      "GITLEAKS_VERSION": "8.30.1"
+     },
+     "name": "gitleaks (history scan)",
+     "runs-on": "ubuntu-latest",
+     "steps": [
+      {
+       "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+       "with": {
+        "fetch-depth": 0,
+        "persist-credentials": false
+       }
+      },
+      {
+       "name": "Install pinned gitleaks (SHA-verified)",
+       "run": "curl -sL -o /tmp/gitleaks.tar.gz \\\n  \"https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz\"\necho \"${GITLEAKS_SHA256}  /tmp/gitleaks.tar.gz\" | sha256sum -c -\ntar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks\n"
+      },
+      {
+       "env": {
+        "MPL_GITLEAKS_BIN": "/tmp/gitleaks"
+       },
+       "name": "Sensitivity self-test (planted canary must be detected)",
+       "run": "python3 -m unittest tests.test_gitleaks_sensitivity -v"
+      },
+      {
+       "name": "Scan history",
+       "run": "/tmp/gitleaks detect --redact --config .gitleaks.toml"
+      }
+     ],
+     "timeout-minutes": 30
+    }
+   },
+   "name": "Secret scan",
+   "permissions": {
+    "contents": "read"
+   }
+  },
+  ".github/workflows/release-readiness.yml": {
+   "True": {
+    "workflow_dispatch": {
+     "inputs": {
+      "sha": {
+       "description": "Full commit SHA to certify",
+       "required": true,
+       "type": "string"
+      },
+      "version": {
+       "description": "Version the release would claim (must match the tree at the SHA)",
+       "required": true,
+       "type": "string"
+      }
+     }
+    }
+   },
+   "concurrency": {
+    "cancel-in-progress": false,
+    "group": "${{ github.workflow }}-${{ inputs.sha }}"
+   },
+   "jobs": {
+    "readiness": {
+     "env": {
+      "CANDIDATE_SHA": "${{ inputs.sha }}",
+      "CANDIDATE_VERSION": "${{ inputs.version }}"
+     },
+     "name": "readiness gate and policy receipt",
+     "runs-on": "ubuntu-latest",
+     "steps": [
+      {
+       "name": "Require a full candidate SHA",
+       "run": "if [[ ! \"$CANDIDATE_SHA\" =~ ^[0-9a-f]{40}$ ]]; then\n  echo \"candidate SHA must be a full 40-character hexadecimal commit SHA\" >&2\n  exit 1\nfi\n"
+      },
+      {
+       "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+       "with": {
+        "persist-credentials": false,
+        "ref": "${{ inputs.sha }}"
+       }
+      },
+      {
+       "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+       "with": {
+        "cache": "pip",
+        "cache-dependency-path": "pyproject.toml",
+        "python-version": "3.12"
+       }
+      },
+      {
+       "run": "python -m pip install --require-hashes -r tools/requirements/pip.txt"
+      },
+      {
+       "run": "python -m pip install --require-hashes -r tools/requirements/dev.txt"
+      },
+      {
+       "run": "python -m pip install --no-deps -e ."
+      },
+      {
+       "run": "ruff check model_protocol_lab tests examples tools"
+      },
+      {
+       "run": "ruff format --check model_protocol_lab tests examples tools"
+      },
+      {
+       "run": "mypy model_protocol_lab"
+      },
+      {
+       "run": "mypy -p tools"
+      },
+      {
+       "run": "python -m pip install --require-hashes -r tools/requirements/dev-hf.txt"
+      },
+      {
+       "run": "coverage run -m unittest discover -s tests -t ."
+      },
+      {
+       "run": "coverage report --fail-under=95"
+      },
+      {
+       "run": "coverage json -o \"$RUNNER_TEMP/coverage.json\""
+      },
+      {
+       "name": "Check out the rehearsal policy",
+       "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+       "with": {
+        "path": ".rehearsal-policy",
+        "persist-credentials": false,
+        "ref": "${{ github.workflow_sha }}"
+       }
+      },
+      {
+       "run": "python .rehearsal-policy/tools/coverage_gate.py \"$RUNNER_TEMP/coverage.json\" --repo . --head \"$CANDIDATE_SHA\""
+      },
+      {
+       "run": "python -m pip install --require-hashes -r tools/requirements/pip-setuptools.txt"
+      },
+      {
+       "run": "python -m pip install --require-hashes -r tools/requirements/audit.txt"
+      },
+      {
+       "run": "pip-audit --desc"
+      },
+      {
+       "run": "bandit -r model_protocol_lab/ -q"
+      },
+      {
+       "run": "bandit -r tools -q"
+      },
+      {
+       "env": {
+        "GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"
+       },
+       "id": "policy",
+       "name": "Verify the exact-SHA evidence receipt",
+       "run": "python .rehearsal-policy/tools/release_policy.py --sha \"$CANDIDATE_SHA\" \\\n  --version \"$CANDIDATE_VERSION\" --out release-receipt.json\n"
+      },
+      {
+       "if": "${{ !cancelled() && (steps.policy.outcome == 'success' || steps.policy.outcome == 'failure') }}",
+       "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+       "with": {
+        "name": "rehearsal-receipt",
+        "path": "release-receipt.json",
+        "retention-days": 7
+       }
+      }
+     ],
+     "timeout-minutes": 180
+    }
+   },
+   "name": "Release readiness",
+   "permissions": {
+    "actions": "read",
+    "contents": "read"
+   }
+  },
+  ".github/workflows/release.yml": {
+   "True": {
+    "push": {
+     "tags": [
+      "v*"
+     ]
+    }
+   },
+   "concurrency": {
+    "cancel-in-progress": false,
+    "group": "release-${{ github.ref }}"
+   },
+   "jobs": {
+    "build": {
+     "name": "build release artifacts",
+     "needs": "readiness",
+     "runs-on": "ubuntu-latest",
+     "steps": [
+      {
+       "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+       "with": {
+        "persist-credentials": false
+       }
+      },
+      {
+       "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+       "with": {
+        "python-version": "3.12"
+       }
+      },
+      {
+       "run": "python -m pip install --require-hashes -r tools/requirements/pip.txt"
+      },
+      {
+       "run": "python -m pip install --require-hashes -r tools/requirements/pip-setuptools.txt"
+      },
+      {
+       "name": "Install the builder",
+       "run": "python -m pip install --require-hashes -r tools/requirements/build.txt"
+      },
+      {
+       "name": "Derive the release epoch from the tagged commit",
+       "run": "echo \"SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)\" >> \"$GITHUB_ENV\""
+      },
+      {
+       "env": {
+        "SOURCE_DATE_EPOCH": "${{ env.SOURCE_DATE_EPOCH }}"
+       },
+       "name": "Reproducible double build (hashes must match)",
+       "run": "# Bind the tag to the package version before anything is\n# built or uploaded: a tag vX.Y.Z whose tree carries a\n# different version fails here, not after publishing\n# (cycle 202 \u2014 before this, any v* tag published the tree's\n# version under the tag's name).\npython tools/release_build.py --source . --output dist \\\n  --epoch \"$SOURCE_DATE_EPOCH\" \\\n  --expect-version \"${GITHUB_REF_NAME#v}\" \\\n  --build-record \"$RUNNER_TEMP/build-record.json\"\npython -m twine check dist/*\n"
+      },
+      {
+       "name": "Install the wheel and smoke-test the published artifact",
+       "run": "python tools/artifact_smoke.py --wheel dist/*.whl --source-tree . \\\n  --result-json \"$RUNNER_TEMP/smoke-result.json\"\n"
+      },
+      {
+       "name": "Verify the sdist test scope",
+       "run": "python tools/sdist_scope.py --sdist dist/*.tar.gz --source-tree . \\\n  --result-json \"$RUNNER_TEMP/scope-result.json\"\n"
+      },
+      {
+       "env": {
+        "SOURCE_DATE_EPOCH": "${{ env.SOURCE_DATE_EPOCH }}"
+       },
+       "name": "Emit the artifact manifest and SBOM",
+       "run": "python tools/artifact_manifest.py emit --dist dist --source . \\\n  --commit \"$GITHUB_SHA\" --epoch \"$SOURCE_DATE_EPOCH\" \\\n  --build-record \"$RUNNER_TEMP/build-record.json\" \\\n  --smoke-result \"$RUNNER_TEMP/smoke-result.json\" \\\n  --scope-result \"$RUNNER_TEMP/scope-result.json\"\n"
+      },
+      {
+       "env": {
+        "SOURCE_DATE_EPOCH": "${{ env.SOURCE_DATE_EPOCH }}"
+       },
+       "name": "Rebuild the wheel from the sdist",
+       "run": "python tools/artifact_manifest.py rebuild-check --dist dist \\\n  --epoch \"$SOURCE_DATE_EPOCH\"\n"
+      },
+      {
+       "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+       "with": {
+        "name": "dist",
+        "path": "dist/"
+       }
+      }
+     ],
+     "timeout-minutes": 60
+    },
+    "publish": {
+     "environment": "pypi",
+     "name": "publish to PyPI and GitHub",
+     "needs": "build",
+     "permissions": {
+      "attestations": "write",
+      "contents": "write",
+      "id-token": "write"
+     },
+     "runs-on": "ubuntu-latest",
+     "steps": [
+      {
+       "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+       "with": {
+        "name": "dist",
+        "path": "dist/"
+       }
+      },
+      {
+       "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+       "with": {
+        "persist-credentials": false
+       }
+      },
+      {
+       "name": "Attest build provenance for the artifacts",
+       "uses": "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6",
+       "with": {
+        "subject-path": "dist/*"
+       }
+      },
+      {
+       "name": "Publish to PyPI (Trusted Publishing, PEP 740 attestations)",
+       "uses": "pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086"
+      },
+      {
+       "env": {
+        "GH_TOKEN": "${{ github.token }}"
+       },
+       "name": "Create the GitHub release with the artifacts attached",
+       "run": "# Cycle 208 (S6): use the versioned release notes when the\n# tree carries them for this tag; otherwise fall back to\n# the template so an unwritten notes file never blocks\n# the release.\nNOTES_FILE=\"docs/RELEASE_NOTES_${GITHUB_REF_NAME#v}.md\"\nif [ -f \"$NOTES_FILE\" ]; then\n  gh release create \"$GITHUB_REF_NAME\" dist/* \\\n    --title \"$GITHUB_REF_NAME\" --notes-file \"$NOTES_FILE\"\nelse\n  gh release create \"$GITHUB_REF_NAME\" dist/* \\\n    --title \"$GITHUB_REF_NAME\" \\\n    --notes \"Artifacts built reproducibly from this tag\n    (tools/release_build.py) and published to PyPI with PEP 740\n    attestations. Verify provenance with:\n    gh attestation verify <artifact> --repo strmt7/model-protocol-lab\n    The release also carries artifact-manifest.json and\n    sbom.cdx.json: recompute each artifact's SHA-256, compare\n    it with the manifest, then run\n    python tools/artifact_manifest.py verify --dist <dir> --source <tag checkout>\n    to re-check every claim the manifest makes.\"\nfi\n"
+      }
+     ],
+     "timeout-minutes": 30
+    },
+    "readiness": {
+     "name": "verify exact-SHA readiness receipt",
+     "permissions": {
+      "actions": "read",
+      "contents": "read"
+     },
+     "runs-on": "ubuntu-latest",
+     "steps": [
+      {
+       "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+       "with": {
+        "persist-credentials": false
+       }
+      },
+      {
+       "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+       "with": {
+        "python-version": "3.12"
+       }
+      },
+      {
+       "env": {
+        "GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"
+       },
+       "name": "Verify the exact-SHA readiness receipt",
+       "run": "python tools/release_policy.py --sha \"$GITHUB_SHA\" \\\n  --version \"${GITHUB_REF_NAME#v}\" \\\n  --out release-receipt.json\n"
+      },
+      {
+       "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+       "with": {
+        "name": "release-receipt",
+        "path": "release-receipt.json"
+       }
+      }
+     ],
+     "timeout-minutes": 15
+    }
+   },
+   "name": "release",
+   "permissions": {
+    "contents": "read"
+   }
+  },
+  ".github/workflows/scorecard.yml": {
+   "True": {
+    "push": {
+     "branches": [
+      "main"
+     ]
+    },
+    "schedule": [
+     {
+      "cron": "0 8 * * 1"
+     }
+    ],
+    "workflow_dispatch": null
+   },
+   "concurrency": {
+    "cancel-in-progress": true,
+    "group": "${{ github.workflow }}-${{ github.ref }}"
+   },
+   "jobs": {
+    "analysis": {
+     "name": "Scorecard analysis",
+     "permissions": {
+      "actions": "read",
+      "contents": "read",
+      "id-token": "write",
+      "security-events": "write"
+     },
+     "runs-on": "ubuntu-latest",
+     "steps": [
+      {
+       "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+       "with": {
+        "persist-credentials": false
+       }
+      },
+      {
+       "uses": "ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5",
+       "with": {
+        "publish_results": true,
+        "results_file": "results.sarif",
+        "results_format": "sarif"
+       }
+      },
+      {
+       "uses": "github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3",
+       "with": {
+        "sarif_file": "results.sarif"
+       }
+      }
+     ],
+     "timeout-minutes": 30
+    }
+   },
+   "name": "Scorecard",
+   "permissions": {
+    "contents": "read"
+   }
+  },
+  ".github/workflows/smoke.yml": {
+   "True": {
+    "pull_request": null,
+    "push": {
+     "branches": [
+      "main"
+     ]
+    },
+    "workflow_dispatch": null
+   },
+   "concurrency": {
+    "cancel-in-progress": true,
+    "group": "${{ github.workflow }}-${{ github.ref }}"
+   },
+   "jobs": {
+    "smoke": {
+     "name": "smoke (${{ matrix.os }})",
+     "runs-on": "${{ matrix.os }}",
+     "steps": [
+      {
+       "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+       "with": {
+        "persist-credentials": false
+       }
+      },
+      {
+       "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+       "with": {
+        "cache": "pip",
+        "cache-dependency-path": "pyproject.toml",
+        "python-version": "${{ matrix.python-version }}"
+       }
+      },
+      {
+       "run": "python -m pip install --require-hashes -r tools/requirements/pip.txt"
+      },
+      {
+       "run": "python -m pip install --require-hashes -r tools/requirements/pip-setuptools.txt"
+      },
+      {
+       "run": "python -m pip install --require-hashes -r tools/requirements/build.txt"
+      },
+      {
+       "run": "python -m build --no-isolation --wheel --outdir dist"
+      },
+      {
+       "run": "python -c \"import glob, subprocess, sys; subprocess.check_call([sys.executable, '-m', 'pip', 'install', sorted(glob.glob('dist/*.whl'))[0]])\""
+      },
+      {
+       "run": "model-protocol-lab catalog"
+      },
+      {
+       "run": "model-protocol-lab inspect examples/fixtures.json"
+      },
+      {
+       "run": "model-protocol-lab --help"
+      }
+     ],
+     "strategy": {
+      "fail-fast": false,
+      "matrix": {
+       "os": [
+        "ubuntu-latest",
+        "macos-latest",
+        "windows-latest"
+       ],
+       "python-version": [
+        "3.12"
+       ]
+      }
+     },
+     "timeout-minutes": 30
+    }
+   },
+   "name": "Cross-OS smoke",
+   "permissions": {
+    "contents": "read"
+   }
+  },
+  ".github/workflows/windows.yml": {
+   "True": {
+    "pull_request": null,
+    "push": {
+     "branches": [
+      "main"
+     ]
+    },
+    "workflow_dispatch": null
+   },
+   "concurrency": {
+    "cancel-in-progress": true,
+    "group": "${{ github.workflow }}-${{ github.ref }}"
+   },
+   "jobs": {
+    "windows-base": {
+     "name": "windows base layer (Python ${{ matrix.python-version }})",
+     "runs-on": "windows-latest",
+     "steps": [
+      {
+       "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+       "with": {
+        "persist-credentials": false
+       }
+      },
+      {
+       "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+       "with": {
+        "cache": "pip",
+        "cache-dependency-path": "pyproject.toml",
+        "python-version": "${{ matrix.python-version }}"
+       }
+      },
+      {
+       "run": "python -m pip install --require-hashes -r tools/requirements/pip.txt"
+      },
+      {
+       "run": "pip install --require-hashes -r tools/requirements/dev-hf.txt"
+      },
+      {
+       "run": "pip install --no-deps -e ."
+      },
+      {
+       "run": "python -m pip check"
+      },
+      {
+       "run": "python -m mypy model_protocol_lab"
+      },
+      {
+       "run": "python -m mypy -p tools"
+      },
+      {
+       "id": "native_precision",
+       "name": "isolate native CPU precision controls",
+       "run": "python tools/native_precision_check.py --commit \"$GITHUB_SHA\" --output \"$RUNNER_TEMP/native-precision\"\n",
+       "shell": "bash"
+      },
+      {
+       "env": {
+        "PYTHON_VERSION": "${{ matrix.python-version }}"
+       },
+       "id": "base_collect",
+       "if": "${{ !cancelled() && (steps.native_precision.outcome == 'success' || steps.native_precision.outcome == 'failure') }}",
+       "name": "collect base layer (output captured)",
+       "run": "set -o pipefail\npython -m pytest --collect-only -q -p no:cacheprovider $(python tools/layer_paths.py --layer base) 2>&1 | tee \"$RUNNER_TEMP/windows-base-collect-py$PYTHON_VERSION.log\"\n",
+       "shell": "bash"
+      },
+      {
+       "env": {
+        "PYTHON_VERSION": "${{ matrix.python-version }}"
+       },
+       "if": "${{ !cancelled() && steps.base_collect.outcome == 'success' }}",
+       "name": "run base layer (chunked, output captured)",
+       "run": "mapfile -t modules < <(python tools/layer_paths.py --layer base)\nif [ \"${#modules[@]}\" -eq 0 ]; then\n  echo \"layer_paths.py --layer base produced no modules\" >&2\n  exit 1\nfi\necho \"base layer: ${#modules[@]} modules\"\nstatus=0\nchunk_size=35\nchunk=0\nfor ((start = 0; start < ${#modules[@]}; start += chunk_size)); do\n  chunk=$((chunk + 1))\n  log=\"$RUNNER_TEMP/windows-base-run-py$PYTHON_VERSION-chunk-$chunk.log\"\n  xml=\"$RUNNER_TEMP/windows-base-run-py$PYTHON_VERSION-chunk-$chunk.xml\"\n  echo \"chunk $chunk: ${modules[start]} .. ${modules[start + chunk_size - 1]:-end}\"\n  if python -m pytest -q -rf -p no:cacheprovider --junitxml=\"$xml\" \"${modules[@]:start:chunk_size}\" >\"$log\" 2>&1; then\n    echo \"chunk $chunk: passed\"\n  else\n    echo \"chunk $chunk: FAILED (log: $log, junit: $xml)\"\n    status=1\n  fi\ndone\nexit $status\n",
+       "shell": "bash"
+      },
+      {
+       "if": "${{ !cancelled() && (steps.native_precision.outcome == 'success' || steps.native_precision.outcome == 'failure') }}",
+       "name": "upload native precision evidence",
+       "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+       "with": {
+        "if-no-files-found": "error",
+        "name": "windows-native-precision-py${{ matrix.python-version }}-attempt${{ github.run_attempt }}",
+        "path": "${{ runner.temp }}/native-precision/receipt.json\n${{ runner.temp }}/native-precision/*.log\n",
+        "retention-days": 7
+       }
+      },
+      {
+       "if": "failure()",
+       "name": "upload logs on failure",
+       "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+       "with": {
+        "if-no-files-found": "warn",
+        "name": "windows-base-log-py${{ matrix.python-version }}-attempt${{ github.run_attempt }}",
+        "path": "${{ runner.temp }}/windows-base-collect-py${{ matrix.python-version }}.log\n${{ runner.temp }}/windows-base-run-py${{ matrix.python-version }}-chunk-*.log\n${{ runner.temp }}/windows-base-run-py${{ matrix.python-version }}-chunk-*.xml\n",
+        "retention-days": 7
+       }
+      }
+     ],
+     "strategy": {
+      "fail-fast": false,
+      "matrix": {
+       "python-version": [
+        "3.12"
+       ]
+      }
+     },
+     "timeout-minutes": 120
+    }
+   },
+   "name": "Windows portable",
+   "permissions": {
+    "contents": "read"
+   }
+  },
+  ".github/workflows/zizmor.yml": {
+   "True": {
+    "pull_request": {
+     "paths": [
+      ".github/workflows/**",
+      "tools/requirements/zizmor.txt"
+     ]
+    },
+    "push": {
+     "branches": [
+      "main"
+     ]
+    },
+    "workflow_dispatch": null
+   },
+   "concurrency": {
+    "cancel-in-progress": true,
+    "group": "${{ github.workflow }}-${{ github.ref }}"
+   },
+   "jobs": {
+    "zizmor": {
+     "name": "zizmor (workflow security lint)",
+     "runs-on": "ubuntu-latest",
+     "steps": [
+      {
+       "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+       "with": {
+        "persist-credentials": false
+       }
+      },
+      {
+       "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+       "with": {
+        "python-version": "3.12"
+       }
+      },
+      {
+       "run": "python -m pip install --require-hashes -r tools/requirements/zizmor.txt"
+      },
+      {
+       "run": "zizmor --persona pedantic --min-severity low --min-confidence low --offline .github/workflows/"
+      }
+     ],
+     "timeout-minutes": 15
+    }
+   },
+   "name": "Zizmor",
+   "permissions": {
+    "contents": "read"
+   }
+  },
+  ".pre-commit-config.yaml": {
+   "repos": [
+    {
+     "hooks": [
+      {
+       "args": [
+        "--fix"
+       ],
+       "id": "ruff-check"
+      },
+      {
+       "id": "ruff-format"
+      }
+     ],
+     "repo": "https://github.com/astral-sh/ruff-pre-commit",
+     "rev": "v0.17.7"
+    }
+   ]
+  }
+ },
+ "yaml_problems": {
+  ".github/ISSUE_TEMPLATE/bug_report.yml": [],
+  ".github/ISSUE_TEMPLATE/config.yml": [],
+  ".github/ISSUE_TEMPLATE/feature_request.yml": [],
+  ".github/dependabot.yml": [],
+  ".github/workflows/ci.yml": [],
+  ".github/workflows/codeql.yml": [],
+  ".github/workflows/dependency-review.yml": [],
+  ".github/workflows/docs.yml": [],
+  ".github/workflows/findings-guard.yml": [],
+  ".github/workflows/fuzz.yml": [],
+  ".github/workflows/gitleaks.yml": [],
+  ".github/workflows/release-readiness.yml": [],
+  ".github/workflows/release.yml": [],
+  ".github/workflows/scorecard.yml": [],
+  ".github/workflows/smoke.yml": [],
+  ".github/workflows/windows.yml": [],
+  ".github/workflows/zizmor.yml": [],
+  ".pre-commit-config.yaml": []
+ }
+}

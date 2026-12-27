@@ -6,6 +6,29 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 304, wave-21 repairs 2: wiring pins — 2026-12-27)
+
+- BH21-1/2/4/13/14: the line-in-script workflow pin is
+  replaced by two structural layers — explicit semantic
+  invariants (exact whole run scripts for all 13 workflows,
+  if/continue-on-error/env/shell allowlists, exact
+  permissions/triggers/job metadata/concurrency/checkout
+  blocks, defaults and working-directory forbidden) and a
+  canonical snapshot golden of every `.github` YAML document
+  plus pre-commit, with strict-YAML (duplicate keys, anchors,
+  aliases, merge keys), comment census, and `.github` file
+  census. `set +e`, `exit 0`, function/alias shadowing,
+  `|| true`, shell/defaults/env/shim-step evasion, release
+  fence neutralization, and job-level `write-all` all fail.
+- BH21-3/15 + E8/E9: config census at any depth (subdirectory
+  ruff/bandit/mypy/pytest shadows and `pytest.ini` addopts
+  fail), pyproject snapshot, `.gitignore` hash, local_ci argv
+  census (bandit `--exit-zero` fails), per-file marker
+  identity (nosec code swaps fail), lock pin lines. Lane E's
+  181-mutation corpus replayed against the production
+  checker: 181/181 caught (was 75/181), green and restore
+  controls clean.
+
 ### Fixed (cycle 303, mypy override for tokenizers — 2026-12-27)
 
 - Cycle 302's post-processor install imports

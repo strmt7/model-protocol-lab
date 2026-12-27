@@ -105,3 +105,4 @@ test_w7_registry.py | reads docs/USAGE.md to verify the registry's documentation
 test_w8_release_wiring.py | reads .github/workflows/release.yml at import time; .github/ is not shipped in the sdist
 test_wave15_repairs.py | reads examples/sample-report/results.json at import time as its canonical report fixture; examples/ is not shipped in the sdist
 test_wave20_wiring_pins.py | reads .github/workflows/ci.yml, release-readiness.yml and windows.yml, pyproject.toml and tools/local_ci.py; .github/ and tools/ are not shipped in the sdist
+test_wave21_wiring_pins.py | reads .github/, pyproject.toml, tools/ and tests/golden/wiring_snapshot.json; .github/ and tools/ are not shipped in the sdist

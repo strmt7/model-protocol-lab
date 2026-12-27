@@ -193,6 +193,12 @@ _DIRECT_COLLECTION_EXCEPTIONS = {
         "ConfigPinTests.test_config_pin_detects_weakening_plants",
         None,
     ): "checkout root listing for shadow-config absence; pyproject read pins denominator",
+    (
+        "test_wave21_wiring_pins.py",
+        "rglob",
+        "snapshot",
+        "*",
+    ): "whole-tree config census; golden comparison pins denominator",
 }
 
 _CONVENTIONS = ("property_settings", "nonempty_glob", "nonempty_rglob")
@@ -1148,8 +1154,8 @@ class GlobConventionTests(unittest.TestCase):
                 key = (path.name, kind, qualname, pattern)
                 found[key] = found.get(key, 0) + 1
         self.assertEqual(set(found), set(_DIRECT_COLLECTION_EXCEPTIONS))
-        # Denominator stated: 5 glob/rglob + 16 iterdir + 2 listdir.
-        self.assertEqual(sum(found.values()), 23)
+        # Denominator stated: 6 glob/rglob + 16 iterdir + 2 listdir.
+        self.assertEqual(sum(found.values()), 24)
 
     def test_census_detects_direct_collection_plants(self) -> None:
         plants = {
