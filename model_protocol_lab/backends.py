@@ -254,6 +254,52 @@ def _manifest_with_fingerprints(
     return records, fingerprints
 
 
+def _additional_chat_template_entries(
+    root: Path,
+) -> Iterator[tuple[dict[str, Any], tuple[int, int, int]]]:
+    """Manifest entries for ``additional_chat_templates/*.jinja``.
+
+    BH21-22: the backend identity must bind every declaration asset;
+    these named templates change what serving renders. Mirrors
+    servingbackends' records (symlinked directory/template or a
+    non-directory fails closed; non-.jinja entries ignored; absent
+    directory yields nothing, so existing fingerprints are unchanged).
+    """
+    directory = root / "additional_chat_templates"
+    if not directory.exists() and not directory.is_symlink():
+        return
+    if directory.is_symlink() or not directory.is_dir():
+        raise StackUnavailableError("missing_or_unsafe_asset")
+    for entry in sorted(directory.iterdir(), key=lambda item: item.name):
+        if not entry.name.endswith(".jinja"):
+            continue
+        if entry.is_symlink() or not entry.is_file():
+            raise StackUnavailableError("missing_or_unsafe_asset")
+        fd = _open_regular_read(entry)
+        try:
+            before = os.fstat(fd)
+            digest = sha256()
+            with os.fdopen(fd, "rb") as source:
+                fd = -1
+                while chunk := source.read(1024 * 1024):
+                    digest.update(chunk)
+        finally:
+            if fd != -1:
+                os.close(fd)
+        after = entry.stat()
+        fingerprint = (after.st_size, after.st_mtime_ns, after.st_ino)
+        if (before.st_size, before.st_mtime_ns, before.st_ino) != fingerprint:
+            raise ResumeIdentityError("assets_changed")
+        yield (
+            {
+                "name": f"additional_chat_templates/{entry.name}",
+                "bytes": after.st_size,
+                "sha256": digest.hexdigest(),
+            },
+            fingerprint,
+        )
+
+
 def _verify_manifest_fingerprints(
     root: Path, names: tuple[str, ...], fingerprints: dict[str, tuple[int, int, int]]
 ) -> None:
@@ -270,7 +316,12 @@ def _verify_manifest_fingerprints(
     multi-gigabyte weight files a second time.
     """
     for name in names:
-        path = _member(root, name)
+        if name.startswith("additional_chat_templates/"):
+            path = root / name
+            if path.is_symlink() or not path.is_file():
+                raise ResumeIdentityError("assets_changed")
+        else:
+            path = _member(root, name)
         try:
             info = path.stat()
         except OSError:
@@ -1453,11 +1504,16 @@ class LocalHFBackend:
                     "tokenizer_config.json",
                     "special_tokens_map.json",
                     "chat_template.jinja",
+                    "added_tokens.json",
                 )
                 if (root / name).exists() or (root / name).is_symlink()
             )
             tok_names = ("tokenizer.json", *declaration_names)
             tok_records, tok_prints = _manifest_with_fingerprints(root, tok_names)
+            for record, fingerprint in _additional_chat_template_entries(root):
+                tok_records.append(record)
+                tok_prints[record["name"]] = fingerprint
+            tok_names = (*tok_names, *(r["name"] for r in tok_records[len(tok_names) :]))
             before = {
                 "model": model_records,
                 "tokenizer": tok_records,
@@ -1524,10 +1580,33 @@ class LocalHFBackend:
             # resolves to the untyped TokenizersBackend factory). Bind it
             # through a typed Callable so strict mode stays clean whether or
             # not transformers is installed (missing imports become Any).
+            from .render_worker import declared_specials_from_docs
+
+            def _declaration_doc(name: str) -> dict[str, Any] | None:
+                candidate = root / name
+                if not candidate.exists() and not candidate.is_symlink():
+                    return None
+                return _read_json(_member(root, name))
+
+            _config_doc = _declaration_doc("tokenizer_config.json")
+            # Serving skips special_tokens_map.json and
+            # added_tokens.json entirely when the config carries
+            # added_tokens_decoder (BH18-1, BH19-16). The added
+            # document is resolved too so a malformed
+            # added_tokens.json fails backend init closed instead
+            # of only doctor; the roles result is unchanged by it.
+            _decoder_declared = _config_doc is not None and "added_tokens_decoder" in _config_doc
+            _map_doc = None if _decoder_declared else _declaration_doc("special_tokens_map.json")
+            _added_doc = None if _decoder_declared else _declaration_doc("added_tokens.json")
+            declared = declared_specials_from_docs(_config_doc, _map_doc, _added_doc)
+            declared_roles = declared.roles
+            from .render_worker import tokenizer_ctor_kwargs
+
             _factory: Callable[..., Any] = PreTrainedTokenizerFast
             tokenizer: Any = _factory(
                 tokenizer_file=str(tokenizer_path),
                 clean_up_tokenization_spaces=False,
+                **tokenizer_ctor_kwargs(declared),
             )
             # transformers ships without type stubs; keep the untyped boundary
             # explicit so mypy does not have to infer through it.
@@ -1620,25 +1699,6 @@ class LocalHFBackend:
                 # handler maps it to the fixed initialization code).
                 generation_doc = _read_json(_member(root, "generation_config.json"))
                 _collect_eos(generation_doc.get("eos_token_id"))
-            from .render_worker import declared_specials_from_docs
-
-            def _declaration_doc(name: str) -> dict[str, Any] | None:
-                candidate = root / name
-                if not candidate.exists() and not candidate.is_symlink():
-                    return None
-                return _read_json(_member(root, name))
-
-            _config_doc = _declaration_doc("tokenizer_config.json")
-            # Serving skips special_tokens_map.json and
-            # added_tokens.json entirely when the config carries
-            # added_tokens_decoder (BH18-1, BH19-16). The added
-            # document is resolved too so a malformed
-            # added_tokens.json fails backend init closed instead
-            # of only doctor; the roles result is unchanged by it.
-            _decoder_declared = _config_doc is not None and "added_tokens_decoder" in _config_doc
-            _map_doc = None if _decoder_declared else _declaration_doc("special_tokens_map.json")
-            _added_doc = None if _decoder_declared else _declaration_doc("added_tokens.json")
-            declared_roles = declared_specials_from_docs(_config_doc, _map_doc, _added_doc).roles
             declared_eos = declared_roles.get("eos_token")
             if type(declared_eos) is str and declared_eos:
                 # Vocabulary membership, not convert_tokens_to_ids:
@@ -1649,6 +1709,18 @@ class LocalHFBackend:
                 mapped = vocab.get(declared_eos) if type(vocab) is dict else None
                 if type(mapped) is int and 0 <= mapped < vocab_size:
                     eos_found.add(mapped)
+            # BH21-5/C21-4: declared attributes change encode even
+            # under the raw-tokenizer policy (split_special_tokens
+            # governs special matching inside encode itself).
+            tokenizer.split_special_tokens = declared.split_special_tokens
+            from .render_worker import install_add_special_post_processor
+
+            install_add_special_post_processor(tokenizer, declared)
+            tokenizer.padding_side = declared.padding_side
+            tokenizer.truncation_side = declared.truncation_side
+            if declared.model_max_length is not None:
+                tokenizer.model_max_length = declared.model_max_length
+            tokenizer.add_prefix_space = declared.add_prefix_space
             self.eos_token_ids: tuple[int, ...] = tuple(sorted(eos_found))
             self.eos_token_id: int | None = (
                 tokenizer_eos

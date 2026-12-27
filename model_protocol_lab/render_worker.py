@@ -257,6 +257,15 @@ class DeclaredSpecials(NamedTuple):
     #: Flag specs for extra specials declared in a mapping form, by
     #: content; the last occurrence's form decides (BH20-34).
     extra_specs: dict[str, AddedTokenSpec] | None = None
+    #: BH21-5/9/10 + C21-4: declared tokenizer attributes resolved
+    #: serving-exactly (config, map wins when the map is read).
+    split_special_tokens: bool = False
+    add_bos_token: bool = False
+    add_eos_token: bool = False
+    padding_side: str = "right"
+    truncation_side: str = "right"
+    model_max_length: int | None = None
+    add_prefix_space: bool = False
 
 
 _FLAG_NAMES = ("single_word", "lstrip", "rstrip", "normalized", "special")
@@ -407,6 +416,124 @@ def _added_token_specs(value: Any) -> list[AddedTokenSpec]:
     return [by_id[key] for key in sorted(by_id)]
 
 
+def _declared_tokenizer_attrs(
+    config: dict[str, Any], map_doc: dict[str, Any] | None, *, map_is_read: bool
+) -> dict[str, Any]:
+    """Declared tokenizer attributes (BH21-5, C21-4, snapshot leads).
+
+    Serving merges config kwargs then map kwargs (map wins; a config
+    ``added_tokens_decoder`` skips the map entirely). ``add_bos_token``
+    / ``add_eos_token`` are live only from the map (config form is
+    ignored by serving, execute-verified). A map ``tokenizer_file``
+    redirects the serving load to an arbitrary path (BH21-9) and is
+    refused outright: honouring it would read outside the checkpoint
+    member discipline, and every relative/null/non-string form makes
+    serving fail anyway. Invalid shapes fail closed with
+    ``special_tokens_unplumbable`` -- for split/padding/truncation
+    serving's load itself refuses them; for the rest the lab is
+    adjudicated stricter than serving's verbatim-attr acceptance.
+    ``clean_up_tokenization_spaces`` is deliberately not resolved:
+    the lab forces it False and its decode sites rely on that.
+    """
+    if map_is_read and map_doc is not None and "tokenizer_file" in map_doc:
+        raise StackUnavailableError("special_tokens_unplumbable")
+    merged: dict[str, Any] = {}
+    for key in (
+        "split_special_tokens",
+        "padding_side",
+        "truncation_side",
+        "model_max_length",
+        "add_prefix_space",
+    ):
+        if key in config:
+            merged[key] = config[key]
+        if map_is_read and map_doc is not None and key in map_doc:
+            merged[key] = map_doc[key]
+    out: dict[str, Any] = {
+        "split_special_tokens": False,
+        # B105 false positive: boolean flags, not credentials.
+        "add_bos_token": False,  # nosec B105 -- boolean flag, not a credential
+        "add_eos_token": False,  # nosec B105 -- boolean flag, not a credential
+        "padding_side": "right",
+        "truncation_side": "right",
+        "model_max_length": None,
+        "add_prefix_space": False,
+    }
+    for key in ("split_special_tokens", "add_prefix_space"):
+        if key in merged:
+            if type(merged[key]) is not bool:
+                raise StackUnavailableError("special_tokens_unplumbable")
+            out[key] = merged[key]
+    for key in ("padding_side", "truncation_side"):
+        if key in merged:
+            if merged[key] not in ("left", "right"):
+                raise StackUnavailableError("special_tokens_unplumbable")
+            out[key] = merged[key]
+    if "model_max_length" in merged:
+        value = merged["model_max_length"]
+        if value is not None and type(value) is not int:
+            raise StackUnavailableError("special_tokens_unplumbable")
+        out["model_max_length"] = value
+    if map_is_read and map_doc is not None:
+        for key in ("add_bos_token", "add_eos_token"):
+            if key in map_doc:
+                if type(map_doc[key]) is not bool:
+                    raise StackUnavailableError("special_tokens_unplumbable")
+                out[key] = map_doc[key]
+    return out
+
+
+#: tokenizer_class values whose serving load the lab's bare load +
+#: plumbing reproduces on the lab's measurement surfaces (render
+#: tokenize=False, encode add_special_tokens=False/default),
+#: execute-verified on WordLevel and byte-BPE fixtures (BH21-10).
+#: GPT2 classes are conditional: with split_special_tokens or
+#: add_prefix_space declared, serving's slow conversion diverges.
+_TOKENIZER_CLASS_ALLOWLIST = frozenset(
+    {
+        "PreTrainedTokenizer",
+        "PreTrainedTokenizerFast",
+        "MistralTokenizerFast",
+        "LlamaTokenizer",
+        "LlamaTokenizerFast",
+    }
+)
+_TOKENIZER_CLASS_CONDITIONAL = frozenset({"GPT2Tokenizer", "GPT2TokenizerFast"})
+
+
+def validate_tokenizer_class(config_doc: dict[str, Any] | None, declared: DeclaredSpecials) -> None:
+    """Fail closed on a tokenizer_class the lab cannot reproduce.
+
+    Serving instantiates the named class (Bert/Roberta/Qwen/Gemma/
+    CodeLlama register default specials and change default-encode
+    post-processing; T5/XLNet/Albert/Deberta serving-fail on a
+    tokenizer.json-only checkpoint; non-string classes serving-fail).
+    Faithful plumbing is impossible in general -- the defaults are
+    class methods (build_inputs_with_special_tokens), registration
+    order is class-internal, and direct instantiation of the named
+    class does not reproduce AutoTokenizer's conversion. The lab
+    therefore refuses any class outside the execute-verified
+    allowlist, bogus names included (adjudicated stricter: serving
+    falls back, but a future registry class must not silently enter
+    measurement). Doctor-path only: the generation backend's raw
+    tokenizer policy does not consult tokenizer_class.
+    """
+    if config_doc is None or "tokenizer_class" not in config_doc:
+        return
+    value = config_doc["tokenizer_class"]
+    if value is None or value == "":
+        return
+    if type(value) is not str:
+        raise StackUnavailableError("special_tokens_unplumbable")
+    if value in _TOKENIZER_CLASS_ALLOWLIST:
+        return
+    if value in _TOKENIZER_CLASS_CONDITIONAL and not (
+        declared.split_special_tokens or declared.add_prefix_space
+    ):
+        return
+    raise StackUnavailableError("special_tokens_unplumbable")
+
+
 def declared_specials_from_docs(
     config_doc: dict[str, Any] | None,
     map_doc: dict[str, Any] | None,
@@ -489,7 +616,12 @@ def declared_specials_from_docs(
     # empty string is a real declaration in both forms.
     collected: dict[str, tuple[str, AddedTokenSpec | None]] = {}
     for key, value in config.items():
-        if type(key) is str and key.endswith("_token") and key not in SPECIAL_ROLE_ORDER:
+        if (
+            type(key) is str
+            and key.endswith("_token")
+            and key not in SPECIAL_ROLE_ORDER
+            and key not in ("add_bos_token", "add_eos_token")
+        ):
             if type(value) is str:
                 collected[key] = (value, None)
             elif _is_type_added_token(value):
@@ -541,6 +673,7 @@ def declared_specials_from_docs(
                 type(key) is str
                 and key.endswith("_token")
                 and key not in SPECIAL_ROLE_ORDER
+                and key not in ("add_bos_token", "add_eos_token")
                 and (type(value) is str or type(value) is dict)
             ):
                 content, spec = _named_value(value, mapping_form=True)
@@ -647,6 +780,85 @@ def declared_specials_from_docs(
         added_tokens=added_tokens,
         named_specs=named_specs,
         extra_specs=extra_specs,
+        **_declared_tokenizer_attrs(
+            config, map_doc if map_is_read else None, map_is_read=map_is_read
+        ),
+    )
+
+
+def tokenizer_ctor_kwargs(declared: DeclaredSpecials) -> dict[str, Any]:
+    """Constructor kwargs for declared attributes (BH21-5, C21-4).
+
+    add_bos_token/add_eos_token only take effect as constructor
+    kwargs: transformers installs a TemplateProcessing
+    post-processor at init, and the post-load property setter is a
+    no-op (execute-verified). The bos/eos role values ride along
+    only when the corresponding add flag is set, so registration
+    order for every other shape is unchanged.
+    """
+    kwargs: dict[str, Any] = {
+        "split_special_tokens": declared.split_special_tokens,
+        "padding_side": declared.padding_side,
+        "truncation_side": declared.truncation_side,
+        "add_prefix_space": declared.add_prefix_space,
+    }
+    if declared.model_max_length is not None:
+        kwargs["model_max_length"] = declared.model_max_length
+    return kwargs
+
+
+def install_add_special_post_processor(tokenizer: Any, declared: DeclaredSpecials) -> None:
+    """Install serving's add_bos/add_eos post-processor (C21-4).
+
+    Transformers installs a TemplateProcessing post-processor at
+    init when add_bos_token/add_eos_token are constructor kwargs,
+    replacing any post-processor tokenizer.json carries
+    (execute-verified). Passing the role values as constructor
+    kwargs would register a fresh bos/eos before added_tokens.json
+    entries and move their ids, so the lab installs the identical
+    post-processor after registration instead. A null role is inert
+    in serving; an empty or whitespace-bearing content is refused
+    (serving encodes unk / fails there). Contents must already be
+    in the vocab.
+    """
+    parts: list[tuple[str, str]] = []
+    if declared.add_bos_token and declared.roles.get("bos_token") is not None:
+        parts.append(("bos", declared.roles["bos_token"] or ""))
+    if declared.add_eos_token and declared.roles.get("eos_token") is not None:
+        parts.append(("eos", declared.roles["eos_token"] or ""))
+    # Plain setattr is a no-op on the real property (backing field
+    # below is load-bearing) and a plain attribute on test fakes.
+    tokenizer.add_bos_token = declared.add_bos_token
+    tokenizer.add_eos_token = declared.add_eos_token
+    tokenizer._add_bos_token = declared.add_bos_token
+    tokenizer._add_eos_token = declared.add_eos_token
+    if not parts:
+        return
+    vocab = tokenizer.get_vocab()
+    special: list[tuple[str, int]] = []
+    for _kind, content in parts:
+        if not content or any(ch.isspace() for ch in content) or content not in vocab:
+            raise StackUnavailableError("special_tokens_unplumbable")
+        special.append((content, vocab[content]))
+    bos = dict(parts).get("bos")
+    eos = dict(parts).get("eos")
+    single = " ".join(x for x in (bos, "$A", eos) if x)
+    pair = " ".join(
+        x
+        for x in (
+            bos,
+            "$A",
+            eos,
+            f"{bos}:1" if bos else None,
+            "$B:1",
+            f"{eos}:1" if eos else None,
+        )
+        if x
+    )
+    from tokenizers.processors import TemplateProcessing
+
+    tokenizer.backend_tokenizer.post_processor = TemplateProcessing(
+        single=single, pair=pair, special_tokens=special
     )
 
 
@@ -687,6 +899,15 @@ def plumb_declared_specials(tokenizer: Any, declared: DeclaredSpecials) -> None:
     """
     named_specs = declared.named_specs or {}
     extra_specs = declared.extra_specs or {}
+    # BH21-5/C21-4: declared attributes before registration, as in
+    # serving's init; verified by readback below (the padding_side
+    # setter accepts bogus values, so resolution validated already).
+    tokenizer.split_special_tokens = declared.split_special_tokens
+    tokenizer.padding_side = declared.padding_side
+    tokenizer.truncation_side = declared.truncation_side
+    if declared.model_max_length is not None:
+        tokenizer.model_max_length = declared.model_max_length
+    tokenizer.add_prefix_space = declared.add_prefix_space
     # Snapshot the bare load's added entries before registering
     # anything: those are tokenizer.json's own added tokens.
     pre_existing = getattr(tokenizer, "added_tokens_decoder", None)
@@ -818,6 +1039,7 @@ def plumb_declared_specials(tokenizer: Any, declared: DeclaredSpecials) -> None:
             setattr(tokenizer, name, value)
         if declared.extra:
             tokenizer.extra_special_tokens = list(declared.extra)
+        install_add_special_post_processor(tokenizer, declared)
     except Exception:  # noqa: BLE001 -- any plumb failure is the fixed code
         raise StackUnavailableError("special_tokens_unplumbable") from None
     declared_names: dict[str, str] = {
@@ -837,6 +1059,21 @@ def plumb_declared_specials(tokenizer: Any, declared: DeclaredSpecials) -> None:
         registered = getattr(tokenizer, "all_special_tokens", None)
         if not isinstance(registered, (list, tuple)) or not set(wanted) <= set(registered):
             raise StackUnavailableError("special_tokens_unplumbable")
+    for attr in (
+        "split_special_tokens",
+        "add_bos_token",
+        "add_eos_token",
+        "padding_side",
+        "truncation_side",
+        "add_prefix_space",
+    ):
+        if getattr(tokenizer, attr, None) != getattr(declared, attr):
+            raise StackUnavailableError("special_tokens_unplumbable")
+    if (
+        declared.model_max_length is not None
+        and getattr(tokenizer, "model_max_length", None) != declared.model_max_length
+    ):
+        raise StackUnavailableError("special_tokens_unplumbable")
     register_added = [spec for spec in added_specs if spec.content]
     if register_added:
         vocab = tokenizer.get_vocab()
@@ -1053,6 +1290,13 @@ class RenderSession:
         added_tokens: tuple[AddedTokenSpec, ...] = (),
         named_specs: tuple[tuple[str, AddedTokenSpec], ...] = (),
         extra_specs: tuple[tuple[str, AddedTokenSpec], ...] = (),
+        split_special_tokens: bool = False,
+        add_bos_token: bool = False,
+        add_eos_token: bool = False,
+        padding_side: str = "right",
+        truncation_side: str = "right",
+        model_max_length: int | None = None,
+        add_prefix_space: bool = False,
         budget_s: float = _DEFAULT_BUDGET_S,
         argv: tuple[str, ...] | None = None,
     ) -> None:
@@ -1079,6 +1323,13 @@ class RenderSession:
         self._added_tokens = added_tokens
         self._named_specs = named_specs
         self._extra_specs = extra_specs
+        self._split_special_tokens = split_special_tokens
+        self._add_bos_token = add_bos_token
+        self._add_eos_token = add_eos_token
+        self._padding_side = padding_side
+        self._truncation_side = truncation_side
+        self._model_max_length = model_max_length
+        self._add_prefix_space = add_prefix_space
         self._budget_s = budget_s
         self._argv = argv if argv is not None else WORKER_ARGV
         self._proc: subprocess.Popen[bytes] | None = None
@@ -1232,6 +1483,13 @@ class RenderSession:
                     "added_tokens": [spec._asdict() for spec in self._added_tokens],
                     "named_specs": {name: spec._asdict() for name, spec in self._named_specs},
                     "extra_specs": {name: spec._asdict() for name, spec in self._extra_specs},
+                    "split_special_tokens": self._split_special_tokens,
+                    "add_bos_token": self._add_bos_token,
+                    "add_eos_token": self._add_eos_token,
+                    "padding_side": self._padding_side,
+                    "truncation_side": self._truncation_side,
+                    "model_max_length": self._model_max_length,
+                    "add_prefix_space": self._add_prefix_space,
                 }
             )
             if len(frame) > _MAX_FRAME_BYTES:
@@ -1387,9 +1645,30 @@ def _init_worker(frame: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
         # so strict mode stays clean with or without transformers
         # installed (the same pattern doctor.py used pre-W4).
         factory: Callable[..., Any] = PreTrainedTokenizerFast
+        # Declared attributes are constructor kwargs (C21-4: the
+        # add_bos/eos post-processor is installed at init only);
+        # validated again here, frame content is never trusted.
+        ctor_kwargs: dict[str, Any] = {}
+        for key in ("split_special_tokens", "add_bos_token", "add_eos_token", "add_prefix_space"):
+            value = frame.get(key, False)
+            if type(value) is not bool:
+                return None, {"status": "init_error", "code": "tokenizer_load_failed"}
+            ctor_kwargs[key] = value
+        for key in ("padding_side", "truncation_side"):
+            value = frame.get(key, "right")
+            if value not in ("left", "right"):
+                return None, {"status": "init_error", "code": "tokenizer_load_failed"}
+            ctor_kwargs[key] = value
+        if frame.get("model_max_length") is not None:
+            if type(frame["model_max_length"]) is not int:
+                return None, {"status": "init_error", "code": "tokenizer_load_failed"}
+            ctor_kwargs["model_max_length"] = frame["model_max_length"]
+        ctor_kwargs.pop("add_bos_token")
+        ctor_kwargs.pop("add_eos_token")
         tokenizer: Any = factory(
             tokenizer_file=str(frame["tokenizer_file"]),
             clean_up_tokenization_spaces=False,
+            **ctor_kwargs,
         )
         tokenizer.chat_template = str(frame["template"])
         # A bare tokenizer.json load leaves every special-token role
@@ -1466,6 +1745,15 @@ def _init_worker(frame: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
                     }
                 parsed[name] = spec
             spec_maps[field] = parsed
+        # Attributes were validated above before construction; the
+        # add_bos/add_eos flags were popped from ctor_kwargs (the
+        # post-processor installs after registration instead).
+        attrs: dict[str, Any] = {
+            **ctor_kwargs,
+            "add_bos_token": frame.get("add_bos_token", False),
+            "add_eos_token": frame.get("add_eos_token", False),
+            "model_max_length": frame.get("model_max_length"),
+        }
         plumb_declared_specials(
             tokenizer,
             DeclaredSpecials(
@@ -1475,6 +1763,7 @@ def _init_worker(frame: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
                 added_tokens=added_specs,
                 named_specs=spec_maps["named_specs"],
                 extra_specs=spec_maps["extra_specs"],
+                **attrs,
             ),
         )
         versions: dict[str, str] = {"python": platform.python_version()}

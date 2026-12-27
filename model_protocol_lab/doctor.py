@@ -47,6 +47,8 @@ from .render_worker import (
     WorkerUnavailable,
     declared_specials_from_docs,
     plumb_declared_specials,
+    tokenizer_ctor_kwargs,
+    validate_tokenizer_class,
 )
 
 _SUPPORTED_TYPES = ("gpt2", "llama")
@@ -142,10 +144,14 @@ def _resolve_declared_specials(root: Path) -> DeclaredSpecials:
     """
     config_doc = _optional_json_doc(root, "tokenizer_config.json")
     if config_doc is not None and "added_tokens_decoder" in config_doc:
-        return declared_specials_from_docs(config_doc, None)
-    map_doc = _optional_json_doc(root, "special_tokens_map.json")
-    added_doc = _optional_json_doc(root, "added_tokens.json")
-    return declared_specials_from_docs(config_doc, map_doc, added_doc)
+        declared = declared_specials_from_docs(config_doc, None)
+    else:
+        map_doc = _optional_json_doc(root, "special_tokens_map.json")
+        added_doc = _optional_json_doc(root, "added_tokens.json")
+        declared = declared_specials_from_docs(config_doc, map_doc, added_doc)
+    # BH21-10: doctor-path only (see validate_tokenizer_class).
+    validate_tokenizer_class(config_doc, declared)
+    return declared
 
 
 def _template_from_config_value(value: Any) -> tuple[str | None, str]:
@@ -1219,6 +1225,13 @@ def template_conformance(
             added_tokens=tuple(declared.added_tokens),
             named_specs=tuple((declared.named_specs or {}).items()),
             extra_specs=tuple((declared.extra_specs or {}).items()),
+            split_special_tokens=declared.split_special_tokens,
+            add_bos_token=declared.add_bos_token,
+            add_eos_token=declared.add_eos_token,
+            padding_side=declared.padding_side,
+            truncation_side=declared.truncation_side,
+            model_max_length=declared.model_max_length,
+            add_prefix_space=declared.add_prefix_space,
             budget_s=_RENDER_CPU_BUDGET_S,
         )
         try:
@@ -1393,6 +1406,13 @@ def template_probe_section(
                 added_tokens=tuple(declared.added_tokens),
                 named_specs=tuple((declared.named_specs or {}).items()),
                 extra_specs=tuple((declared.extra_specs or {}).items()),
+                split_special_tokens=declared.split_special_tokens,
+                add_bos_token=declared.add_bos_token,
+                add_eos_token=declared.add_eos_token,
+                padding_side=declared.padding_side,
+                truncation_side=declared.truncation_side,
+                model_max_length=declared.model_max_length,
+                add_prefix_space=declared.add_prefix_space,
                 budget_s=_RENDER_CPU_BUDGET_S,
             )
             session.start()
@@ -1677,9 +1697,11 @@ def _build_primary_tokenizer(root: Path) -> Any:
     # Untyped transformers boundary: bind through a typed Callable so
     # strict mode stays clean with or without transformers installed.
     _factory: Callable[..., Any] = PreTrainedTokenizerFast
+    declared = _resolve_declared_specials(root)
     result: Any = _factory(
         tokenizer_file=str(_tokenizer_file(root)),
         clean_up_tokenization_spaces=False,
+        **tokenizer_ctor_kwargs(declared),
     )
     # Serving-stack parity for the special-token roles (BH16-1,
     # BH17-21/25/29): the bare tokenizer.json load leaves them
@@ -1689,10 +1711,15 @@ def _build_primary_tokenizer(root: Path) -> Any:
     # from both declaration documents and plumb with the
     # post-condition verified. A present-but-invalid declaration
     # surface raises a fixed code (BH17-27) instead of degrading
-    # to an unplumbed tokenizer. Measurement encodes use
-    # add_special_tokens=False; registered specials match
-    # atomically there exactly as they do under serving.
-    plumb_declared_specials(result, _resolve_declared_specials(root))
+    # to an unplumbed tokenizer. Declared tokenizer attributes
+    # (split_special_tokens, map add_bos/add_eos, sides,
+    # model_max_length, add_prefix_space) are resolved and plumbed
+    # the same way (BH21-5, C21-4); a map tokenizer_file redirect
+    # (BH21-9) and any tokenizer_class outside the execute-verified
+    # allowlist (BH21-10) fail closed. Measurement encodes use
+    # add_special_tokens=False and match serving there, split
+    # specials included.
+    plumb_declared_specials(result, declared)
     # Serving parity for the template itself: the serving load
     # attaches the declared chat template (config string or
     # standalone .jinja, BH17-31); a bare load leaves it unset, so

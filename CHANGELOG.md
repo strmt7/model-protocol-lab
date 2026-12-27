@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 302, wave-21 repairs 1: specials parity — 2026-12-27)
+
+- BH21-5/C21-4: declared tokenizer attributes are plumbed
+  serving-exactly — `split_special_tokens` (config or map, map
+  wins), map-only `add_bos_token`/`add_eos_token` via serving's
+  post-processor installed after registration, padding/truncation
+  sides, `model_max_length`, `add_prefix_space`. Boundary and
+  isolation verdicts no longer certify atomic specials that
+  serving splits. Invalid shapes fail closed with
+  `special_tokens_unplumbable`.
+- BH21-9/10: a `tokenizer_file` key in a read
+  `special_tokens_map.json` (a serving-load redirect outside the
+  checkpoint) and any `tokenizer_class` outside the
+  execute-verified allowlist (GPT2 classes conditional on split
+  and prefix-space being off) fail closed instead of silently
+  diverging from the serving load.
+- BH21-22: the backend tokenizer identity binds
+  `added_tokens.json` and `additional_chat_templates/*.jinja`;
+  checkpoints differing only in those assets no longer share a
+  fingerprint. Absent-asset fingerprints are unchanged.
+
 ### Fixed (cycle 301, diff-gate refusal repaired forward — 2026-12-26)
 
 - The repaired diff-coverage gate correctly refused cycle

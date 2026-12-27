@@ -1210,18 +1210,6 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "StackUnavailableError",
         ),
         (
-            "_additional_chat_template_records",
-            "literal",
-            "missing_or_unsafe_asset",
-            "StackUnavailableError",
-        ),
-        (
-            "_additional_chat_template_records",
-            "literal",
-            "missing_or_unsafe_asset",
-            "StackUnavailableError",
-        ),
-        (
             "fidelity_section_data",
             "literal",
             "invalid_observations",
@@ -1374,6 +1362,30 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "ResumeIdentityError",
         ),
         (
+            "_additional_chat_template_entries",
+            "literal",
+            "missing_or_unsafe_asset",
+            "StackUnavailableError",
+        ),
+        (
+            "_additional_chat_template_entries",
+            "literal",
+            "missing_or_unsafe_asset",
+            "StackUnavailableError",
+        ),
+        (
+            "_additional_chat_template_entries",
+            "literal",
+            "assets_changed",
+            "ResumeIdentityError",
+        ),
+        (
+            "_verify_manifest_fingerprints",
+            "literal",
+            "assets_changed",
+            "ResumeIdentityError",
+        ),
+        (
             "_verify_manifest_fingerprints",
             "literal",
             "assets_changed",
@@ -1424,8 +1436,8 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
         (
             "__init__",
             "literal",
-            "TokenTruncatedPromptBackend must wrap the base backend, not a "
-            "prefill-wrapped encoding",
+            "TokenTruncatedPromptBackend must wrap the base backend, not a prefill-wrapped "
+            "encoding",
             "InvalidInputError",
         ),
         (
@@ -1713,7 +1725,43 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "StackUnavailableError",
         ),
         (
-            "declared_specials_from_docs",
+            "_declared_tokenizer_attrs",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "_declared_tokenizer_attrs",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "_declared_tokenizer_attrs",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "_declared_tokenizer_attrs",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "_declared_tokenizer_attrs",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "validate_tokenizer_class",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "validate_tokenizer_class",
             "literal",
             "special_tokens_unplumbable",
             "StackUnavailableError",
@@ -1768,6 +1816,30 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
         ),
         (
             "declared_specials_from_docs",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "declared_specials_from_docs",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "install_add_special_post_processor",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "plumb_declared_specials",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "plumb_declared_specials",
             "literal",
             "special_tokens_unplumbable",
             "StackUnavailableError",
@@ -4945,7 +5017,7 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
         (
             "validate_field_def",
             "fstring",
-            "{}: enum members must be finite (NaN/±Infinity are not JSON)",
+            "{}: enum members must be finite (NaN/\u00b1Infinity are not JSON)",
             "InvalidInputError",
         ),
         (
@@ -7888,10 +7960,6 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "InternalInvariantError",
         ),
     ),
-    # BH18-10: the kernel module postdates A3; its family sites
-    # join the census so the classification is pinned, not merely
-    # mitigated by test_a2's assertRaises. Cycle 301 split the
-    # classify_headline guard into twelve single-condition checks.
     "instrumentkernel.py": (
         (
             "classify_headline",

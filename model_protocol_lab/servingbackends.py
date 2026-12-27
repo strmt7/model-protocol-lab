@@ -3945,45 +3945,13 @@ _TOKENIZER_ASSETS = (
 def _additional_chat_template_records(model_dir: Path) -> list[dict[str, Any]]:
     """Manifest records for ``additional_chat_templates/*.jinja``.
 
-    The lab now reads these files as serving's named-template
-    surface (BH19-35), so the execution identity binds them: two
-    checkpoints differing only in a named template must not share
-    a tokenizer fingerprint. ``_manifest`` names are flat
-    (``_member`` rejects ``/``), so the subdirectory entries are
-    hashed here under their relative names without widening
-    ``_member``. A symlinked directory or template fails closed
-    with the manifest machinery's unsafe-asset code, mirroring
-    ``_member``; non-``.jinja`` entries are ignored, as serving
-    and doctor ignore them. Absent directory: no records, so
-    existing fingerprints are unchanged.
+    Delegates to backends._additional_chat_template_entries so the
+    execution identity and the generation backend bind the same
+    declaration assets the same way (BH21-22).
     """
-    from .backends import _open_regular_read
+    from .backends import _additional_chat_template_entries
 
-    directory = model_dir / "additional_chat_templates"
-    if not directory.exists() and not directory.is_symlink():
-        return []
-    if directory.is_symlink() or not directory.is_dir():
-        raise StackUnavailableError("missing_or_unsafe_asset")
-    records: list[dict[str, Any]] = []
-    for entry in sorted(directory.iterdir(), key=lambda item: item.name):
-        if not entry.name.endswith(".jinja"):
-            continue
-        if entry.is_symlink() or not entry.is_file():
-            raise StackUnavailableError("missing_or_unsafe_asset")
-        digest = hashlib.sha256()
-        size = 0
-        with os.fdopen(_open_regular_read(entry), "rb") as source:
-            while chunk := source.read(1024 * 1024):
-                digest.update(chunk)
-                size += len(chunk)
-        records.append(
-            {
-                "name": f"additional_chat_templates/{entry.name}",
-                "bytes": size,
-                "sha256": digest.hexdigest(),
-            }
-        )
-    return records
+    return [record for record, _ in _additional_chat_template_entries(model_dir)]
 
 
 def _tokenizer_fingerprint(model_dir: Path) -> str:
