@@ -170,7 +170,16 @@ def _config_violations(pyproject: dict, root_entries: set[str]) -> list[str]:
         "show_error_codes": True,
         "overrides": [
             {
-                "module": ["torch", "transformers", "jinja2", "vllm", "vllm.*", "crawl4ai"],
+                "module": [
+                    "torch",
+                    "transformers",
+                    "tokenizers",
+                    "tokenizers.*",
+                    "jinja2",
+                    "vllm",
+                    "vllm.*",
+                    "crawl4ai",
+                ],
                 "ignore_missing_imports": True,
             }
         ],

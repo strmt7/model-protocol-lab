@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 303, mypy override for tokenizers — 2026-12-27)
+
+- Cycle 302's post-processor install imports
+  `tokenizers.processors` lazily; the no-optional-deps lint
+  job's mypy run failed on the missing override. `tokenizers`
+  and `tokenizers.*` join the `ignore_missing_imports`
+  override (the AGENTS.md new-lazy-import rule), and the
+  wave-20 config pin is updated in the same push.
+
 ### Fixed (cycle 302, wave-21 repairs 1: specials parity — 2026-12-27)
 
 - BH21-5/C21-4: declared tokenizer attributes are plumbed

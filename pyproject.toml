@@ -91,7 +91,7 @@ show_error_codes = true
 # installed (the adapter itself stays importable without it), and for crawl4ai,
 # which lives only in its own tools venv (tools/requirements/crawl4ai.txt) and
 # is imported lazily by tools/crawl4ai_research.py.
-module = ["torch", "transformers", "jinja2", "vllm", "vllm.*", "crawl4ai"]
+module = ["torch", "transformers", "tokenizers", "tokenizers.*", "jinja2", "vllm", "vllm.*", "crawl4ai"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
