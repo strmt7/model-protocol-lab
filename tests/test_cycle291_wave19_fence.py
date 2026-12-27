@@ -234,7 +234,17 @@ def _scope_fixture(root: Path, sdist_checkout: str) -> tuple[Path, Path]:
     """
     layers = json.dumps({"layers": {"base": ["test_a.py", "test_b.py"], "posix": [], "hf": []}})
     shared = {
-        "pyproject.toml": '[project]\nname="model-protocol-lab"\nversion="0.2.0"\n',
+        "pyproject.toml": (
+            '[build-system]\nrequires=["setuptools==84.2.1"]\n'
+            'build-backend="setuptools.build_meta"\n'
+            '[project]\nname="model-protocol-lab"\nversion="0.2.0"\n'
+        ),
+        "CHANGELOG.md": "c\n",
+        "CODE_OF_CONDUCT.md": "c\n",
+        "CONTRIBUTING.md": "c\n",
+        "LICENSE": "MIT\n",
+        "MANIFEST.in": "m\n",
+        "README.md": "r\n",
         "model_protocol_lab/__init__.py": "",
         "model_protocol_lab/py.typed": "",
         "tests/test_a.py": "def test_x():\n    assert True\n",
@@ -251,6 +261,29 @@ def _scope_fixture(root: Path, sdist_checkout: str) -> tuple[Path, Path]:
         path.write_text(text, encoding="utf-8")
     (pkg / "tests/CHECKOUT_ONLY").write_text(sdist_checkout, encoding="utf-8")
     (pkg / "setup.cfg").write_text("[egg_info]\ntag_build = \ntag_date = 0\n\n", encoding="utf-8")
+    metadata = (
+        "Metadata-Version: 2.4\nName: model-protocol-lab\nVersion: 0.2.0\n"
+        "License-File: LICENSE\nDynamic: license-file\n"
+    )
+    (pkg / "PKG-INFO").write_text(metadata, encoding="utf-8")
+    egg = pkg / "model_protocol_lab.egg-info"
+    egg.mkdir()
+    (egg / "PKG-INFO").write_text(metadata, encoding="utf-8")
+    (egg / "dependency_links.txt").write_text("\n", encoding="utf-8")
+    (egg / "entry_points.txt").write_text("", encoding="utf-8")
+    (egg / "requires.txt").write_text("", encoding="utf-8")
+    (egg / "top_level.txt").write_text("model_protocol_lab\n", encoding="utf-8")
+    members = sorted(str(path.relative_to(pkg)) for path in pkg.rglob("*") if path.is_file())
+    (egg / "SOURCES.txt").write_text(
+        "\n".join(
+            sorted(
+                (set(members) | {"model_protocol_lab.egg-info/SOURCES.txt"})
+                - {"PKG-INFO", "setup.cfg"}
+            )
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     sdist = root / "pkg-1.0.tar.gz"
     with tarfile.open(sdist, "w:gz") as archive:
         archive.add(pkg, arcname="pkg-1.0")
@@ -317,6 +350,7 @@ def _genuine_manifest(root: Path) -> tuple[Path, Path, Path, Path, Path, dict, d
         "MANIFEST.in": "m\n",
         "README.md": "r\n",
         "pyproject.toml": (
+            '[build-system]\nrequires=["setuptools==84.2.1"]\nbuild-backend="setuptools.build_meta"\n'
             '[project]\nname="model-protocol-lab"\nversion="0.2.0"\n'
             '[project.optional-dependencies]\nhf=["alpha>=1"]\n'
         ),
@@ -345,6 +379,7 @@ def _genuine_manifest(root: Path) -> tuple[Path, Path, Path, Path, Path, dict, d
     # Genuine generated content (BH20-4): hf extra declared above.
     metadata = (
         "Metadata-Version: 2.4\nName: model-protocol-lab\nVersion: 0.2.0\n"
+        "License-File: LICENSE\nDynamic: license-file\n"
         'Provides-Extra: hf\nRequires-Dist: alpha>=1; extra == "hf"\n'
     )
     generated = {

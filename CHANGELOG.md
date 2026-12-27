@@ -6,6 +6,28 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 306, wave-21 repairs 4: artifact fence — 2026-12-27)
+
+- BH21-8: the artifact census binds METADATA/PKG-INFO
+  positively — the expected header multiset is derived from
+  `[project]` and the source tree (including genuine
+  `License-File`/`Dynamic` and the pinned-backend Generator);
+  undeclared headers (Author spoof, Home-page,
+  Provides-Dist) refuse by name instead of passing by
+  omission. Shipped fixtures migrated to genuine form.
+- BH21-17: marker canonicalization is injective in literals.
+- BH21-18: sdist-scope binds the extracted member set to the
+  source-derived set (an extra package module refuses) and byte-binds non-generated members; generated
+  members bind through the census checks.
+- BH21-19/B21-5: one SBOM property reader (duplicate
+  `mpl:closure` refuses, never first/last-wins); emit records
+  `sbom.hf_components`/`sbom.licenses` so verify binds the
+  enumeration, not shape alone.
+- B21-6..B21-9: container polyglot refusals, setup.cfg
+  duplicate-key refusal, native-fence placement coverage,
+  manifest leak closures; genuine RECORD mode exemption is
+  narrow and pinned-backend proven.
+
 ### Fixed (cycle 305, wave-21 repairs 3: diff-coverage gate — 2026-12-27)
 
 - BH21-6: deferred regions become column regions. A deferred

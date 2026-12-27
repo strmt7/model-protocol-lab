@@ -111,6 +111,9 @@ def _fake_source(root: Path) -> Path:
         (package / name).write_text(f"# {name}\n", encoding="utf-8")
     (package / "py.typed").write_text("", encoding="utf-8")
     (root / "pyproject.toml").write_text(
+        "[build-system]\n"
+        'requires=["setuptools==84.2.1"]\n'
+        'build-backend="setuptools.build_meta"\n'
         '[project]\nname = "model-protocol-lab"\nversion = "0.2.0"\n',
         encoding="utf-8",
     )
@@ -139,7 +142,10 @@ def _wheel_members(
     return [m for m in members if m not in drop]
 
 
-_METADATA = f"Metadata-Version: 2.4\nName: model-protocol-lab\nVersion: {_VERSION}\n"
+_METADATA = (
+    f"Metadata-Version: 2.4\nName: model-protocol-lab\nVersion: {_VERSION}\n"
+    "License-File: LICENSE\nDynamic: license-file\n"
+)
 _WHEEL_FILE = (
     "Wheel-Version: 1.0\nGenerator: setuptools (84.2.1)\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
 )

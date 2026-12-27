@@ -241,6 +241,10 @@ def _native_dependency_scope(text: str | None) -> dict[str, str | None]:
     build_system = document.get("build-system", {})
     if type(build_system) is not dict:
         return _native_scope_record("unqualified")
+    if "backend-path" in build_system:
+        # A local backend is code that can inject dependencies the
+        # declared lists never name (composes with census binding).
+        return _native_scope_record("unqualified")
     dependency_groups = document.get("dependency-groups", {})
     if type(dependency_groups) is not dict:
         return _native_scope_record("unqualified")
@@ -250,11 +254,69 @@ def _native_dependency_scope(text: str | None) -> dict[str, str | None]:
         build_system.get("requires", []),
         *dependency_groups.values(),
     ]
+    # Other tools' dependency placements (B21-8): uv override/
+    # constraint/dev lists can force or add a native runtime in
+    # resolved environments; poetry/pdm/hatch declare their own.
+    # Targeted placements only -- a blanket [tool] walk would
+    # false-positive on linter prose naming the package.
+    tool = document.get("tool", {})
+    if type(tool) is not dict:
+        return _native_scope_record("unqualified")
+    uv = tool.get("uv", {})
+    if type(uv) is not dict:
+        return _native_scope_record("unqualified")
+    for key in ("dev-dependencies", "override-dependencies", "constraint-dependencies"):
+        if key in uv:
+            groups.append(uv[key])
+    pdm = tool.get("pdm", {})
+    if type(pdm) is not dict:
+        return _native_scope_record("unqualified")
+    pdm_dev = pdm.get("dev-dependencies", {})
+    if type(pdm_dev) is not dict:
+        return _native_scope_record("unqualified")
+    groups.extend(pdm_dev.values())
+    hatch = tool.get("hatch", {})
+    if type(hatch) is not dict:
+        return _native_scope_record("unqualified")
+    hatch_envs = hatch.get("envs", hatch.get("env", {}))
+    if type(hatch_envs) is not dict:
+        return _native_scope_record("unqualified")
+    for env in hatch_envs.values():
+        if type(env) is not dict:
+            return _native_scope_record("unqualified")
+        if "dependencies" in env:
+            groups.append(env["dependencies"])
+    poetry_names: list[str] = []
+    poetry = tool.get("poetry", {})
+    if type(poetry) is not dict:
+        return _native_scope_record("unqualified")
+    poetry_tables = [poetry.get("dependencies", {}), poetry.get("dev-dependencies", {})]
+    poetry_groups = poetry.get("group", {})
+    if type(poetry_groups) is not dict:
+        return _native_scope_record("unqualified")
+    for group_table in poetry_groups.values():
+        if type(group_table) is not dict:
+            return _native_scope_record("unqualified")
+        poetry_tables.append(group_table.get("dependencies", {}))
+    for table in poetry_tables:
+        if type(table) is not dict or any(type(name) is not str for name in table):
+            return _native_scope_record("unqualified")
+        poetry_names.extend(table)
     if any(
         type(group) is not list or any(type(req) is not str for req in group) for group in groups
     ):
         return _native_scope_record("unqualified")
+    project_name = project.get("name")
+    if type(project_name) is str:
+        canonical_project = re.sub(r"[-_.]+", "-", project_name).lower()
+        # Self-reference: the published artifact of this name, at
+        # whatever version/extra the requirement names, can carry
+        # dependencies this tree does not declare. Unqualified
+        # until a published closure can be inspected (B21-8).
+        if any(_canonical_name(req) == canonical_project for group in groups for req in group):
+            return _native_scope_record("unqualified")
     native = [req for group in groups for req in group if _is_native(req)]
+    native += [name for name in poetry_names if _canonical_name(name) in _NATIVE_CANONICAL]
     if not native:
         return _native_scope_record("excluded")
     name_match = _REQ_NAME.match(native[0]) if len(native) == 1 else None

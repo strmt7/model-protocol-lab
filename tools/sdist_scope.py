@@ -68,6 +68,12 @@ import tarfile
 import tempfile
 from contextlib import ExitStack, suppress
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING or __package__:
+    from tools import artifact_census as census
+else:
+    import artifact_census as census
 
 _COMMAND_TIMEOUT = 3600
 _FAILURE_STAGES = frozenset(
@@ -446,16 +452,48 @@ _SETUP_CFG_STUB = "[egg_info]\ntag_build = \ntag_date = 0\n\n"
 
 
 def _bind_execution_tree(root: Path, source_tree: Path) -> None:
-    """Refuse an extracted sdist whose execution files diverge (BH20-10).
+    """Refuse an extracted sdist whose execution files diverge.
 
-    The denominator and shipped test bytes were already source-bound;
-    this binds everything else pytest/pip would execute or obey:
-    the member allowlist (no conftest, pytest.ini, setup.py,
-    tests/__init__.py, foreign package or top-level extra), the
-    pyproject bytes (addopts/markers), the package bytes, the test
-    helper bytes, and the inert setup.cfg stub.
+    Set binding (BH21-18), not shape binding: the extracted file set
+    must equal the set derived from the source tree -- root files,
+    egg-info, the source package's exact module set (an extra
+    ``model_protocol_lab/evil.py`` or ``conftest.py`` refuses by
+    name, where the shape allowlist accepted any ``.py``), the
+    source test modules and their named helpers. Every non-generated
+    member byte-binds to source; generated members (PKG-INFO,
+    egg-info) bind through the census generated-member checks, so
+    scope standalone reaches the same verdict as the emit pipeline.
     """
+    package_dir = source_tree / "model_protocol_lab"
+    source_package = (
+        {
+            f"model_protocol_lab/{path.name}"
+            for path in package_dir.iterdir()
+            if path.is_file()
+            and not path.is_symlink()
+            and (path.suffix == ".py" or path.name == "py.typed")
+        }
+        if package_dir.is_dir()
+        else set()
+    )
+    source_tests = (
+        {
+            f"tests/{path.name}"
+            for path in (source_tree / "tests").glob("test_*.py")
+            if path.is_file()
+        }
+        if (source_tree / "tests").is_dir()
+        else set()
+    )
+    expected = (
+        set(_SCOPE_ROOT_FILES)
+        | {f"model_protocol_lab.egg-info/{name}" for name in _SCOPE_EGG_INFO}
+        | set(_SCOPE_TEST_FILES)
+        | source_package
+        | source_tests
+    )
     offenders: list[str] = []
+    actual: set[str] = set()
     for current, dirs, files in os.walk(root):
         current_path = Path(current)
         for name in dirs:
@@ -469,35 +507,21 @@ def _bind_execution_tree(root: Path, source_tree: Path) -> None:
             if entry.is_symlink() or not entry.is_file():
                 offenders.append(relative)
                 continue
-            if relative in _SCOPE_ROOT_FILES or relative in _SCOPE_TEST_FILES:
-                continue
-            if relative.startswith("model_protocol_lab.egg-info/") and (
-                relative.split("/", 1)[1] in _SCOPE_EGG_INFO
-            ):
-                continue
-            if relative.startswith("model_protocol_lab/") and (
-                relative.endswith(".py") or relative == "model_protocol_lab/py.typed"
-            ):
-                continue
-            if re.fullmatch(r"tests/test_[A-Za-z0-9_.-]*\.py", relative):
-                continue
-            offenders.append(relative)
+            actual.add(relative)
+    offenders += sorted(actual - expected)
+    offenders += [f"missing {name}" for name in sorted(expected - actual)]
     if offenders:
         raise ScopeFailure(
             "sdist carries undeclared execution files: " + ", ".join(sorted(offenders)[:8]),
             stage="select sdist test modules",
             reason="invalid input",
         )
-    # Byte-bind the files that configure execution or are imported.
-    bound = ["pyproject.toml", *_SCOPE_TEST_FILES]
-    package_dir = source_tree / "model_protocol_lab"
-    if package_dir.is_dir():
-        bound += [
-            f"model_protocol_lab/{path.name}"
-            for path in sorted(package_dir.iterdir())
-            if path.is_file() and (path.suffix == ".py" or path.name == "py.typed")
-        ]
-    for relative in bound:
+    # Byte-bind everything the source tree declares byte-for-byte:
+    # config, docs a recipient reads, package and test modules.
+    generated = {"PKG-INFO", "setup.cfg"} | {
+        f"model_protocol_lab.egg-info/{name}" for name in _SCOPE_EGG_INFO
+    }
+    for relative in sorted(expected - generated):
         if not _files_byte_equal(root / relative, source_tree / relative):
             raise ScopeFailure(
                 f"sdist {relative} differs from the source tree",
@@ -512,6 +536,39 @@ def _bind_execution_tree(root: Path, source_tree: Path) -> None:
     if setup_text != _SETUP_CFG_STUB:
         raise ScopeFailure(
             "sdist setup.cfg is not the inert [egg_info] stub",
+            stage="select sdist test modules",
+            reason="invalid input",
+        )
+    # Generated members bind to pyproject through the census checks
+    # (positive METADATA binding included), never to their own text.
+    project = census._project_table(source_tree)
+    findings: list[str] = []
+    for relative in sorted(generated - {"setup.cfg"}):
+        try:
+            text = (root / relative).read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            findings.append(f"{relative} is unreadable")
+            continue
+        if relative.endswith("PKG-INFO"):
+            findings += census._metadata_findings("sdist", relative, text, source_tree, project)
+        elif relative.endswith("entry_points.txt"):
+            findings += census._entry_points_findings("sdist", relative, text, project)
+        elif relative.endswith("requires.txt"):
+            findings += census._requires_txt_findings(relative, text, project)
+        elif relative.endswith("top_level.txt"):
+            lines = [line.strip() for line in text.splitlines() if line.strip()]
+            if lines != ["model_protocol_lab"]:
+                findings.append(f"{relative} diverges from model_protocol_lab")
+        elif relative.endswith("dependency_links.txt"):
+            if text.strip():
+                findings.append(f"{relative} is not empty")
+        elif relative.endswith("SOURCES.txt"):
+            lines = [line.strip() for line in text.splitlines() if line.strip()]
+            if len(lines) != len(set(lines)) or set(lines) != actual - {"PKG-INFO", "setup.cfg"}:
+                findings.append(f"{relative} diverges from the sdist member set")
+    if findings:
+        raise ScopeFailure(
+            "sdist generated members diverge: " + "; ".join(findings[:8]),
             stage="select sdist test modules",
             reason="invalid input",
         )

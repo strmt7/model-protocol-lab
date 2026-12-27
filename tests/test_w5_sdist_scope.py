@@ -1537,7 +1537,17 @@ class RunnerGateTests(unittest.TestCase):
                 # BH20-10: genuine sdist shape -- shared execution
                 # files byte-equal in source and archive.
                 shared = {
-                    "pyproject.toml": '[project]\nname="model-protocol-lab"\nversion="0.2.0"\n',
+                    "pyproject.toml": (
+                        '[build-system]\nrequires=["setuptools==84.2.1"]\n'
+                        'build-backend="setuptools.build_meta"\n'
+                        '[project]\nname="model-protocol-lab"\nversion="0.2.0"\n'
+                    ),
+                    "CHANGELOG.md": "c\n",
+                    "CODE_OF_CONDUCT.md": "c\n",
+                    "CONTRIBUTING.md": "c\n",
+                    "LICENSE": "MIT\n",
+                    "MANIFEST.in": "m\n",
+                    "README.md": "r\n",
                     "model_protocol_lab/__init__.py": "",
                     "model_protocol_lab/py.typed": "",
                     "tests/_mutation_gate.py": "# helper\n",
@@ -1560,11 +1570,31 @@ class RunnerGateTests(unittest.TestCase):
                     shutil.copyfile(
                         REPO_ROOT / "tools" / "requirements" / name, requirements / name
                     )
+                metadata = (
+                    "Metadata-Version: 2.4\nName: model-protocol-lab\n"
+                    "Version: 0.2.0\nLicense-File: LICENSE\n"
+                    "Dynamic: license-file\n"
+                )
                 members = {
                     **{f"tests/{name}": text for name, text in content.items()},
                     **shared,
                     "setup.cfg": "[egg_info]\ntag_build = \ntag_date = 0\n\n",
+                    "PKG-INFO": metadata,
+                    "model_protocol_lab.egg-info/PKG-INFO": metadata,
+                    "model_protocol_lab.egg-info/dependency_links.txt": "\n",
+                    "model_protocol_lab.egg-info/entry_points.txt": "",
+                    "model_protocol_lab.egg-info/requires.txt": "",
+                    "model_protocol_lab.egg-info/top_level.txt": "model_protocol_lab\n",
                 }
+                members["model_protocol_lab.egg-info/SOURCES.txt"] = (
+                    "\n".join(
+                        sorted(
+                            (set(members) | {"model_protocol_lab.egg-info/SOURCES.txt"})
+                            - {"PKG-INFO", "setup.cfg"}
+                        )
+                    )
+                    + "\n"
+                )
                 with tarfile.open(artifact, mode="w:gz") as archive:
                     for relative, text in members.items():
                         payload = text.encode("utf-8")

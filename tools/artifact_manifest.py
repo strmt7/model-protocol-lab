@@ -806,6 +806,130 @@ def _expected_scope(source: Path) -> tuple[int, int, int, int]:
     return len(selected), len(in_scope), len(checkout), len(hf)
 
 
+def _component_properties(component: Any) -> dict[str, str] | None:
+    """The component's mpl properties, or None if not exactly two.
+
+    One reader for every claim (BH21-19): a duplicate ``mpl:closure``
+    must not read last-wins for shape and first-wins for source.
+    Exactly the producer's two properties, each once, exact keys,
+    string values -- anything else is malformed, never resolved.
+    """
+    if not isinstance(component, dict):
+        return None
+    properties = component.get("properties")
+    if not isinstance(properties, list) or len(properties) != 2:
+        return None
+    result: dict[str, str] = {}
+    for entry in properties:
+        if (
+            not isinstance(entry, dict)
+            or set(entry) != {"name", "value"}
+            or not isinstance(entry.get("name"), str)
+            or not isinstance(entry.get("value"), str)
+            or entry["name"] in result
+        ):
+            return None
+        result[entry["name"]] = entry["value"]
+    return result if set(result) == {"mpl:closure", "mpl:license-source"} else None
+
+
+def _license_value(licenses: Any) -> str | None:
+    """Canonical license string of an exact licenseChoice, or None.
+
+    Exactly one entry, exactly one of ``license``/``expression``
+    (both present is not valid CycloneDX), the license object
+    exactly ``{"id": <SPDX>}`` or ``{"name": "NOASSERTION"}`` -- no
+    extra keys a consumer might read instead (BH21-5/B21-5).
+    """
+    if not isinstance(licenses, list) or len(licenses) != 1 or not isinstance(licenses[0], dict):
+        return None
+    entry = licenses[0]
+    if set(entry) == {"license"}:
+        license_object = entry["license"]
+        if license_object == {"name": "NOASSERTION"}:
+            return "NOASSERTION"
+        if (
+            isinstance(license_object, dict)
+            and set(license_object) == {"id"}
+            and license_object.get("id") in _SPDX_IDS
+        ):
+            return str(license_object["id"])
+        return None
+    if set(entry) == {"expression"}:
+        expression = entry["expression"]
+        if isinstance(expression, str) and _is_spdx_expression(expression):
+            return expression
+    return None
+
+
+_VERSION_PARTS = re.compile(
+    r"(?:([0-9]+)!)?([0-9]+(?:\.[0-9]+)*)"
+    r"(?:(a|b|c|rc|alpha|beta|pre|preview)([0-9]*))?"
+    r"(?:\.post([0-9]*))?(?:\.dev([0-9]*))?"
+    r"(?:\+([a-z0-9]+(?:\.[a-z0-9]+)*))?"
+)
+
+
+def _version_key(version: str) -> tuple[Any, ...] | None:
+    """PEP 440-lite ordering key, or None if not a release version."""
+    match = _VERSION_PARTS.fullmatch(version.lower())
+    if match is None:
+        return None
+    epoch = int(match.group(1) or 0)
+    release = tuple(int(part) for part in match.group(2).split("."))
+    release += (0,) * (8 - len(release)) if len(release) < 8 else ()
+    pre_label = {"alpha": "a", "beta": "b", "c": "rc", "pre": "rc", "preview": "rc"}.get(
+        match.group(3) or "", match.group(3)
+    )
+    pre = (pre_label, int(match.group(4) or 0)) if pre_label else ("z", 0)
+    post = int(match.group(5)) if match.group(5) is not None else -1
+    dev = int(match.group(6)) if match.group(6) is not None else 10**9
+    return (epoch, release, pre, post, dev)
+
+
+def _version_satisfies(version: str, specifiers: tuple[tuple[str, str], ...]) -> bool:
+    """Whether a version satisfies a canonical specifier set.
+
+    Fail-closed on unparsable versions/specifiers and on ``===``
+    (arbitrary equality is not a version claim verify can bind).
+    """
+    key = _version_key(version)
+    if key is None:
+        return False
+    for operator, wanted in specifiers:
+        wanted_key = _version_key(wanted.rstrip(".*"))
+        if wanted_key is None:
+            return False
+        if operator == "==" and wanted.endswith(".*"):
+            prefix = wanted[:-2].split(".")
+            ok = version.split(".")[: len(prefix)] == prefix
+        elif operator == "!=" and wanted.endswith(".*"):
+            prefix = wanted[:-2].split(".")
+            ok = version.split(".")[: len(prefix)] != prefix
+        elif operator == "==":
+            ok = key == wanted_key
+        elif operator == "!=":
+            ok = key != wanted_key
+        elif operator == ">=":
+            ok = key >= wanted_key
+        elif operator == "<=":
+            ok = key <= wanted_key
+        elif operator == ">":
+            ok = key > wanted_key
+        elif operator == "<":
+            ok = key < wanted_key
+        elif operator == "~=":
+            parts = wanted.split(".")
+            upper = ".".join([*parts[:-2], str(int(parts[-2]) + 1)]) if len(parts) >= 2 else None
+            upper_key = _version_key(upper) if upper else None
+            ok = upper_key is not None and wanted_key <= key < upper_key
+        else:
+            return False
+        if not ok:
+            return False
+    return True
+
+
 def _result_report_ok(
     tool: str,
     result: dict[str, Any],
@@ -830,11 +954,15 @@ def _result_report_ok(
     ):
         return False
     if tool == "artifact_smoke":
-        return all(
+        # Exactly the producer's lines: an extra line is a claim
+        # emit never made, not decoration (B21-9).
+        return len(report) == len(_SMOKE_PATTERNS) and all(
             sum(re.fullmatch(pattern, line) is not None for line in report) == 1
             for pattern in _SMOKE_PATTERNS
         )
     if tool == "sdist_scope":
+        if len(report) != 5:  # scope, origin, collection, executed, green
+            return False
         scopes = [match for line in report if (match := _SCOPE_LINE.fullmatch(line))]
         executed = [match for line in report if (match := _EXECUTED_LINE.fullmatch(line))]
         if len(scopes) != 1 or len(executed) != 1:
@@ -1136,6 +1264,22 @@ def _manifest_documents(
             "format": _SBOM_FORMAT,
             "sha256": _sha256_bytes(sbom_bytes),
             "unresolved_licenses": unresolved,
+            # The hf closure and every license are enumerated at
+            # emit time (the PyPI walk verify cannot replay); record
+            # them in the manifest so verify binds the SBOM to the
+            # emit-time enumeration instead of shape alone (B21-5).
+            "hf_components": sorted(
+                f"{component['name']}@{component['version']}"
+                for component in sbom["components"]
+                if (_component_properties(component) or {}).get("mpl:closure") == "hf"
+            ),
+            "licenses": {
+                str(component["name"]): {
+                    "license": _license_value(component.get("licenses")),
+                    "source": (_component_properties(component) or {}).get("mpl:license-source"),
+                }
+                for component in sbom["components"]
+            },
             "notes": _SBOM_NOTES,
         },
     }
@@ -1257,7 +1401,9 @@ def verify_manifest(
         == {"repository", "commit", "source_date_epoch", "tree_digest", "tree_digest_version"}
         and set(builder_record) == {"tool", "tool_sha256", "interpreter", "pinned_requirements"}
         and isinstance(builder_record.get("interpreter"), str)
-        and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+([a-z]+[0-9]*)?", builder_record["interpreter"])
+        and re.fullmatch(
+            r"3\.(?:1[1-9]|2[0-9])\.[0-9]+(?:(?:a|b|rc)[0-9]+)?", builder_record["interpreter"]
+        )
         and set(reproducibility_record)
         == {
             "verdict",
@@ -1269,14 +1415,32 @@ def verify_manifest(
         }
         and reproducibility_record.get("conditions") == _CONDITIONS
         and set(verification_record) == {"census", "origin_smoke", "sdist_scope", "pack_ceilings"}
-        and set(sbom_record) == {"file", "format", "sha256", "unresolved_licenses", "notes"}
+        and set(sbom_record)
+        == {"file", "format", "sha256", "unresolved_licenses", "hf_components", "licenses", "notes"}
+        and isinstance(sbom_record.get("hf_components"), list)
+        and all(isinstance(name, str) and name for name in sbom_record["hf_components"])
+        and sbom_record["hf_components"] == sorted(set(sbom_record["hf_components"]))
+        and isinstance(sbom_record.get("licenses"), dict)
         and sbom_record.get("format") == _SBOM_FORMAT
         and sbom_record.get("notes") == _SBOM_NOTES
         and set(artifacts) == set(canonical_names)
+        and isinstance(raw_artifacts, list)
+        and [entry.get("name") for entry in raw_artifacts if isinstance(entry, dict)]
+        == list(canonical_names)
         and all(
             set(entry) == {"name", "sha256", "size", "media_type", "members"}
+            and type(entry.get("size")) is int
             and entry.get("media_type") == canonical_names[name]
             for name, entry in artifacts.items()
+        )
+        and set(_as_object(verification_record.get("origin_smoke")))
+        == {"tool", "artifact", "report", "result"}
+        and set(_as_object(verification_record.get("sdist_scope")))
+        == {"tool", "phase", "artifact", "report", "result"}
+        and all(
+            set(_as_object(_as_object(verification_record.get(block)).get("artifact")))
+            == {"name", "sha256"}
+            for block in ("origin_smoke", "sdist_scope")
         )
     )
     claim(
@@ -1418,10 +1582,8 @@ def verify_manifest(
                 and set(_as_object(sbom.get("metadata"))) == {"component"}
                 and set(root) == {"type", "name", "version", "licenses", "purl"}
                 and root.get("type") == "application"
-                and isinstance(root.get("licenses"), list)
-                and len(root["licenses"]) == 1
-                and _as_object(_as_object(root["licenses"][0]).get("license")).get("id")
-                in _SPDX_IDS
+                and _license_value(root.get("licenses")) is not None
+                and _license_value(root.get("licenses")) != "NOASSERTION"
                 and root.get("purl")
                 == f"pkg:pypi/{_normalize(str(package.get('name') or ''))}@{package.get('version')}"
                 and isinstance(components, list)
@@ -1429,31 +1591,18 @@ def verify_manifest(
             )
             seen_components: set[str] = set()
             if components_ok and isinstance(components, list):
+                names_in_order = [str(c.get("name")) for c in components if isinstance(c, dict)]
+                if names_in_order != sorted(names_in_order, key=str.lower):
+                    components_ok = False
                 for component in components:
                     if not isinstance(component, dict):
                         components_ok = False
                         break
                     cname, cversion = component.get("name"), component.get("version")
                     licenses = component.get("licenses")
-                    license_ok = licenses == [{"license": {"name": "NOASSERTION"}}] or (
-                        isinstance(licenses, list)
-                        and len(licenses) == 1
-                        and isinstance(licenses[0], dict)
-                        and (
-                            _as_object(licenses[0].get("license")).get("id") in _SPDX_IDS
-                            or _is_spdx_expression(str(licenses[0].get("expression") or ""))
-                        )
-                    )
-                    properties = component.get("properties")
-                    property_map = (
-                        {
-                            pr.get("name"): pr.get("value")
-                            for pr in properties
-                            if isinstance(pr, dict) and set(pr) == {"name", "value"}
-                        }
-                        if isinstance(properties, list)
-                        else {}
-                    )
+                    license_value = _license_value(licenses)
+                    license_ok = license_value is not None
+                    property_map = _component_properties(component) or {}
                     closure = property_map.get("mpl:closure")
                     license_source = property_map.get("mpl:license-source")
                     noassertion_license = licenses == [{"license": {"name": "NOASSERTION"}}]
@@ -1466,7 +1615,7 @@ def verify_manifest(
                         )
                         is None
                         or not isinstance(cversion, str)
-                        or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+!-]*", cversion or "") is None
+                        or _version_key(cversion or "") is None
                         or component.get("type") != "library"
                         or closure not in ("dev", "hf")
                         or component.get("scope")
@@ -1479,7 +1628,7 @@ def verify_manifest(
                             "unresolved",
                         )
                         or noassertion_license != (license_source == "unresolved")
-                        or len(property_map) != 2
+                        or _component_properties(component) is None
                         or component.get("purl") != f"pkg:pypi/{_normalize(cname)}@{cversion}"
                         or _normalize(cname) in seen_components
                         or not license_ok
@@ -1497,6 +1646,22 @@ def verify_manifest(
                 and all(isinstance(name, str) and name for name in unresolved)
                 else None
             )
+            recorded_hf = sbom_block.get("hf_components")
+            actual_hf = sorted(
+                f"{c.get('name')}@{c.get('version')}"
+                for c in sbom_components
+                if isinstance(c, dict)
+                and (_component_properties(c) or {}).get("mpl:closure") == "hf"
+            )
+            recorded_licenses = sbom_block.get("licenses")
+            actual_licenses = {
+                str(c.get("name")): {
+                    "license": _license_value(c.get("licenses")),
+                    "source": (_component_properties(c) or {}).get("mpl:license-source"),
+                }
+                for c in sbom_components
+                if isinstance(c, dict)
+            }
             claim(
                 "sbom-package",
                 root.get("name") == package.get("name")
@@ -1504,7 +1669,9 @@ def verify_manifest(
                 and components_ok
                 and unresolved_names is not None
                 and len(set(unresolved_names)) == len(unresolved_names)
-                and unresolved_names == sorted(noassertion),
+                and unresolved_names == sorted(noassertion)
+                and recorded_hf == actual_hf
+                and recorded_licenses == actual_licenses,
             )
         except (OSError, ValueError, RecursionError) as error:
             claim("sbom-package", False, str(error))
@@ -1526,10 +1693,7 @@ def verify_manifest(
             try:
                 with (source / "pylock.toml").open("rb") as handle:
                     dev_expected = {
-                        (
-                            _normalize(str(pkg.get("name") or "")),
-                            str(pkg.get("version") or ""),
-                        )
+                        (str(pkg.get("name") or ""), str(pkg.get("version") or ""))
                         for pkg in tomllib.load(handle).get("packages", [])
                         if isinstance(pkg, dict)
                     }
@@ -1537,25 +1701,24 @@ def verify_manifest(
                 dev_expected = set()
 
             def closure_of(component: Any) -> str | None:
-                """The component's mpl:closure value, if well-formed."""
-                if not isinstance(component, dict):
-                    return None
-                for pr in component.get("properties") or []:
-                    if isinstance(pr, dict) and pr.get("name") == "mpl:closure":
-                        value = pr.get("value")
-                        return value if isinstance(value, str) else None
-                return None
+                """The component's mpl:closure, via the one exact reader."""
+                properties = _component_properties(component)
+                return properties["mpl:closure"] if properties else None
 
+            # Exact (name, version): the producer copies pylock names
+            # verbatim, so a case respelling is a divergence.
             dev_actual = {
-                (
-                    _normalize(str(c.get("name") or "")),
-                    str(c.get("version") or ""),
-                )
+                (str(c.get("name") or ""), str(c.get("version") or ""))
                 for c in sbom_components
                 if isinstance(c, dict) and closure_of(c) == "dev"
             }
             hf_actual = {
                 _normalize(str(c.get("name") or ""))
+                for c in sbom_components
+                if isinstance(c, dict) and closure_of(c) == "hf"
+            }
+            hf_versions = {
+                _normalize(str(c.get("name") or "")): str(c.get("version") or "")
                 for c in sbom_components
                 if isinstance(c, dict) and closure_of(c) == "hf"
             }
@@ -1570,10 +1733,28 @@ def verify_manifest(
                 optional = project_table.get("optional-dependencies") or {}
                 for requirement in optional.get("hf") or []:
                     dep = _requirement_name(requirement) if isinstance(requirement, str) else None
-                    if dep is None:
+                    canonical = (
+                        artifact_census._canonical_requirement(requirement)
+                        if isinstance(requirement, str)
+                        else None
+                    )
+                    if dep is None or canonical is None:
                         hf_direct = set()
                         break
                     hf_direct.add(_normalize(dep))
+                    # The recorded hf version must satisfy the
+                    # declared specifiers (torch 9999 refuses; a
+                    # range-admitted version is the walk's record,
+                    # bound by hf_components above).
+                    specifiers = canonical[2]
+                    if (
+                        isinstance(specifiers, tuple)
+                        and specifiers
+                        and specifiers[0][0] != "@"
+                        and not _version_satisfies(hf_versions.get(_normalize(dep), ""), specifiers)
+                    ):
+                        hf_direct = set()
+                        break
                 declared_license = project_table.get("license")
                 if isinstance(declared_license, str):
                     root_licenses = sbom_root.get("licenses")

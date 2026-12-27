@@ -82,6 +82,7 @@ from __future__ import annotations
 import argparse
 import base64
 import csv
+import fnmatch
 import hashlib
 import io
 import os
@@ -92,6 +93,7 @@ import tarfile
 import tomllib
 import zipfile
 import zlib
+from email.utils import formataddr
 from pathlib import Path
 from typing import IO, TYPE_CHECKING
 
@@ -153,12 +155,74 @@ def _normalize_name(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def _canonical_marker(marker: str) -> str:
-    """Whitespace/quote-normalized environment marker."""
-    text = marker.strip().replace("'", '"')
-    text = re.sub(r"\s+", " ", text)
-    text = re.sub(r"\s*(==|!=|<=|>=|<|>|~=|===)\s*", r" \1 ", text)
-    return text.strip()
+def _split_marker_literals(marker: str) -> list[tuple[bool, str]] | None:
+    """(is_literal, text) segments; None on an unterminated literal.
+
+    PEP 508 literals have no escape mechanism: a literal ends at the
+    next matching quote, so the other quote may appear inside it.
+    """
+    segments: list[tuple[bool, str]] = []
+    index = 0
+    while index < len(marker):
+        char = marker[index]
+        if char in ("'", '"'):
+            end = marker.find(char, index + 1)
+            if end < 0:
+                return None
+            segments.append((True, marker[index + 1 : end]))
+            index = end + 1
+        else:
+            end = index
+            while end < len(marker) and marker[end] not in ("'", '"'):
+                end += 1
+            segments.append((False, marker[index:end]))
+            index = end
+    return segments
+
+
+def _canonical_marker(marker: str) -> str | None:
+    """Injective marker canonicalization (BH21-17).
+
+    Only text *outside* string literals is rewritten (whitespace and
+    operator spacing, the rewriting setuptools itself performs);
+    literal content is preserved byte-for-byte, so ``"a==b"`` and
+    ``"a == b"`` can never compare equal. Quote style normalizes to
+    double quotes only when the content contains neither quote;
+    otherwise the original quoting is part of the canonical form
+    (``"a'b"`` vs ``'a"b'`` stay distinct). Semantic equivalents
+    outside literals (parenthesization, operand order, ``extra``
+    case) remain distinct: fail-closed, as before.
+    """
+    segments = _split_marker_literals(marker.strip())
+    if segments is None:
+        return None
+    out: list[str] = []
+    for is_literal, text in segments:
+        if is_literal:
+            if '"' not in text:
+                out.append(f'"{text}"')
+            elif "'" not in text:
+                out.append(f"'{text}'")
+            else:
+                return None  # unquotable content: not a PEP 508 literal
+        else:
+            text = re.sub(r"\s+", " ", text)
+            text = re.sub(r"\s*(===|==|!=|<=|>=|<|>|~=)\s*", r" \1 ", text)
+            out.append(text)
+    return "".join(out).strip()
+
+
+def _marker_separator(text: str) -> int:
+    """Index of the requirement/marker ``;`` outside literals, or -1."""
+    segments = _split_marker_literals(text)
+    if segments is None:
+        return -1
+    offset = 0
+    for is_literal, segment in segments:
+        if not is_literal and ";" in segment:
+            return offset + segment.index(";")
+        offset += len(segment) + (2 if is_literal else 0)
+    return -1
 
 
 def _canonical_requirement(text: str, extra: str | None = None) -> tuple[object, ...] | None:
@@ -168,7 +232,8 @@ def _canonical_requirement(text: str, extra: str | None = None) -> tuple[object,
     ``torch>=2.6,<3`` as ``torch<3,>=2.6``), so specifiers compare
     as a sorted set; name/extras compare PEP 503-normalized.
     """
-    requirement, _, marker = text.partition(";")
+    separator = _marker_separator(text)
+    requirement, marker = (text, "") if separator < 0 else (text[:separator], text[separator + 1 :])
     match = re.fullmatch(
         r"\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)"
         r"\s*(?:\[([^\]]*)\])?\s*(.*?)\s*",
@@ -195,7 +260,10 @@ def _canonical_requirement(text: str, extra: str | None = None) -> tuple[object,
         specifiers = tuple(sorted(set(parsed)))
     else:
         specifiers = ()
-    marker_text = _canonical_marker(marker) if marker.strip() else ""
+    canonical_marker = _canonical_marker(marker) if marker.strip() else ""
+    if canonical_marker is None:
+        return None
+    marker_text = canonical_marker
     if extra is not None:
         extra_marker = f'extra == "{_normalize_name(extra)}"'
         marker_text = f"({marker_text}) and {extra_marker}" if marker_text else extra_marker
@@ -277,6 +345,8 @@ def _parse_header(text: str) -> tuple[list[tuple[str, str]], str] | None:
     line without a colon, or a continuation with no field, is
     malformed rather than silently skipped.
     """
+    if "\r" in text.replace("\r\n", ""):
+        return None  # bare CR: not a header line ending any parser agrees on
     normalized = text.replace("\r\n", "\n")
     head, separator, body = normalized.partition("\n\n")
     if not separator:
@@ -292,9 +362,14 @@ def _parse_header(text: str) -> tuple[list[tuple[str, str]], str] | None:
         if ":" not in line:
             return None
         key, value = line.split(":", 1)
-        if not key.strip():
+        # RFC 5322 field name: printable ASCII except colon, no
+        # whitespace. "Requires-Dist : evil" and control characters
+        # are malformed, never a respelling of a bound field.
+        if re.fullmatch(r"[!-9;-~]+", key) is None:
             return None
-        fields.append((key.strip().lower(), value.strip()))
+        if any(ord(char) < 0x20 and char != "\t" for char in value):
+            return None
+        fields.append((key.lower(), value.strip()))
     return fields, body
 
 
@@ -303,10 +378,93 @@ def _field_values(fields: list[tuple[str, str]], key: str) -> list[str]:
     return [value for name, value in fields if name == key]
 
 
+# Headers setuptools generates from [project] (measured against the
+# pinned backend; see design). Anything else -- Author spoofed past
+# the declared maintainers, Home-page, Provides-Dist, X-* -- is a
+# finding naming the header (BH21-8). The set is derived per project
+# below: a header is allowed only when the declaration that generates
+# it is present, and its value is bound to that declaration.
+_METADATA_VERSION = "2.4"  # what the pinned setuptools emits
+_DEFAULT_LICENSE_PATTERNS = ("LICEN[CS]E*", "COPYING*", "NOTICE*", "AUTHORS*")
+_README_CONTENT_TYPES = {
+    ".md": "text/markdown",
+    ".rst": "text/x-rst",
+    ".txt": "text/plain",
+}
+
+
+def _people_values(project: dict[str, object], key: str) -> tuple[list[str], list[str]] | None:
+    """(name-only, email) header values for authors/maintainers.
+
+    Setuptools' measured format: entries with an email go to the
+    ``-email`` header (``Name <email>`` via formataddr, bare email
+    otherwise), joined ", "; name-only entries go to the plain
+    header, joined ", ". An entry with both appears only in the
+    ``-email`` header. None when the declaration is malformed.
+    """
+    entries = project.get(key)
+    if entries is None:
+        return [], []
+    if not isinstance(entries, list):
+        return None
+    names: list[str] = []
+    emails: list[str] = []
+    for entry in entries:
+        if not isinstance(entry, dict) or not set(entry) <= {"name", "email"} or not entry:
+            return None
+        name, email = entry.get("name"), entry.get("email")
+        if name is not None and not isinstance(name, str):
+            return None
+        if email is not None and not isinstance(email, str):
+            return None
+        if email:
+            emails.append(formataddr((name or "", email)))
+        elif name:
+            names.append(name)
+        else:
+            return None
+    return ([", ".join(names)] if names else []), ([", ".join(emails)] if emails else [])
+
+
+def _license_files(source: Path, project: dict[str, object]) -> list[str] | None:
+    """License files the backend ships, or None if undeclared-shape.
+
+    Declared ``license-files`` globs match segment-wise (``*`` does
+    not cross ``/``); absent the declaration, setuptools' default
+    root patterns apply. Either way the set is recomputed from the
+    source tree, so a ``License-File: ../../etc/passwd`` header
+    names a file that was never shipped and diverges.
+    """
+    patterns = project.get("license-files")
+    if patterns is None:
+        patterns = list(_DEFAULT_LICENSE_PATTERNS)
+    if not isinstance(patterns, list) or not all(isinstance(item, str) for item in patterns):
+        return None
+    matched: set[str] = set()
+    for current, dirs, files in os.walk(source):
+        dirs[:] = [name for name in dirs if not excluded(name, at_root=False, directory=True)]
+        for name in files:
+            relative = (Path(current) / name).relative_to(source).as_posix()
+            for pattern in patterns:
+                parts, wanted = relative.split("/"), pattern.split("/")
+                if len(parts) == len(wanted) and all(
+                    fnmatch.fnmatchcase(part, glob)
+                    for part, glob in zip(parts, wanted, strict=True)
+                ):
+                    matched.add(relative)
+    return sorted(matched)
+
+
 def _metadata_findings(
     label: str, member: str, text: str, source: Path, project: dict[str, object]
 ) -> list[str]:
-    """Bind one METADATA/PKG-INFO member to the project declaration."""
+    """Bind one METADATA/PKG-INFO member to the project declaration.
+
+    Positive binding (BH21-8): the expected header multiset is
+    derived from [project] and the source tree; every header present
+    must be expected (unknown headers are named), and every expected
+    header's values must equal the declaration's.
+    """
     parsed = _parse_header(text)
     if parsed is None:
         return [f"{label}:generated: {member} header is malformed"]
@@ -316,36 +474,68 @@ def _metadata_findings(
     def refuse(what: str) -> None:
         findings.append(f"{label}:generated: {member} {what} diverges from pyproject.toml")
 
-    for singleton in ("name", "version", "metadata-version"):
-        if len(_field_values(fields, singleton)) != 1:
-            refuse(f"{singleton} (absent or duplicated)")
-    names = _field_values(fields, "name")
-    if names and _normalize_name(names[0]) != _normalize_name(str(project.get("name") or "")):
-        refuse("name")
-    versions = _field_values(fields, "version")
-    if versions and versions[0] != str(project.get("version") or ""):
-        refuse("version")
-    metadata_versions = _field_values(fields, "metadata-version")
-    if metadata_versions and not re.fullmatch(r"2\.[0-9]+", metadata_versions[0]):
-        refuse("metadata-version")
-    expected_requires = _expected_requires(project)
-    actual_requires = [_canonical_requirement(v) for v in _field_values(fields, "requires-dist")]
-    if (
-        expected_requires is None
-        or None in actual_requires
-        or sorted(actual_requires, key=repr) != expected_requires
+    expected: dict[str, list[str] | None] = {}
+
+    def bind(key: str, values: list[str] | None) -> None:
+        expected[key] = values
+        if values is None or sorted(_field_values(fields, key)) != sorted(values):
+            refuse(key)
+
+    bind("metadata-version", [_METADATA_VERSION])
+    name = project.get("name")
+    bind("name", [name] if isinstance(name, str) else None)
+    # Name compares PEP 503-normalized below; undo the exact bind.
+    if isinstance(name, str):
+        findings = [f for f in findings if " name diverges" not in f]
+        names = _field_values(fields, "name")
+        if len(names) != 1 or _normalize_name(names[0]) != _normalize_name(name):
+            refuse("name")
+    version = project.get("version")
+    bind("version", [version] if isinstance(version, str) else None)
+    dynamic_declared = project.get("dynamic")
+    if dynamic_declared:
+        # A dynamic field is filled by backend code census cannot
+        # recompute; refuse the declaration shape, fail-closed.
+        refuse("dynamic (project declares dynamic fields census cannot bind)")
+    for key, plain, email_key in (
+        ("authors", "author", "author-email"),
+        ("maintainers", "maintainer", "maintainer-email"),
     ):
-        refuse("requires-dist")
-    optional = project.get("optional-dependencies")
-    expected_extras = (
-        {_normalize_name(str(extra)) for extra in optional} if isinstance(optional, dict) else set()
+        people = _people_values(project, key)
+        if people is None:
+            bind(plain, None)
+            bind(email_key, None)
+        else:
+            bind(plain, people[0])
+            bind(email_key, people[1])
+    description = project.get("description")
+    bind("summary", [description] if isinstance(description, str) else [])
+    license_declared = project.get("license")
+    if isinstance(license_declared, str):
+        bind("license-expression", [license_declared])
+        bind("license", [])
+    elif license_declared is None:
+        bind("license-expression", [])
+        bind("license", [])
+    else:
+        # Table form folds file content into License:; not a shape
+        # this project declares, refused rather than half-bound.
+        bind("license-expression", None)
+        bind("license", None)
+    license_files = _license_files(source, project)
+    bind("license-file", license_files)
+    bind("dynamic", ["license-file"] if license_files else [])
+    urls = project.get("urls")
+    bind(
+        "project-url",
+        [f"{key}, {value}" for key, value in urls.items()] if isinstance(urls, dict) else [],
     )
-    if {
-        _normalize_name(v) for v in _field_values(fields, "provides-extra")
-    } != expected_extras or len(_field_values(fields, "provides-extra")) != len(expected_extras):
-        refuse("provides-extra")
+    keywords = _string_list(project.get("keywords"))
+    bind("keywords", [",".join(keywords)] if keywords else [])
+    bind("classifier", _string_list(project.get("classifiers")))
     requires_python = project.get("requires-python")
     actual_python = _field_values(fields, "requires-python")
+    expected["requires-python"] = actual_python  # value-bound just below
     if isinstance(requires_python, str):
         if len(actual_python) != 1 or _canonical_specifiers(
             actual_python[0]
@@ -353,64 +543,50 @@ def _metadata_findings(
             refuse("requires-python")
     elif actual_python:
         refuse("requires-python")
-    license_declared = project.get("license")
-    license_values = _field_values(fields, "license-expression") + _field_values(fields, "license")
-    if isinstance(license_declared, str):
-        if license_values != [license_declared]:
-            refuse("license")
-    elif license_values and not isinstance(license_declared, dict):
-        refuse("license")
-    description = project.get("description")
-    summaries = _field_values(fields, "summary")
-    if isinstance(description, str):
-        if summaries != [description]:
-            refuse("summary")
-    elif summaries:
-        refuse("summary")
-    classifiers = _string_list(project.get("classifiers"))
-    if sorted(_field_values(fields, "classifier")) != sorted(classifiers):
-        refuse("classifier")
-    keywords = _string_list(project.get("keywords"))
-    keyword_values = _field_values(fields, "keywords")
-    actual_keywords = (
-        [part.strip() for part in keyword_values[0].split(",") if part.strip()]
-        if len(keyword_values) == 1
-        else []
-    )
-    if sorted(actual_keywords) != sorted(keywords) or len(keyword_values) > 1:
-        refuse("keywords")
-    urls = project.get("urls")
-    expected_urls = (
-        sorted(f"{key}, {value}" for key, value in urls.items()) if isinstance(urls, dict) else []
-    )
-    if sorted(_field_values(fields, "project-url")) != expected_urls:
-        refuse("project-url")
-    bound_dynamic = {
-        "name",
-        "version",
-        "requires-dist",
-        "provides-extra",
-        "requires-python",
-        "license",
-        "license-expression",
-        "summary",
-        "classifier",
-        "keywords",
-        "project-url",
-        "description",
-    }
-    if {v.lower() for v in _field_values(fields, "dynamic")} & bound_dynamic:
-        refuse("dynamic (a bound field is declared dynamic)")
     readme = project.get("readme")
     readme_name = readme if isinstance(readme, str) else None
-    if isinstance(readme, dict) and isinstance(readme.get("file"), str):
-        readme_name = str(readme["file"])
+    readme_text: str | None = None
+    content_type: str | None = None
+    if isinstance(readme, dict):
+        if isinstance(readme.get("file"), str):
+            readme_name = str(readme["file"])
+        if isinstance(readme.get("text"), str):
+            readme_text = str(readme["text"])
+        if isinstance(readme.get("content-type"), str):
+            content_type = str(readme["content-type"])
+    if readme_name and content_type is None:
+        content_type = _README_CONTENT_TYPES.get(Path(readme_name).suffix.lower())
+    bind("description-content-type", [content_type] if content_type else [])
+    optional = project.get("optional-dependencies")
+    expected_extras = (
+        sorted(_normalize_name(str(extra)) for extra in optional)
+        if isinstance(optional, dict)
+        else []
+    )
+    bind("provides-extra", expected_extras)
+    expected_requires = _expected_requires(project)
+    actual_requires = [_canonical_requirement(v) for v in _field_values(fields, "requires-dist")]
+    expected["requires-dist"] = _field_values(fields, "requires-dist")
+    if (
+        expected_requires is None
+        or None in actual_requires
+        or sorted(actual_requires, key=repr) != expected_requires
+    ):
+        refuse("requires-dist")
+    for key in sorted({key for key, _value in fields} - set(expected)):
+        findings.append(
+            f"{label}:generated: {member} carries undeclared header {key!r} "
+            "with no pyproject.toml declaration generating it"
+        )
     if readme_name:
         try:
             expected_body = (source / readme_name).read_text(encoding="utf-8")
         except (OSError, UnicodeError):
             expected_body = None
         if expected_body is None or body != expected_body:
+            refuse("description body")
+    elif readme_text is not None:
+        if body != readme_text:
             refuse("description body")
     elif body.strip():
         refuse("description body")
@@ -445,21 +621,50 @@ def _entry_points_findings(
     return []
 
 
-def _wheel_file_findings(member: str, text: str) -> list[str]:
-    """Bind the WHEEL member: purelib py3-none-any, setuptools-built."""
+def _expected_generator(source: Path) -> str | None:
+    """``setuptools (X)`` from the build-system pin, or None unpinned."""
+    try:
+        with (source / "pyproject.toml").open("rb") as handle:
+            data = tomllib.load(handle)
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    build_system = data.get("build-system")
+    requires = build_system.get("requires") if isinstance(build_system, dict) else None
+    for requirement in _string_list(requires):
+        match = re.fullmatch(r"setuptools==([0-9][0-9A-Za-z.!+*-]*)", requirement.strip())
+        if match:
+            return f"setuptools ({match.group(1)})"
+    return None
+
+
+def _wheel_file_findings(member: str, text: str, source: Path) -> list[str]:
+    """Bind the WHEEL member: purelib py3-none-any, pinned generator.
+
+    Exact key set, each once (a missing Generator is a divergence,
+    not an omission); the generator names the exact setuptools the
+    build-system pin declares, so ``setuptools-evil`` and a silent
+    backend swap both refuse by name.
+    """
     parsed = _parse_header(text)
     if parsed is None:
         return [f"wheel:generated: {member} header is malformed"]
     fields, body = parsed
-    keys = {key for key, _value in fields}
+    expected_generator = _expected_generator(source)
+    generators = _field_values(fields, "generator")
+    generator_ok = (
+        generators == [expected_generator]
+        if expected_generator is not None
+        else len(generators) == 1
+        and re.fullmatch(r"setuptools \([0-9]+\.[0-9]+\.[0-9]+\)", generators[0]) is not None
+    )
     ok = (
         not body.strip()
-        and keys <= {"wheel-version", "generator", "root-is-purelib", "tag"}
+        and sorted(key for key, _value in fields)
+        == ["generator", "root-is-purelib", "tag", "wheel-version"]
         and _field_values(fields, "wheel-version") == ["1.0"]
         and _field_values(fields, "root-is-purelib") == ["true"]
         and _field_values(fields, "tag") == ["py3-none-any"]
-        and all(v.startswith("setuptools") for v in _field_values(fields, "generator"))
-        and len(_field_values(fields, "generator")) <= 1
+        and generator_ok
     )
     return [] if ok else [f"wheel:generated: {member} is not the purelib py3-none-any WHEEL"]
 
@@ -553,7 +758,12 @@ def _setup_cfg_findings(text: str) -> list[str]:
             return ["sdist:generated: setup.cfg is malformed"]
         separator = "=" if "=" in line else ":"
         name, value = line.split(separator, 1)
-        sections[current][name.strip().lower()] = value.strip()
+        key = name.strip().lower()
+        if key in sections[current]:
+            # configparser/setuptools refuse duplicates; census must
+            # not dict-overwrite its way to the inert stub (BH21-7).
+            return ["sdist:generated: setup.cfg repeats a key"]
+        sections[current][key] = value.strip()
     if sections != {"egg_info": {"tag_build": "", "tag_date": "0"}}:
         return ["sdist:generated: setup.cfg is not the inert [egg_info] stub"]
     return []
@@ -755,6 +965,92 @@ def _content_finding(
     return None
 
 
+def _wheel_container_findings(wheel: Path) -> list[str]:
+    """Refuse zip polyglots: stub prefix, comment, trailing bytes.
+
+    Census reads the central directory; pip/zipfile tolerate a
+    prepended script stub, a comment, and appended garbage, so the
+    file census calls clean must be exactly one zip archive: first
+    local header at offset 0, central directory ending where the
+    end-of-central-directory record begins, that record ending at
+    EOF with an empty comment, no zip64 records (BH21-6).
+    """
+    try:
+        size = wheel.stat().st_size
+        with wheel.open("rb") as handle:
+            head = handle.read(4)
+            tail_size = min(size, 22 + 65535)
+            handle.seek(size - tail_size)
+            tail = handle.read(tail_size)
+    except OSError as error:
+        return [f"wheel:unreadable: {wheel.name}: {error}"]
+    findings: list[str] = []
+    if head != b"PK\x03\x04":
+        findings.append(f"wheel:container: {wheel.name} does not start with a zip local header")
+    eocd = tail.rfind(b"PK\x05\x06")
+    if eocd < 0 or eocd + 22 > len(tail):
+        findings.append(f"wheel:container: {wheel.name} has no end-of-central-directory record")
+        return findings
+    record = tail[eocd : eocd + 22]
+    comment_length = int.from_bytes(record[20:22], "little")
+    cd_size = int.from_bytes(record[12:16], "little")
+    cd_offset = int.from_bytes(record[16:20], "little")
+    eocd_offset = size - tail_size + eocd
+    if comment_length or eocd_offset + 22 != size:
+        findings.append(f"wheel:container: {wheel.name} carries a zip comment or trailing bytes")
+    if cd_offset + cd_size != eocd_offset:
+        findings.append(
+            f"wheel:container: {wheel.name} central directory does not end at the "
+            "end-of-central-directory record (prepended or appended data)"
+        )
+    if b"PK\x06\x06" in tail or b"PK\x06\x07" in tail:
+        findings.append(f"wheel:container: {wheel.name} carries zip64 records")
+    return findings
+
+
+def _sdist_container_findings(sdist: Path) -> list[str]:
+    """Refuse gzip polyglots: trailing bytes / a second member.
+
+    ``tarfile`` stops at the first gzip member (and GNU tar at the
+    tar EOF blocks), while ``gzip -dc`` decompresses every member;
+    the censused file must be exactly one gzip member with nothing
+    after it (BH21-6). The header name setuptools writes
+    (``<name>.tar``) is not bound: it carries no semantics.
+    """
+    decompressor = zlib.decompressobj(31)
+    try:
+        with sdist.open("rb") as handle:
+            header = handle.read(10)
+            handle.seek(0)
+            # FEXTRA/FCOMMENT/FHCRC carry data no consumer of the
+            # sdist reads; FNAME is the one flag setuptools writes.
+            if len(header) == 10 and header[3] & 0b10110:
+                return [
+                    f"sdist:container: {sdist.name} gzip header carries extra/comment/crc fields"
+                ]
+            if len(header) == 10 and header[3] & 0b01000:  # FNAME
+                handle.seek(10)
+                name = handle.read(256).split(b"\x00", 1)[0]
+                if name != sdist.name.removesuffix(".gz").encode():
+                    return [
+                        f"sdist:container: {sdist.name} gzip header name "
+                        f"{name!r} is not the sdist tar name"
+                    ]
+                handle.seek(0)
+            while chunk := handle.read(_HASH_CHUNK):
+                decompressor.decompress(chunk)
+                if decompressor.unused_data:
+                    return [
+                        f"sdist:container: {sdist.name} carries data after the gzip member "
+                        "(trailing bytes or a second gzip member)"
+                    ]
+    except (OSError, zlib.error) as error:
+        return [f"sdist:unreadable: {sdist.name}: {error}"]
+    if not decompressor.eof:
+        return [f"sdist:container: {sdist.name} gzip member is truncated"]
+    return []
+
+
 def check_wheel(wheel: Path, source: Path) -> list[str]:
     """Census findings for a wheel against the source tree."""
     findings = _source_denominator_findings(source)
@@ -766,6 +1062,7 @@ def check_wheel(wheel: Path, source: Path) -> list[str]:
     expected_name = f"{_PACKAGE}-{version}-py3-none-any.whl"
     if wheel.name != expected_name:
         findings.append(f"wheel:filename: {wheel.name} != {expected_name}")
+    findings += _wheel_container_findings(wheel)
     expected_dist = f"{_PACKAGE}-{version}.dist-info"
     expected = _package_files(source) | {f"{expected_dist}/{name}" for name in _DIST_FILES}
     expected_dirs = {
@@ -783,7 +1080,12 @@ def check_wheel(wheel: Path, source: Path) -> list[str]:
     for info in infos:
         name = info.filename
         mode = info.external_attr >> 16
-        if mode & 0o7000 or mode & 0o022:
+        # The pinned backend's wheel writer hardcodes RECORD at
+        # 0o664 (measured, setuptools 84.2.1); that one member at
+        # exactly that mode is genuine, every other group/world
+        # write bit is a finding.
+        record_mode = name == f"{expected_dist}/RECORD" and (mode & 0o7777) == 0o664
+        if (mode & 0o7000 or mode & 0o022) and not record_mode:
             findings.append(f"wheel:mode: {name}: {oct(mode & 0o7777)}")
         if name.endswith("/"):
             # BH20-28: judge duplicates after slash normalization, so
@@ -893,7 +1195,7 @@ def check_wheel(wheel: Path, source: Path) -> list[str]:
             if rest == "METADATA":
                 findings += _metadata_findings("wheel", name, text, source, project)
             elif rest == "WHEEL":
-                findings += _wheel_file_findings(name, text)
+                findings += _wheel_file_findings(name, text, source)
             elif rest == "entry_points.txt":
                 findings += _entry_points_findings("wheel", name, text, project)
             elif rest == "top_level.txt":
@@ -928,6 +1230,7 @@ def check_sdist(sdist: Path, source: Path) -> list[str]:
     expected_name = f"{_PACKAGE}-{version}.tar.gz"
     if sdist.name != expected_name:
         findings.append(f"sdist:filename: {sdist.name} != {expected_name}")
+    findings += _sdist_container_findings(sdist)
     expected_top = f"{_PACKAGE}-{version}"
     expected = set(_ROOT_FILES)
     expected |= _package_files(source)

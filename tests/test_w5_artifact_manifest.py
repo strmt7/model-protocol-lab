@@ -75,6 +75,8 @@ _EGG_INFO_FILES = (
 # RECORD/SOURCES are computed from the members actually written.
 _METADATA = (
     f"Metadata-Version: 2.4\nName: model-protocol-lab\nVersion: {_VERSION}\n"
+    "License-File: LICENSE\n"
+    "Dynamic: license-file\n"
     "Provides-Extra: hf\n"
     'Requires-Dist: alpha>=1; extra == "hf"\n'
     'Requires-Dist: beta>=2; extra == "hf"\n'
@@ -209,6 +211,9 @@ def _fake_source(root: Path) -> Path:
         encoding="utf-8",
     )
     (root / "pyproject.toml").write_text(
+        "[build-system]\n"
+        'requires = ["setuptools==84.2.1"]\n'
+        'build-backend = "setuptools.build_meta"\n'
         "[project]\n"
         'name = "model-protocol-lab"\n'
         f'version = "{_VERSION}"\n'

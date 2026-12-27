@@ -199,6 +199,12 @@ _DIRECT_COLLECTION_EXCEPTIONS = {
         "snapshot",
         "*",
     ): "whole-tree config census; golden comparison pins denominator",
+    (
+        "test_cycle291_wave19_fence.py",
+        "rglob",
+        "_scope_fixture",
+        "*",
+    ): "fixture member enumeration; SOURCES set equality pins denominator",
 }
 
 _CONVENTIONS = ("property_settings", "nonempty_glob", "nonempty_rglob")
@@ -1154,8 +1160,8 @@ class GlobConventionTests(unittest.TestCase):
                 key = (path.name, kind, qualname, pattern)
                 found[key] = found.get(key, 0) + 1
         self.assertEqual(set(found), set(_DIRECT_COLLECTION_EXCEPTIONS))
-        # Denominator stated: 6 glob/rglob + 16 iterdir + 2 listdir.
-        self.assertEqual(sum(found.values()), 24)
+        # Denominator stated: 7 glob/rglob + 16 iterdir + 2 listdir.
+        self.assertEqual(sum(found.values()), 25)
 
     def test_census_detects_direct_collection_plants(self) -> None:
         plants = {
