@@ -436,7 +436,13 @@ class DeclarationKeyTests(_Mixin):
         for name in ("PreTrainedTokenizerFast", "GPT2TokenizerFast", "LlamaTokenizerFast"):
             cls = getattr(transformers, name)
             derived.update(k for k in dir(cls) if callable(getattr(cls, k, None)))
-        self.assertEqual(set(_DECLARATION_COLLISION_KEYS), derived)
+        # Dunder callables drift with the CPython version (e.g.
+        # __getstate__ 3.11+, __replace__ 3.13+); the denylist carries
+        # the union and may be stricter than one interpreter, but no
+        # non-dunder serving collision may be missing.
+        self.assertEqual(derived - set(_DECLARATION_COLLISION_KEYS), set())
+        extras = set(_DECLARATION_COLLISION_KEYS) - derived
+        self.assertTrue(all(k.startswith("__") for k in extras), extras)
 
 
 class DeclarationNamesTests(unittest.TestCase):

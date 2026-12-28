@@ -673,7 +673,7 @@
    "work": 1,
    "workflow": 1
   },
-  "ast_sha256": "a8b0e17bc649eadd02d1d674f406bbcdedf236b0859fbc9b0e2255ef02fc2423",
+  "ast_sha256": "ac678fee05b43abe1e26838595e506f29758128625537c059f96a3db8ed14ae8",
   "calls": [
    [
     "Path",
@@ -13615,6 +13615,7 @@
       "module": [
        "torch",
        "transformers",
+       "transformers.*",
        "tokenizers",
        "tokenizers.*",
        "jinja2",

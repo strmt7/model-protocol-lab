@@ -693,6 +693,7 @@ _DECLARATION_COLLISION_KEYS = frozenset(
         "__new__",
         "__reduce__",
         "__reduce_ex__",
+        "__replace__",
         "__repr__",
         "__setattr__",
         "__sizeof__",

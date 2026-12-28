@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 309, wave-22 repairs 2: diff-coverage gate — 2026-12-28)
+
+- BH22-7: relative imports no longer prove TYPE_CHECKING or
+  future-annotations bindings (level checked at all sites).
+- BH22-8: header-only conditionalization of untouched lines
+  charges context units via base-vs-head region signatures,
+  capped per construct with the remainder stated; legit
+  header edits pay zero context.
+- BH22-18/19/20: call-bearing lazy annotations and
+  provably-dead regions charge at call weight; packing and
+  the deferred cap cannot dilute below the threshold.
+- A22-6..9: mid-line exemption narrowed to lambda kind,
+  empty-iterable callables dead-flagged, match arc credit
+  corrected, false-refusal shapes (with/IIFE/TC spellings,
+  unicode byte columns) pass.
+
 ### Fixed (cycle 308, wave-22 repairs 1: specials + wiring census — 2026-12-28)
 
 - BH22-1: `config.json` can no longer bypass the

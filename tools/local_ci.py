@@ -566,6 +566,8 @@ def _suite(runner: Runner, lane: Lane, diff_base: str | None = None) -> None:
         covered_units=diff.covered,
         total_units=diff.total,
         excluded_lines=diff.excluded_lines,
+        context_units=diff.context_units,
+        capped_context_lines=diff.capped_context_lines,
         missing=list(diff.missing[:50]),
         missing_omitted=max(0, len(diff.missing) - 50),
     )

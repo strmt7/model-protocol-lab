@@ -10,7 +10,8 @@ CHANGELOG cycle 281); it is a floor, not a target.
 
 Denominator integrity rules (wave-19 repairs BH19-1/2/3/4/8/9/12/13/
 14/27/28/29; wave-20 repairs BH20-1/2/3/7/9/18/26/27; wave-21 repairs
-BH21-6/7/16, A-4/A-5/A-6): coverage.py's
+BH21-6/7/16, A-4/A-5/A-6; wave-22 repairs BH22-7/8/18/19/20,
+A22-6/7/8/9): coverage.py's
 executed/missing classification is evidence about a line, never the
 definition of the denominator.
 
@@ -24,8 +25,10 @@ definition of the denominator.
   binding-proven ``TYPE_CHECKING`` region (coverage.py does not
   recognise alias spellings, so it marks those bodies missing).
   ``TYPE_CHECKING`` is resolved by binding, not spelling: the name
-  (or ``typing`` module, or an alias) must be imported from
-  ``typing`` and never shadowed in an enclosing scope.
+  (or ``typing`` module, or an alias) must be imported absolutely
+  (``level == 0``; a relative import names a package-local module)
+  from ``typing`` and never shadowed in an enclosing scope. The
+  same absolute-import proof gates ``__future__`` annotations.
 - A line coverage.py does not classify (continuation, ``# pragma:
   no cover``, ``exclude_lines``, stale report) is covered only when
   it is a continuation of a statement whose first line executed and
@@ -66,6 +69,20 @@ definition of the denominator.
 - The coverage roster must equal the package ``.py`` files at head;
   symlinks, gitlinks, and non-Python payloads under the package are
   evidence errors (see ``coverage_gate.package_roster``).
+- Conditionalized context (BH22-8): an unchanged line whose region
+  signature (plain / conditional / provably dead / TYPE_CHECKING)
+  changed between base and head -- a header-only edit wrapped or
+  unwrapped it -- is charged one unit per ten such lines per
+  construct when head evidence does not prove it ran, capped
+  remainder stated. Signature-unchanged context (siblings inside
+  an existing region, a renamed condition) pays nothing.
+- Packing (BH22-20): a provably-dead same-line region costs one
+  unit per call it packs; runtime-conditional candidates cost one
+  unit per started three calls per file; a provably-dead deferred
+  group costs one unit per started three calls, bounded by its
+  lines. Candidate deferred continuations keep the per-ten-lines
+  cap (a wrapped comprehension that executed cannot be told from
+  one that did not at line granularity).
 - Clause headers (``else:``/``try:``/``finally:``) are unrecorded by
   coverage.py and count uncovered when added: adding one redirects
   an existing body, which arc accounting does not capture. This is
@@ -160,6 +177,8 @@ class DiffCoverage:
     capped_deferred_lines: int = 0
     same_line_deferred_units: int = 0
     capped_same_line_deferred_units: int = 0
+    context_units: int = 0
+    capped_context_lines: int = 0
 
     @property
     def covered(self) -> int:
@@ -194,12 +213,19 @@ class DiffCoverage:
             if self.capped_same_line_deferred_units
             else ""
         )
+        context = (
+            f"; {self.context_units} conditionalized-context units "
+            f"({self.capped_context_lines} capped context lines beyond "
+            "one unit per ten per construct)"
+            if self.context_units or self.capped_context_lines
+            else ""
+        )
         return (
             f"Diff coverage gate {result} ({self.covered}/{self.total} combined units; "
             f"lines {self.covered_lines}/{self.executable_lines}, "
             f"branches {self.covered_branches}/{self.branch_arcs}; "
             f"excluded {self.excluded_lines} provably non-executable added lines"
-            f"{capped}{same_line}{capped_same_line}; "
+            f"{capped}{same_line}{capped_same_line}{context}; "
             f"threshold {MINIMUM}%; base {self.base}, head {self.head})"
         )
 
@@ -260,12 +286,23 @@ def _unquote_path(target: str) -> str:
 
 
 def parse_added_lines(patch: str) -> dict[str, set[int]]:
-    """Return added new-file line numbers per package Python path.
+    """Return added new-file line numbers per package Python path."""
+    added, _hunks, _base_paths = _parse_diff(patch)
+    return added
 
-    The unified diff is evidence, so malformed hunks fail closed rather
-    than shrinking the denominator.
-    """
+
+def _parse_diff(
+    patch: str,
+) -> tuple[dict[str, set[int]], dict[str, list[tuple[int, int, int, int]]], dict[str, str]]:
+    # Added lines, hunk spans, and base path per package Python path.
+    # The unified diff is evidence, so malformed hunks fail closed
+    # rather than shrinking the denominator. Hunk spans map unchanged
+    # head lines back to base lines for conditionalized-context
+    # charging (BH22-8); ``rename from`` names a renamed file's base.
     added: dict[str, set[int]] = {}
+    hunks: dict[str, list[tuple[int, int, int, int]]] = {}
+    base_paths: dict[str, str] = {}
+    rename_from: str | None = None
     path: str | None = None
     new_line: int | None = None
     remaining_old = remaining_new = 0
@@ -277,10 +314,13 @@ def parse_added_lines(patch: str) -> dict[str, set[int]]:
             if remaining_old or remaining_new:
                 raise ValueError("diff hunk ended before its declared line counts")
             path = None
+            rename_from = None
             new_line = None
             completed_hunk = False
             continue
         if new_line is None:
+            if line.startswith("rename from "):
+                rename_from = line[len("rename from ") :]
             if line.startswith("+++ "):
                 target = line[4:]
                 # git appends a tab after paths containing a space.
@@ -291,6 +331,8 @@ def parse_added_lines(patch: str) -> dict[str, set[int]]:
                     path = None
                 elif target.startswith("b/"):
                     path = target[2:]
+                    if path.startswith(f"{PACKAGE}/") and path.endswith(".py"):
+                        base_paths[path] = rename_from or path
                 else:
                     raise ValueError("diff target path is malformed")
             match = _HUNK.match(line)
@@ -300,6 +342,10 @@ def parse_added_lines(patch: str) -> dict[str, set[int]]:
                 remaining_old = int(match.group(2) or "1")
                 remaining_new = int(match.group(4) or "1")
                 new_line = int(match.group(3))
+                if path is not None and path.startswith(f"{PACKAGE}/") and path.endswith(".py"):
+                    hunks.setdefault(path, []).append(
+                        (int(match.group(1)), remaining_old, new_line, remaining_new)
+                    )
             continue
         if line.startswith("\\"):
             continue
@@ -327,7 +373,19 @@ def parse_added_lines(patch: str) -> dict[str, set[int]]:
             completed_hunk = True
     if remaining_old or remaining_new:
         raise ValueError("diff ended before a hunk's declared line counts")
-    return added
+    return added, hunks, base_paths
+
+
+def _base_line(hunks: list[tuple[int, int, int, int]], head_line: int) -> int | None:
+    # Map an unchanged head line to its base line, or None if added.
+    offset = 0
+    for _old_start, old_count, new_start, new_count in hunks:
+        if head_line < new_start:
+            return head_line - offset
+        if head_line < new_start + new_count:
+            return None  # an added line (unified=0: hunk lines are +/-)
+        offset += new_count - old_count
+    return head_line - offset
 
 
 def _line_set(record: dict[str, object], key: str, path: str) -> set[int]:
@@ -425,14 +483,16 @@ def _scope_info(kind: str, body: list[ast.AST], params: list[str]) -> _Scope:
         if isinstance(node, ast.ImportFrom):
             for alias in node.names:
                 if alias.name == "*":
-                    if node.module == "typing":
-                        # typing.__all__ exports TYPE_CHECKING.
+                    if node.level == 0 and node.module == "typing":
+                        # typing.__all__ exports TYPE_CHECKING. A
+                        # relative import names a package-local module
+                        # that may set TYPE_CHECKING = True (BH22-7).
                         scope.tc_names.add("TYPE_CHECKING")
                     else:
                         scope.star_other = True
                     continue
                 bound = alias.asname or alias.name
-                if node.module == "typing" and alias.name == "TYPE_CHECKING":
+                if node.level == 0 and node.module == "typing" and alias.name == "TYPE_CHECKING":
                     scope.tc_names.add(bound)
                 else:
                     scope.bound_other.add(bound)
@@ -532,8 +592,19 @@ def _resolve_typing(chain: list[_Scope], name: str, attribute: bool) -> bool:
     skip_module = False
     for scope in reversed(chain):
         if scope.kind in {"function", "lambda"} and name in scope.global_names:
+            # ``global TYPE_CHECKING`` plus the typing import in the
+            # same function binds the module name to the proven value
+            # (A22-9), provided the module carries no competing
+            # binding. (A global rebind in another function is
+            # already invisible to the module-level proof.)
+            proven_here = name in (scope.typing_modules if attribute else scope.tc_names)
+            if proven_here and name not in scope.bound_other:
+                return name not in module_scope.bound_other and not module_scope.star_other
             scope = module_scope
         elif scope.kind in {"function", "lambda"} and name in scope.nonlocal_names:
+            proven_here = name in (scope.typing_modules if attribute else scope.tc_names)
+            if proven_here and name not in scope.bound_other:
+                return True
             # Resolves in an enclosing function scope, never module.
             skip_module = True
             continue
@@ -550,6 +621,19 @@ def _resolve_typing(chain: list[_Scope], name: str, attribute: bool) -> bool:
 
 
 def _is_type_checking_test(test: ast.expr, chain: list[_Scope]) -> bool:
+    # ``not not TYPE_CHECKING`` / ``bool(TYPE_CHECKING)`` spellings
+    # (A22-9); bool must be the unshadowed builtin.
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        return _is_negated_type_checking_test(test.operand, chain)
+    if (
+        isinstance(test, ast.Call)
+        and isinstance(test.func, ast.Name)
+        and test.func.id == "bool"
+        and len(test.args) == 1
+        and not test.keywords
+        and _is_unbound_builtin(chain, "bool")
+    ):
+        return _is_type_checking_test(test.args[0], chain)
     if isinstance(test, ast.Name):
         return _resolve_typing(chain, test.id, attribute=False)
     if (
@@ -585,6 +669,17 @@ def _is_negated_type_checking_test(test: ast.expr, chain: list[_Scope]) -> bool:
     )
 
 
+def _is_unbound_builtin(chain: list[_Scope], name: str) -> bool:
+    # True when no enclosing scope binds ``name`` (builtin assumed).
+    return all(
+        name not in scope.bound_other
+        and name not in scope.tc_names
+        and name not in scope.typing_modules
+        and not scope.star_other
+        for scope in chain
+    )
+
+
 @dataclass(frozen=True)
 class _Classification:
     covered: set[int]
@@ -596,8 +691,20 @@ class _Classification:
     # (line, kind) same-line deferred sub-expressions on covered
     # lines: provably-not-evaluated ones are units outright;
     # runtime-conditional ones are candidates for the per-file cap.
-    same_line_units: tuple[tuple[int, str], ...] = ()
-    same_line_candidates: tuple[tuple[int, str, bool], ...] = ()
+    # (line, kind, weight): dead weight is its call count (BH22-20).
+    same_line_units: tuple[tuple[int, str, int], ...] = ()
+    # (line, kind, has_call, call_count).
+    same_line_candidates: tuple[tuple[int, str, bool, int], ...] = ()
+    # Match case line -> next case line (None for the last case).
+    match_next: dict[int, int | None] = field(default_factory=dict)
+    # Irrefutable guard-free case line -> match line if first case,
+    # else None (reached-ness then needs an arc into the line).
+    match_irrefutable: dict[int, int | None] = field(default_factory=dict)
+    # Per code line: (level, kind, group) region signature for
+    # conditionalized-context charging (BH22-8). Level 0 plain,
+    # 1 conditional/deferred, 2 provably dead, 3 TYPE_CHECKING-hard.
+    signatures: dict[int, tuple[int, str, int]] = field(default_factory=dict)
+    code_lines: frozenset[int] = frozenset()
 
 
 def _possible_arcs(tree: ast.Module) -> tuple[dict[int, set[int]], set[int]]:
@@ -757,14 +864,23 @@ def _classify_added(
             if tok.type not in significant_types:
                 continue
             for line in range(tok.start[0], tok.end[0] + 1):
-                start_col = tok.start[1] if line == tok.start[0] else 0
-                end_col = tok.end[1] if line == tok.end[0] else _INF
+                # AST col_offset is a UTF-8 byte offset; tokenize
+                # columns count characters. Convert to bytes or a
+                # non-ASCII prefix shrinks containment (A22-9).
+                text_line = source_lines[line - 1] if 1 <= line <= len(source_lines) else ""
+                start_col = (
+                    len(text_line[: tok.start[1]].encode("utf-8")) if line == tok.start[0] else 0
+                )
+                end_col = (
+                    len(text_line[: tok.end[1]].encode("utf-8")) if line == tok.end[0] else _INF
+                )
                 significant.setdefault(line, []).append((start_col, end_col, tok.string))
     except (tokenize.TokenError, IndentationError, SyntaxError) as error:
         raise ValueError(f"changed package file does not tokenize at head: {path}") from error
 
     future_annotations = any(
         isinstance(node, ast.ImportFrom)
+        and node.level == 0
         and node.module == "__future__"
         and any(alias.name == "annotations" for alias in node.names)
         for node in tree.body
@@ -780,9 +896,22 @@ def _classify_added(
     # line or None, kind, provably-not-evaluated, contains-call).
     # One uncovered unit per ten added lines per group (BH21-16),
     # further added lines capped and stated.
-    deferred: list[tuple[int, int, int, int, int, int | None, str, bool, bool, int]] = []
+    # Trailing field: call count inside the region (BH22-20 packing).
+    deferred: list[tuple[int, int, int, int, int, int | None, str, bool, bool, int, int]] = []
     statements: list[tuple[int, int, int]] = []  # (span start, span end, coverage start)
     group_counter = [0]
+    # Suite region signatures (start, end, level, kind, group) and
+    # match-case successor lines, for BH22-8 / A22-8.
+    suite_regions: list[tuple[int, int, int, str, int]] = []
+    match_next: dict[int, int | None] = {}
+    match_irrefutable: dict[int, int | None] = {}
+    # Lambda bodies immediately invoked: they evaluate with the
+    # statement, so they are not deferred (A22-9 IIFE).
+    iife_bodies = {
+        id(node.func.body)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Lambda)
+    }
 
     def add_region(regions: list[tuple[int, int, int, int]], node: ast.AST | None) -> None:
         if node is not None:
@@ -803,7 +932,7 @@ def _classify_added(
         if region is None:
             return
         group_counter[0] += 1
-        has_call = any(isinstance(child, ast.Call) for child in ast.walk(node))
+        call_count = sum(isinstance(child, ast.Call) for child in ast.walk(node))
         deferred.append(
             (
                 *region,
@@ -811,13 +940,18 @@ def _classify_added(
                 evidence,
                 kind,
                 dead,
-                has_call,
+                call_count > 0,
                 construct if construct is not None else group_counter[0],
+                call_count,
             )
         )
 
     def add_header_body_deferred(
-        body: list[ast.stmt], header_line: int, *, first_is_conditional: bool
+        body: list[ast.stmt],
+        header_line: int,
+        *,
+        first_is_conditional: bool,
+        kind: str = "compound",
     ) -> None:
         """Defer continuations of body statements sharing a header line.
 
@@ -841,24 +975,76 @@ def _classify_added(
             # the header line itself is already an uncovered unit.
             add_deferred(
                 stmt,
-                kind="compound" if first_is_conditional else "entry-semi",
+                kind=kind if first_is_conditional else "entry-semi",
                 dead=first_is_conditional,
             )
 
-    def const_truth(node: ast.AST) -> bool | None:
+    def const_truth(node: ast.AST, chain: list[_Scope] | None = None) -> bool | None:
+        # A binding-proven TYPE_CHECKING test is provably False in
+        # deferred positions too (BH22-19).
+        if chain is not None and isinstance(node, ast.expr):
+            if _is_type_checking_test(node, chain):
+                return False
+            if _is_negated_type_checking_test(node, chain):
+                return True
         if isinstance(node, ast.Constant):
             return bool(node.value)
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
-            inner = const_truth(node.operand)
+            inner = const_truth(node.operand, chain)
             return None if inner is None else not inner
         return None
 
-    def empty_iter(node: ast.AST) -> bool:
+    def empty_iter(node: ast.AST, chain: list[_Scope] | None = None) -> bool:
         if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
             return not node.elts
         if isinstance(node, ast.Dict):
             return not node.keys
-        return isinstance(node, ast.Constant) and node.value in ("", b"")
+        if isinstance(node, ast.Constant) and node.value in ("", b""):
+            return True
+        # Provably-empty builtin iterables (BH22-19): range with
+        # constant bounds, iter/reversed/container of an empty
+        # literal or no argument, with the builtin unshadowed.
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and not node.keywords:
+            name = node.func.id
+            if chain is not None and not _is_unbound_builtin(chain, name):
+                return False
+            if name == "range" and 1 <= len(node.args) <= 3:
+                bounds = []
+                for arg in node.args:
+                    if isinstance(arg, ast.UnaryOp) and isinstance(arg.op, ast.USub):
+                        arg = arg.operand
+                        sign = -1
+                    else:
+                        sign = 1
+                    if not (
+                        isinstance(arg, ast.Constant)
+                        and type(arg.value) is int
+                        and abs(arg.value) < 1 << 62
+                    ):
+                        return False
+                    bounds.append(sign * arg.value)
+                return len(range(*bounds)) == 0
+            if name in {"iter", "reversed", "list", "tuple", "set", "frozenset", "dict"}:
+                return not node.args or (len(node.args) == 1 and empty_iter(node.args[0], chain))
+        return False
+
+    def add_lazy_annotation(node: ast.AST | None) -> None:
+        # A call inside a lazy annotation never evaluates (BH22-18):
+        # charge it as a dead deferred region. A call-free
+        # annotation stays soft-excluded, so legit annotations and
+        # wrapped annotation lines pay nothing.
+        if node is None:
+            return
+        if any(isinstance(child, ast.Call) for child in ast.walk(node)):
+            add_deferred(node, kind="lazy-annotation", dead=True)
+        else:
+            add_region(soft_regions, node)
+
+    def add_suite_region(body: list[ast.stmt], level: int, kind: str, group: int) -> None:
+        for stmt in body:
+            span = _span(stmt)
+            if span is not None:
+                suite_regions.append((_stmt_start(stmt), span[1], level, kind, group))
 
     def compare_dead(node: ast.Compare, index: int) -> bool:
         # Comparator `index` (into comparators, >=1) evaluates only
@@ -936,10 +1122,12 @@ def _classify_added(
         if isinstance(node, (ast.Global, ast.Nonlocal)):
             add_region(soft_regions, node)
         elif isinstance(node, ast.Lambda):
-            # The body never evaluates when the lambda is created.
-            add_deferred(node.body, kind="lambda", dead=True)
+            # The body never evaluates when the lambda is created,
+            # unless it is immediately invoked (A22-9).
+            if id(node.body) not in iife_bodies:
+                add_deferred(node.body, kind="lambda", dead=True)
         elif isinstance(node, ast.IfExp):
-            truth = const_truth(node.test)
+            truth = const_truth(node.test, chain)
             # Exactly one branch evaluates; the construct costs at
             # most one same-line unit, not one per branch.
             add_deferred(node.body, dead=truth is False, construct=id(node))
@@ -948,19 +1136,19 @@ def _classify_added(
             decided = False
             for value in node.values[1:]:
                 add_deferred(value, dead=decided)
-                value_truth = const_truth(value)
+                value_truth = const_truth(value, chain)
                 if isinstance(node.op, ast.Or) and value_truth:
                     decided = True
                 if isinstance(node.op, ast.And) and value_truth is False:
                     decided = True
             # The first operand may itself decide the chain.
-            first_truth = const_truth(node.values[0])
+            first_truth = const_truth(node.values[0], chain)
             if (isinstance(node.op, ast.Or) and first_truth) or (
                 isinstance(node.op, ast.And) and first_truth is False
             ):
                 for entry_index in range(len(deferred) - len(node.values) + 1, len(deferred)):
                     entry = deferred[entry_index]
-                    deferred[entry_index] = (*entry[:7], True, entry[8], entry[9])
+                    deferred[entry_index] = (*entry[:7], True, entry[8], entry[9], entry[10])
         elif isinstance(node, ast.Compare):
             # Comparators after the first evaluate only when every
             # earlier comparison held; coverage.py emits no arcs
@@ -969,19 +1157,27 @@ def _classify_added(
                 if index >= 1:
                     add_deferred(comparator, dead=compare_dead(node, index))
         elif isinstance(node, ast.Assert):
-            add_deferred(node.msg, dead=const_truth(node.test) is True)
-        elif isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
-            add_deferred(
-                node.elt,
-                dead=any(empty_iter(gen.iter) for gen in node.generators),
+            add_deferred(node.msg, dead=const_truth(node.test, chain) is True)
+        elif isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+            # Element is provably dead when any iterable is empty
+            # or any condition is constant-false / TYPE_CHECKING
+            # (BH22-19).
+            dead = any(
+                empty_iter(gen.iter, chain)
+                or any(const_truth(cond, chain) is False for cond in gen.ifs)
+                for gen in node.generators
             )
-        elif isinstance(node, ast.DictComp):
-            dead = any(empty_iter(gen.iter) for gen in node.generators)
-            add_deferred(node.key, dead=dead, construct=id(node))
-            add_deferred(node.value, dead=dead, construct=id(node))
+            if isinstance(node, ast.DictComp):
+                add_deferred(node.key, dead=dead, construct=id(node))
+                add_deferred(node.value, dead=dead, construct=id(node))
+            else:
+                add_deferred(node.elt, dead=dead)
         elif isinstance(node, ast.comprehension):
+            decided = empty_iter(node.iter, chain)
             for condition in node.ifs:
-                add_deferred(condition, dead=empty_iter(node.iter))
+                add_deferred(condition, dead=decided)
+                if const_truth(condition, chain) is False:
+                    decided = True
         elif isinstance(node, ast.ExceptHandler):
             # The handler type evaluated exactly when the handler
             # was entered, which its header line records.
@@ -992,16 +1188,23 @@ def _classify_added(
             # only its continuations are deferred. The guard is
             # conditional on the pattern matching.
             add_deferred(node.pattern, kind="pattern")
-            add_deferred(node.guard)
-            add_header_body_deferred(node.body, node.pattern.lineno, first_is_conditional=True)
+            add_deferred(
+                node.guard,
+                dead=node.guard is not None and const_truth(node.guard, chain) is False,
+            )
+            add_header_body_deferred(
+                node.body, node.pattern.lineno, first_is_conditional=True, kind="match-case"
+            )
         elif isinstance(node, ast.AnnAssign) and (future_annotations or in_function):
             # Lazy (future) or local annotations never evaluate;
             # module/class annotations without the future import
             # evaluate with the statement and stay measured.
-            if node.value is None:
+            if node.value is None and not any(
+                isinstance(child, ast.Call) for child in ast.walk(node.annotation)
+            ):
                 add_region(soft_regions, node)
             else:
-                add_region(soft_regions, node.annotation)
+                add_lazy_annotation(node.annotation)
         if _TYPE_ALIAS is not None and isinstance(node, _TYPE_ALIAS):
             # A type alias value is lazy; it never evaluates at
             # definition time.
@@ -1019,10 +1222,56 @@ def _classify_added(
             # outermost iterable evaluates with the statement.
             for index, generator in enumerate(node.generators):
                 if index >= 1:
-                    dead = any(empty_iter(gen.iter) for gen in node.generators[:index])
+                    dead = any(empty_iter(gen.iter, chain) for gen in node.generators[:index])
                     add_deferred(generator.iter, dead=dead)
                     add_deferred(generator.target, dead=dead)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            # map/filter/sorted/min/max over a provably empty
+            # iterable never invoke the callable (A22-7). The
+            # builtin must be unshadowed.
+            func_name = node.func.id
+            if _is_unbound_builtin(chain, func_name):
+                if func_name in {"map", "filter"} and len(node.args) >= 2:
+                    if any(empty_iter(arg, chain) for arg in node.args[1:]):
+                        add_deferred(node.args[0], kind="empty-callable", dead=True)
+                elif (
+                    func_name in {"sorted", "min", "max"}
+                    and node.args
+                    and empty_iter(node.args[0], chain)
+                ):
+                    for keyword in node.keywords:
+                        if keyword.arg == "key":
+                            add_deferred(keyword.value, kind="empty-callable", dead=True)
 
+        # Suite region signatures (BH22-8): the level/kind a line
+        # sits at, so a header-only edit that conditionalizes or
+        # de-conditionalizes unchanged lines is visible.
+        if isinstance(node, (ast.If, ast.While)):
+            truth = const_truth(node.test, chain)
+            body_level = (
+                3 if _is_type_checking_test(node.test, chain) else (2 if truth is False else 1)
+            )
+            add_suite_region(node.body, body_level, "suite", id(node))
+            add_suite_region(node.orelse, 2 if truth is True else 1, "suite", id(node))
+        elif isinstance(node, (ast.For, ast.AsyncFor)):
+            body_level = 2 if empty_iter(node.iter, chain) else 1
+            add_suite_region(node.body, body_level, "suite", id(node))
+            add_suite_region(node.orelse, 1, "suite", id(node))
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            add_suite_region(node.body, 1, "function-suite", id(node))
+        elif isinstance(node, ast.Match):
+            for index, case in enumerate(node.cases):
+                match_next[case.pattern.lineno] = (
+                    node.cases[index + 1].pattern.lineno if index + 1 < len(node.cases) else None
+                )
+                guard_dead = case.guard is not None and const_truth(case.guard, chain) is False
+                add_suite_region(case.body, 2 if guard_dead else 1, "match-suite", id(case))
+                if (
+                    case.guard is None
+                    and isinstance(case.pattern, ast.MatchAs)
+                    and (case.pattern.pattern is None)
+                ):
+                    match_irrefutable[case.pattern.lineno] = node.lineno if index == 0 else None
         if isinstance(node, ast.If) and _is_type_checking_test(node.test, chain):
             test_region = _region(node.test)
             if test_region is not None:
@@ -1050,6 +1299,24 @@ def _classify_added(
                 last_region = _region(node.orelse[-1])
                 if last_region is not None:
                     hard_regions.append((else_line, 0, last_region[2], last_region[3]))
+        elif isinstance(node, ast.While) and _is_negated_type_checking_test(node.test, chain):
+            # ``while not TYPE_CHECKING: ... else: <tc body>``: the
+            # else suite runs only when the test was false at entry,
+            # which TYPE_CHECKING never is (A22-9).
+            if node.orelse:
+                first = node.orelse[0]
+                else_line = first.lineno
+                for candidate in range(
+                    first.lineno - 1, node.body[-1].end_lineno or node.lineno, -1
+                ):
+                    if 1 <= candidate <= len(source_lines) and _CLAUSE_HEADER.match(
+                        source_lines[candidate - 1].strip()
+                    ):
+                        else_line = candidate
+                        break
+                last_region = _region(node.orelse[-1])
+                if last_region is not None:
+                    hard_regions.append((else_line, 0, last_region[2], last_region[3]))
         elif isinstance(node, ast.While) and _is_type_checking_test(node.test, chain):
             # `while TYPE_CHECKING:` body never runs; the header
             # line stays measured (it executes).
@@ -1061,12 +1328,12 @@ def _classify_added(
             if future_annotations:
                 args = node.args
                 for arg in [*args.posonlyargs, *args.args, *args.kwonlyargs]:
-                    add_region(soft_regions, arg.annotation)
+                    add_lazy_annotation(arg.annotation)
                 if args.vararg is not None:
-                    add_region(soft_regions, args.vararg.annotation)
+                    add_lazy_annotation(args.vararg.annotation)
                 if args.kwarg is not None:
-                    add_region(soft_regions, args.kwarg.annotation)
-                add_region(soft_regions, node.returns)
+                    add_lazy_annotation(args.kwarg.annotation)
+                add_lazy_annotation(node.returns)
             add_header_body_deferred(node.body, node.lineno, first_is_conditional=True)
             for child in [*node.decorator_list, node.args]:
                 visit(child, chain, in_function)
@@ -1103,7 +1370,13 @@ def _classify_added(
             for child in ast.iter_child_nodes(node):
                 visit(child, [*chain, scope], in_function)
             return
-        if isinstance(node, (ast.If, ast.While, ast.For, ast.AsyncFor, ast.With, ast.AsyncWith)):
+        if isinstance(node, (ast.With, ast.AsyncWith)):
+            # Entry-proven like try/class (A22-9): the first body
+            # statement runs when the header line executes, barring
+            # __enter__ raising -- the same residual class bodies
+            # already carry. Later semicolon statements defer.
+            add_header_body_deferred(node.body, node.lineno, first_is_conditional=False)
+        if isinstance(node, (ast.If, ast.While, ast.For, ast.AsyncFor)):
             add_header_body_deferred(node.body, node.lineno, first_is_conditional=True)
             if isinstance(node, (ast.If, ast.While, ast.For, ast.AsyncFor)) and node.orelse:
                 # else: suite on the orelse statement's line; the
@@ -1157,8 +1430,8 @@ def _classify_added(
     excluded: set[int] = set()
     capped: set[int] = set()
     deferred_candidates: dict[int, int] = {}
-    same_line_units: list[tuple[int, str]] = []
-    same_line_candidates: list[tuple[int, str, bool]] = []
+    same_line_units: list[tuple[int, str, int]] = []
+    same_line_candidates: list[tuple[int, str, bool, int]] = []
     # One same-line unit per construct per file, even when its
     # branches sit on different covered lines (multiline IfExp).
     seen_dead_constructs: set[int] = set()
@@ -1198,7 +1471,9 @@ def _classify_added(
                 continue
             kept_dead.append(span)
             dead_constructs.add(entry[9])
-            same_line_units.append((line, entry[6]))
+            # Packing (BH22-20): a dead region costs one unit per
+            # call it packs, not one per region.
+            same_line_units.append((line, entry[6], max(1, entry[10])))
         candidates = sorted(
             (entry for entry in entries if not entry[7]),
             key=lambda entry: -(entry[3] - entry[1]),
@@ -1218,7 +1493,7 @@ def _classify_added(
                 continue
             kept.append(span)
             kept_constructs.add(entry[9])
-            same_line_candidates.append((line, entry[6], entry[8]))
+            same_line_candidates.append((line, entry[6], entry[8], entry[10]))
 
     for line in sorted(added):
         if contained(line, hard_regions):
@@ -1243,13 +1518,17 @@ def _classify_added(
                 entry
                 for entry in deferred
                 if entry[0] <= line <= entry[2]
-                # A deferred region starting mid-line after evaluated
+                # A lambda body starting mid-line after evaluated
                 # tokens does not claim the line: a lambda default
                 # continuation sharing the body line evaluated with
-                # the statement (A-5). The body itself is charged
-                # as a same-line unit when the line covers.
+                # the statement (A-5). Every other deferred region
+                # claims its continuation line even mid-line, or a
+                # tuple/dict/call-arg continuation converts the
+                # deferred unit into a capped candidate and credits
+                # the line covered (A22-6).
                 and not (
-                    line == entry[0]
+                    entry[6] == "lambda"
+                    and line == entry[0]
                     and any(
                         token_end <= entry[1] and text not in _KEYWORDS
                         for _token_start, token_end, text in significant.get(line, [])
@@ -1295,15 +1574,47 @@ def _classify_added(
     # body costs two units and a 200-line body twenty, while a
     # legitimately wrapped expression (package census: 367 of 384
     # multiline deferred spans are <=10 lines) still costs one.
-    group_positions: dict[int, int] = {}
+    # BH22-20: a provably-dead group also costs one unit per
+    # started three calls it packs (bounded by its line count),
+    # so a 100-line lambda body of 100 calls costs 34 units, not
+    # 10. Candidate groups keep the line cap: a wrapped
+    # comprehension that executed is indistinguishable at line
+    # granularity from one that did not (BH20-9 control).
+    group_meta = {entry[4]: entry for entry in deferred}
+    group_lines: dict[int, list[int]] = {}
     for line in sorted(deferred_candidates):
-        group = deferred_candidates[line]
-        position = group_positions.get(group, 0)
-        group_positions[group] = position + 1
-        if position % 10 == 0:
-            uncovered.add(line)
-        else:
-            capped.add(line)
+        group_lines.setdefault(deferred_candidates[line], []).append(line)
+    for group, lines in group_lines.items():
+        units = -(-len(lines) // 10)
+        meta = group_meta.get(group)
+        if meta is not None and meta[7]:  # provably dead
+            units = max(units, min(len(lines), -(-meta[10] // 3)))
+        uncovered.update(lines[:units])
+        capped.update(lines[units:])
+    # Region signatures per code line (BH22-8).
+    signatures: dict[int, tuple[int, str, int]] = {}
+
+    def note_signature(line: int, level: int, kind: str, group: int, rank: int) -> None:
+        current = signatures.get(line)
+        if current is None or (level, rank) > (current[0], _sig_rank.get(line, 0)):
+            signatures[line] = (level, kind, group)
+            _sig_rank[line] = rank
+
+    _sig_rank: dict[int, int] = {}
+    for start, end, level, kind, group in suite_regions:
+        for line in range(start, end + 1):
+            if line in code_lines:
+                note_signature(line, level, kind, group, 1)
+    for entry in deferred:
+        if entry[6] in {"handler", "pattern", "entry-semi"}:
+            continue
+        for line in range(entry[0], entry[2] + 1):
+            if line in code_lines:
+                note_signature(line, 2 if entry[7] else 1, entry[6], entry[4], 2)
+    for start_line, _sc, end_line, _ec in hard_regions:
+        for line in range(start_line, end_line + 1):
+            if line in code_lines:
+                note_signature(line, 3, "type-checking", -start_line, 3)
     possible_arcs, complete_sources = _possible_arcs(tree)
     return _Classification(
         covered=covered,
@@ -1314,6 +1625,10 @@ def _classify_added(
         complete_arc_sources=complete_sources,
         same_line_units=tuple(same_line_units),
         same_line_candidates=tuple(same_line_candidates),
+        match_next=match_next,
+        match_irrefutable=match_irrefutable,
+        signatures=signatures,
+        code_lines=frozenset(code_lines),
     )
 
 
@@ -1341,12 +1656,16 @@ def evaluate(repo: Path, base_ref: str, head_ref: str, coverage_raw: bytes) -> D
         "--",
         PACKAGE,
     )
-    added = parse_added_lines(patch)
+    added, hunks, base_paths = _parse_diff(patch)
     covered_lines = executable_lines = covered_branches = branch_arcs = 0
     excluded_total = capped_total = 0
     same_line_total = capped_same_line_total = 0
+    context_total = capped_context_total = 0
     missing: list[str] = []
-    for path, lines in sorted(added.items()):
+    # Files with hunks but no added lines (deletion-only header
+    # edits) are visited too: they can conditionalize context.
+    for path in sorted(set(added) | set(hunks)):
+        lines = added.get(path, set())
         record = files.get(path)
         if not isinstance(record, dict):
             raise ValueError(f"changed package file is absent from coverage evidence: {path}")
@@ -1391,6 +1710,52 @@ def evaluate(repo: Path, base_ref: str, head_ref: str, coverage_raw: bytes) -> D
                 )
         changed_arcs = {arc for arc in executed_arcs | missing_arcs if arc[0] in changed}
         covered_arcs = changed_arcs & executed_arcs
+        # BH22-8: conditionalized context. An unchanged line whose
+        # region signature (level, kind) changed between base and
+        # head -- a header-only edit wrapped it in a condition,
+        # lambda, dead suite, or TYPE_CHECKING, or unwrapped it --
+        # is charged when head evidence does not prove it ran.
+        # One unit per ten context lines per construct, capped
+        # remainder stated, exactly like deferred continuations.
+        # Lines whose signature is unchanged (siblings inside an
+        # existing TYPE_CHECKING/lambda/conditional region, a
+        # renamed condition) pay nothing.
+        context_units = capped_context = 0
+        context_missing: list[int] = []
+        base_path = base_paths.get(path, path)
+        try:
+            base_source: bytes | None = coverage_gate.git_bytes(repo, "show", f"{base}:{base_path}")
+        except ValueError:
+            base_source = None  # new file: every line is added
+        if base_source is not None:
+            base_result = _classify_added(base_path, base_source, set(), set(), set())
+            context_groups: dict[int, list[int]] = {}
+            for line in sorted(result.code_lines - lines):
+                signature = result.signatures.get(line)
+                if signature is None or signature[0] < 1:
+                    continue
+                if line in executed and signature[0] < 3:
+                    continue
+                base_line = _base_line(hunks.get(path, []), line)
+                if base_line is None or base_line not in base_result.code_lines:
+                    continue
+                base_signature = base_result.signatures.get(base_line, (0, "plain", 0))
+                if signature[:2] == base_signature[:2]:
+                    continue
+                context_groups.setdefault(signature[2], []).append(line)
+            for group_lines in context_groups.values():
+                units = -(-len(group_lines) // 10)
+                # A missing changed arc into the group already
+                # charges the transition once (suite shapes);
+                # context charges only beyond that unit, so a
+                # one-line body is not double-counted while a
+                # 100-line conditionalized body still pays ten.
+                if any(target in group_lines for _source, target in changed_arcs - covered_arcs):
+                    units = max(0, units - 1)
+                context_units += units
+                capped_context += len(group_lines) - units
+                context_missing.extend(group_lines[:units])
+
         # BH21-6: provably-not-evaluated same-line deferred regions
         # are units outright. Runtime-conditional call-bearing
         # candidates cost one unit per started three per changed
@@ -1398,23 +1763,51 @@ def evaluate(repo: Path, base_ref: str, head_ref: str, coverage_raw: bytes) -> D
         # line fails legitimately tested diffs at the package's
         # measured deferred-line density, while a flat per-file
         # cap lets a file pack unbounded untested branches.
-        # Arc evidence can prove a compound-header body ran even
-        # on the header line (match case arcs target the body
-        # line); credit those units instead of charging them.
-        arc_targets = {target for _source, target in executed_arcs}
-        proven_units = tuple(
-            unit
-            for unit in result.same_line_units
-            if not (unit[1] == "compound" and unit[0] in arc_targets)
-        )
-        call_candidates = [candidate for candidate in result.same_line_candidates if candidate[2]]
-        charged_count = -(-len(call_candidates) // 3)
-        charged_candidates = call_candidates[:charged_count]
-        capped_same_line = len(result.same_line_candidates) - len(charged_candidates)
-        same_line_units = len(proven_units) + len(charged_candidates)
-        executable_lines += len(changed) + same_line_units
+        # A22-8: a same-line match-case body is proven only by an
+        # executed arc from its own case line that skips the next
+        # case (body ran, control left the match). An arc into the
+        # case line is its predecessor's pattern failure, and the
+        # last case's exit arc is indistinguishable from fall-
+        # through, so neither credits. Other compound bodies keep
+        # charging: if/for same-line hit/miss arcs are identical.
+        def match_proven(
+            unit: tuple[int, str, int],
+            result: _Classification = result,
+            executed: set[int] = executed,
+            executed_arcs: set[tuple[int, int]] = executed_arcs,
+        ) -> bool:
+            if unit[1] != "match-case":
+                return False
+            next_case = result.match_next.get(unit[0])
+            if next_case is not None and any(
+                source == unit[0] and target != next_case and target != unit[0]
+                for source, target in executed_arcs
+            ):
+                return True
+            # Irrefutable guard-free case (``case _:``) that was
+            # reached: an arc into it, or first case of an executed
+            # match. Entry proves the same-line body started.
+            if unit[0] in result.match_irrefutable:
+                match_line = result.match_irrefutable[unit[0]]
+                if match_line is not None:
+                    return match_line in executed
+                return any(target == unit[0] for _source, target in executed_arcs)
+            return False
+
+        proven_units = tuple(unit for unit in result.same_line_units if not match_proven(unit))
+        # BH22-20: candidates cost one unit per started three
+        # calls across the file, so packing twenty calls into one
+        # operand costs seven units, not one.
+        call_candidates = [c for c in result.same_line_candidates if c[2]]
+        charged_count = -(-sum(c[3] for c in call_candidates) // 3)
+        potential = sum(max(1, -(-c[3] // 3)) if c[2] else 1 for c in result.same_line_candidates)
+        capped_same_line = max(0, potential - charged_count)
+        same_line_units = sum(unit[2] for unit in proven_units) + charged_count
+        executable_lines += len(changed) + same_line_units + context_units
         same_line_total += same_line_units
         capped_same_line_total += capped_same_line
+        context_total += context_units
+        capped_context_total += capped_context
         covered_lines += len(covered)
         branch_arcs += len(changed_arcs)
         covered_branches += len(covered_arcs)
@@ -1428,10 +1821,22 @@ def evaluate(repo: Path, base_ref: str, head_ref: str, coverage_raw: bytes) -> D
             f"{path}:{source_line}->{target}"
             for source_line, target in sorted(changed_arcs - covered_arcs)
         )
-        missing.extend(f"{path}:{line} (same-line deferred {kind})" for line, kind in proven_units)
         missing.extend(
-            f"{path}:{line} (same-line deferred {kind})"
-            for line, kind, _has_call in charged_candidates
+            f"{path}:{line} (same-line deferred {kind}" + (f" x{weight})" if weight > 1 else ")")
+            for line, kind, weight in proven_units
+        )
+        if charged_count:
+            missing.extend(
+                f"{path}:{line} (same-line deferred {kind})"
+                for line, kind, _has_call, _calls in call_candidates[:charged_count]
+            )
+            if charged_count > len(call_candidates):
+                missing.append(
+                    f"{path}: (same-line deferred packed calls "
+                    f"x{charged_count - len(call_candidates)} more units)"
+                )
+        missing.extend(
+            f"{path}:{line} (conditionalized context)" for line in sorted(context_missing)
         )
     return DiffCoverage(
         base=base,
@@ -1445,6 +1850,8 @@ def evaluate(repo: Path, base_ref: str, head_ref: str, coverage_raw: bytes) -> D
         capped_deferred_lines=capped_total,
         same_line_deferred_units=same_line_total,
         capped_same_line_deferred_units=capped_same_line_total,
+        context_units=context_total,
+        capped_context_lines=capped_context_total,
     )
 
 

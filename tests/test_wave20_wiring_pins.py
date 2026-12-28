@@ -173,6 +173,7 @@ def _config_violations(pyproject: dict, root_entries: set[str]) -> list[str]:
                 "module": [
                     "torch",
                     "transformers",
+                    "transformers.*",
                     "tokenizers",
                     "tokenizers.*",
                     "jinja2",
