@@ -8170,18 +8170,46 @@ def _live_sites(module: str) -> list[tuple[str, str, str, str]]:
                 sites.append(
                     (function, kind, msg[:200], reparented.get(exc.func.attr, exc.func.attr))
                 )
+            # BH21-21: a tracked construction in cause position is
+            # a raise site too; count it in the same census shape
+            # instead of letting it escape both pins.
+            cause = node.cause
+            if (
+                isinstance(cause, ast.Call)
+                and isinstance(cause.func, ast.Name)
+                and (cause.func.id in tracked)
+            ):
+                kind, msg = _msg_of(cause)
+                sites.append(
+                    (function, kind, msg[:200], reparented.get(cause.func.id, cause.func.id))
+                )
+            elif isinstance(cause, ast.Name) and cause.id in tracked:
+                sites.append((function, "bare-name", "", reparented.get(cause.id, cause.id)))
+            elif (
+                isinstance(cause, ast.Call)
+                and isinstance(cause.func, ast.Attribute)
+                and isinstance(cause.func.value, ast.Name)
+                and cause.func.value.id == "builtins"
+                and cause.func.attr in tracked
+            ):
+                kind, msg = _msg_of(cause)
+                sites.append(
+                    (function, kind, msg[:200], reparented.get(cause.func.attr, cause.func.attr))
+                )
             self.generic_visit(node)
 
     Visitor().visit(tree)
     return sites
 
 
-def _const_str(node: ast.expr) -> str | None:
+def _const_str(node: ast.expr, env: dict[str, str] | None = None) -> str | None:
     """Constant-fold a string expression, or None if not constant."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
+    if isinstance(node, ast.Name) and env is not None:
+        return env.get(node.id)
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        left, right = _const_str(node.left), _const_str(node.right)
+        left, right = _const_str(node.left, env), _const_str(node.right, env)
         return left + right if left is not None and right is not None else None
     if isinstance(node, ast.JoinedStr):
         parts = []
@@ -8198,14 +8226,78 @@ def _const_str(node: ast.expr) -> str | None:
         and node.args
         and isinstance(node.args[0], (ast.List, ast.Tuple))
     ):
-        separator = _const_str(node.func.value)
-        parts = [_const_str(element) for element in node.args[0].elts]
+        separator = _const_str(node.func.value, env)
+        parts = [_const_str(element, env) for element in node.args[0].elts]
         if separator is not None and all(part is not None for part in parts):
             return separator.join(part for part in parts if part is not None)
+    # BH21-21: '{}'.format(name), 'rorrE...'[::-1], removeprefix and
+    # %-formatting fold like the other censuses.
+    if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice):
+        text = _const_str(node.value, env)
+        bounds: list[int | None] = []
+        for bound in (node.slice.lower, node.slice.upper, node.slice.step):
+            if bound is None:
+                bounds.append(None)
+            elif isinstance(bound, ast.Constant) and isinstance(bound.value, int):
+                bounds.append(bound.value)
+            elif (
+                isinstance(bound, ast.UnaryOp)
+                and isinstance(bound.op, ast.USub)
+                and isinstance(bound.operand, ast.Constant)
+                and isinstance(bound.operand.value, int)
+            ):
+                bounds.append(-bound.operand.value)
+            else:
+                return None
+        return text[slice(*bounds)] if text is not None else None
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
+        template = _const_str(node.left, env)
+        if template is None:
+            return None
+        if isinstance(node.right, ast.Tuple):
+            args = [_const_str(element, env) for element in node.right.elts]
+            if any(arg is None for arg in args):
+                return None
+            try:
+                return template % tuple(args)
+            except (TypeError, ValueError):
+                return None
+        single = _const_str(node.right, env)
+        if single is None:
+            return None
+        try:
+            return template % single
+        except (TypeError, ValueError):
+            return None
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        method = node.func.attr
+        base = _const_str(node.func.value, env)
+        if base is None:
+            return None
+        args = [_const_str(argument, env) for argument in node.args]
+        if method == "format" and all(arg is not None for arg in args):
+            kwargs = {}
+            for keyword in node.keywords:
+                text = _const_str(keyword.value, env)
+                if keyword.arg is None or text is None:
+                    return None
+                kwargs[keyword.arg] = text
+            try:
+                return base.format(*args, **kwargs)
+            except (IndexError, KeyError, ValueError):
+                return None
+        if method in ("removeprefix", "removesuffix") and len(args) == 1 and args[0] is not None:
+            return getattr(base, method)(args[0])
+        if method == "replace" and len(args) in (2, 3) and all(a is not None for a in args):
+            return base.replace(*[a for a in args if a is not None])
     return None
 
 
-def _evasive_raises_in_source(source: str, module: str) -> list[tuple[int, str]]:
+def _evasive_raises_in_source(
+    source: str,
+    module: str,
+    external_param_raises: dict[tuple[str, str], set[int]] | None = None,
+) -> list[tuple[int, str]]:
     """Raise forms that evade the census, as (lineno, form) — BH19-20.
 
     Closure rule, not form enumeration (BH18-4 enumerated forms and
@@ -8238,8 +8330,26 @@ def _evasive_raises_in_source(source: str, module: str) -> list[tuple[int, str]]
         ("template_contract.py", "_ContractError"),
     }
     tainted: set[str] = set()
+    # BH21-21: caught-exception instances (type(e) construction is
+    # evasive, bare re-raise is not), bound throw aliases, and
+    # exec/eval aliases.
+    instance_tainted: set[str] = set()
+    throw_names: set[str] = set()
+    exec_names: set[str] = {"exec", "eval"}
     evasive: list[tuple[int, str]] = []
     nodes = list(ast.walk(tree))
+    # Constant string env: names bound exactly once to a constant.
+    _str_counts: dict[str, int] = {}
+    string_env: dict[str, str] = {}
+    for _node in nodes:
+        if isinstance(_node, ast.Assign) and len(_node.targets) == 1:
+            _target = _node.targets[0]
+            if isinstance(_target, ast.Name):
+                _text = _const_str(_node.value)
+                if _text is not None:
+                    _str_counts[_target.id] = _str_counts.get(_target.id, 0) + 1
+                    string_env[_target.id] = _text
+    string_env = {k: v for k, v in string_env.items() if _str_counts[k] == 1}
 
     def is_ref(node: ast.AST) -> bool:
         if isinstance(node, ast.Name):
@@ -8247,26 +8357,58 @@ def _evasive_raises_in_source(source: str, module: str) -> list[tuple[int, str]]
         if isinstance(node, ast.Attribute):
             # BH20-24: class/instance attribute alias (C.E, self.E)
             # — the attribute name itself is tainted by its binding.
-            return node.attr in tracked or node.attr in reparented or node.attr in tainted
+            if node.attr in tracked or node.attr in reparented or node.attr in tainted:
+                return True
+            # BH21-21: e.__class__ constructs the caught type.
+            return node.attr == "__class__" and (
+                isinstance(node.value, ast.Name) and node.value.id in instance_tainted
+            )
         if isinstance(node, ast.Subscript):
             # vars(core)['InvalidInputError'] / core.__dict__[...]
-            name = _const_str(node.slice)
+            # __builtins__['ValueError'] / globals()['E'] (BH21-21),
+            # with the key constant-folded through the string env.
+            name = _const_str(node.slice, string_env)
             if name in tracked | reparented or name in tainted:
                 base = node.value
                 if (
-                    isinstance(base, ast.Call)
-                    and isinstance(base.func, ast.Name)
-                    and base.func.id == "vars"
-                ) or (isinstance(base, ast.Attribute) and base.attr == "__dict__"):
+                    (
+                        isinstance(base, ast.Call)
+                        and isinstance(base.func, ast.Name)
+                        and base.func.id in ("vars", "globals")
+                    )
+                    or (isinstance(base, ast.Attribute) and base.attr == "__dict__")
+                    or (isinstance(base, ast.Name) and base.id == "__builtins__")
+                ):
                     return True
-            return False
-        return (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "getattr"
-            and len(node.args) >= 2
-            and _const_str(node.args[1]) in tracked | reparented
-        )
+            # args[0] / box[0]: subscript of a tainted container.
+            return bool(isinstance(node.value, ast.Name) and node.value.id in tainted)
+        if isinstance(node, ast.Call):
+            # type(e) where e is a caught instance (BH21-21).
+            if (
+                isinstance(node.func, ast.Name)
+                and node.func.id == "type"
+                and node.args
+                and isinstance(node.args[0], ast.Name)
+                and node.args[0].id in instance_tainted
+            ):
+                return True
+            # attrgetter('InvalidInputError')(core) (BH21-21).
+            if isinstance(node.func, ast.Call):
+                inner = node.func
+                if (
+                    isinstance(inner.func, ast.Name)
+                    and inner.func.id == "attrgetter"
+                    and inner.args
+                    and _const_str(inner.args[0], string_env) in tracked | reparented
+                ):
+                    return True
+            return (
+                isinstance(node.func, ast.Name)
+                and node.func.id == "getattr"
+                and len(node.args) >= 2
+                and _const_str(node.args[1], string_env) in tracked | reparented
+            )
+        return False
 
     def contains_ref(node: ast.AST) -> bool:
         return any(is_ref(child) for child in ast.walk(node))
@@ -8306,6 +8448,97 @@ def _evasive_raises_in_source(source: str, module: str) -> list[tuple[int, str]]
     for node in nodes:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             function_defs.setdefault(node.name, []).append(node)
+
+    def taint_name(name: str) -> bool:
+        if name not in tracked and name not in tainted:
+            tainted.add(name)
+            return True
+        return False
+
+    def map_call_params(
+        definitions: list[ast.FunctionDef | ast.AsyncFunctionDef],
+        arguments: list[ast.expr],
+        keywords: list[ast.keyword],
+        offset_variants: tuple[int, ...] = (0,),
+    ) -> bool:
+        """Taint parameters receiving tracked arguments (BH21-21).
+
+        Positional, keyword, ``*args`` excess and ``**kwargs``
+        excess all map; method calls try both self offsets
+        (``C().f(E)`` and ``C.f(E)``) as may-taint.
+        """
+        added = False
+        for definition in definitions:
+            positional = [arg.arg for arg in (*definition.args.posonlyargs, *definition.args.args)]
+            kwonly = [arg.arg for arg in definition.args.kwonlyargs]
+            for offset in offset_variants:
+                for index, argument in enumerate(arguments):
+                    if not contains_ref(argument):
+                        continue
+                    param_index = index + offset
+                    if param_index < len(positional):
+                        added = taint_name(positional[param_index]) or added
+                    elif definition.args.vararg is not None:
+                        added = taint_name(definition.args.vararg.arg) or added
+            for keyword in keywords:
+                if not contains_ref(keyword.value):
+                    continue
+                if keyword.arg is not None and keyword.arg in positional + kwonly:
+                    added = taint_name(keyword.arg) or added
+                elif definition.args.kwarg is not None:
+                    added = taint_name(definition.args.kwarg.arg) or added
+        return added
+
+    def own_nodes(
+        definition: ast.FunctionDef | ast.AsyncFunctionDef,
+    ) -> list[ast.AST]:
+        """Nodes in a function body, nested scopes excluded."""
+        found: list[ast.AST] = []
+
+        def visit(current: ast.AST) -> None:
+            for child in ast.iter_child_nodes(current):
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    continue
+                found.append(child)
+                visit(child)
+
+        visit(definition)
+        return found
+
+    # Callback map: (callee, param) -> passed function name, for
+    # apply(raiser) where apply calls fn(InvalidInputError).
+    callback_map: dict[tuple[str, str], str] = {}
+    # Mutating params: function -> param names it fills with a
+    # tracked value (fill(box) appends the family).
+    mutating_params: dict[str, set[str]] = {}
+    for _name, _definitions in function_defs.items():
+        for _definition in _definitions:
+            _params = [
+                arg.arg
+                for arg in (
+                    *_definition.args.posonlyargs,
+                    *_definition.args.args,
+                    *_definition.args.kwonlyargs,
+                )
+            ]
+            for _child in own_nodes(_definition):
+                if isinstance(_child, ast.Call) and isinstance(_child.func, ast.Attribute):
+                    _base = _child.func.value
+                    if (
+                        isinstance(_base, ast.Name)
+                        and _base.id in _params
+                        and _child.func.attr in ("append", "extend", "add", "update", "insert")
+                        and any(is_ref(arg) for arg in _child.args)
+                    ):
+                        mutating_params.setdefault(_name, set()).add(_base.id)
+                if isinstance(_child, ast.Assign) and contains_ref(_child.value):
+                    for _target in _child.targets:
+                        if (
+                            isinstance(_target, ast.Subscript)
+                            and isinstance(_target.value, ast.Name)
+                            and _target.value.id in _params
+                        ):
+                            mutating_params.setdefault(_name, set()).add(_target.value.id)
     # Fixpoint: taint only grows, so this terminates; each pass
     # propagates one more binding hop (alias of an alias, helper
     # returning a helper's tracked result, subclass of a subclass).
@@ -8331,6 +8564,68 @@ def _evasive_raises_in_source(source: str, module: str) -> list[tuple[int, str]]
                 if node.value is not None and contains_ref(node.value):
                     for target in targets:
                         changed = taint_targets(target) or changed
+                if node.value is not None:
+                    # globals()['E'] = tracked / __dict__['E'] = tracked
+                    if contains_ref(node.value):
+                        for target in targets:
+                            if isinstance(target, ast.Subscript):
+                                key = _const_str(target.slice, string_env)
+                                base = target.value
+                                if key is not None and (
+                                    (
+                                        isinstance(base, ast.Call)
+                                        and isinstance(base.func, ast.Name)
+                                        and base.func.id in ("globals", "vars")
+                                    )
+                                    or (isinstance(base, ast.Attribute) and base.attr == "__dict__")
+                                    or (isinstance(base, ast.Name) and base.id == "__dict__")
+                                ):
+                                    changed = taint_name(key) or changed
+                    # Bound throw / exec aliases.
+                    if isinstance(node.value, ast.Attribute) and node.value.attr in (
+                        "throw",
+                        "athrow",
+                    ):
+                        for target in targets:
+                            if isinstance(target, ast.Name) and target.id not in throw_names:
+                                throw_names.add(target.id)
+                                changed = True
+                    if isinstance(node.value, ast.Name) and node.value.id in exec_names:
+                        for target in targets:
+                            if isinstance(target, ast.Name) and target.id not in exec_names:
+                                exec_names.add(target.id)
+                                changed = True
+                    # getattr(module, nonconst) / vars(module)[nonconst]
+                    # bound to a name: the member could be tracked.
+                    dynamic_ref = False
+                    value = node.value
+                    if (
+                        isinstance(value, ast.Call)
+                        and isinstance(value.func, ast.Name)
+                        and value.func.id == "getattr"
+                        and len(value.args) >= 2
+                        and _const_str(value.args[1], string_env) is None
+                        and isinstance(value.args[0], ast.Name)
+                        and value.args[0].id in ("core", "builtins")
+                    ):
+                        # Scoped to the modules that hold tracked
+                        # names; getattr(obj, name) generally is not
+                        # a tracked reference (clean-tree measured).
+                        dynamic_ref = True
+                    if (
+                        isinstance(value, ast.Subscript)
+                        and _const_str(value.slice, string_env) is None
+                    ):
+                        base = value.value
+                        if (
+                            isinstance(base, ast.Call)
+                            and isinstance(base.func, ast.Name)
+                            and base.func.id == "vars"
+                        ) or (isinstance(base, ast.Attribute) and base.attr == "__dict__"):
+                            dynamic_ref = True
+                    if dynamic_ref:
+                        for target in targets:
+                            changed = taint_targets(target) or changed
             elif isinstance(node, ast.NamedExpr):
                 if contains_ref(node.value):
                     changed = taint_targets(node.target) or changed
@@ -8341,6 +8636,35 @@ def _evasive_raises_in_source(source: str, module: str) -> list[tuple[int, str]]
                 for item in node.items:
                     if item.optional_vars is not None and contains_ref(item.context_expr):
                         changed = taint_targets(item.optional_vars) or changed
+            elif isinstance(node, ast.Match):
+                # BH21-21: match capture binds the subject.
+                if contains_ref(node.subject):
+                    for case in node.cases:
+                        for sub in ast.walk(case.pattern):
+                            capture = None
+                            if isinstance(sub, (ast.MatchAs, ast.MatchStar)):
+                                capture = sub.name
+                            elif isinstance(sub, ast.MatchMapping):
+                                capture = sub.rest
+                            if capture:
+                                changed = taint_name(capture) or changed
+            elif isinstance(node, ast.ExceptHandler):
+                # Caught instance: bare re-raise stays clean,
+                # type(e)(...) / e.__class__(...) is evasive.
+                if (
+                    node.name
+                    and (
+                        node.type is None
+                        or contains_ref(node.type)
+                        or any(
+                            isinstance(child, ast.Name) and child.id == "ValueError"
+                            for child in ast.walk(node.type)
+                        )
+                    )
+                    and node.name not in instance_tainted
+                ):
+                    instance_tainted.add(node.name)
+                    changed = True
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
                 arguments = node.args
                 positional = [*arguments.posonlyargs, *arguments.args]
@@ -8365,89 +8689,328 @@ def _evasive_raises_in_source(source: str, module: str) -> list[tuple[int, str]]
                     ):
                         tainted.add(argument.arg)
                         changed = True
-            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-                # BH20-24: helper parameter without a default —
-                # def f(E): raise E(...); f(InvalidInputError).
-                # A tracked/tainted argument taints the parameter.
-                for definition in function_defs.get(node.func.id, []):
-                    positional = [
-                        arg.arg
-                        for arg in (
-                            *definition.args.posonlyargs,
-                            *definition.args.args,
+            elif isinstance(node, ast.Call):
+                func = node.func
+                # Parameter taint (BH20-24 plain name; BH21-21
+                # method, callback, partial, *args/**kwargs).
+                if isinstance(func, ast.Name) and func.id in function_defs:
+                    changed = (
+                        map_call_params(
+                            function_defs[func.id], list(node.args), list(node.keywords)
                         )
-                    ]
-                    for index, argument in enumerate(node.args):
-                        if (
-                            index < len(positional)
-                            and contains_ref(argument)
-                            and positional[index] not in tainted
-                        ):
-                            tainted.add(positional[index])
-                            changed = True
-                    for keyword in node.keywords:
-                        if (
-                            keyword.arg is not None
-                            and contains_ref(keyword.value)
-                            and keyword.arg not in tainted
-                        ):
-                            tainted.add(keyword.arg)
-                            changed = True
+                        or changed
+                    )
+                    # Callback registration: apply(raiser).
+                    for definition in function_defs[func.id]:
+                        positional = [
+                            arg.arg
+                            for arg in (
+                                *definition.args.posonlyargs,
+                                *definition.args.args,
+                            )
+                        ]
+                        for index, argument in enumerate(node.args):
+                            if (
+                                index < len(positional)
+                                and isinstance(argument, ast.Name)
+                                and argument.id in function_defs
+                            ):
+                                callback_map[(func.id, positional[index])] = argument.id
+                    # Fill helper: fill(box) taints box.
+                    for definition in function_defs[func.id]:
+                        positional = [
+                            arg.arg
+                            for arg in (
+                                *definition.args.posonlyargs,
+                                *definition.args.args,
+                            )
+                        ]
+                        for index, argument in enumerate(node.args):
+                            if index < len(positional) and positional[index] in (
+                                mutating_params.get(func.id, set())
+                            ):
+                                base = argument
+                                while isinstance(base, (ast.Attribute, ast.Subscript)):
+                                    base = base.value
+                                if isinstance(base, ast.Name):
+                                    changed = taint_name(base.id) or changed
+                elif isinstance(func, ast.Attribute) and func.attr in function_defs:
+                    # Receiver must be a class defined here, an
+                    # instance construction of one, or self/cls —
+                    # obj.method(...) on an unknown receiver would
+                    # taint every same-named parameter in the module
+                    # (clean-tree measured pollution).
+                    receiver = func.value
+                    class_names = {child.name for child in nodes if isinstance(child, ast.ClassDef)}
+                    scoped_receiver = (
+                        isinstance(receiver, ast.Name)
+                        and receiver.id in class_names | {"self", "cls"}
+                    ) or (
+                        isinstance(receiver, ast.Call)
+                        and isinstance(receiver.func, ast.Name)
+                        and receiver.func.id in class_names
+                    )
+                    if scoped_receiver:
+                        changed = (
+                            map_call_params(
+                                function_defs[func.attr],
+                                list(node.args),
+                                list(node.keywords),
+                                offset_variants=(0, 1),
+                            )
+                            or changed
+                        )
+                # Cross-module helper: helpers.f(InvalidInputError)
+                # where the package-wide summary says f raises its
+                # parameter at that index (BH21-21).
+                if (
+                    external_param_raises
+                    and isinstance(func, ast.Attribute)
+                    and isinstance(func.value, ast.Name)
+                ):
+                    indices = external_param_raises.get((func.value.id, func.attr), set())
+                    for index in indices:
+                        if index < len(node.args) and contains_ref(node.args[index]):
+                            evasive.append(
+                                (
+                                    node.lineno,
+                                    f"tracked type passed to {func.value.id}.{func.attr} "
+                                    "which raises its parameter",
+                                )
+                            )
+                elif (
+                    isinstance(func, ast.Call)
+                    and isinstance(func.func, ast.Name)
+                    and func.func.id == "partial"
+                    and func.args
+                ):
+                    target = func.args[0]
+                    definitions = []
+                    if isinstance(target, ast.Name):
+                        definitions = function_defs.get(target.id, [])
+                    elif isinstance(target, ast.Attribute):
+                        definitions = function_defs.get(target.attr, [])
+                    if definitions:
+                        changed = (
+                            map_call_params(
+                                definitions,
+                                [*func.args[1:], *node.args],
+                                [*func.keywords, *node.keywords],
+                                offset_variants=(0, 1)
+                                if isinstance(target, ast.Attribute)
+                                else (0,),
+                            )
+                            or changed
+                        )
+                # Callback invocation: fn(InvalidInputError) inside
+                # the callee taints the passed function's parameter.
+                if isinstance(func, ast.Name):
+                    for (_callee, param), passed in list(callback_map.items()):
+                        if param == func.id:
+                            changed = (
+                                map_call_params(
+                                    function_defs.get(passed, []),
+                                    list(node.args),
+                                    list(node.keywords),
+                                )
+                                or changed
+                            )
+                # Storage writes (BH21-21): setattr(C, 'E', tracked),
+                # globals().update(E=tracked), vars().update({...}).
+                if (
+                    isinstance(func, ast.Name)
+                    and func.id == "setattr"
+                    and len(node.args) >= 3
+                    and contains_ref(node.args[2])
+                ):
+                    attr = _const_str(node.args[1], string_env)
+                    if attr is not None:
+                        changed = taint_name(attr) or changed
+                    base = node.args[0]
+                    if isinstance(base, ast.Name):
+                        changed = taint_name(base.id) or changed
+                if isinstance(func, ast.Attribute) and func.attr == "update":
+                    holder = func.value
+                    dynamic = (
+                        isinstance(holder, ast.Call)
+                        and isinstance(holder.func, ast.Name)
+                        and holder.func.id in ("globals", "vars")
+                    ) or (isinstance(holder, ast.Attribute) and holder.attr == "__dict__")
+                    if dynamic:
+                        for keyword in node.keywords:
+                            if keyword.arg is not None and contains_ref(keyword.value):
+                                changed = taint_name(keyword.arg) or changed
+                        for argument in node.args:
+                            if isinstance(argument, ast.Dict):
+                                for key, value in zip(argument.keys, argument.values, strict=True):
+                                    name = _const_str(key, string_env) if key is not None else None
+                                    if name is not None and contains_ref(value):
+                                        changed = taint_name(name) or changed
+                # Container fill: box.append(tracked).
+                if (
+                    isinstance(func, ast.Attribute)
+                    and func.attr
+                    in (
+                        "append",
+                        "extend",
+                        "add",
+                        "update",
+                        "insert",
+                    )
+                    and any(is_ref(argument) for argument in node.args)
+                ):
+                    base = func.value
+                    while isinstance(base, (ast.Attribute, ast.Subscript)):
+                        base = base.value
+                    if isinstance(base, ast.Name):
+                        changed = taint_name(base.id) or changed
+                # Dynamic name resolution assigned/raised later:
+                # getattr(core, name) / vars(core)[name] with a
+                # non-constant name cannot be proven untracked;
+                # the assignment branch taints its target through
+                # contains_ref only for constant names, so record
+                # the call itself as a reference when its result
+                # flows into a binding (handled below via
+                # _dynamic_ref_calls).
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                # Return or yield of a tracked class taints the
+                # helper name (BH21-21 yield form); nested scopes
+                # belong to their own summaries.
                 returns_tracked = any(
-                    isinstance(child, ast.Return)
+                    isinstance(child, (ast.Return, ast.Yield, ast.YieldFrom))
                     and child.value is not None
                     and contains_ref(child.value)
-                    for child in ast.walk(node)
+                    for child in own_nodes(node)
                 )
                 if returns_tracked and node.name not in tainted:
                     tainted.add(node.name)
                     changed = True
 
+    # Exempt names are unique definitions (BH21-21 lead): a second
+    # definition or any other binding of an exempt name in its home
+    # module is evasive, not a transient the shape pin cannot see.
+    exempt_counts: dict[str, int] = {}
+    for node in nodes:
+        if isinstance(node, ast.ClassDef) and (module, node.name) in exempt_subclasses:
+            exempt_counts[node.name] = exempt_counts.get(node.name, 0) + 1
+            if exempt_counts[node.name] > 1:
+                evasive.append((node.lineno, f"duplicate exempt subclass {node.name}"))
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = list(node.targets) if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                for child in ast.walk(target):
+                    if (
+                        isinstance(child, ast.Name)
+                        and isinstance(child.ctx, ast.Store)
+                        and (module, child.id) in exempt_subclasses
+                    ):
+                        evasive.append((node.lineno, f"exempt name {child.id} rebound"))
+
+    def counted_form(expr: ast.expr | None) -> bool:
+        return (
+            (
+                isinstance(expr, ast.Call)
+                and isinstance(expr.func, ast.Name)
+                and expr.func.id in tracked | reparented
+            )
+            or (isinstance(expr, ast.Name) and expr.id in tracked | reparented)
+            or (
+                isinstance(expr, ast.Call)
+                and isinstance(expr.func, ast.Attribute)
+                and isinstance(expr.func.value, ast.Name)
+                and expr.func.value.id == "builtins"
+                and expr.func.attr in tracked
+            )
+        )
+
+    _exempt_bases = {
+        "LabValueError": "ValueError",
+        "_ContractError": "ProtocolViolationError",
+        "_ManifestDuplicateField": "AdmissionError",
+    }
+    for _family in tracked - {"ValueError", "LabValueError"}:
+        _exempt_bases[_family] = "LabValueError"
     for node in nodes:
         if isinstance(node, ast.ClassDef) and any(contains_ref(base) for base in node.bases):
             if (module, node.name) not in exempt_subclasses:
                 evasive.append((node.lineno, f"new subclass {node.name} of a tracked base"))
+            else:
+                base_names = [base.id for base in node.bases if isinstance(base, ast.Name)]
+                if base_names != [_exempt_bases.get(node.name)]:
+                    evasive.append(
+                        (
+                            node.lineno,
+                            f"exempt subclass {node.name} has unexpected bases {base_names}",
+                        )
+                    )
         elif isinstance(node, ast.Raise) and node.exc is not None:
             exc = node.exc
-            counted = (
-                (
-                    isinstance(exc, ast.Call)
-                    and isinstance(exc.func, ast.Name)
-                    and exc.func.id in tracked | reparented
-                )
-                or (isinstance(exc, ast.Name) and exc.id in tracked | reparented)
-                or (
-                    isinstance(exc, ast.Call)
-                    and isinstance(exc.func, ast.Attribute)
-                    and isinstance(exc.func.value, ast.Name)
-                    and exc.func.value.id == "builtins"
-                    and exc.func.attr in tracked
-                )
-            )
-            if not counted and contains_ref(exc):
+            if not counted_form(exc) and contains_ref(exc):
                 evasive.append((node.lineno, f"raise {ast.unparse(exc)[:80]}"))
+            # Cause position (BH21-21): counted forms are census
+            # sites via _live_sites; any other tracked construction
+            # in the cause is evasive.
+            if node.cause is not None and not counted_form(node.cause) and contains_ref(node.cause):
+                evasive.append((node.lineno, f"raise ... from {ast.unparse(node.cause)[:60]}"))
         elif (
             isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr in ("throw", "athrow")
             and any(contains_ref(argument) for argument in node.args)
+            and (
+                (isinstance(node.func, ast.Attribute) and node.func.attr in ("throw", "athrow"))
+                or (isinstance(node.func, ast.Name) and node.func.id in throw_names)
+                or (
+                    isinstance(node.func, ast.Call)
+                    and isinstance(node.func.func, ast.Name)
+                    and node.func.func.id == "getattr"
+                    and len(node.func.args) >= 2
+                    and _const_str(node.func.args[1], string_env) in ("throw", "athrow")
+                )
+            )
         ):
-            # BH20-24: generator.throw(E(...)) raises without a
-            # Raise node.
-            evasive.append((node.lineno, f"{node.func.attr} of a tracked exception"))
+            # BH20-24/BH21-21: generator.throw(E(...)), bound
+            # t = g.throw; t(E(...)), getattr(g, 'throw')(E(...)).
+            evasive.append((node.lineno, "throw of a tracked exception"))
         elif isinstance(node, ast.Assert) and node.msg is not None and contains_ref(node.msg):
             # assert False, ValueError(...) raises the tracked type.
             evasive.append((node.lineno, "assert with a tracked exception message"))
         elif (
             isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id in ("exec", "eval")
             and node.args
+            and (
+                (isinstance(node.func, ast.Name) and node.func.id in exec_names)
+                or (
+                    isinstance(node.func, ast.Call)
+                    and isinstance(node.func.func, ast.Name)
+                    and node.func.func.id == "getattr"
+                    and len(node.func.args) >= 2
+                    and _const_str(node.func.args[1], string_env) in ("exec", "eval")
+                )
+                or (
+                    isinstance(node.func, ast.Subscript)
+                    and _const_str(node.func.slice, string_env) in ("exec", "eval")
+                )
+                or (
+                    isinstance(node.func, ast.Attribute)
+                    and node.func.attr in ("exec", "eval")
+                    and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == "builtins"
+                )
+            )
         ):
-            text = _const_str(node.args[0])
+            # BH21-21: exec/eval through alias, getattr selection
+            # with a folded name, or __builtins__ subscript.
+            text = _const_str(node.args[0], string_env)
             if text is None or any(name in text for name in tracked | reparented):
-                evasive.append((node.lineno, f"{node.func.id} may raise a tracked type"))
+                evasive.append((node.lineno, "exec/eval may raise a tracked type"))
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "setattr"
+            and len(node.args) >= 3
+            and _const_str(node.args[1], string_env) is None
+            and contains_ref(node.args[2])
+        ):
+            evasive.append((node.lineno, "setattr of a tracked type under a dynamic name"))
     return sorted(set(evasive))
 
 

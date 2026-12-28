@@ -1304,8 +1304,18 @@ def _await_progress(
     sleep never overshoots the nearer deadline.
     """
     for value in (stall_budget, absolute_cap, poll_interval):
-        if not math.isfinite(value) or value <= 0:
+        if isinstance(value, bool) or not math.isfinite(value) or value <= 0:
             raise ValueError("stall budget, absolute cap and poll interval must be positive")
+    # BH21-6: the progress limit is a budget too — NaN never
+    # fires (token > NaN is always False), inf disables it, and
+    # bool is not a tick count.
+    if progress_limit is not None and (
+        isinstance(progress_limit, bool)
+        or not isinstance(progress_limit, (int, float))
+        or not math.isfinite(progress_limit)
+        or progress_limit < 0
+    ):
+        raise ValueError("progress limit must be a finite non-negative number")
     start = clock()
     last_progress_at = start
     last_token = None

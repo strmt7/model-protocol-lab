@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 307, wave-21 repairs 5: pins/discrimination — 2026-12-28)
+
+- BH21-11/12: the binding census is grammar-complete with
+  single-origin accounting — match/tuple/for/walrus/with
+  aliases, container/class-attr storage, getattr forms, and
+  second bindings poison instead of passing invisibly; the
+  hypothesis profile registry is pinned absolutely with a
+  max_examples floor of 5 and literal-only health-check
+  suppression. Two lane plants flagged under deliberate
+  single-assignment strictness are stated as such.
+- BH21-20: the checkout taint set no longer trusts
+  `.gitignore` — pinned generated allowlist plus pinned
+  floor, `.env` tainted (root files 16 to 17).
+- BH21-21: A3 cause constructions join the live-site census;
+  dynamic-getattr and method-receiver taint scoped.
+- D21-5/D21-6: foreign-subclass message pin kills the
+  isinstance mutant; stall-helper budgets refuse
+  NaN/inf/bool/negative progress limits, at-limit boundary
+  kills the `>=` mutant.
+
 ### Fixed (cycle 306, wave-21 repairs 4: artifact fence — 2026-12-27)
 
 - BH21-8: the artifact census binds METADATA/PKG-INFO
