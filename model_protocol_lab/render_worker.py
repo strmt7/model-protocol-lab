@@ -59,7 +59,7 @@ import threading
 import time
 from collections.abc import Callable
 from importlib import metadata
-from typing import IO, Any, NamedTuple
+from typing import IO, Any, NamedTuple, NoReturn
 
 from . import platform_caps
 from .core import (
@@ -266,6 +266,12 @@ class DeclaredSpecials(NamedTuple):
     truncation_side: str = "right"
     model_max_length: int | None = None
     add_prefix_space: bool = False
+    #: BH22-5: whether the map declared add_bos_token/add_eos_token
+    #: at all. Serving replaces the tokenizer.json post-processor
+    #: whenever either key reaches its constructor (explicit False
+    #: included) and preserves it when neither is declared, so
+    #: presence -- not just the flag values -- is load-bearing.
+    add_bos_eos_declared: bool = False
 
 
 _FLAG_NAMES = ("single_word", "lstrip", "rstrip", "normalized", "special")
@@ -458,6 +464,7 @@ def _declared_tokenizer_attrs(
         "truncation_side": "right",
         "model_max_length": None,
         "add_prefix_space": False,
+        "add_bos_eos_declared": False,
     }
     for key in ("split_special_tokens", "add_prefix_space"):
         if key in merged:
@@ -475,6 +482,9 @@ def _declared_tokenizer_attrs(
             raise StackUnavailableError("special_tokens_unplumbable")
         out["model_max_length"] = value
     if map_is_read and map_doc is not None:
+        out["add_bos_eos_declared"] = any(
+            key in map_doc for key in ("add_bos_token", "add_eos_token")
+        )
         for key in ("add_bos_token", "add_eos_token"):
             if key in map_doc:
                 if type(map_doc[key]) is not bool:
@@ -501,37 +511,278 @@ _TOKENIZER_CLASS_ALLOWLIST = frozenset(
 _TOKENIZER_CLASS_CONDITIONAL = frozenset({"GPT2Tokenizer", "GPT2TokenizerFast"})
 
 
-def validate_tokenizer_class(config_doc: dict[str, Any] | None, declared: DeclaredSpecials) -> None:
-    """Fail closed on a tokenizer_class the lab cannot reproduce.
+def validate_tokenizer_class(
+    config_doc: dict[str, Any] | None,
+    declared: DeclaredSpecials,
+    model_config_doc: dict[str, Any] | None,
+) -> None:
+    """Fail closed on an effective tokenizer class the lab cannot reproduce.
 
-    Serving instantiates the named class (Bert/Roberta/Qwen/Gemma/
-    CodeLlama register default specials and change default-encode
-    post-processing; T5/XLNet/Albert/Deberta serving-fail on a
-    tokenizer.json-only checkpoint; non-string classes serving-fail).
-    Faithful plumbing is impossible in general -- the defaults are
-    class methods (build_inputs_with_special_tokens), registration
-    order is class-internal, and direct instantiation of the named
-    class does not reproduce AutoTokenizer's conversion. The lab
-    therefore refuses any class outside the execute-verified
-    allowlist, bogus names included (adjudicated stricter: serving
-    falls back, but a future registry class must not silently enter
-    measurement). Doctor-path only: the generation backend's raw
-    tokenizer policy does not consult tokenizer_class.
+    Serving instantiates a class the lab's bare load + plumbing
+    cannot mirror in general (Bert/Roberta/Qwen/Gemma register
+    default specials and change default-encode post-processing;
+    T5/XLNet/Albert serving-fail on a tokenizer.json-only
+    checkpoint; non-string classes serving-fail). The lab therefore
+    refuses any effective class outside the execute-verified
+    allowlist, bogus declared names included (adjudicated stricter:
+    serving sometimes falls back to TokenizersBackend, but a future
+    registry class must not silently enter measurement).
+
+    BH22-1: the effective class is not just tokenizer_config's
+    ``tokenizer_class``. AutoTokenizer (transformers 5.27.1,
+    execute-verified) derives it from config.json when the
+    tokenizer_config class is absent/null -- ``tokenizer_class``
+    there, else the ``model_type`` registry (bert/roberta/qwen2/
+    gemma/...; llama/mistral/unknown derive TokenizersBackend,
+    which the lab reproduces) -- and a ``model_type`` in
+    transformers' incorrect-hub-class set (qwen2, qwen3_5, ...)
+    or a ``model_name`` in that set overrides even an allowlisted
+    declared class with the registered one. An empty-string
+    tokenizer_config class blocks derivation except through that
+    mismatch override. The registry tables are read from the
+    installed transformers so the derivation tracks the serving
+    stack actually present; without transformers, any config.json
+    surface that could derive a class fails closed. Doctor-path
+    only: the generation backend's raw tokenizer policy does not
+    consult tokenizer_class and its model_type gate is gpt2/llama.
     """
-    if config_doc is None or "tokenizer_class" not in config_doc:
-        return
-    value = config_doc["tokenizer_class"]
-    if value is None or value == "":
-        return
-    if type(value) is not str:
+
+    def refuse() -> NoReturn:
         raise StackUnavailableError("special_tokens_unplumbable")
-    if value in _TOKENIZER_CLASS_ALLOWLIST:
+
+    def check_declared(name: str) -> None:
+        if name in _TOKENIZER_CLASS_ALLOWLIST:
+            return
+        if name in _TOKENIZER_CLASS_CONDITIONAL and not (
+            declared.split_special_tokens or declared.add_prefix_space
+        ):
+            return
+        refuse()
+
+    def check_effective(name: str) -> None:
+        # A derived TokenizersBackend is the lab's own bare load.
+        if name in ("TokenizersBackend", "PythonBackend"):
+            return
+        check_declared(name)
+
+    config = config_doc if type(config_doc) is dict else {}
+    model_config = model_config_doc if type(model_config_doc) is dict else {}
+    tok_present = "tokenizer_class" in config
+    tok_class = config.get("tokenizer_class")
+    if tok_present and tok_class is not None and type(tok_class) is not str:
+        refuse()
+    # auto_map: a malformed value serving-fails (.get on a string);
+    # a dict without AutoTokenizer, or no auto_map, leaves the
+    # mismatch override below active, exactly as serving.
+    auto_map: Any = None
+    if "auto_map" in config:
+        raw_auto = config["auto_map"]
+        if type(raw_auto) is dict:
+            auto_map = raw_auto.get("AutoTokenizer")
+        elif type(raw_auto) in (list, tuple):
+            auto_map = raw_auto
+        else:
+            refuse()
+    cfg_class = model_config.get("tokenizer_class")
+    hub = tok_class or cfg_class
+    if hub is not None and type(hub) is not str:
+        refuse()
+    try:
+        from transformers.models.auto.tokenization_auto import (
+            MODELS_WITH_INCORRECT_HUB_TOKENIZER_CLASS,
+            TOKENIZER_MAPPING_NAMES,
+        )
+    except Exception:  # noqa: BLE001 -- no serving stack: fail closed below
+        # Without the registry, only shapes that cannot derive a
+        # class are provably safe: no config.json derivation surface
+        # and an allowlisted/absent declared class.
+        if any(
+            key in model_config
+            for key in ("model_type", "tokenizer_class", "model_name", "encoder")
+        ):
+            refuse()
+        if type(tok_class) is str and tok_class:
+            check_declared(tok_class)
         return
-    if value in _TOKENIZER_CLASS_CONDITIONAL and not (
-        declared.split_special_tokens or declared.add_prefix_space
+    model_type = model_config.get("model_type")
+    registered = TOKENIZER_MAPPING_NAMES.get(model_type) if type(model_type) is str else None
+    if (
+        auto_map is None
+        and hub
+        and type(model_type) is str
+        and model_type
+        and registered is not None
+        and registered.removesuffix("Fast") != hub.removesuffix("Fast")
     ):
+        # Declared-vs-registered mismatch: serving trusts the
+        # declared class (or TokenizersBackend for a backend
+        # registration) unless the model_type/model_name is in the
+        # incorrect-hub-class set, where the registered class wins
+        # even over an allowlisted declaration (BH22-1, qwen2).
+        check_declared(hub)
+        registered_base = registered.removesuffix("Fast")
+        if registered_base == "MistralCommonBackend":
+            refuse()
+        model_name = model_config.get("model_name")
+        if model_type in MODELS_WITH_INCORRECT_HUB_TOKENIZER_CLASS or (
+            type(model_name) is str and model_name in MODELS_WITH_INCORRECT_HUB_TOKENIZER_CLASS
+        ):
+            check_effective(registered)
         return
-    raise StackUnavailableError("special_tokens_unplumbable")
+    if tok_present and tok_class is not None:
+        # Includes "": serving loads TokenizersBackend and config
+        # derivation is blocked outside the mismatch override above.
+        if tok_class:
+            check_declared(tok_class)
+        return
+    if cfg_class:
+        check_declared(cfg_class)
+        return
+    if model_config_doc is None:
+        return
+    # model_type derivation (encoder-decoder derives from its
+    # encoder sub-config, as serving does).
+    deriving: dict[str, Any] = model_config
+    if model_type == "encoder-decoder" or (
+        registered is None and type(model_config.get("encoder")) is dict
+    ):
+        encoder = model_config.get("encoder")
+        deriving = encoder if type(encoder) is dict else {}
+        model_type = deriving.get("model_type")
+        registered = TOKENIZER_MAPPING_NAMES.get(model_type) if type(model_type) is str else None
+    if "model_type" in deriving and (model_type is None or type(model_type) in (list, dict)):
+        refuse()
+    if type(model_type) is not str or not model_type:
+        return
+    if model_type not in TOKENIZER_MAPPING_NAMES:
+        return
+    if registered is None:
+        refuse()
+    check_effective(registered)
+
+
+#: Top-level declaration keys that make the serving load fail
+#: (BH22-11): PreTrainedTokenizerBase.__init__ refuses any init
+#: kwarg naming a callable attribute ("<key> conflicts with the
+#: method <key>"), and all_special_ids fails on its property.
+#: Execute-verified census over the allowlisted classes on
+#: transformers 5.27.1 (81 callables + GPT2/Llama ``model`` +
+#: ``all_special_ids``); a pin test re-derives it from the
+#: installed transformers so registry drift is loud.
+_DECLARATION_COLLISION_KEYS = frozenset(
+    {
+        "__bool__",
+        "__call__",
+        "__class__",
+        "__delattr__",
+        "__dir__",
+        "__eq__",
+        "__format__",
+        "__ge__",
+        "__getattr__",
+        "__getattribute__",
+        "__getstate__",
+        "__gt__",
+        "__hash__",
+        "__init__",
+        "__init_subclass__",
+        "__le__",
+        "__len__",
+        "__lt__",
+        "__ne__",
+        "__new__",
+        "__reduce__",
+        "__reduce_ex__",
+        "__repr__",
+        "__setattr__",
+        "__sizeof__",
+        "__str__",
+        "__subclasshook__",
+        "_add_tokens",
+        "_convert_encoding",
+        "_convert_from_sentencepiece",
+        "_convert_from_tiktoken",
+        "_convert_id_to_token",
+        "_convert_token_to_id_with_added_voc",
+        "_decode",
+        "_encode_plus",
+        "_encode_without_added_tokens",
+        "_eventual_warn_about_too_long_sequence",
+        "_from_pretrained",
+        "_get_control_tokens",
+        "_get_files_timestamps",
+        "_get_padding_truncation_strategies",
+        "_mark_chat_inputs",
+        "_pad",
+        "_patch_mistral_regex",
+        "_post_init",
+        "_save_pretrained",
+        "_set_model_specific_special_tokens",
+        "_set_processor_class",
+        "_tokenizer_json_has_byte_level",
+        "_upload_modified_files",
+        "add_special_tokens",
+        "add_tokens",
+        "apply_chat_template",
+        "batch_decode",
+        "clean_up_tokenization",
+        "convert_added_tokens",
+        "convert_ids_to_tokens",
+        "convert_to_native_format",
+        "convert_tokens_to_ids",
+        "convert_tokens_to_string",
+        "decode",
+        "encode",
+        "encode_message_with_chat_template",
+        "from_pretrained",
+        "get_added_vocab",
+        "get_chat_template",
+        "get_response_parser",
+        "get_special_tokens_mask",
+        "get_vocab",
+        "model",
+        "num_special_tokens_to_add",
+        "pad",
+        "parse_response",
+        "push_to_hub",
+        "register_for_auto_class",
+        "save_chat_templates",
+        "save_pretrained",
+        "save_vocabulary",
+        "set_truncation_and_padding",
+        "tokenize",
+        "train_new_from_iterator",
+        "update_post_processor",
+        "all_special_ids",
+    }
+)
+
+
+def _validate_declaration_keys(
+    config: dict[str, Any], map_doc: dict[str, Any] | None, *, map_is_read: bool
+) -> None:
+    """Refuse declaration keys the serving load refuses (BH22-11).
+
+    Serving merges tokenizer_config.json and (unless a config
+    ``added_tokens_decoder`` skips it) special_tokens_map.json into
+    tokenizer init kwargs. A method-colliding key in either
+    document, and a non-iterable ``model_input_names`` (null
+    included; a dict form in the map likewise), make serving fail
+    while the lab resolver ignored the keys and certified the
+    checkpoint. List/string ``model_input_names`` serving accepts
+    verbatim and the lab never tokenizes through it, so those
+    remain accepted (C22-5, inert).
+    """
+    docs = [config]
+    if map_is_read and map_doc is not None:
+        docs.append(map_doc)
+    for index, doc in enumerate(docs):
+        if any(key in _DECLARATION_COLLISION_KEYS for key in doc):
+            raise StackUnavailableError("special_tokens_unplumbable")
+        if "model_input_names" in doc:
+            value = doc["model_input_names"]
+            if type(value) not in (list, str, dict) or (index and type(value) is dict):
+                raise StackUnavailableError("special_tokens_unplumbable")
 
 
 def declared_specials_from_docs(
@@ -603,6 +854,11 @@ def declared_specials_from_docs(
     if "added_tokens_decoder" in config:
         added_tokens = _added_token_specs(config["added_tokens_decoder"])
         map_is_read = False
+    _validate_declaration_keys(
+        config,
+        map_doc if type(map_doc) is dict else None,
+        map_is_read=map_is_read,
+    )
     for name in SPECIAL_ROLE_ORDER:
         if name in config:
             content, spec = _named_value(config[name], mapping_form=False)
@@ -826,8 +1082,27 @@ def install_add_special_post_processor(tokenizer: Any, declared: DeclaredSpecial
         parts.append(("bos", declared.roles["bos_token"] or ""))
     if declared.add_eos_token and declared.roles.get("eos_token") is not None:
         parts.append(("eos", declared.roles["eos_token"] or ""))
-    # Plain setattr is a no-op on the real property (backing field
-    # below is load-bearing) and a plain attribute on test fakes.
+    if not parts and not declared.add_bos_eos_declared:
+        # BH22-5: neither add flag was declared in the map, so
+        # serving never passes them to its constructor and the
+        # tokenizer.json post-processor survives its load. The
+        # property setters rebuild that post-processor (deleting
+        # its specials), so only the backing fields are set here;
+        # the getters read them back for the plumb post-condition.
+        for name, value in (
+            ("add_bos_token", declared.add_bos_token),
+            ("add_eos_token", declared.add_eos_token),
+        ):
+            setattr(tokenizer, f"_{name}", value)
+            if not isinstance(getattr(type(tokenizer), name, None), property):
+                # Test fakes carry plain attributes, not the property.
+                setattr(tokenizer, name, value)
+        return
+    # Declared (explicit False included) or installing: serving's
+    # constructor replaces the tokenizer.json post-processor, and
+    # the setters reproduce that. Plain setattr is a no-op on the
+    # real property (backing field below is load-bearing) and a
+    # plain attribute on test fakes.
     tokenizer.add_bos_token = declared.add_bos_token
     tokenizer.add_eos_token = declared.add_eos_token
     tokenizer._add_bos_token = declared.add_bos_token
@@ -1297,6 +1572,7 @@ class RenderSession:
         truncation_side: str = "right",
         model_max_length: int | None = None,
         add_prefix_space: bool = False,
+        add_bos_eos_declared: bool = False,
         budget_s: float = _DEFAULT_BUDGET_S,
         argv: tuple[str, ...] | None = None,
     ) -> None:
@@ -1330,6 +1606,7 @@ class RenderSession:
         self._truncation_side = truncation_side
         self._model_max_length = model_max_length
         self._add_prefix_space = add_prefix_space
+        self._add_bos_eos_declared = add_bos_eos_declared
         self._budget_s = budget_s
         self._argv = argv if argv is not None else WORKER_ARGV
         self._proc: subprocess.Popen[bytes] | None = None
@@ -1490,6 +1767,7 @@ class RenderSession:
                     "truncation_side": self._truncation_side,
                     "model_max_length": self._model_max_length,
                     "add_prefix_space": self._add_prefix_space,
+                    "add_bos_eos_declared": self._add_bos_eos_declared,
                 }
             )
             if len(frame) > _MAX_FRAME_BYTES:
@@ -1649,7 +1927,13 @@ def _init_worker(frame: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
         # add_bos/eos post-processor is installed at init only);
         # validated again here, frame content is never trusted.
         ctor_kwargs: dict[str, Any] = {}
-        for key in ("split_special_tokens", "add_bos_token", "add_eos_token", "add_prefix_space"):
+        for key in (
+            "split_special_tokens",
+            "add_bos_token",
+            "add_eos_token",
+            "add_prefix_space",
+            "add_bos_eos_declared",
+        ):
             value = frame.get(key, False)
             if type(value) is not bool:
                 return None, {"status": "init_error", "code": "tokenizer_load_failed"}
@@ -1665,6 +1949,7 @@ def _init_worker(frame: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
             ctor_kwargs["model_max_length"] = frame["model_max_length"]
         ctor_kwargs.pop("add_bos_token")
         ctor_kwargs.pop("add_eos_token")
+        add_bos_eos_declared = ctor_kwargs.pop("add_bos_eos_declared")
         tokenizer: Any = factory(
             tokenizer_file=str(frame["tokenizer_file"]),
             clean_up_tokenization_spaces=False,
@@ -1752,6 +2037,7 @@ def _init_worker(frame: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
             **ctor_kwargs,
             "add_bos_token": frame.get("add_bos_token", False),
             "add_eos_token": frame.get("add_eos_token", False),
+            "add_bos_eos_declared": add_bos_eos_declared,
             "model_max_length": frame.get("model_max_length"),
         }
         plumb_declared_specials(

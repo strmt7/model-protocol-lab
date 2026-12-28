@@ -147,6 +147,9 @@
     ],
     "test_wave21_specials_parity.py": [
       "transformers"
+    ],
+    "test_wave22_specials_parity.py": [
+      "transformers"
     ]
   },
   "layers": {
@@ -454,6 +457,7 @@
       "test_wave20_wiring_pins.py",
       "test_wave21_specials_parity.py",
       "test_wave21_wiring_pins.py",
+      "test_wave22_specials_parity.py",
       "test_workflows.py"
     ],
     "hf": [
@@ -475,10 +479,10 @@
     ]
   },
   "module_counts": {
-    "base": 304,
+    "base": 305,
     "hf": 12,
     "posix": 1,
-    "total": 317
+    "total": 318
   },
   "posix_classes": {
     "test_cycle132_security_findings.py": [

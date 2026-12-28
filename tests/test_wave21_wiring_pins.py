@@ -997,11 +997,498 @@ _CONFIG_ALLOW = {
     ".codecov.yml",
     "mkdocs.yml",
     "MANIFEST.in",
+    ".editorconfig",
+    ".gitattributes",
 }
 _MARKER_RE = re.compile(
     r"#\s*(?:(ruff|flake8):\s*)?(nosec|noqa|" + "skip" + r"cq)\b[:\s]*([A-Za-z0-9_,\s-]*)"
 )
 _SKIP_DIRS = {".venv", ".git", "__pycache__", ".mypy_cache", ".ruff_cache", "node_modules"}
+
+_WF_NAMES = {
+    "ci.yml": "CI",
+    "codeql.yml": "CodeQL",
+    "dependency-review.yml": "Dependency review",
+    "docs.yml": "Docs",
+    "findings-guard.yml": "Findings guard",
+    "fuzz.yml": "Fuzz",
+    "gitleaks.yml": "Secret scan",
+    "release-readiness.yml": "Release readiness",
+    "release.yml": "release",
+    "scorecard.yml": "Scorecard",
+    "smoke.yml": "Cross-OS smoke",
+    "windows.yml": "Windows portable",
+    "zizmor.yml": "Zizmor",
+}
+_JOB_NAMES = {
+    "ci.yml:package": "build and twine check",
+    "ci.yml:security": "dependency and static security audit",
+    "ci.yml:static": "lint and typecheck (no optional deps)",
+    "ci.yml:test": "tests (Python ${{ matrix.python-version }}, hashed dev-hf lock)",
+    "codeql.yml:analyze": "CodeQL (Python)",
+    "dependency-review.yml:review": "dependency review",
+    "docs.yml:build": "build site (mkdocs --strict)",
+    "docs.yml:deploy": "deploy to GitHub Pages",
+    "findings-guard.yml:findings-guard": "findings guard (CodeQL + DeepSource thresholds)",
+    "fuzz.yml:fuzz": "fuzz results loader (atheris)",
+    "gitleaks.yml:gitleaks": "gitleaks (history scan)",
+    "release-readiness.yml:readiness": "readiness gate and policy receipt",
+    "release.yml:build": "build release artifacts",
+    "release.yml:publish": "publish to PyPI and GitHub",
+    "release.yml:readiness": "verify exact-SHA readiness receipt",
+    "scorecard.yml:analysis": "Scorecard analysis",
+    "smoke.yml:smoke": "smoke (${{ matrix.os }})",
+    "windows.yml:windows-base": "windows base layer (Python ${{ matrix.python-version }})",
+    "zizmor.yml:zizmor": "zizmor (workflow security lint)",
+}
+_STEP_IDS = [
+    ["docs.yml", "deploy", None, "deployment"],
+    [
+        "findings-guard.yml",
+        "findings-guard",
+        "enforce findings thresholds after CodeQL processing",
+        "guard",
+    ],
+    ["release-readiness.yml", "readiness", "Verify the exact-SHA evidence receipt", "policy"],
+    ["windows.yml", "windows-base", "isolate native CPU precision controls", "native_precision"],
+    ["windows.yml", "windows-base", "collect base layer (output captured)", "base_collect"],
+]
+_WITH_KEYS = {
+    "actions/attest": ["subject-path"],
+    "actions/checkout": ["fetch-depth", "path", "persist-credentials", "ref"],
+    "actions/dependency-review-action": ["deny-licenses", "fail-on-scopes", "fail-on-severity"],
+    "actions/download-artifact": ["name", "path"],
+    "actions/setup-python": ["cache", "cache-dependency-path", "python-version"],
+    "actions/upload-artifact": ["if-no-files-found", "name", "path", "retention-days"],
+    "actions/upload-pages-artifact": ["path"],
+    "codecov/codecov-action": ["fail_ci_if_error", "files", "name", "use_oidc"],
+    "github/codeql-action/init": ["languages"],
+    "github/codeql-action/upload-sarif": ["sarif_file"],
+    "ossf/scorecard-action": ["publish_results", "results_file", "results_format"],
+}
+_WITH_VALUES = {
+    "actions/attest|subject-path": ['"dist/*"'],
+    "actions/checkout|fetch-depth": ["0"],
+    "actions/checkout|path": ['".rehearsal-policy"'],
+    "actions/checkout|persist-credentials": ["false"],
+    "actions/checkout|ref": ['"${{ github.workflow_sha }}"', '"${{ inputs.sha }}"'],
+    "actions/dependency-review-action|deny-licenses": [
+        '"AGPL-1.0, AGPL-3.0, GPL-1.0, GPL-2.0, GPL-3.0, LGPL-2.0, LGPL-2.1, LGPL-3.0"'
+    ],
+    "actions/dependency-review-action|fail-on-scopes": ['"runtime, development"'],
+    "actions/dependency-review-action|fail-on-severity": ['"high"'],
+    "actions/download-artifact|name": ['"dist"'],
+    "actions/download-artifact|path": ['"dist/"'],
+    "actions/setup-python|cache": ['"pip"'],
+    "actions/setup-python|cache-dependency-path": ['"pyproject.toml"', '"requirements-docs.txt"'],
+    "actions/setup-python|python-version": ['"${{ matrix.python-version }}"', '"3.12"'],
+    "actions/upload-artifact|if-no-files-found": ['"error"', '"warn"'],
+    "actions/upload-artifact|name": [
+        '"codeql-receipt-${{ github.run_attempt }}"',
+        '"dist"',
+        '"rehearsal-receipt"',
+        '"release-receipt"',
+        '"unittest-log-py${{ matrix.python-version }}"',
+        '"windows-base-log-py${{ matrix.python-version }}-attempt${{ github.run_attempt }}"',
+        '"windows-native-precision-py${{ '
+        "matrix.python-version }}-attempt${{ "
+        'github.run_attempt }}"',
+    ],
+    "actions/upload-artifact|path": [
+        '"${{ runner.temp }}/codeql-receipt.json"',
+        '"${{ runner.temp '
+        "}}/native-precision/receipt.json\\n${{ runner.temp "
+        '}}/native-precision/*.log\\n"',
+        '"${{ runner.temp }}/unittest-py${{ matrix.python-version }}.log"',
+        '"${{ runner.temp }}/windows-base-collect-py${{ '
+        "matrix.python-version }}.log\\n${{ runner.temp "
+        "}}/windows-base-run-py${{ matrix.python-version "
+        "}}-chunk-*.log\\n${{ runner.temp "
+        "}}/windows-base-run-py${{ matrix.python-version "
+        '}}-chunk-*.xml\\n"',
+        '"dist/"',
+        '"release-receipt.json"',
+    ],
+    "actions/upload-artifact|retention-days": ["7"],
+    "actions/upload-pages-artifact|path": ['"site"'],
+    "codecov/codecov-action|fail_ci_if_error": ["true"],
+    "codecov/codecov-action|files": ['"./coverage.xml"'],
+    "codecov/codecov-action|name": ['"model-protocol-lab"'],
+    "codecov/codecov-action|use_oidc": ["true"],
+    "github/codeql-action/init|languages": ['"python"'],
+    "github/codeql-action/upload-sarif|sarif_file": ['"results.sarif"'],
+    "ossf/scorecard-action|publish_results": ["true"],
+    "ossf/scorecard-action|results_file": ['"results.sarif"'],
+    "ossf/scorecard-action|results_format": ['"sarif"'],
+}
+
+# ---- wave-22 wiring census completeness (BH22-2/3/4/6/15/16/17, E22-4/9) ----
+# Config filenames each gate tool actually searches for (any depth:
+# ruff/mypy resolve per-file upward, coverage/pytest from cwd/root,
+# the rest are root-anchored but censused any-depth fail-closed).
+# This table is NOT the completeness mechanism: root/tools entry
+# census + root-dotfile content hashes (snapshot) catch unknown
+# names at the two sys.path/config roots, and layer_a_raw refuses
+# any censused name outside _CONFIG_ALLOW golden-independently.
+_CONFIG_NAMES |= {
+    ".coveragerc.toml",  # coverage.py, before setup.cfg/tox/pyproject
+    ".pytest.ini",  # pytest rootdir config
+    "pyrightconfig.json",
+    ".pre-commit-config.yml",
+    "mkdocs.yaml",
+    "codecov.yaml",
+    ".codecov.yaml",
+    "gitleaks.toml",
+    ".gitleaks.yaml",
+    "pip.ini",
+    "conftest.py",  # pytest collection hook, any depth
+    "sitecustomize.py",
+    "usercustomize.py",
+    "noxfile.py",
+    ".gitattributes",
+    ".gitmodules",
+    ".editorconfig",
+    ".python-version",
+    "CODEOWNERS",
+    "bandit.yml",
+    ".bandit.yml",
+}
+_MARKER_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("type-ignore", re.compile(r"#\s*type:" + r"\s*ignore(?:\[([^\]]*)\])?")),
+    ("pragma", re.compile(r"#\s*pragma:" + r"\s*(no cover|no branch)")),
+    ("pylint", re.compile(r"#\s*pylint:" + r"\s*(disable|enable)=([A-Za-z0-9_,-]+)")),
+    (
+        "pyright",
+        re.compile(r"#\s*pyright:" + r"\s*(ignore(?:\[([^\]]*)\])?|strict|basic|standard|off)"),
+    ),
+    ("gitleaks-allow", re.compile(r"#\s*gitleaks" + r":allow\b")),
+    ("codeql", re.compile(r"#\s*codeql" + r"\[([^\]]*)\]")),
+    ("mypy-file", re.compile(r"#\s*mypy:" + r"\s*(ignore-errors|disable-error-code[^\n]*)")),
+    ("zizmor", re.compile(r"#\s*zizmor:" + r"\s*ignore\[([^\]]*)\]")),
+]
+_COMMENT_MARKER_WORDS = (
+    "ignore",
+    "nosec",
+    "noqa",
+    "gitleaks",
+    "codeql",
+    "pragma",
+    "pylint",
+    "pyright",
+    "zizmor",
+    "skip" + "cq",
+)
+_BOOL_TRUE = {"true", "True", "TRUE", "yes", "Yes", "YES", "on", "On", "ON", "y", "Y"}
+_BOOL_FALSE = {"false", "False", "FALSE", "no", "No", "NO", "off", "Off", "OFF", "n", "N"}
+
+
+def _canon_typed(obj: Any) -> Any:
+    """Type-strict canon: bool/int/float/str never compare equal."""
+    if isinstance(obj, dict):
+        items = [[_canon_typed(k), _canon_typed(v)] for k, v in obj.items()]
+        return ["dict", sorted(items, key=lambda kv: json.dumps(kv[0], sort_keys=True))]
+    if isinstance(obj, list):
+        return ["list", [_canon_typed(v) for v in obj]]
+    if isinstance(obj, bool):
+        return ["bool", obj]
+    if isinstance(obj, int):
+        return ["int", obj]
+    if isinstance(obj, float):
+        return ["float", repr(obj)]
+    if obj is None:
+        return ["null", None]
+    return ["str", str(obj)]
+
+
+def _raw_top_keys(text: str) -> list[list[Any]]:
+    """Raw top-level mapping keys: [spelling, style, tag] in order."""
+    node = yaml.compose(text)
+    if not isinstance(node, nodes.MappingNode):
+        return []
+    return [
+        [key.value, key.style, key.tag.rsplit(":", 1)[-1]]
+        if isinstance(key, nodes.ScalarNode)
+        else ["<non-scalar>", None, type(key).__name__]
+        for key, _value in node.value
+    ]
+
+
+def _scalar_spelling_problems(text: str) -> list[str]:
+    """Reject YAML 1.1 spellings GitHub's 1.2 parser reads differently.
+
+    Canonical grammar only: bool true/false (plus the trigger key
+    ``on`` in key position), decimal ints, empty/null, no floats,
+    no explicit tags/directives, no BOM/CRLF. Anything else is a
+    parse-differential waiting to happen (E22-1/E22-4).
+    """
+    problems: list[str] = []
+    if text.startswith("\ufeff"):
+        problems.append("bom")
+    if "\r" in text:
+        problems.append("crlf")
+    try:
+        for tok in yaml.scan(text):
+            if isinstance(tok, yaml.tokens.TagToken):
+                problems.append("explicit-tag")
+            elif isinstance(tok, yaml.tokens.DirectiveToken):
+                problems.append(f"directive:{tok.name}")
+    except yaml.YAMLError:
+        pass  # _strict_yaml reports the parse error itself
+    try:
+        node = yaml.compose(text)
+    except yaml.YAMLError:
+        return problems
+
+    def check_scalar(n: nodes.ScalarNode, *, is_key: bool, top: bool) -> None:
+        tag = n.tag.rsplit(":", 1)[-1]
+        if tag == "bool":
+            if is_key and top and n.value == "on" and n.style is None:
+                return
+            if is_key and top:
+                problems.append(f"bool-top-key:{n.value}")
+            elif n.value not in ("true", "false"):
+                problems.append(f"bool-spelling:{n.value}")
+        elif tag == "str" and is_key and top and n.value == "on":
+            problems.append("quoted-trigger-key")
+        elif tag == "int":
+            if re.fullmatch(r"-?(0|[1-9][0-9]*)", n.value) is None:
+                problems.append(f"int-spelling:{n.value}")
+        elif tag == "float":
+            problems.append(f"float-scalar:{n.value}")
+        elif tag == "null" and n.value not in ("", "null"):
+            problems.append(f"null-spelling:{n.value}")
+
+    def walk(n: Any, *, top: bool = False) -> None:
+        if isinstance(n, nodes.MappingNode):
+            for key, value in n.value:
+                if isinstance(key, nodes.ScalarNode):
+                    check_scalar(key, is_key=True, top=top)
+                else:
+                    walk(key)
+                walk(value)
+        elif isinstance(n, nodes.SequenceNode):
+            for item in n.value:
+                walk(item)
+        elif isinstance(n, nodes.ScalarNode):
+            check_scalar(n, is_key=False, top=False)
+
+    walk(node, top=True)
+    return problems
+
+
+def _resolved_key_id(key: Any) -> Any:
+    """Identity of a mapping key after YAML 1.1 resolution."""
+    if isinstance(key, nodes.ScalarNode):
+        tag = key.tag.rsplit(":", 1)[-1]
+        if tag == "bool":
+            return ("bool", key.value in _BOOL_TRUE)
+        if tag == "int":
+            try:
+                return ("int", int(key.value.replace("_", ""), 0))
+            except ValueError:
+                return ("int-raw", key.value)
+        return (tag, key.value)
+    return ("node", type(key).__name__)
+
+
+def _config_files(root: pathlib.Path) -> list[str]:
+    """Any-depth config census (relative POSIX paths, sorted)."""
+    configs = []
+    for path in nonempty_rglob(root, "*"):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(root)
+        if _SKIP_DIRS & set(rel.parts) or ".github" in rel.parts:
+            continue
+        if path.name in _CONFIG_NAMES or path.name == "pyproject.toml" or str(rel) in _CONFIG_ALLOW:
+            configs.append(rel.as_posix())
+    return sorted(configs)
+
+
+def _gitignore_patterns(root: pathlib.Path) -> list[str]:
+    patterns = []
+    for line in (root / ".gitignore").read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith(("#", "!")):
+            patterns.append(line.rstrip("/"))
+    return patterns
+
+
+def _entry_census(root: pathlib.Path, sub: str) -> list[str]:
+    """Top-level entry names of root/``sub`` minus gitignored ones.
+
+    Complete by construction for the two sys.path roots (repo root
+    for ``-m``/cwd imports, tools/ for gate scripts): any new
+    importable name or config file there is a new entry. Exclusions
+    derive from the hash-pinned .gitignore, so hiding a plant
+    requires editing a pinned file.
+    """
+    import fnmatch
+
+    patterns = _gitignore_patterns(root)
+    base = root / sub if sub else root
+    names = []
+    for path in sorted(base.iterdir()):
+        if path.name in _SKIP_DIRS or path.name in (".git", ".hypothesis"):
+            continue
+        if any(fnmatch.fnmatch(path.name, pat) for pat in patterns):
+            continue
+        names.append(path.name + ("/" if path.is_dir() else ""))
+    return names
+
+
+def _config_content(root: pathlib.Path) -> dict[str, str]:
+    """Content hashes of wiring config outside the YAML snapshot.
+
+    Every root dotfile, every .clusterfuzzlite file, every non-YAML
+    .github file, and the named root wiring files. A new file in
+    any of those scopes is a new key; content edits change the hash.
+    """
+    import fnmatch
+
+    patterns = _gitignore_patterns(root)
+    targets: set[pathlib.Path] = set()
+    for path in root.iterdir():
+        if (
+            path.is_file()
+            and path.name.startswith(".")
+            and not any(fnmatch.fnmatch(path.name, pat) for pat in patterns)
+        ):
+            targets.add(path)
+    for name in ("MANIFEST.in", "mkdocs.yml", "pylock.toml", "requirements-docs.txt"):
+        if (root / name).is_file():
+            targets.add(root / name)
+    for sub, skip_yaml in ((".clusterfuzzlite", False), (".github", True)):
+        base = root / sub
+        if base.is_dir():
+            for path in base.rglob("*"):
+                if path.is_file() and not (skip_yaml and path.suffix in (".yml", ".yaml")):
+                    targets.add(path)
+    return {
+        path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(targets)
+    }
+
+
+_LOCK_PIN_RE = re.compile(
+    r"^([A-Za-z0-9_.-]+)(?:\[([^\]]*)\])?==([^\s;\\]+)\s*(?:;\s*([^\\]+?))?\s*(?:\\|$)",
+    re.M,
+)
+
+
+def _lock_pins(text: str) -> list[list[str]]:
+    """[name, extras, version, marker] per pin (BH22-6: marker-bound)."""
+    return [
+        [name, extras or "", version, " ".join((marker or "").split())]
+        for name, extras, version, marker in _LOCK_PIN_RE.findall(text)
+    ]
+
+
+def _marker_env_cells() -> list[dict[str, str]]:
+    cells = []
+    for version in ("3.11", "3.12", "3.13"):
+        for platform, system in (("linux", "Linux"), ("win32", "Windows"), ("darwin", "Darwin")):
+            cells.append(
+                {
+                    "python_version": version,
+                    "python_full_version": version + ".0",
+                    "sys_platform": platform,
+                    "platform_system": system,
+                    "platform_machine": "x86_64",
+                    "os_name": "nt" if platform == "win32" else "posix",
+                    "implementation_name": "cpython",
+                    "extra": "",
+                }
+            )
+    return cells
+
+
+def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
+    """Golden-independent raw/census invariants (wave-22).
+
+    Raw trigger spelling, scalar grammar, config-shadow refusal,
+    sys.path shadow refusal, lock markers satisfiable on the
+    supported matrix. Regenerating the golden cannot bless any of
+    these.
+    """
+    violations: list[str] = []
+    for path in nonempty_glob(root / ".github/workflows", "*.yml"):
+        text = path.read_text(encoding="utf-8")
+        keys = _raw_top_keys(text)
+        spellings = [k[0] for k in keys]
+        if (
+            sorted(spellings) != ["concurrency", "jobs", "name", "on", "permissions"]
+            or spellings[1] != "on"
+        ):
+            violations.append(f"{path.name}: raw top keys {spellings}")
+        for key in keys:
+            if key[0] == "on" and key[1] is not None:
+                violations.append(f"{path.name}: quoted trigger key")
+    yaml_rels = [
+        str(p.relative_to(root))
+        for p in nonempty_rglob(root / ".github", "*")
+        if p.is_file() and p.suffix in (".yml", ".yaml")
+    ] + [".pre-commit-config.yaml"]
+    for rel in yaml_rels:
+        for problem in _scalar_spelling_problems((root / rel).read_text(encoding="utf-8")):
+            violations.append(f"{rel}: {problem}")
+    allowed_configs = set(_CONFIG_ALLOW) | {"pyproject.toml"}
+    for rel in _config_files(root):
+        if rel not in allowed_configs:
+            violations.append(f"config shadow: {rel}")
+    # sys.path shadows: root must carry no importable module at all;
+    # tools/ stems must not collide with stdlib or locked packages.
+    lock_names: set[str] = set()
+    for lock in nonempty_glob(root / "tools/requirements", "*.txt"):
+        for pin in _lock_pins(lock.read_text(encoding="utf-8")):
+            lock_names.add(pin[0].lower().replace("-", "_"))
+    shadowable = (
+        set(sys.stdlib_module_names)
+        | lock_names
+        | {
+            "conftest",
+            "sitecustomize",
+            "usercustomize",
+            "yaml",
+            "coverage",
+            "pytest",
+            "ruff",
+            "mypy",
+            "bandit",
+            "pip",
+            "build",
+            "twine",
+            "mkdocs",
+            "zizmor",
+            "packaging",
+            "hypothesis",
+        }
+    )
+    for sub in ("", "tools"):
+        for entry in _entry_census(root, sub):
+            stem = entry.rstrip("/").removesuffix(".py")
+            if entry.endswith(".py") or entry.endswith("/"):
+                if sub == "" and entry.endswith(".py"):
+                    violations.append(f"root module: {entry}")
+                elif stem in shadowable:
+                    violations.append(
+                        f"shadow module: {sub}/{entry}" if sub else f"shadow module: {entry}"
+                    )
+    # Lock markers must be satisfiable somewhere on the matrix.
+    try:
+        from packaging.markers import Marker
+    except ImportError:
+        Marker = None  # type: ignore[assignment]
+    if Marker is not None:
+        cells = _marker_env_cells()
+        lock_paths = list(nonempty_glob(root / "tools/requirements", "*.txt"))
+        if (root / "requirements-docs.txt").is_file():
+            lock_paths.append(root / "requirements-docs.txt")
+        for lock in lock_paths:
+            for name, _extras, _version, marker in _lock_pins(lock.read_text(encoding="utf-8")):
+                if marker and not any(Marker(marker).evaluate(cell) for cell in cells):
+                    violations.append(f"{lock.name}: unsatisfiable marker {name} ; {marker}")
+    return violations
 
 
 def _canon(obj: Any) -> Any:
@@ -1029,7 +1516,7 @@ def _strict_yaml(text: str) -> tuple[Any, list[str]]:
                 if isinstance(key, nodes.ScalarNode):
                     if key.value == "<<":
                         problems.append("merge-key")
-                    keys.append(key.value)
+                    keys.append(repr(_resolved_key_id(key)))
                 walk(key)
                 walk(value)
             dup = [k for k, c in collections.Counter(keys).items() if c > 1]
@@ -1048,6 +1535,7 @@ def _strict_yaml(text: str) -> tuple[Any, list[str]]:
                 problems.append(f"alias:{tok.value}")
     except yaml.YAMLError as exc:
         problems.append(f"yaml-scan-error:{exc.__class__.__name__}")
+    problems.extend(_scalar_spelling_problems(text))
     try:
         doc = yaml.safe_load(text)
     except yaml.YAMLError as exc:
@@ -1062,18 +1550,36 @@ def _comments(text: str) -> dict[str, int]:
         if match is None:
             continue
         head = line[: match.start()]
-        if ("'" not in head and '"' not in head) or (
-            "ignore" in match.group(1) or "nosec" in match.group(1)
+        if ("'" not in head and '"' not in head) or any(
+            word in match.group(1) for word in _COMMENT_MARKER_WORDS
         ):
             out.append(match.group(1).strip())
     return dict(sorted(collections.Counter(out).items()))
 
 
 def _markers(text: str) -> list[list[Any]]:
+    """Marker identity bound to the line it suppresses (BH22-16).
+
+    Every suppression kind the gate tools honour, each entry
+    [kind, codes, hash of the code before the comment]: relocating
+    a marker to another line, or swapping its codes, changes the
+    identity even when per-file counts are unchanged.
+    """
     out = []
-    for match in _MARKER_RE.finditer(text):
-        codes = sorted(re.findall(r"[A-Z]+-?[A-Z]*\d+", match.group(3)))
-        out.append([(match.group(1) or "") + ":" + match.group(2), codes])
+    for line in text.splitlines():
+        found: list[tuple[int, str, list[str]]] = []
+        for match in _MARKER_RE.finditer(line):
+            codes = sorted(re.findall(r"[A-Z]+-?[A-Z]*\d+", match.group(3)))
+            found.append((match.start(), (match.group(1) or "") + ":" + match.group(2), codes))
+        for kind, pattern in _MARKER_PATTERNS:
+            for match in pattern.finditer(line):
+                raw = next((g for g in match.groups() if g), "")
+                codes = sorted(c.strip() for c in raw.split(",") if c.strip())
+                found.append((match.start(), kind, codes))
+        for start, kind, codes in found:
+            code = " ".join(line[:start].split())
+            digest = hashlib.sha256(code.encode("utf-8")).hexdigest()[:16]
+            out.append([kind, codes, digest])
     return sorted(out)
 
 
@@ -1103,12 +1609,41 @@ def _argv_census(source: str) -> dict[str, Any]:
         for target in node.targets
         if isinstance(target, ast.Name)
     ]
+    # BH22-17: mutation-after-construction and verdict shaping.
+    # Every call carrying a constant-string argument (scope.remove,
+    # lane.add, aliased mutators), every constant-branch IfExp with
+    # its test, and every subscript/attribute assignment target.
+    calls: list[list[str]] = []
+    ifexps: list[str] = []
+    mutations: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            consts = [
+                arg.value
+                for arg in node.args
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str)
+            ]
+            if consts:
+                calls.append([ast.unparse(node.func), *consts])
+        elif isinstance(node, ast.IfExp):
+            ifexps.append(ast.dump(node))
+        elif isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if isinstance(target, (ast.Subscript, ast.Attribute)):
+                    mutations.append(ast.unparse(target))
+        elif isinstance(node, ast.Delete):
+            mutations.extend(ast.unparse(t) for t in node.targets)
     return {
         "seqs": [
             [list(seq), count]
             for seq, count in sorted(collections.Counter(map(tuple, seqs)).items())
         ],
         "assigns": dict(sorted(collections.Counter(assigns).items())),
+        "calls": sorted(calls),
+        "ifexps": sorted(ifexps),
+        "mutations": sorted(mutations),
+        "ast_sha256": hashlib.sha256(ast.dump(tree).encode("utf-8")).hexdigest(),
     }
 
 
@@ -1117,7 +1652,6 @@ def snapshot(root: pathlib.Path) -> dict[str, Any]:
     snap: dict[str, Any] = {}
     gh = root / ".github"
     snap["github_files"] = sorted(str(p.relative_to(root)) for p in gh.rglob("*") if p.is_file())
-    snap["yaml"] = {}
     snap["comments"] = {}
     snap["yaml_problems"] = {}
     yaml_rels = [r for r in snap["github_files"] if r.endswith((".yml", ".yaml"))]
@@ -1125,19 +1659,13 @@ def snapshot(root: pathlib.Path) -> dict[str, Any]:
     for rel in yaml_rels:
         text = (root / rel).read_text(encoding="utf-8")
         doc, problems = _strict_yaml(text)
-        snap["yaml"][rel] = _canon(doc)
+        snap.setdefault("yaml_typed", {})[rel] = _canon_typed(doc)
         snap["yaml_problems"][rel] = problems
         snap["comments"][rel] = _comments(text)
-    configs = []
-    for path in nonempty_rglob(root, "*"):
-        if not path.is_file():
-            continue
-        rel = path.relative_to(root)
-        if _SKIP_DIRS & set(rel.parts) or ".github" in rel.parts:
-            continue
-        if path.name in _CONFIG_NAMES or path.name == "pyproject.toml" or str(rel) in _CONFIG_ALLOW:
-            configs.append(str(rel))
-    snap["configs"] = sorted(configs)
+    snap["configs"] = _config_files(root)
+    snap["root_entries"] = _entry_census(root, "")
+    snap["tools_entries"] = _entry_census(root, "tools")
+    snap["config_content"] = _config_content(root)
     with open(root / "pyproject.toml", "rb") as handle:
         pyproject = tomllib.load(handle)
     snap["pyproject"] = _canon(
@@ -1150,22 +1678,24 @@ def snapshot(root: pathlib.Path) -> dict[str, Any]:
     snap["gitignore"] = hashlib.sha256((root / ".gitignore").read_bytes()).hexdigest()
     snap["local_ci_argv"] = _argv_census((root / "tools/local_ci.py").read_text(encoding="utf-8"))
     markers: dict[str, list[list[Any]]] = {}
-    for tree_name in ("model_protocol_lab", "tools", "tests"):
+    for tree_name in ("model_protocol_lab", "tools", "tests", "examples", "fuzz"):
         for path in nonempty_rglob(root / tree_name, "*.py"):
             if _SKIP_DIRS & set(path.relative_to(root).parts):
                 continue
             found = _markers(path.read_text(encoding="utf-8", errors="replace"))
             if found:
                 markers[str(path.relative_to(root))] = found
+    for path in nonempty_glob(root / ".github/workflows", "*.yml"):
+        found = _markers(path.read_text(encoding="utf-8", errors="replace"))
+        if found:
+            markers[str(path.relative_to(root))] = found
     snap["markers"] = markers
     locks: dict[str, list[list[str]]] = {}
-    for path in nonempty_glob(root / "tools/requirements", "*.txt"):
-        pins = re.findall(
-            r"^([A-Za-z0-9_.-]+)==([^\s;\\]+)",
-            path.read_text(encoding="utf-8"),
-            re.M,
-        )
-        locks[path.name] = [list(pin) for pin in pins]
+    lock_paths = list(nonempty_glob(root / "tools/requirements", "*.txt"))
+    if (root / "requirements-docs.txt").is_file():
+        lock_paths.append(root / "requirements-docs.txt")
+    for path in lock_paths:
+        locks[path.name] = _lock_pins(path.read_text(encoding="utf-8"))
     snap["locks"] = locks
     return snap
 
@@ -1179,7 +1709,6 @@ def layer_b_violations(root: pathlib.Path, golden: dict[str, Any]) -> list[str]:
     violations: list[str] = []
     for key in (
         "github_files",
-        "yaml",
         "yaml_problems",
         "comments",
         "configs",
@@ -1188,6 +1717,10 @@ def layer_b_violations(root: pathlib.Path, golden: dict[str, Any]) -> list[str]:
         "local_ci_argv",
         "markers",
         "locks",
+        "yaml_typed",
+        "root_entries",
+        "tools_entries",
+        "config_content",
     ):
         if current.get(key) != golden.get(key):
             if isinstance(current.get(key), dict) and isinstance(golden.get(key), dict):
@@ -1213,6 +1746,10 @@ def layer_a_violations(docs: dict[str, Any]) -> list[str]:
             continue
         if "defaults" in doc:
             violations.append(f"{name}: defaults forbidden")
+        if set(doc) - {"name", True, "concurrency", "permissions", "jobs"}:
+            violations.append(f"{name}: top keys {sorted(map(str, set(doc)))}")
+        if doc.get("name") != _WF_NAMES.get(name):
+            violations.append(f"{name}: workflow name")
         if _canon(doc.get(True)) != _TRIGGERS.get(name):
             violations.append(f"{name}: triggers")
         if _canon(doc.get("concurrency")) != _CONCURRENCY.get(name):
@@ -1236,6 +1773,21 @@ def layer_a_violations(docs: dict[str, Any]) -> list[str]:
                 continue
             if "defaults" in job:
                 violations.append(f"{where}: defaults forbidden")
+            if set(job) - {
+                "name",
+                "runs-on",
+                "timeout-minutes",
+                "steps",
+                "permissions",
+                "strategy",
+                "needs",
+                "environment",
+                "env",
+                "if",
+            }:
+                violations.append(f"{where}: job keys {sorted(set(job))}")
+            if job.get("name") != _JOB_NAMES.get(where):
+                violations.append(f"{where}: job name")
             meta = {k: _canon(job.get(k)) for k in _JOBMETA.get(where, {})}
             if meta != _JOBMETA.get(where):
                 violations.append(f"{where}: job metadata")
@@ -1261,6 +1813,31 @@ def layer_a_violations(docs: dict[str, Any]) -> list[str]:
                     violations.append(f"{where}: step not a mapping")
                     continue
                 sname = step.get("name")
+                if set(step) - {
+                    "name",
+                    "uses",
+                    "run",
+                    "with",
+                    "env",
+                    "if",
+                    "id",
+                    "shell",
+                    "continue-on-error",
+                }:
+                    violations.append(f"{where}:{sname}: step keys {sorted(set(step))}")
+                if "id" in step and [name, jname, sname, step["id"]] not in _STEP_IDS:
+                    violations.append(f"{where}:{sname}: step id")
+                if "with" in step:
+                    action = str(step.get("uses", "")).split("@")[0]
+                    with_map = step["with"] if isinstance(step["with"], dict) else {}
+                    if sorted(with_map) != _WITH_KEYS.get(action) and not set(with_map) <= set(
+                        _WITH_KEYS.get(action, [])
+                    ):
+                        violations.append(f"{where}:{sname}: with keys {sorted(with_map)}")
+                    for key, value in with_map.items():
+                        allowed = _WITH_VALUES.get(f"{action}|{key}", [])
+                        if json.dumps(value, sort_keys=True) not in allowed:
+                            violations.append(f"{where}:{sname}: with {key}={value!r}")
                 if "working-directory" in step:
                     violations.append(f"{where}:{sname}: working-directory forbidden")
                 for field, allow in (
@@ -1299,6 +1876,7 @@ class LayerATests(unittest.TestCase):
     def test_current_tree_clean(self) -> None:
         self.assertEqual(len(self.docs), 13)
         self.assertEqual(layer_a_violations(self.docs), [])
+        self.assertEqual(layer_a_raw_violations(ROOT), [])
 
     def _plant(self, mutate: Any) -> list[str]:
         docs = copy.deepcopy(self.docs)
@@ -1426,6 +2004,104 @@ class LayerBTests(unittest.TestCase):
         before = _argv_census('cmd = [audit, "-m", "bandit", "-q"]\n')
         after = _argv_census('cmd = [audit, "-m", "bandit", "-q", "--exit-zero"]\n')
         self.assertNotEqual(before, after)
+
+
+class Wave22WiringTests(unittest.TestCase):
+    """BH22-2/3/4/6/15/16/17 + E22-4/9 regression plants."""
+
+    def test_raw_trigger_spelling(self) -> None:
+        for spelling in ("true", "yes", "On", "ON", '"on"'):
+            with self.subTest(spelling=spelling):
+                text = f"name: x\n{spelling}:\n  push:\n"
+                if spelling != '"on"':
+                    self.assertNotEqual([k[0] for k in _raw_top_keys(text)], ["name", "on"])
+                _doc, problems = _strict_yaml(text)
+                self.assertTrue(problems, spelling)
+        _doc, problems = _strict_yaml("name: x\non:\n  push:\n")
+        self.assertEqual(problems, [])
+
+    def test_resolved_duplicate_trigger(self) -> None:
+        _doc, problems = _strict_yaml("true:\n  push:\non:\n  push:\n")
+        self.assertTrue(any("duplicate" in p for p in problems))
+
+    def test_scalar_spelling_grammar(self) -> None:
+        for text in (
+            "a: yes\n",
+            "a: 0x1e\n",
+            "a: 036\n",
+            "a: 1_80\n",
+            "a: 30.0\n",
+            "a: ~\n",
+            "a: !!str x\n",
+            "%YAML 1.1\n---\na: 1\n",
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(_scalar_spelling_problems(text))
+        self.assertEqual(_scalar_spelling_problems("a: true\nb: 30\nc:\n"), [])
+
+    def test_typed_canon_distinguishes_coercions(self) -> None:
+        self.assertNotEqual(_canon_typed({"a": 30}), _canon_typed({"a": 30.0}))
+        self.assertNotEqual(_canon_typed({"a": False}), _canon_typed({"a": 0}))
+        self.assertNotEqual(_canon_typed({True: 1}), _canon_typed({"True": 1}))
+
+    def test_config_census_names(self) -> None:
+        for name in (".coveragerc.toml", ".pytest.ini", "conftest.py", "pip.ini"):
+            self.assertIn(name, _CONFIG_NAMES)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "tools").mkdir()
+            (root / ".gitignore").write_text("", encoding="utf-8")
+            (root / "tools/.coveragerc.toml").write_text("[run]\n", encoding="utf-8")
+            (root / "yaml.py").write_text("x = 1\n", encoding="utf-8")
+            self.assertEqual(_config_files(root), ["tools/.coveragerc.toml"])
+            self.assertIn("yaml.py", _entry_census(root, ""))
+
+    def test_marker_identity_kinds_and_relocation(self) -> None:
+        base = "x = eval(y)  # nosec B307 -- reason\nz = 1\n"
+        moved = "x = eval(y)\nz = 1  # nosec B307 -- reason\n"
+        self.assertNotEqual(_markers(base), _markers(moved))
+        for text, kind in (
+            ("x = 1  # type:" + " ignore[arg-type]\n", "type-ignore"),
+            ("if x:  # pragma:" + " no cover\n", "pragma"),
+            ("# pylint:" + " disable=all\n", "pylint"),
+            ("x = 1  # pyright:" + " ignore[reportX]\n", "pyright"),
+            ('S = "s"  # gitleaks' + ":allow\n", "gitleaks-allow"),
+            ("x = 1  # codeql" + "[py/x]\n", "codeql"),
+        ):
+            with self.subTest(kind=kind):
+                self.assertEqual([m[0] for m in _markers(text)], [kind])
+
+    def test_lock_pins_bind_marker_and_extras(self) -> None:
+        plain = _lock_pins("ruff==0.17.7 \\\n    --hash=sha256:abc\n")
+        gated = _lock_pins('ruff==0.17.7 ; python_version < "3.0" \\\n')
+        self.assertNotEqual(plain, gated)
+        self.assertEqual(gated[0][3], 'python_version < "3.0"')
+
+    def test_argv_census_mutation_and_verdict(self) -> None:
+        before = _argv_census('scope = ["tools"]\nverdict = "pass" if rc == 0 else "fail"\n')
+        removed = _argv_census(
+            'scope = ["tools"]\nscope.remove("tools")\nverdict = "pass" if rc == 0 else "fail"\n'
+        )
+        neutral = _argv_census('scope = ["tools"]\nverdict = "pass"\n')
+        flipped = _argv_census('scope = ["tools"]\nverdict = "pass" if True else "fail"\n')
+        self.assertNotEqual(before, removed)
+        self.assertNotEqual(before, neutral)
+        self.assertNotEqual(before, flipped)
+
+    def test_layer_a_naming_plants(self) -> None:
+        docs = _load_docs(ROOT)
+        cases = [
+            lambda d: d["ci.yml"].__setitem__("name", "renamed"),
+            lambda d: d["ci.yml"]["jobs"]["test"].__setitem__("outputs", {"x": "y"}),
+            lambda d: d["ci.yml"]["jobs"]["test"].__setitem__("uses", "./x.yml"),
+            lambda d: d["ci.yml"]["jobs"]["test"]["steps"][0].__setitem__("id", "evil"),
+            lambda d: d["ci.yml"]["jobs"]["test"]["steps"][0].__setitem__("timeout-minutes", 1),
+        ]
+        for index, mutate in enumerate(cases):
+            with self.subTest(case=index):
+                planted = copy.deepcopy(docs)
+                mutate(planted)
+                self.assertTrue(layer_a_violations(planted))
 
 
 if __name__ == "__main__":

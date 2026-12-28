@@ -1755,13 +1755,19 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "StackUnavailableError",
         ),
         (
-            "validate_tokenizer_class",
+            "refuse",
             "literal",
             "special_tokens_unplumbable",
             "StackUnavailableError",
         ),
         (
-            "validate_tokenizer_class",
+            "_validate_declaration_keys",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "_validate_declaration_keys",
             "literal",
             "special_tokens_unplumbable",
             "StackUnavailableError",

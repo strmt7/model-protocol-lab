@@ -254,6 +254,32 @@ def _manifest_with_fingerprints(
     return records, fingerprints
 
 
+def _tokenizer_declaration_names(root: Path) -> tuple[str, ...]:
+    """Tokenizer declaration assets present in the checkpoint.
+
+    The set serving's tokenizer fingerprint binds
+    (servingbackends._TOKENIZER_ASSETS minus tokenizer.json
+    itself), so the HF backend identity and the execution
+    identity agree on what "the tokenizer" is (BH22-12). A
+    symlinked asset is included here and refused by _member when
+    the manifest is built, as serving's fingerprint refuses it.
+    """
+    return tuple(
+        name
+        for name in (
+            "tokenizer_config.json",
+            "special_tokens_map.json",
+            "chat_template.jinja",
+            "added_tokens.json",
+            "vocab.json",
+            "merges.txt",
+            "vocab.txt",
+            "tokenizer.model",
+        )
+        if (root / name).exists() or (root / name).is_symlink()
+    )
+
+
 def _additional_chat_template_entries(
     root: Path,
 ) -> Iterator[tuple[dict[str, Any], tuple[int, int, int]]]:
@@ -1498,16 +1524,7 @@ class LocalHFBackend:
             # differing only in declared specials or in a standalone
             # chat template must not share a fingerprint. A
             # symlinked declaration asset fails closed via _member.
-            declaration_names = tuple(
-                name
-                for name in (
-                    "tokenizer_config.json",
-                    "special_tokens_map.json",
-                    "chat_template.jinja",
-                    "added_tokens.json",
-                )
-                if (root / name).exists() or (root / name).is_symlink()
-            )
+            declaration_names = _tokenizer_declaration_names(root)
             tok_names = ("tokenizer.json", *declaration_names)
             tok_records, tok_prints = _manifest_with_fingerprints(root, tok_names)
             for record, fingerprint in _additional_chat_template_entries(root):

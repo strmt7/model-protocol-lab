@@ -193,7 +193,7 @@ class TokenizerClassTests(_Mixin):
         self.assert_refused(_config(tokenizer_class="GPT2Tokenizer", add_prefix_space=True))
         declared = declared_specials_from_docs({**BASE, "split_special_tokens": True}, None)
         with self.assertRaises(StackUnavailableError):
-            validate_tokenizer_class({"tokenizer_class": "GPT2Tokenizer"}, declared)
+            validate_tokenizer_class({"tokenizer_class": "GPT2Tokenizer"}, declared, None)
 
 
 class AddBosEosTests(_Mixin):

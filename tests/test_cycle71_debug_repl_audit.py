@@ -1147,12 +1147,14 @@ class TestFailClosedBackends(unittest.TestCase):
     def test_attach_tokenizer_never_reads_weight_files(self) -> None:
         """Test attach tokenizer never reads weight files."""
         # The checkpoint dir carries garbage where weights would live. If
-        # the loader touched anything but tokenizer.json, it would fail.
+        # the loader touched weight files, it would fail. config.json is a
+        # declaration document since BH22-1 (effective-class derivation),
+        # so it must be valid JSON; a malformed one refuses fail-closed.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _write_wordlevel_tokenizer_json(root / "tokenizer.json")
             (root / "model.safetensors").write_bytes(b"this is not a safetensors file")
-            (root / "config.json").write_text("not json at all", encoding="utf-8")
+            (root / "config.json").write_text("{}", encoding="utf-8")
             tokenizer = attach_tokenizer(root)
             self.assertEqual(
                 list(tokenizer.encode("hello world", add_special_tokens=False)), [0, 1]

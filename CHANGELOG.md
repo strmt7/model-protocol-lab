@@ -6,6 +6,36 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 308, wave-22 repairs 1: specials + wiring census — 2026-12-28)
+
+- BH22-1: `config.json` can no longer bypass the
+  tokenizer_class allowlist — the effective class is resolved
+  through the serving derivation (model_type registry,
+  config tokenizer_class, incorrect-hub override, encoder
+  sub-config) and non-allowlist derivations refuse;
+  malformed derivation surfaces fail closed.
+- BH22-5: plumbing declared specials no longer strips a
+  tokenizer.json post_processor when add_bos/add_eos are
+  undeclared (explicit map declaration keeps serving-faithful
+  strip/replace semantics).
+- BH22-11: declaration keys colliding with tokenizer methods
+  (83-key census, re-derived by pin test) and non-iterable
+  `model_input_names` refuse instead of failing open.
+- BH22-12: HF tokenizer declaration identity binds
+  vocab.json/merges.txt/vocab.txt/tokenizer.model, matching
+  the serving fingerprint; symlinked forms refuse.
+- BH22-2/3/4: wiring pins gain a raw-text layer (literal
+  trigger spelling, canonical scalar grammar), root/tools
+  entry censuses and config-content hashes complete by
+  construction, and sys.path shadow refusal — parse-equal
+  trigger/config/shadow plants no longer evade.
+- BH22-6/15/16/17: lock pins bind extras+marker with
+  satisfiability over the supported matrix; marker identity
+  binds kind+codes+suppressed-line hash for every honoured
+  suppression kind; local_ci argv census covers mutations
+  and verdict neutralization. Type-strict YAML snapshot;
+  Layer A naming allowlists.
+
 ### Fixed (cycle 307, wave-21 repairs 5: pins/discrimination — 2026-12-28)
 
 - BH21-11/12: the binding census is grammar-complete with

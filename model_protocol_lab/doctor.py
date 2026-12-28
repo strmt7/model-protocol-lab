@@ -149,8 +149,13 @@ def _resolve_declared_specials(root: Path) -> DeclaredSpecials:
         map_doc = _optional_json_doc(root, "special_tokens_map.json")
         added_doc = _optional_json_doc(root, "added_tokens.json")
         declared = declared_specials_from_docs(config_doc, map_doc, added_doc)
-    # BH21-10: doctor-path only (see validate_tokenizer_class).
-    validate_tokenizer_class(config_doc, declared)
+    # BH21-10/BH22-1: doctor-path only (see validate_tokenizer_class).
+    # config.json is a derivation surface for the effective class,
+    # so it is read with the same member discipline; absent is
+    # None (serving derives TokenizersBackend), present-but-invalid
+    # fails closed instead of guessing a derivation.
+    model_config_doc = _optional_json_doc(root, "config.json")
+    validate_tokenizer_class(config_doc, declared, model_config_doc)
     return declared
 
 
@@ -1232,6 +1237,7 @@ def template_conformance(
             truncation_side=declared.truncation_side,
             model_max_length=declared.model_max_length,
             add_prefix_space=declared.add_prefix_space,
+            add_bos_eos_declared=declared.add_bos_eos_declared,
             budget_s=_RENDER_CPU_BUDGET_S,
         )
         try:
@@ -1413,6 +1419,7 @@ def template_probe_section(
                 truncation_side=declared.truncation_side,
                 model_max_length=declared.model_max_length,
                 add_prefix_space=declared.add_prefix_space,
+                add_bos_eos_declared=declared.add_bos_eos_declared,
                 budget_s=_RENDER_CPU_BUDGET_S,
             )
             session.start()

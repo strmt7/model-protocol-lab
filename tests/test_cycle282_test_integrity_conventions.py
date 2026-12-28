@@ -56,6 +56,24 @@ TESTS_DIR = Path(__file__).resolve().parent
 # nonempty_glob/nonempty_rglob.
 _DIRECT_COLLECTION_EXCEPTIONS = {
     (
+        "test_wave21_wiring_pins.py",
+        "iterdir",
+        "_config_content",
+        None,
+    ): "root dotfile census; emptiness is the measured state",
+    (
+        "test_wave21_wiring_pins.py",
+        "rglob",
+        "_config_content",
+        "*",
+    ): "clusterfuzzlite census; absence is the measured state",
+    (
+        "test_wave21_wiring_pins.py",
+        "iterdir",
+        "_entry_census",
+        None,
+    ): "entry census; empty root is a legitimate snapshot",
+    (
         "test_adapter_integration.py",
         "iterdir",
         "TinyGPT2AdapterTests.test_pickle_weights_are_not_used",
@@ -2106,8 +2124,8 @@ class GlobConventionTests(unittest.TestCase):
                 key = (path.name, kind, qualname, pattern)
                 found[key] = found.get(key, 0) + 1
         self.assertEqual(set(found), set(_DIRECT_COLLECTION_EXCEPTIONS))
-        # Denominator stated: 7 glob/rglob + 16 iterdir + 2 listdir.
-        self.assertEqual(sum(found.values()), 25)
+        # Denominator stated: 8 glob/rglob + 18 iterdir + 2 listdir.
+        self.assertEqual(sum(found.values()), 28)
 
     def test_census_detects_direct_collection_plants(self) -> None:
         plants = {
