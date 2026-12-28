@@ -197,6 +197,75 @@ def _native_scope_record(status: str, release: str | None = None) -> dict[str, s
     return {"status": status, "release": release, "detail": _NATIVE_SCOPE_DETAILS[status]}
 
 
+_PEP508_SHAPE = re.compile(
+    r"^\s*[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?"
+    r"\s*(?:\[[A-Za-z0-9._-]+(?:\s*,\s*[A-Za-z0-9._-]+)*\])?"
+    r"\s*(?:@\s*\S+|(?:===|==|!=|<=|>=|<|>|~=)\s*[^,;\s]+"
+    r"(?:\s*,\s*(?:===|==|!=|<=|>=|<|>|~=)\s*[^,;\s]+)*|\([^)]*\))?"
+    r"\s*(?:;.*)?$"
+)
+
+
+def _source_redirection_present(document: dict[str, object]) -> bool:
+    """True when a tool table redirects a dependency's source (B22-7).
+
+    The declared-name fence binds names in dependency lists; a
+    source table (``tool.uv.sources``, a poetry git/path/url
+    dependency value, pdm resolution overrides, flit requires) can
+    install native code under an innocent declared name in a
+    uv/poetry/pdm/flit-resolved environment while the fence reads
+    ``excluded``. Any such table is unqualified until reviewed --
+    including one naming no declared dependency today, because it
+    also redirects transitive resolution. A non-setuptools build
+    backend is the same class: backend code can inject what the
+    declared lists never name (census binds the generator, this
+    fence must not read ``excluded`` either).
+    """
+    build_system = document.get("build-system", {})
+    if isinstance(build_system, dict):
+        backend = build_system.get("build-backend")
+        if backend is not None and backend != "setuptools.build_meta":
+            return True
+    tool = document.get("tool", {})
+    if not isinstance(tool, dict):
+        return True
+    uv = tool.get("uv", {})
+    if isinstance(uv, dict) and uv.get("sources"):
+        return True
+    pdm = tool.get("pdm", {})
+    if isinstance(pdm, dict):
+        resolution = pdm.get("resolution", {})
+        if isinstance(resolution, dict) and resolution.get("overrides"):
+            return True
+    flit = tool.get("flit", {})
+    if isinstance(flit, dict):
+        metadata = flit.get("metadata", {})
+        if isinstance(metadata, dict) and metadata.get("requires"):
+            return True
+    poetry = tool.get("poetry", {})
+    if isinstance(poetry, dict):
+        tables = [poetry.get("dependencies", {}), poetry.get("dev-dependencies", {})]
+        group = poetry.get("group", {})
+        if isinstance(group, dict):
+            tables.extend(
+                table.get("dependencies", {}) for table in group.values() if isinstance(table, dict)
+            )
+        for table in tables:
+            if isinstance(table, dict):
+                for value in table.values():
+                    if isinstance(value, dict) and {"git", "path", "url"} & set(value):
+                        return True
+        extras = poetry.get("extras", {})
+        if isinstance(extras, dict):
+            for members in extras.values():
+                if isinstance(members, list) and any(
+                    isinstance(member, str) and _canonical_name(member) in _NATIVE_CANONICAL
+                    for member in members
+                ):
+                    return True
+    return False
+
+
 def _native_dependency_scope(text: str | None) -> dict[str, str | None]:
     """Determine whether exact candidate package metadata ships an unqualified native dependency.
 
@@ -306,6 +375,14 @@ def _native_dependency_scope(text: str | None) -> dict[str, str | None]:
         type(group) is not list or any(type(req) is not str for req in group) for group in groups
     ):
         return _native_scope_record("unqualified")
+    # B22-7: a non-PEP-508 dependency string (bare URL, git+..., -e
+    # ...) is unqualified in this fence itself, not merely refused
+    # downstream by census composition; source-redirection tables
+    # likewise never read excluded.
+    if any(_PEP508_SHAPE.fullmatch(req) is None for group in groups for req in group):
+        return _native_scope_record("unqualified")
+    if _source_redirection_present(document):
+        return _native_scope_record("unqualified")
     project_name = project.get("name")
     if type(project_name) is str:
         canonical_project = re.sub(r"[-_.]+", "-", project_name).lower()
@@ -314,6 +391,8 @@ def _native_dependency_scope(text: str | None) -> dict[str, str | None]:
         # dependencies this tree does not declare. Unqualified
         # until a published closure can be inspected (B21-8).
         if any(_canonical_name(req) == canonical_project for group in groups for req in group):
+            return _native_scope_record("unqualified")
+        if any(re.sub(r"[-_.]+", "-", name).lower() == canonical_project for name in poetry_names):
             return _native_scope_record("unqualified")
     native = [req for group in groups for req in group if _is_native(req)]
     native += [name for name in poetry_names if _canonical_name(name) in _NATIVE_CANONICAL]

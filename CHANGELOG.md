@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 310, wave-22 repairs 3: fence — 2026-12-28)
+
+- BH22-9/21/22, B22-5: sdist/wheel container census (second-tar
+  and gzip polyglots, hidden local headers, descriptor/zip64
+  shapes refuse); license members derived from pyproject
+  license-files so NOTICE content binds.
+- BH22-10: SBOM derived from committed source state (locks +
+  hash-truth schema-3 recorded licenses, declared target
+  environment, extras propagated); verify+source exact-compares;
+  root license must be declared SPDX, compound expressions emit
+  as expressions.
+- BH22-23, B22-7/8: receipt values bound to source
+  (version/help/catalog/executed cap), emit/verify shape
+  symmetry, native fence refuses source-redirection shapes,
+  manifest identity canonical single-parser.
+- BH22-6 (hash-truth side): schema-3 records licenses and
+  per-lock pin identity — marker appends now drift; refreshed
+  manifest 228 releases, --check clean against PyPI.
+- Fixtures rebuilt genuine (w5/291/252); cycle310 plant+control
+  pairs with named mutant kills.
+
 ### Fixed (cycle 309, wave-22 repairs 2: diff-coverage gate — 2026-12-28)
 
 - BH22-7: relative imports no longer prove TYPE_CHECKING or

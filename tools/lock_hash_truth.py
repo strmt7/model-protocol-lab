@@ -43,6 +43,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+if __package__:
+    from tools.artifact_manifest import _resolve_license
+else:  # script invocation from tools/
+    from artifact_manifest import _resolve_license  # type: ignore[import-not-found,no-redef]
+
 from packaging.markers import Marker
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
@@ -51,7 +56,7 @@ from packaging.version import InvalidVersion, Version
 ROOT = Path(__file__).resolve().parent.parent
 REQ_DIR = ROOT / "tools" / "requirements"
 MANIFEST_PATH = REQ_DIR / "hash_truth.json"
-MANIFEST_SCHEMA = "lock-hash-truth-2"
+MANIFEST_SCHEMA = "lock-hash-truth-3"
 # The lock roster is pinned (BH17-35): a lock file added to the
 # tree without joining this roster would escape every truth
 # guard, and a roster entry whose file vanished would silently
@@ -326,11 +331,17 @@ def fetch_release(name: str, version: str) -> dict[str, Any]:
                 "url": requirement.url or "",
             }
         )
+    # BH22-10: the resolved license is recorded truth, refreshed
+    # and --check-verified against PyPI like the hashes, so the
+    # SBOM license inventory derives from committed source state
+    # instead of an emit-time enumeration verify cannot replay.
+    license_value, license_source = _resolve_license(info)
     return {
         "files": dict(sorted(files.items())),
         "yanked_files": sorted(yanked_files),
         "requires_python": info.get("requires_python") or "",
         "requires_dist": requires_dist,
+        "license": {"value": license_value, "source": license_source},
     }
 
 
@@ -361,8 +372,15 @@ def load_manifest(path: Path) -> dict[str, Any]:
         raise
     except Exception as exc:
         raise ValueError(f"hash truth manifest unreadable: {type(exc).__name__}") from exc
-    if type(manifest) is not dict or set(manifest) != {"schema", "source", "releases"}:
-        raise ValueError("hash truth manifest: top-level keys must be schema/source/releases")
+    if type(manifest) is not dict or set(manifest) != {
+        "schema",
+        "source",
+        "releases",
+        "lock_pins",
+    }:
+        raise ValueError(
+            "hash truth manifest: top-level keys must be schema/source/releases/lock_pins"
+        )
     if manifest["schema"] != MANIFEST_SCHEMA:
         raise ValueError(f"hash truth manifest: schema must be {MANIFEST_SCHEMA!r}")
     if manifest["source"] != "https://pypi.org/pypi/<name>/<version>/json":
@@ -389,6 +407,7 @@ def load_manifest(path: Path) -> dict[str, Any]:
             "yanked_files",
             "requires_python",
             "requires_dist",
+            "license",
         }:
             raise ValueError(f"hash truth manifest: {key} record keys are not exact")
         # On disk, files is a list of filename/sha256 objects:
@@ -422,6 +441,16 @@ def load_manifest(path: Path) -> dict[str, Any]:
             raise ValueError(f"hash truth manifest: {key} yanked_files malformed")
         if type(record["requires_python"]) is not str:
             raise ValueError(f"hash truth manifest: {key} requires_python malformed")
+        license_record = record["license"]
+        if (
+            type(license_record) is not dict
+            or set(license_record) != {"value", "source"}
+            or license_record["source"]
+            not in ("pypi:license_expression", "pypi:license", "pypi:classifier", "unresolved")
+            or (license_record["value"] is None) != (license_record["source"] == "unresolved")
+            or (license_record["value"] is not None and type(license_record["value"]) is not str)
+        ):
+            raise ValueError(f"hash truth manifest: {key} license malformed")
         requires_dist = record["requires_dist"]
         if type(requires_dist) is not list:
             raise ValueError(f"hash truth manifest: {key} requires_dist malformed")
@@ -457,6 +486,43 @@ def load_manifest(path: Path) -> dict[str, Any]:
                 raise ValueError(
                     f"hash truth manifest: {key} requires_dist entry malformed"
                 ) from exc
+    # BH22-6: the recorded pin identity (name/extras/version/marker
+    # per lock file) binds marker appends that hash equality cannot
+    # see -- a marker-gated pin is silently skipped by pip while its
+    # hashes still match PyPI.
+    lock_pins = manifest["lock_pins"]
+    if type(lock_pins) is not dict or set(lock_pins) != {
+        Path(relative).name for relative in EXPECTED_LOCK_FILES
+    }:
+        raise ValueError("hash truth manifest: lock_pins roster malformed")
+    for filename, pins in lock_pins.items():
+        if type(pins) is not list or not pins:
+            raise ValueError(f"hash truth manifest: {filename} lock_pins malformed")
+        seen: set[tuple[str, str, str]] = set()
+        for pin in pins:
+            if type(pin) is not dict or set(pin) != {"name", "version", "extras", "marker"}:
+                raise ValueError(f"hash truth manifest: {filename} lock pin malformed")
+            if (
+                type(pin["name"]) is not str
+                or canonicalize_name(pin["name"]) != pin["name"]
+                or type(pin["version"]) is not str
+                or not pin["version"]
+                or type(pin["marker"]) is not str
+                or type(pin["extras"]) is not list
+                or pin["extras"] != sorted(set(pin["extras"]))
+                or any(type(extra) is not str or not extra for extra in pin["extras"])
+            ):
+                raise ValueError(f"hash truth manifest: {filename} lock pin malformed")
+            identity = (pin["name"], pin["version"], pin["marker"])
+            if identity in seen:
+                raise ValueError(f"hash truth manifest: {filename} duplicate lock pin")
+            seen.add(identity)
+            try:
+                Version(pin["version"])
+                if pin["marker"]:
+                    Marker(pin["marker"])
+            except Exception as exc:
+                raise ValueError(f"hash truth manifest: {filename} lock pin malformed") from exc
     return manifest
 
 
@@ -512,6 +578,12 @@ def collect_truth() -> dict[str, Any]:
         "schema": MANIFEST_SCHEMA,
         "source": "https://pypi.org/pypi/<name>/<version>/json",
         "releases": dict(sorted(releases.items())),
+        "lock_pins": {
+            filename: [
+                {key: pin[key] for key in ("name", "version", "extras", "marker")} for pin in pins
+            ]
+            for filename, pins in sorted(lock_pins.items())
+        },
     }
 
 

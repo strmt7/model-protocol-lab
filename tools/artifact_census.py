@@ -95,7 +95,7 @@ import zipfile
 import zlib
 from email.utils import formataddr
 from pathlib import Path
-from typing import IO, TYPE_CHECKING
+from typing import IO, TYPE_CHECKING, Any
 
 if TYPE_CHECKING or __package__:
     from tools.release_tree import excluded
@@ -242,6 +242,17 @@ def _canonical_requirement(text: str, extra: str | None = None) -> tuple[object,
     if match is None:
         return None
     name, extras_text, spec_text = match.group(1), match.group(2) or "", match.group(3)
+    if match.group(2) is not None:
+        # PEP 508 extras grammar: no empty items (``alpha[hf,,serve]``,
+        # ``alpha[hf,]``, ``alpha[]`` are spellings packaging rejects;
+        # dropping empty items canonicalized them into equality with a
+        # declared requirement no installer parses -- B22-5).
+        items = [item.strip() for item in extras_text.split(",")]
+        if any(
+            re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?", item) is None
+            for item in items
+        ):
+            return None
     extras = tuple(
         sorted({_normalize_name(e.strip()) for e in extras_text.split(",") if e.strip()})
     )
@@ -319,16 +330,21 @@ def _expected_requires(project: dict[str, object]) -> list[tuple[object, ...]] |
 
 
 def _expected_entry_points(project: dict[str, object]) -> dict[str, dict[str, str]]:
-    """Entry-point sections the project declares, empty ones dropped."""
+    """Entry-point sections the project declares, empty ones kept.
+
+    A declared-but-empty group is expected exactly as declared; an
+    undeclared empty section (``[evil]``) is a divergence, not
+    dropped before comparison (B22-5).
+    """
     sections: dict[str, dict[str, str]] = {}
     for key, section in (("scripts", "console_scripts"), ("gui-scripts", "gui_scripts")):
         table = project.get(key)
-        if isinstance(table, dict) and table:
+        if isinstance(table, dict):
             sections[section] = {str(k): _entry_value(str(v)) for k, v in table.items()}
     groups = project.get("entry-points")
     if isinstance(groups, dict):
         for group, table in groups.items():
-            if isinstance(table, dict) and table:
+            if isinstance(table, dict):
                 sections[str(group)] = {str(k): _entry_value(str(v)) for k, v in table.items()}
     return sections
 
@@ -453,6 +469,25 @@ def _license_files(source: Path, project: dict[str, object]) -> list[str] | None
                 ):
                     matched.add(relative)
     return sorted(matched)
+
+
+def _expected_license_members(
+    source: Path, project: dict[str, object], expected_dist: str
+) -> dict[str, str] | None:
+    """Wheel ``licenses/<relpath>`` members -> source relpath, or None.
+
+    Derived from the same ``_license_files`` set that binds the
+    ``License-File`` headers (BH22-22): setuptools ships each matched
+    file at ``<dist-info>/licenses/<relpath>`` (measured: a root
+    ``NOTICE`` and a nested ``licenses/LICENSE-OTHER`` both preserve
+    their relative path). None when the license-file declaration is
+    malformed shape -- the caller refuses rather than guessing a
+    hardcoded ``licenses/LICENSE``.
+    """
+    license_files = _license_files(source, project)
+    if license_files is None:
+        return None
+    return {f"{expected_dist}/licenses/{rel}": rel for rel in license_files}
 
 
 def _metadata_findings(
@@ -615,7 +650,6 @@ def _entry_points_findings(
         if name.strip() in sections[current]:
             return [f"{label}:generated: {member} repeats {name.strip()}"]
         sections[current][name.strip()] = _entry_value(value)
-    sections = {name: table for name, table in sections.items() if table}
     if sections != _expected_entry_points(project):
         return [f"{label}:generated: {member} diverges from pyproject.toml scripts"]
     return []
@@ -730,11 +764,12 @@ def _requires_txt_findings(member: str, text: str, project: dict[str, object]) -
         for extra, requirements in optional.items():
             # requires.txt lines carry no extra marker; the section is it.
             canonicals = [_canonical_requirement(r) for r in _string_list(requirements)]
-            if canonicals:
-                expected[_normalize_name(str(extra))] = sorted(
-                    (c for c in canonicals if c is not None), key=repr
-                )
-    actual = {name: sorted(values, key=repr) for name, values in sections.items() if values}
+            expected[_normalize_name(str(extra))] = sorted(
+                (c for c in canonicals if c is not None), key=repr
+            )
+    actual = {name: sorted(values, key=repr) for name, values in sections.items()}
+    if not actual.get(""):
+        actual.pop("", None)
     if actual != expected:
         return [f"sdist:generated: {member} diverges from pyproject.toml dependencies"]
     return []
@@ -966,89 +1001,312 @@ def _content_finding(
 
 
 def _wheel_container_findings(wheel: Path) -> list[str]:
-    """Refuse zip polyglots: stub prefix, comment, trailing bytes.
+    """Refuse zip polyglots and reconcile local headers with the CD.
 
     Census reads the central directory; pip/zipfile tolerate a
-    prepended script stub, a comment, and appended garbage, so the
-    file census calls clean must be exactly one zip archive: first
-    local header at offset 0, central directory ending where the
-    end-of-central-directory record begins, that record ending at
-    EOF with an empty comment, no zip64 records (BH21-6).
+    prepended stub, a comment, appended garbage, a hidden local
+    file the CD never names, padding gaps, and lying EOCD disk /
+    entry-count fields (BH21-6, BH22-21). The censused file must be
+    exactly one zip archive: the EOCD is the last 22 bytes with an
+    empty comment and single-disk fields, the central directory
+    tiles ``[cd_offset, eocd_offset)`` with exactly the EOCD entry
+    count, and the local headers tile ``[0, cd_offset)`` exactly,
+    each matching its central entry (name bytes, method, flags,
+    CRC, compressed/uncompressed sizes; a data descriptor, when
+    flag bit 3 is set, must carry the central values). No zip64
+    records or zip64 extra fields, no encryption flags.
     """
     try:
         size = wheel.stat().st_size
-        with wheel.open("rb") as handle:
-            head = handle.read(4)
-            tail_size = min(size, 22 + 65535)
-            handle.seek(size - tail_size)
-            tail = handle.read(tail_size)
+        # Refuse before reading: a container larger than the member
+        # ceiling aggregate is never materialised to be parsed.
+        if size > _MAX_MEMBER_BYTES * 4:
+            return [f"wheel:container: {wheel.name} exceeds the container ceiling"]
+        data = wheel.read_bytes()
     except OSError as error:
         return [f"wheel:unreadable: {wheel.name}: {error}"]
     findings: list[str] = []
-    if head != b"PK\x03\x04":
-        findings.append(f"wheel:container: {wheel.name} does not start with a zip local header")
-    eocd = tail.rfind(b"PK\x05\x06")
-    if eocd < 0 or eocd + 22 > len(tail):
-        findings.append(f"wheel:container: {wheel.name} has no end-of-central-directory record")
+
+    def refuse(what: str) -> None:
+        findings.append(f"wheel:container: {wheel.name} {what}")
+
+    if size < 22 or data[-22:-18] != b"PK\x05\x06":
+        refuse("does not end with an end-of-central-directory record")
         return findings
-    record = tail[eocd : eocd + 22]
-    comment_length = int.from_bytes(record[20:22], "little")
+    eocd_offset = size - 22
+    record = data[eocd_offset:]
+    disk = int.from_bytes(record[4:6], "little")
+    cd_disk = int.from_bytes(record[6:8], "little")
+    entries_disk = int.from_bytes(record[8:10], "little")
+    entries_total = int.from_bytes(record[10:12], "little")
     cd_size = int.from_bytes(record[12:16], "little")
     cd_offset = int.from_bytes(record[16:20], "little")
-    eocd_offset = size - tail_size + eocd
-    if comment_length or eocd_offset + 22 != size:
-        findings.append(f"wheel:container: {wheel.name} carries a zip comment or trailing bytes")
+    comment_length = int.from_bytes(record[20:22], "little")
+    if comment_length:
+        refuse("carries a zip comment")
+    if disk or cd_disk:
+        refuse("claims a multi-disk archive")
+    if entries_disk != entries_total:
+        refuse("EOCD entry counts disagree between disk and total")
     if cd_offset + cd_size != eocd_offset:
-        findings.append(
-            f"wheel:container: {wheel.name} central directory does not end at the "
+        refuse(
+            "central directory does not end at the "
             "end-of-central-directory record (prepended or appended data)"
         )
-    if b"PK\x06\x06" in tail or b"PK\x06\x07" in tail:
-        findings.append(f"wheel:container: {wheel.name} carries zip64 records")
+        return findings
+    if b"PK\x06\x06" in data[cd_offset:] or b"PK\x06\x07" in data[cd_offset:]:
+        refuse("carries zip64 records")
+    # Parse the central directory exactly.
+    central: list[dict[str, Any]] = []
+    offset = cd_offset
+    while offset < eocd_offset:
+        if offset + 46 > eocd_offset or data[offset : offset + 4] != b"PK\x01\x02":
+            refuse("central directory does not tile to the EOCD record")
+            return findings
+        flags = int.from_bytes(data[offset + 8 : offset + 10], "little")
+        method = int.from_bytes(data[offset + 10 : offset + 12], "little")
+        crc = int.from_bytes(data[offset + 16 : offset + 20], "little")
+        comp = int.from_bytes(data[offset + 20 : offset + 24], "little")
+        uncomp = int.from_bytes(data[offset + 24 : offset + 28], "little")
+        name_len = int.from_bytes(data[offset + 28 : offset + 30], "little")
+        extra_len = int.from_bytes(data[offset + 30 : offset + 32], "little")
+        comment_len = int.from_bytes(data[offset + 32 : offset + 34], "little")
+        disk_start = int.from_bytes(data[offset + 34 : offset + 36], "little")
+        local_offset = int.from_bytes(data[offset + 42 : offset + 46], "little")
+        end = offset + 46 + name_len + extra_len + comment_len
+        if end > eocd_offset:
+            refuse("central directory entry overruns the EOCD record")
+            return findings
+        name = data[offset + 46 : offset + 46 + name_len]
+        extra = data[offset + 46 + name_len : offset + 46 + name_len + extra_len]
+        if disk_start:
+            refuse("central entry claims a non-zero start disk")
+        if 0xFFFFFFFF in (comp, uncomp, local_offset) or _zip_extra_has_zip64(extra):
+            refuse("carries zip64 sizes or extra fields")
+        if flags & 0x0001:
+            refuse("carries an encrypted member")
+        if flags & ~0x0808:  # only data-descriptor + UTF-8 name bits
+            refuse(f"carries unsupported general-purpose flags {flags:#x}")
+        central.append(
+            {
+                "name": name,
+                "flags": flags,
+                "method": method,
+                "crc": crc,
+                "comp": comp,
+                "uncomp": uncomp,
+                "local_offset": local_offset,
+            }
+        )
+        offset = end
+    if len(central) != entries_total:
+        refuse(f"EOCD entry count {entries_total} != central directory count {len(central)}")
+    # Walk local headers: they must tile [0, cd_offset) exactly and
+    # reconcile one-to-one with the central entries by offset.
+    by_offset = {int(entry["local_offset"]): entry for entry in central}
+    if len(by_offset) != len(central):
+        refuse("central entries share a local-header offset")
+    offset = 0
+    seen_offsets: set[int] = set()
+    while offset < cd_offset:
+        if offset + 30 > cd_offset or data[offset : offset + 4] != b"PK\x03\x04":
+            refuse("local-header region does not tile to the central directory")
+            return findings
+        flags = int.from_bytes(data[offset + 6 : offset + 8], "little")
+        method = int.from_bytes(data[offset + 8 : offset + 10], "little")
+        crc = int.from_bytes(data[offset + 14 : offset + 18], "little")
+        comp = int.from_bytes(data[offset + 18 : offset + 22], "little")
+        uncomp = int.from_bytes(data[offset + 22 : offset + 26], "little")
+        name_len = int.from_bytes(data[offset + 26 : offset + 28], "little")
+        extra_len = int.from_bytes(data[offset + 28 : offset + 30], "little")
+        header_end = offset + 30 + name_len + extra_len
+        if header_end > cd_offset:
+            refuse("local header overruns the central directory")
+            return findings
+        name = data[offset + 30 : offset + 30 + name_len]
+        extra = data[offset + 30 + name_len : header_end]
+        entry = by_offset.get(offset)
+        if entry is None:
+            refuse(f"local file {name!r} at {offset} is not in the central directory")
+            return findings
+        seen_offsets.add(offset)
+        if _zip_extra_has_zip64(extra):
+            refuse("carries zip64 extra fields")
+        if name != entry["name"] or method != entry["method"] or flags != entry["flags"]:
+            refuse(f"local header for {name!r} diverges from its central entry")
+        entry_comp = int(entry["comp"])
+        if flags & 0x0008:
+            # Data descriptor: local CRC/sizes may be zero; the
+            # descriptor after the data must carry central values.
+            if (crc, comp, uncomp) not in ((0, 0, 0), (entry["crc"], entry_comp, entry["uncomp"])):
+                refuse(f"local header for {name!r} diverges from its central entry")
+            data_end = header_end + entry_comp
+            descriptor = data[data_end : data_end + 16]
+            if descriptor[:4] == b"PK\x07\x08":
+                values = descriptor[4:16]
+                descriptor_len = 16
+            else:
+                values = descriptor[:12]
+                descriptor_len = 12
+            expected = (
+                int(entry["crc"]).to_bytes(4, "little")
+                + entry_comp.to_bytes(4, "little")
+                + int(entry["uncomp"]).to_bytes(4, "little")
+            )
+            if values != expected:
+                refuse(f"data descriptor for {name!r} diverges from its central entry")
+            offset = data_end + descriptor_len
+        else:
+            if (crc, comp, uncomp) != (entry["crc"], entry_comp, entry["uncomp"]):
+                refuse(f"local header for {name!r} diverges from its central entry")
+            offset = header_end + entry_comp
+        if offset > cd_offset:
+            refuse("local file data overruns the central directory")
+            return findings
+    if offset != cd_offset or seen_offsets != set(by_offset):
+        refuse("local headers do not reconcile with the central directory")
     return findings
 
 
-def _sdist_container_findings(sdist: Path) -> list[str]:
-    """Refuse gzip polyglots: trailing bytes / a second member.
+def _zip_extra_has_zip64(extra: bytes) -> bool:
+    """True when a zip extra field carries the zip64 block (0x0001)."""
+    offset = 0
+    while offset + 4 <= len(extra):
+        tag = int.from_bytes(extra[offset : offset + 2], "little")
+        length = int.from_bytes(extra[offset + 2 : offset + 4], "little")
+        if tag == 0x0001:
+            return True
+        offset += 4 + length
+    return offset != len(extra)
 
-    ``tarfile`` stops at the first gzip member (and GNU tar at the
-    tar EOF blocks), while ``gzip -dc`` decompresses every member;
-    the censused file must be exactly one gzip member with nothing
-    after it (BH21-6). The header name setuptools writes
-    (``<name>.tar``) is not bound: it carries no semantics.
+
+def _tar_trailing_findings(sdist: Path, decompressor: Any) -> list[str]:
+    """Exact tar layer: one archive, EOF blocks, zero padding only.
+
+    ``tarfile.getmembers()`` stops at the tar EOF (zero) blocks;
+    bytes after them are never enumerated, so a second tar or
+    garbage rode inside a census-clean sdist readable by
+    ``tar --ignore-zeros`` (BH22-9, the BH21-6 polyglot class one
+    layer in). This walks the decompressed stream in 512-byte
+    blocks: each header block's checksum must verify, member data
+    is skipped by its declared size (pax/gnu longname headers are
+    ordinary sized members at this layer), the archive must end
+    with at least two zero blocks, and every byte after the first
+    zero block must be zero to a 512-byte boundary. Streaming: the
+    decompressed stream is never materialised whole, and a
+    decompressed-size ceiling refuses zip-bomb shapes by name.
+    """
+    ceiling = _MAX_MEMBER_BYTES * 8
+    buffer = bytearray()
+    total = 0
+    state = "header"  # header -> data -> header ... -> eof
+    data_remaining = 0
+    zero_blocks = 0
+
+    def feed(chunk: bytes) -> str | None:
+        nonlocal total, state, data_remaining, zero_blocks
+        total += len(chunk)
+        if total > ceiling:
+            return "decompressed tar exceeds the container ceiling"
+        buffer.extend(chunk)
+        while len(buffer) >= 512:
+            block = bytes(buffer[:512])
+            del buffer[:512]
+            if state == "data":
+                data_remaining -= 512
+                if data_remaining <= 0:
+                    state = "header"
+                continue
+            if not any(block):
+                state = "eof"
+                zero_blocks += 1
+                continue
+            if state == "eof":
+                return "carries a second tar archive or garbage after the tar EOF blocks"
+            # Header block: verify the checksum (field treated as
+            # spaces) and read the size (octal, or base-256).
+            stored = block[148:156].split(b"\0", 1)[0].strip()
+            try:
+                checksum = int(stored, 8) if stored else -1
+            except ValueError:
+                checksum = -1
+            computed = sum(block[:148]) + 8 * 0x20 + sum(block[156:])
+            signed = (
+                sum(b if b < 128 else b - 256 for b in block[:148])
+                + 8 * 0x20
+                + sum(b if b < 128 else b - 256 for b in block[156:])
+            )
+            if checksum not in (computed, signed):
+                return "tar header checksum does not verify"
+            size_field = block[124:136]
+            if size_field[0] & 0x80:
+                member_size = int.from_bytes(bytes([size_field[0] & 0x7F]) + size_field[1:], "big")
+            else:
+                try:
+                    member_size = int(size_field.split(b"\0", 1)[0].strip() or b"0", 8)
+                except ValueError:
+                    return "tar header size is not octal"
+            if member_size < 0 or member_size > _MAX_MEMBER_BYTES:
+                return "tar member exceeds the member ceiling"
+            data_remaining = ((member_size + 511) // 512) * 512
+            state = "data" if data_remaining else "header"
+        return None
+
+    try:
+        with sdist.open("rb") as handle:
+            while chunk := handle.read(_HASH_CHUNK):
+                problem = feed(decompressor.decompress(chunk))
+                if problem is not None:
+                    return [f"sdist:container: {sdist.name} {problem}"]
+                if decompressor.unused_data:
+                    return [
+                        f"sdist:container: {sdist.name} carries data after the gzip member "
+                        "(trailing bytes or a second gzip member)"
+                    ]
+            problem = feed(decompressor.flush())
+            if problem is not None:
+                return [f"sdist:container: {sdist.name} {problem}"]
+    except (OSError, zlib.error) as error:
+        return [f"sdist:unreadable: {sdist.name}: {error}"]
+    if not decompressor.eof:
+        return [f"sdist:container: {sdist.name} gzip member is truncated"]
+    if buffer:
+        return [f"sdist:container: {sdist.name} tar stream does not end on a 512-byte boundary"]
+    if state != "eof" or zero_blocks < 2:
+        return [f"sdist:container: {sdist.name} tar archive has no EOF zero blocks"]
+    return []
+
+
+def _sdist_container_findings(sdist: Path) -> list[str]:
+    """Refuse gzip and tar polyglots: exactly one member, one archive.
+
+    ``tarfile`` stops at the first gzip member and at the tar EOF
+    blocks, while ``gzip -dc`` decompresses every member and
+    ``tar --ignore-zeros`` reads past the EOF; the censused file
+    must be exactly one gzip member (BH21-6) carrying exactly one
+    tar archive ending in zero padding (BH22-9). The header name
+    setuptools writes (``<name>.tar``) is bound; mtime/OS/XFL carry
+    no semantics and stay unbound (lead, stated).
     """
     decompressor = zlib.decompressobj(31)
     try:
         with sdist.open("rb") as handle:
             header = handle.read(10)
-            handle.seek(0)
-            # FEXTRA/FCOMMENT/FHCRC carry data no consumer of the
-            # sdist reads; FNAME is the one flag setuptools writes.
             if len(header) == 10 and header[3] & 0b10110:
                 return [
                     f"sdist:container: {sdist.name} gzip header carries extra/comment/crc fields"
                 ]
             if len(header) == 10 and header[3] & 0b01000:  # FNAME
                 handle.seek(10)
-                name = handle.read(256).split(b"\x00", 1)[0]
+                name = handle.read(256).split(b"\0", 1)[0]
                 if name != sdist.name.removesuffix(".gz").encode():
                     return [
                         f"sdist:container: {sdist.name} gzip header name "
                         f"{name!r} is not the sdist tar name"
                     ]
-                handle.seek(0)
-            while chunk := handle.read(_HASH_CHUNK):
-                decompressor.decompress(chunk)
-                if decompressor.unused_data:
-                    return [
-                        f"sdist:container: {sdist.name} carries data after the gzip member "
-                        "(trailing bytes or a second gzip member)"
-                    ]
-    except (OSError, zlib.error) as error:
+    except OSError as error:
         return [f"sdist:unreadable: {sdist.name}: {error}"]
-    if not decompressor.eof:
-        return [f"sdist:container: {sdist.name} gzip member is truncated"]
-    return []
+    return _tar_trailing_findings(sdist, decompressor)
 
 
 def check_wheel(wheel: Path, source: Path) -> list[str]:
@@ -1064,7 +1322,13 @@ def check_wheel(wheel: Path, source: Path) -> list[str]:
         findings.append(f"wheel:filename: {wheel.name} != {expected_name}")
     findings += _wheel_container_findings(wheel)
     expected_dist = f"{_PACKAGE}-{version}.dist-info"
-    expected = _package_files(source) | {f"{expected_dist}/{name}" for name in _DIST_FILES}
+    license_members = _expected_license_members(source, project, expected_dist)
+    if license_members is None:
+        findings.append("wheel:generated: license-files declaration is malformed")
+        license_members = {}
+    dist_files = {name for name in _DIST_FILES if not name.startswith("licenses/")}
+    dist_files |= {member[len(expected_dist) + 1 :] for member in license_members}
+    expected = _package_files(source) | {f"{expected_dist}/{name}" for name in dist_files}
     expected_dirs = {
         "/".join(member.split("/")[:index])
         for member in expected
@@ -1088,6 +1352,13 @@ def check_wheel(wheel: Path, source: Path) -> list[str]:
         if (mode & 0o7000 or mode & 0o022) and not record_mode:
             findings.append(f"wheel:mode: {name}: {oct(mode & 0o7777)}")
         if name.endswith("/"):
+            # B22-5: a directory entry is judged by type and content:
+            # symlink/fifo mode or carried bytes are findings, never
+            # an unjudged entry whose bytes no digest covers.
+            if mode & 0o170000 and not stat.S_ISDIR(mode):
+                findings.append(f"wheel:non-regular: {name}: directory entry type {oct(mode)}")
+            if info.file_size or info.CRC:
+                findings.append(f"wheel:non-regular: {name}: directory entry carries content")
             # BH20-28: judge duplicates after slash normalization, so
             # "a/" + "a//" is the duplicate it is.
             normalized = name.rstrip("/")
@@ -1126,7 +1397,7 @@ def check_wheel(wheel: Path, source: Path) -> list[str]:
         if len(parts) >= 2 and parts[0].endswith(".dist-info"):
             prefixes.add(parts[0])
             rest = "/".join(parts[1:])
-            if rest not in _DIST_FILES:
+            if rest not in dist_files:
                 findings.append(f"wheel:unexpected: {member}")
             continue
         findings.append(f"wheel:unexpected: {member}")
@@ -1141,8 +1412,7 @@ def check_wheel(wheel: Path, source: Path) -> list[str]:
     # foreign bytes behind a genuine first copy. Every regular
     # member is also digest-read (BH20-21: a bad CRC anywhere is a
     # finding, not a pass) and the digests bind RECORD (BH20-4).
-    license_member = f"{expected_dist}/licenses/LICENSE"
-    bound = _package_files(source) | {license_member}
+    bound = _package_files(source) | set(license_members)
     digests: dict[str, list[tuple[str, int]]] = {}
     generated: dict[str, list[str]] = {}
     try:
@@ -1161,9 +1431,7 @@ def check_wheel(wheel: Path, source: Path) -> list[str]:
                 try:
                     with archive.open(info) as stream:
                         if name in bound:
-                            source_file = (
-                                source / "LICENSE" if name == license_member else source / name
-                            )
+                            source_file = source / license_members.get(name, name)
                             finding = _content_finding(
                                 "wheel", name, stream, info.file_size, source_file
                             )
@@ -1232,7 +1500,14 @@ def check_sdist(sdist: Path, source: Path) -> list[str]:
         findings.append(f"sdist:filename: {sdist.name} != {expected_name}")
     findings += _sdist_container_findings(sdist)
     expected_top = f"{_PACKAGE}-{version}"
-    expected = set(_ROOT_FILES)
+    # BH22-22 (sdist arm): setuptools ships every matched license
+    # file at its source-relative path; the expected set derives
+    # from _license_files, not the hardcoded LICENSE root file.
+    sdist_license_files = _license_files(source, project)
+    if sdist_license_files is None:
+        findings.append("sdist:generated: license-files declaration is malformed")
+        sdist_license_files = []
+    expected = set(_ROOT_FILES) | set(sdist_license_files)
     expected |= _package_files(source)
     expected |= {f"{_PACKAGE}.egg-info/{name}" for name in _EGG_INFO_FILES}
     expected |= _test_modules(source)

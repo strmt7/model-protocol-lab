@@ -106,8 +106,10 @@ class ParseLockGrammarTests(unittest.TestCase):
 
 
 def _manifest_doc() -> dict:
+    # Schema 3 (BH22-10): each release records its resolved license
+    # and the manifest records every lock file's pin identity.
     return {
-        "schema": "lock-hash-truth-2",
+        "schema": "lock-hash-truth-3",
         "source": "https://pypi.org/pypi/<name>/<version>/json",
         "releases": {
             "name==1.0": {
@@ -115,7 +117,12 @@ def _manifest_doc() -> dict:
                 "yanked_files": [],
                 "requires_python": ">=3.11",
                 "requires_dist": [],
+                "license": {"value": "MIT", "source": "pypi:license_expression"},
             }
+        },
+        "lock_pins": {
+            Path(relative).name: [{"name": "name", "version": "1.0", "extras": [], "marker": ""}]
+            for relative in EXPECTED_LOCK_FILES
         },
     }
 
@@ -132,8 +139,8 @@ class ManifestReaderTests(unittest.TestCase):
         """BH17-34 plant P14: a shadowed record must not load."""
         doc = json.dumps(_manifest_doc())
         doc = doc.replace(
-            '"schema": "lock-hash-truth-2"',
-            '"schema": "lock-hash-truth-2", "schema": "lock-hash-truth-2"',
+            '"schema": "lock-hash-truth-3"',
+            '"schema": "lock-hash-truth-3", "schema": "lock-hash-truth-3"',
             1,
         )
         with tempfile.TemporaryDirectory() as tmp, self.assertRaises(ValueError):
@@ -172,6 +179,19 @@ class ManifestReaderTests(unittest.TestCase):
                 ]
             ),
             lambda d: d["releases"]["name==1.0"].update(yanked_files=["absent.whl"]),
+            # BH22-10: the recorded license and pin identity are
+            # exact-shape too -- a dropped or respelled record must
+            # not load as truth.
+            lambda d: d["releases"]["name==1.0"].pop("license"),
+            lambda d: d["releases"]["name==1.0"].update(
+                license={"value": "MIT", "source": "guessed"}
+            ),
+            lambda d: d["releases"]["name==1.0"].update(
+                license={"value": None, "source": "pypi:license"}
+            ),
+            lambda d: d.pop("lock_pins"),
+            lambda d: d["lock_pins"].pop("dev-hf.txt"),
+            lambda d: d["lock_pins"].update(extra=[]),
         ):
             doc = _manifest_doc()
             mutate(doc)
@@ -181,10 +201,18 @@ class ManifestReaderTests(unittest.TestCase):
     def test_well_formed_manifest_loads(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             loaded = load_manifest(self._write(tmp, json.dumps(_manifest_doc())))
-            self.assertEqual(loaded["schema"], "lock-hash-truth-2")
+            self.assertEqual(loaded["schema"], "lock-hash-truth-3")
             self.assertEqual(
                 loaded["releases"]["name==1.0"]["files"],
                 {"name-1.0-py3-none-any.whl": HASH},
+            )
+            self.assertEqual(
+                loaded["releases"]["name==1.0"]["license"],
+                {"value": "MIT", "source": "pypi:license_expression"},
+            )
+            self.assertEqual(
+                set(loaded["lock_pins"]),
+                {Path(relative).name for relative in EXPECTED_LOCK_FILES},
             )
 
 
@@ -225,6 +253,9 @@ class FetchIdentityTests(unittest.TestCase):
                     "version": version,
                     "requires_python": "",
                     "requires_dist": [],
+                    "license_expression": "MIT",
+                    "license": None,
+                    "classifiers": [],
                 },
                 "urls": [
                     {
@@ -267,6 +298,8 @@ class FetchIdentityTests(unittest.TestCase):
             {"name-1.0-py3-none-any.whl": HASH, "name-1.0.tar.gz": HASH2},
         )
         self.assertEqual(record["yanked_files"], ["name-1.0.tar.gz"])
+        # BH22-10: the resolved license is recorded truth.
+        self.assertEqual(record["license"], {"value": "MIT", "source": "pypi:license_expression"})
 
 
 def _wheel_tag_compatible(filename: str) -> bool:

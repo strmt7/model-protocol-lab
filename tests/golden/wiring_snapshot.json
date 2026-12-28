@@ -10547,6 +10547,99 @@
     "675c27cf4847cf5f"
    ]
   ],
+  "tests/test_cycle310_fence_wave22.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "2a490ced44aed2f1"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "6bfb51e95d254a03"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "bed5c68b1db41224"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "d8f6601ce13d455d"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "23c4c393ab0a5bea"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "23c4c393ab0a5bea"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "23c4c393ab0a5bea"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "23c4c393ab0a5bea"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "23c4c393ab0a5bea"
+   ],
+   [
+    "type-ignore",
+    [
+     "attr-defined"
+    ],
+    "00f1da82dff96589"
+   ],
+   [
+    "type-ignore",
+    [
+     "attr-defined"
+    ],
+    "00f1da82dff96589"
+   ],
+   [
+    "type-ignore",
+    [
+     "attr-defined"
+    ],
+    "6f8c4871fb27b57a"
+   ],
+   [
+    "type-ignore",
+    [
+     "no-untyped-def"
+    ],
+    "e9716f2502fa306c"
+   ]
+  ],
   "tests/test_cycle32_core_verify.py": [
    [
     ":noqa",
@@ -12840,6 +12933,13 @@
     "53783504553bb7f4"
    ],
    [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "ffc14dd570751f58"
+   ],
+   [
     "type-ignore",
     [
      "arg-type"
@@ -13199,27 +13299,6 @@
   ],
   "tools/artifact_manifest.py": [
    [
-    ":noqa",
-    [
-     "S310"
-    ],
-    "506b1ad3310f10c3"
-   ],
-   [
-    ":noqa",
-    [
-     "S310"
-    ],
-    "daa0c0d5d88a8784"
-   ],
-   [
-    ":nosec",
-    [
-     "B310"
-    ],
-    "ce1a6630208308bc"
-   ],
-   [
     ":nosec",
     [
      "B404"
@@ -13232,6 +13311,13 @@
      "B603"
     ],
     "227b092c1f2b3e39"
+   ],
+   [
+    ":nosec",
+    [
+     "B603"
+    ],
+    "dbef69df4b6c3a92"
    ]
   ],
   "tools/artifact_smoke.py": [
@@ -13428,6 +13514,14 @@
      "B310"
     ],
     "ce1a6630208308bc"
+   ],
+   [
+    "type-ignore",
+    [
+     "import-not-found",
+     "no-redef"
+    ],
+    "8bc33eeff2950dbd"
    ]
   ],
   "tools/native_precision_check.py": [

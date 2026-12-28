@@ -339,6 +339,7 @@
       "test_cycle306_fence_wave21.py",
       "test_cycle309_diffgate_wave22.py",
       "test_cycle30_datasets_verify.py",
+      "test_cycle310_fence_wave22.py",
       "test_cycle31_cli_verify.py",
       "test_cycle32_core_verify.py",
       "test_cycle33_reporting_verify.py",
@@ -480,10 +481,10 @@
     ]
   },
   "module_counts": {
-    "base": 306,
+    "base": 307,
     "hf": 12,
     "posix": 1,
-    "total": 319
+    "total": 320
   },
   "posix_classes": {
     "test_cycle132_security_findings.py": [

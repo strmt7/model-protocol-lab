@@ -96,7 +96,7 @@ SMOKE_REPORT = [
     "origin: package, cli and mcp_server resolve in the isolated venv",
     "version: installed 0.2.0 == wheel METADATA",
     "help: top level plus 13 subcommands render",
-    "catalog: 10 bytes, byte-identical to the source tree",
+    "catalog: 8 bytes, byte-identical to the source tree",
     "fixtures build + inspect: round-trip on external inputs",
     "diff-reports: the sample report compares identical to its copy",
     "pack + verify --bundle: the sealed sample report verifies",
@@ -338,6 +338,22 @@ def _genuine_manifest(root: Path) -> tuple[Path, Path, Path, Path, Path, dict, d
     src = root / "src"
     files = {
         "model_protocol_lab/__init__.py": "# genuine\n",
+        # Genuine smoke derivations (BH22-23): catalog stdout is
+        # the 8 bytes "catalog\n"; cli_parser registers the
+        # receipt's 13 literal top-level subcommands.
+        "model_protocol_lab/cli.py": (
+            '"""Fixture CLI."""\n\n\n'
+            "def main(argv=None):\n"
+            '    """Print the catalog."""\n'
+            '    if argv == ["catalog"]:\n'
+            '        print("catalog")\n'
+            "    return 0\n"
+        ),
+        "model_protocol_lab/cli_parser.py": (
+            '"""Fixture parser."""\n\n\ndef build(sub):\n'
+            '    """Register subcommands."""\n'
+            + "".join(f'    sub.add_parser("cmd{index:02d}")\n' for index in range(1, 14))
+        ),
         "model_protocol_lab/py.typed": "",
         "model_protocol_lab/pack.py": (
             "MAX_BUNDLE_ZIP_BYTES=1\nMAX_BUNDLE_ENTRIES=2\n"
@@ -351,11 +367,15 @@ def _genuine_manifest(root: Path) -> tuple[Path, Path, Path, Path, Path, dict, d
         "README.md": "r\n",
         "pyproject.toml": (
             '[build-system]\nrequires=["setuptools==84.2.1"]\nbuild-backend="setuptools.build_meta"\n'
-            '[project]\nname="model-protocol-lab"\nversion="0.2.0"\n'
+            '[project]\nname="model-protocol-lab"\nversion="0.2.0"\nlicense="MIT"\n'
             '[project.optional-dependencies]\nhf=["alpha>=1"]\n'
         ),
         "pylock.toml": 'lock-version="1.0"\n[[packages]]\nname="devfake1"\nversion="0.1"\n',
-        "tests/test_a.py": "# a\n",
+        # Selected module carries executed+skipped (5+1) methods
+        # for the scope receipt's denominator cap (BH22-23).
+        "tests/test_a.py": "".join(
+            f"def test_{index}():\n    assert True\n\n\n" for index in range(6)
+        ),
         "tests/test_b.py": "# b\n",
         "tests/_mutation_gate.py": "# h\n",
         "tests/_test_conventions.py": "# h\n",
@@ -368,7 +388,35 @@ def _genuine_manifest(root: Path) -> tuple[Path, Path, Path, Path, Path, dict, d
         "tools/requirements/pip.txt": "pip==1 \\\n --hash=sha256:aa\n",
         "tools/requirements/pip-setuptools.txt": ("setuptools==1 \\\n --hash=sha256:bb\n"),
         "tools/requirements/build.txt": "build==1 \\\n --hash=sha256:cc\n",
+        # BH22-10: hf versions derive from the dev-hf lock and
+        # licenses/edges from schema-3 hash truth (below).
+        "tools/requirements/dev-hf.txt": f"alpha==1.0 \\\n --hash=sha256:{'a' * 64}\n",
     }
+    truth_releases = {
+        f"{name}=={version}": {
+            "files": [{"filename": f"{name}-{version}-py3-none-any.whl", "sha256": "a" * 64}],
+            "yanked_files": [],
+            "requires_python": ">=3.11",
+            "requires_dist": [],
+            "license": {"value": "MIT", "source": "pypi:license_expression"},
+        }
+        for name, version in (("alpha", "1.0"), ("devfake1", "0.1"))
+    }
+    files["tools/requirements/hash_truth.json"] = (
+        json.dumps(
+            {
+                "schema": "lock-hash-truth-3",
+                "source": "https://pypi.org/pypi/<name>/<version>/json",
+                "releases": truth_releases,
+                "lock_pins": {
+                    "dev-hf.txt": [{"name": "alpha", "version": "1.0", "extras": [], "marker": ""}]
+                },
+            },
+            indent=1,
+            sort_keys=True,
+        )
+        + "\n"
+    )
     for relative, text in files.items():
         path = src / relative
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -379,7 +427,7 @@ def _genuine_manifest(root: Path) -> tuple[Path, Path, Path, Path, Path, dict, d
     # Genuine generated content (BH20-4): hf extra declared above.
     metadata = (
         "Metadata-Version: 2.4\nName: model-protocol-lab\nVersion: 0.2.0\n"
-        "License-File: LICENSE\nDynamic: license-file\n"
+        "License-Expression: MIT\nLicense-File: LICENSE\nDynamic: license-file\n"
         'Provides-Extra: hf\nRequires-Dist: alpha>=1; extra == "hf"\n'
     )
     generated = {
@@ -396,6 +444,8 @@ def _genuine_manifest(root: Path) -> tuple[Path, Path, Path, Path, Path, dict, d
         relative: files[relative].encode()
         for relative in (
             "model_protocol_lab/__init__.py",
+            "model_protocol_lab/cli.py",
+            "model_protocol_lab/cli_parser.py",
             "model_protocol_lab/py.typed",
             "model_protocol_lab/pack.py",
         )
@@ -422,6 +472,8 @@ def _genuine_manifest(root: Path) -> tuple[Path, Path, Path, Path, Path, dict, d
         list(ac._ROOT_FILES)
         + [
             "model_protocol_lab/__init__.py",
+            "model_protocol_lab/cli.py",
+            "model_protocol_lab/cli_parser.py",
             "model_protocol_lab/py.typed",
             "model_protocol_lab/pack.py",
         ]
@@ -491,19 +543,6 @@ def _genuine_manifest(root: Path) -> tuple[Path, Path, Path, Path, Path, dict, d
     smoke_result = result("smoke.json", "artifact_smoke", wheel, SMOKE_REPORT)
     scope_result = result("scope.json", "sdist_scope", sdist, SCOPE_REPORT, phase="run")
 
-    def fetch(url: str) -> dict:
-        name = "alpha" if "alpha" in url else "devfake1"
-        return {
-            "info": {
-                "name": name,
-                "version": "1.0" if name == "alpha" else "0.1",
-                "license_expression": "MIT",
-                "license": None,
-                "classifiers": [],
-                "requires_dist": [],
-            }
-        }
-
     kwargs = {
         "dist": dist,
         "source": src,
@@ -512,7 +551,6 @@ def _genuine_manifest(root: Path) -> tuple[Path, Path, Path, Path, Path, dict, d
         "build_record_path": record_path,
         "smoke_result_path": smoke_result,
         "scope_result_path": scope_result,
-        "fetch": fetch,
     }
     return src, dist, wheel, sdist, record_path, record, kwargs
 

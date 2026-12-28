@@ -66,7 +66,6 @@ import sys
 import tarfile
 import tempfile
 import tomllib
-import urllib.request
 import zipfile
 import zlib
 from collections.abc import Callable
@@ -192,9 +191,10 @@ _CONDITIONS = (
 _SBOM_FORMAT = "CycloneDX 1.5"
 _SBOM_NOTES = (
     "runtime closure of the wheel is empty (no Requires-Dist outside "
-    "extras); dev closure is exactly pylock.toml; hf inventory is "
-    "enumerated from PyPI JSON at generation time and each hf "
-    "component's version is the release whose metadata was read"
+    "extras); dev closure is exactly pylock.toml; hf closure is "
+    "derived from the declared hf deps, the hash-pinned dev-hf lock, "
+    "and hash-truth requires_dist/licenses for CPython 3.12 on Linux "
+    "x86_64 (other targets' components are not listed)"
 )
 _ARCHIVE_ERRORS = (
     zipfile.BadZipFile,
@@ -328,6 +328,18 @@ def _member_digests_read(path: Path) -> dict[str, str]:
             for info in infos:
                 mode = info.external_attr >> 16
                 if info.is_dir():
+                    # A directory entry carrying bytes or a
+                    # non-directory type is refused, never hashed
+                    # as the empty digest (B22-5): the manifest
+                    # member binding must cover every byte.
+                    if info.file_size or info.CRC:
+                        raise ManifestFailure(
+                            f"directory archive member carries content {info.filename}: {path.name}"
+                        )
+                    if mode & 0o170000 and not stat.S_ISDIR(mode):
+                        raise ManifestFailure(
+                            f"non-regular archive member {info.filename}: {path.name}"
+                        )
                     add(info.filename, _sha256_bytes(b""), 0)
                     continue
                 if mode & 0o170000 and not stat.S_ISREG(mode):
@@ -351,6 +363,10 @@ def _member_digests_read(path: Path) -> dict[str, str]:
                 )
             for member in tar_members:
                 if member.isdir():
+                    if member.size:
+                        raise ManifestFailure(
+                            f"directory archive member carries content {member.name}: {path.name}"
+                        )
                     add(member.name, _sha256_bytes(b""), 0)
                     continue
                 if not member.isfile():
@@ -370,19 +386,23 @@ def _member_digests_read(path: Path) -> dict[str, str]:
 
 
 def _metadata_fields(text: str) -> dict[str, str]:
-    """Header fields; folded continuations unfold, identity dups refuse."""
+    """Header fields via the census parser; identity dups refuse.
+
+    One parser defines the header (B22-8): the previous reader
+    skipped continuations, stripped key whitespace (``Name : a``
+    accepted where census refuses), and first-won non-identity
+    fields, so identity could diverge from the censused header.
+    """
+    parsed = artifact_census._parse_header(text)
+    if parsed is None:
+        raise ManifestFailure("metadata header is malformed")
+    fields_list, _body = parsed
     fields: dict[str, str] = {}
-    for line in text.splitlines():
-        if not line.strip():
-            break
-        if line[:1] in (" ", "\t"):
-            continue  # RFC 822 continuation of the previous field
-        if ":" in line:
-            key, value = line.split(":", 1)
-            key = key.strip().title()
-            if key in ("Name", "Version", "Metadata-Version") and key in fields:
-                raise ManifestFailure(f"duplicate metadata identity field: {key}")
-            fields.setdefault(key, value.strip())
+    for key, value in fields_list:
+        title = key.title()
+        if title in ("Name", "Version", "Metadata-Version") and title in fields:
+            raise ManifestFailure(f"duplicate metadata identity field: {title}")
+        fields.setdefault(title, value)
     return fields
 
 
@@ -419,14 +439,29 @@ def _wheel_identity(wheel: Path) -> tuple[str, str]:
 def _wheel_identity_read(wheel: Path) -> tuple[str, str]:
     """Wheel identity; archive errors propagate to the wrapper."""
     with zipfile.ZipFile(wheel) as archive:
-        for name in archive.namelist():
-            if name.endswith(".dist-info/METADATA"):
-                with archive.open(name) as member:
-                    raw = member.read(_METADATA_HEADER_LIMIT + 1)
-                text = _metadata_header_text(raw, f"wheel METADATA: {name}")
-                fields = _metadata_fields(text)
-                return fields.get("Name", ""), fields.get("Version", "")
-    raise ManifestFailure(f"wheel carries no dist-info METADATA: {wheel.name}")
+        names = archive.namelist()
+        if len(names) != len(set(names)):
+            raise ManifestFailure(f"wheel carries duplicate members: {wheel.name}")
+        candidates = [name for name in names if name.endswith(".dist-info/METADATA")]
+        if len(candidates) != 1:
+            raise ManifestFailure(
+                f"wheel carries {len(candidates)} dist-info METADATA members: {wheel.name}"
+            )
+        name = candidates[0]
+        with archive.open(name) as member:
+            raw = member.read(_METADATA_HEADER_LIMIT + 1)
+        text = _metadata_header_text(raw, f"wheel METADATA: {name}")
+        fields = _metadata_fields(text)
+        dist_name, dist_version = fields.get("Name", ""), fields.get("Version", "")
+        # The dist-info directory must be the canonical escaping of
+        # the identity it declares; an evil-9.9.dist-info first in
+        # namelist order is not an identity source (B22-8).
+        expected = f"{re.sub(r'[-_.]+', '_', _normalize(dist_name))}-{dist_version}.dist-info"
+        if name.split("/")[0] != expected or name.count("/") != 1:
+            raise ManifestFailure(
+                f"wheel dist-info {name} is not the canonical {expected}/METADATA"
+            )
+        return dist_name, dist_version
 
 
 def _sdist_identity(sdist: Path) -> tuple[str, str]:
@@ -442,19 +477,33 @@ def _sdist_identity(sdist: Path) -> tuple[str, str]:
 def _sdist_identity_read(sdist: Path) -> tuple[str, str]:
     """Sdist identity; archive errors propagate to the wrapper."""
     with tarfile.open(sdist, "r:gz") as archive:
-        for member in archive.getmembers():
-            if (
-                member.isfile()
-                and member.name.count("/") == 1
-                and member.name.endswith("/PKG-INFO")
-            ):
-                extracted = archive.extractfile(member)
-                if extracted is not None:
-                    raw = extracted.read(_METADATA_HEADER_LIMIT + 1)
-                    text = _metadata_header_text(raw, f"sdist PKG-INFO: {member.name}")
-                    fields = _metadata_fields(text)
-                    return fields.get("Name", ""), fields.get("Version", "")
-    raise ManifestFailure(f"sdist carries no top-level PKG-INFO: {sdist.name}")
+        members = archive.getmembers()
+        names = [member.name for member in members]
+        if len(names) != len(set(names)):
+            raise ManifestFailure(f"sdist carries duplicate members: {sdist.name}")
+        candidates = [
+            member
+            for member in members
+            if member.isfile() and member.name.count("/") == 1 and member.name.endswith("/PKG-INFO")
+        ]
+        if len(candidates) != 1:
+            raise ManifestFailure(
+                f"sdist carries {len(candidates)} top-level PKG-INFO members: {sdist.name}"
+            )
+        member = candidates[0]
+        extracted = archive.extractfile(member)
+        if extracted is None:
+            raise ManifestFailure(f"sdist PKG-INFO is unreadable: {sdist.name}")
+        raw = extracted.read(_METADATA_HEADER_LIMIT + 1)
+        text = _metadata_header_text(raw, f"sdist PKG-INFO: {member.name}")
+        fields = _metadata_fields(text)
+        dist_name, dist_version = fields.get("Name", ""), fields.get("Version", "")
+        expected_top = f"{re.sub(r'[-_.]+', '_', _normalize(dist_name))}-{dist_version}"
+        if member.name.split("/")[0] != expected_top:
+            raise ManifestFailure(
+                f"sdist top directory {member.name} is not the canonical {expected_top}"
+            )
+        return dist_name, dist_version
 
 
 def _pinned_requirements(source: Path) -> dict[str, list[str]]:
@@ -590,22 +639,6 @@ def _resolve_license(info: dict[str, Any]) -> tuple[str | None, str]:
     return None, "unresolved"
 
 
-def _pypi_fetch(url: str) -> dict[str, Any]:
-    """Fetch and parse a PyPI JSON document."""
-    # S310: every URL this tool opens is built from the fixed https
-    # PyPI base plus a package name validated by _checked_name, so no
-    # other scheme or host can reach urlopen here. The startswith
-    # guard keeps that true if the construction ever changes.
-    if not url.startswith("https://pypi.org/"):
-        raise ManifestFailure("PyPI URL left the fixed PyPI host")
-    request = urllib.request.Request(url, headers={"User-Agent": "model-protocol-lab-manifest"})  # noqa: S310
-    with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310  # nosec B310 -- URL asserted to the fixed https PyPI host above
-        data = decode_json(response.read())
-    if not isinstance(data, dict):
-        raise ManifestFailure(f"PyPI returned a non-object document: {url}")
-    return data
-
-
 def _normalize(name: str) -> str:
     """Return the normalize."""
     return re.sub(r"[-_.]+", "-", name).lower()
@@ -625,6 +658,20 @@ def _requirement_name(requirement: str) -> str | None:
     return match.group(1) if match else None
 
 
+def _license_entry(license_value: str | None) -> dict[str, Any]:
+    """One CycloneDX license entry: id only for a single SPDX id.
+
+    A compound/parenthesised/plus expression is an expression,
+    never an id: {"id": "(MIT)"} is a shape verify refuses, so
+    emit must not produce it (emit/verify symmetry, root included).
+    """
+    if license_value is None:
+        return {"license": {"name": "NOASSERTION"}}
+    if license_value not in _SPDX_IDS:
+        return {"expression": license_value}
+    return {"license": {"id": license_value}}
+
+
 def _component(
     name: str,
     version: str,
@@ -634,12 +681,7 @@ def _component(
     license_source: str,
 ) -> dict[str, Any]:
     """One CycloneDX component with its license and provenance properties."""
-    if license_value is None:
-        licenses: list[dict[str, Any]] = [{"license": {"name": "NOASSERTION"}}]
-    elif " AND " in license_value or " OR " in license_value or " WITH " in license_value:
-        licenses = [{"expression": license_value}]
-    else:
-        licenses = [{"license": {"id": license_value}}]
+    licenses = [_license_entry(license_value)]
     return {
         "type": "library",
         "name": name,
@@ -654,59 +696,293 @@ def _component(
     }
 
 
-def build_sbom(
-    source: Path,
-    package_version: str,
-    fetch: Callable[[str], dict[str, Any]],
-) -> tuple[dict[str, Any], list[str]]:
-    """Build the CycloneDX SBOM; returns (sbom, unresolved license names).
+# --- SBOM source derivation (BH22-10) -------------------------------------
+# The hf closure and every license are derived from committed source
+# state, never enumerated from PyPI at emit time: direct hf deps from
+# pyproject.toml, versions from the hash-pinned dev-hf lock,
+# requires_dist edges and resolved licenses from
+# tools/requirements/hash_truth.json (itself re-verified against PyPI
+# by lock_hash_truth --check in CI). Verify+source recomputes the
+# identical expected component set, so a rebound SBOM+manifest pair
+# cannot invent a component, drop a transitive, move a version, or
+# swap a license. The target environment is declared, matching
+# pylock.toml's environment: CPython 3.12, Linux, x86_64. Components
+# only other targets resolve (colorama on Windows, the <3.12
+# networkx/numpy branches) are not in this SBOM -- stated in the
+# manifest notes, not silently omitted.
+_SBOM_ENV = {
+    "python_version": "3.12",
+    "python_full_version": "3.12.0",
+    "implementation_name": "cpython",
+    "platform_python_implementation": "CPython",
+    "platform_system": "Linux",
+    "sys_platform": "linux",
+    "platform_machine": "x86_64",
+    "os_name": "posix",
+}
 
-    Parameters
-    ----------
-    source
-        Checkout containing the project metadata and dependency lock.
-    package_version
-        Package version declared by the artifacts.
-    fetch
-        Metadata callback for a package-index URL.
 
-    Returns
-    -------
-    tuple[dict, list[str]]
-        The CycloneDX document and the names of components whose licenses could not be
-        resolved.
+def _marker_tokens(marker: str) -> list[str]:
+    return re.findall(
+        r"\(|\)|\"[^\"]*\"|'[^']*'|===|==|!=|<=|>=|<|>|~=|[A-Za-z_][A-Za-z0-9_.]*", marker
+    )
+
+
+def _marker_eval(marker: str, extras: frozenset[str]) -> bool:
+    """Evaluate a PEP 508 marker for the declared SBOM environment.
+
+    Fail-closed: an unknown variable, operator, or shape raises
+    ManifestFailure rather than guessing reachability. ``extra``
+    compares against the set of extras requested for the package
+    whose requires_dist carries the marker.
     """
-    unresolved: list[str] = []
-    components: list[dict[str, Any]] = []
-    seen: set[str] = set()
+    if not marker.strip():
+        return True
+    tokens = _marker_tokens(marker)
+    if "".join(tokens).replace(" ", "") != re.sub(r"\s+", "", marker):
+        raise ManifestFailure(f"unparsable marker: {marker!r}")
+    pos = 0
 
-    def add(name: str, version: str, closure: str, scope: str, info: dict[str, Any]) -> None:
-        """Add."""
-        license_value, license_source = _resolve_license(info)
-        if license_value is None:
-            unresolved.append(name)
-        components.append(_component(name, version, closure, scope, license_value, license_source))
-        seen.add(_normalize(name))
+    def peek() -> str | None:
+        return tokens[pos] if pos < len(tokens) else None
 
-    # Dev closure: exactly pylock.toml's package set, at locked versions.
+    def take() -> str:
+        nonlocal pos
+        token = tokens[pos]
+        pos += 1
+        return token
+
+    def compare(var: str, operator: str, value: str) -> bool:
+        if var == "extra":
+            if operator == "==":
+                return _normalize(value) in {_normalize(e) for e in extras}
+            if operator == "!=":
+                return _normalize(value) not in {_normalize(e) for e in extras}
+            raise ManifestFailure(f"unsupported extra marker operator: {operator}")
+        if var not in _SBOM_ENV:
+            raise ManifestFailure(f"unknown marker variable: {var}")
+        actual = _SBOM_ENV[var]
+        if var in ("python_version", "python_full_version"):
+            left = tuple(int(p) for p in actual.split("."))
+            right = tuple(int(p) for p in value.rstrip(".*").split(".") if p.isdigit())
+            width = max(len(left), len(right))
+            left += (0,) * (width - len(left))
+            right += (0,) * (width - len(right))
+            if operator == "==" and value.endswith(".*"):
+                return left[: len(right)] == right
+            if operator == "!=" and value.endswith(".*"):
+                return left[: len(right)] != right
+            ops = {
+                "==": left == right,
+                "!=": left != right,
+                "<": left < right,
+                "<=": left <= right,
+                ">": left > right,
+                ">=": left >= right,
+                "~=": left >= right
+                and left[: max(1, len(right) - 1)] == right[: max(1, len(right) - 1)],
+            }
+            if operator not in ops:
+                raise ManifestFailure(f"unsupported marker operator: {operator}")
+            return ops[operator]
+        ops = {
+            "==": actual == value,
+            "!=": actual != value,
+            "<": actual < value,
+            "<=": actual <= value,
+            ">": actual > value,
+            ">=": actual >= value,
+        }
+        if operator == "in":
+            return actual in value
+        if operator == "not in":
+            return actual not in value
+        if operator not in ops:
+            raise ManifestFailure(f"unsupported marker operator: {operator}")
+        return ops[operator]
+
+    def parse_atom() -> bool:
+        symbol = peek()
+        if symbol == "(":
+            take()
+            value = parse_or()
+            if peek() != ")":
+                raise ManifestFailure(f"unbalanced marker: {marker!r}")
+            take()
+            return value
+        left = take()
+        operator = take()
+        if operator == "not":
+            if take() != "in":
+                raise ManifestFailure(f"unparsable marker: {marker!r}")
+            operator = "not in"
+        right = take()
+        left_is_string = left[:1] in ("'", '"')
+        right_is_string = right[:1] in ("'", '"')
+        if left_is_string == right_is_string:
+            raise ManifestFailure(f"unparsable marker comparison: {marker!r}")
+        if left_is_string:
+            flipped = {"<": ">", "<=": ">=", ">": "<", ">=": "<="}.get(operator, operator)
+            return compare(right, flipped, left[1:-1])
+        return compare(left, operator, right[1:-1])
+
+    def parse_and() -> bool:
+        value = parse_atom()
+        while peek() == "and":
+            take()
+            value = parse_atom() and value
+        return value
+
+    def parse_or() -> bool:
+        value = parse_and()
+        while peek() == "or":
+            take()
+            value = parse_and() or value
+        return value
+
+    try:
+        result = parse_or()
+    except IndexError as error:
+        raise ManifestFailure(f"unparsable marker: {marker!r}") from error
+    if pos != len(tokens):
+        raise ManifestFailure(f"unparsable marker: {marker!r}")
+    return result
+
+
+def _lock_pins(source: Path) -> dict[str, tuple[str, str]]:
+    """Selected dev-hf lock pins for the SBOM environment.
+
+    ``{normalized: (recorded name, version)}``; marker branches for
+    other targets are excluded by evaluating each pin's marker.
+    Two selected pins for one name at different versions refuse.
+    """
+    path = source / "tools" / "requirements" / "dev-hf.txt"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise ManifestFailure(f"dev-hf lock is unreadable: {error}") from error
+    pins: dict[str, tuple[str, str]] = {}
+    logical = ""
+    statements: list[str] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        logical = f"{logical} {line}".strip() if logical else line
+        if logical.endswith("\\"):
+            logical = logical[:-1].rstrip()
+            continue
+        statements.append(logical)
+        logical = ""
+    for statement in statements:
+        requirement = statement.split("--hash=")[0].strip()
+        match = re.fullmatch(
+            r"([A-Za-z0-9._-]+)(?:\[([^\]]*)\])?==([^\s;]+)\s*(?:;(.*))?", requirement
+        )
+        if match is None:
+            raise ManifestFailure(f"dev-hf lock pin is not an exact pin: {requirement!r}")
+        name, _extras, version, marker = match.groups()
+        if marker and not _marker_eval(marker.strip(), frozenset()):
+            continue
+        key = _normalize(name)
+        if key in pins and pins[key][1] != version:
+            raise ManifestFailure(f"dev-hf lock selects two versions of {name}")
+        pins[key] = (name, version)
+    if not pins:
+        raise ManifestFailure("dev-hf lock selects no pins for the SBOM environment")
+    return pins
+
+
+def _truth_records(source: Path) -> dict[tuple[str, str], dict[str, Any]]:
+    """hash_truth releases indexed by (normalized name, version)."""
+    path = source / "tools" / "requirements" / "hash_truth.json"
+    try:
+        document = decode_json(path.read_bytes())
+    except (OSError, ValueError, RecursionError) as error:
+        raise ManifestFailure(f"hash truth manifest is unreadable: {error}") from error
+    releases = document.get("releases") if isinstance(document, dict) else None
+    if not isinstance(releases, dict) or not releases:
+        raise ManifestFailure("hash truth manifest carries no releases")
+    records: dict[tuple[str, str], dict[str, Any]] = {}
+    for key, record in releases.items():
+        name, separator, version = str(key).partition("==")
+        if not separator or not isinstance(record, dict):
+            raise ManifestFailure(f"hash truth release key is malformed: {key!r}")
+        records[(_normalize(name), version)] = record
+    return records
+
+
+def _record_license(
+    records: dict[tuple[str, str], dict[str, Any]], name: str, version: str
+) -> tuple[str | None, str]:
+    """(license, source) recorded in hash truth for one release."""
+    record = records.get((_normalize(name), version))
+    if record is None:
+        raise ManifestFailure(f"hash truth has no release {name}=={version}")
+    license_record = record.get("license")
+    if not isinstance(license_record, dict) or set(license_record) != {"value", "source"}:
+        raise ManifestFailure(
+            f"hash truth release {name}=={version} carries no recorded license; "
+            "refresh it with lock_hash_truth before emitting an SBOM"
+        )
+    value, source_name = license_record["value"], license_record["source"]
+    if value is not None and not (isinstance(value, str) and _is_spdx_expression(value)):
+        raise ManifestFailure(f"hash truth license for {name}=={version} is not SPDX")
+    if source_name not in (
+        "pypi:license_expression",
+        "pypi:license",
+        "pypi:classifier",
+        "unresolved",
+    ) or (value is None) != (source_name == "unresolved"):
+        raise ManifestFailure(f"hash truth license source for {name}=={version} is malformed")
+    return value, str(source_name)
+
+
+def _as_iterable(value: object) -> list[object]:
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return list(value)
+    raise ManifestFailure(f"canonical requirement extras malformed: {value!r}")
+
+
+def _as_specifiers(value: object) -> tuple[tuple[str, str], ...]:
+    if isinstance(value, tuple) and all(
+        isinstance(item, tuple) and len(item) == 2 for item in value
+    ):
+        return tuple((str(item[0]), str(item[1])) for item in value)
+    raise ManifestFailure(f"canonical requirement specifiers malformed: {value!r}")
+
+
+def _expected_components(
+    source: Path,
+) -> dict[str, tuple[str, str, str, str | None, str]]:
+    """Expected SBOM components derived from source locks alone.
+
+    ``{normalized: (name, version, closure, license, license_source)}``.
+    Dev is exactly pylock.toml; hf is the requires_dist closure of
+    the declared direct hf deps, versions from the dev-hf lock,
+    edges/licenses from hash truth, markers evaluated for the
+    declared environment with requested-extras propagation. A
+    closure node that is also a dev component stays dev (one
+    component, one closure) and its lock version must equal the
+    pylock version. Every edge's specifier must be satisfied by
+    the locked version; an un-locked closure node refuses.
+    """
+    records = _truth_records(source)
+    pins = _lock_pins(source)
     with (source / "pylock.toml").open("rb") as handle:
         lock = tomllib.load(handle)
     packages = lock.get("packages")
     if not isinstance(packages, list) or not packages:
         raise ManifestFailure("pylock.toml contains no packages for the SBOM")
+    expected: dict[str, tuple[str, str, str, str | None, str]] = {}
     for package in packages:
         if not isinstance(package, dict):
             raise ManifestFailure("pylock.toml package entry is malformed")
         name, version = str(package.get("name") or ""), str(package.get("version") or "")
         if not name or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+!-]*", version):
             raise ManifestFailure("pylock.toml package identity is malformed")
-        payload = fetch(f"{_PYPI_BASE}/pypi/{_checked_name(name)}/{version}/json")
-        info = payload.get("info") if isinstance(payload, dict) else None
-        if not isinstance(info, dict):
-            raise ManifestFailure(f"PyPI metadata for {name} is malformed")
-        add(name, version, "dev", "excluded", info)
-
-    # Hf closure: direct deps from pyproject, then a requires_dist walk.
+        license_value, license_source = _record_license(records, name, version)
+        expected[_normalize(name)] = (name, version, "dev", license_value, license_source)
     with (source / "pyproject.toml").open("rb") as handle:
         project = tomllib.load(handle)
     try:
@@ -715,44 +991,124 @@ def build_sbom(
         raise ManifestFailure("pyproject.toml has no hf optional dependencies") from error
     if not isinstance(direct, list) or not direct:
         raise ManifestFailure("pyproject.toml hf optional dependencies are empty")
-    queue: list[str] = []
+    # BFS over (normalized name, requested extras). State is the
+    # extras set already processed per package; new extras requeue.
+    queue: list[tuple[str, frozenset[str], tuple[tuple[str, str], ...]]] = []
     for requirement in direct:
-        checked_name = _requirement_name(requirement) if isinstance(requirement, str) else None
-        if checked_name is None:
+        canonical = (
+            artifact_census._canonical_requirement(requirement)
+            if isinstance(requirement, str)
+            else None
+        )
+        if canonical is None:
             raise ManifestFailure(f"unparsable hf requirement: {requirement!r}")
-        queue.append(checked_name)
+        queue.append(
+            (
+                str(canonical[0]),
+                frozenset(str(extra) for extra in _as_iterable(canonical[1])),
+                _as_specifiers(canonical[2]),
+            )
+        )
+    processed: dict[str, frozenset[str]] = {}
+    closure: dict[str, tuple[str, str]] = {}
     while queue:
-        if len(seen) >= _MAX_WALK:
+        if len(closure) > _MAX_WALK:
             raise ManifestFailure(f"hf closure walk exceeds {_MAX_WALK} packages")
-        name = queue.pop(0)
-        if _normalize(name) in seen:
+        key, extras, specifiers = queue.pop(0)
+        if key in pins:
+            name, version = pins[key]
+        elif key in expected:
+            name, version = expected[key][0], expected[key][1]
+        else:
+            raise ManifestFailure(
+                f"hf closure package {key} is not in the dev-hf lock; "
+                "the SBOM closure must be lock-derived"
+            )
+        if specifiers and specifiers[0][0] != "@" and not _version_satisfies(version, specifiers):
+            raise ManifestFailure(
+                f"locked {name}=={version} does not satisfy declared {specifiers}"
+            )
+        closure[key] = (name, version)
+        if extras <= processed.get(key, frozenset()) and key in processed:
             continue
-        payload = fetch(f"{_PYPI_BASE}/pypi/{_checked_name(name)}/json")
-        info = payload.get("info") if isinstance(payload, dict) else None
-        if not isinstance(info, dict):
-            raise ManifestFailure(f"PyPI metadata for {name} is malformed")
-        version = str(info.get("version") or "")
-        if not version:
-            raise ManifestFailure(f"PyPI metadata for {name} has no version")
-        add(str(info.get("name") or name), version, "hf", "optional", info)
-        requires_dist = info.get("requires_dist") or []
+        processed[key] = processed.get(key, frozenset()) | extras
+        record = records.get((key, version))
+        if record is None:
+            raise ManifestFailure(f"hash truth has no release {name}=={version}")
+        requires_dist = record.get("requires_dist")
         if not isinstance(requires_dist, list):
-            raise ManifestFailure(f"PyPI metadata for {name} has malformed requires_dist")
-        for requirement in requires_dist:
-            if not isinstance(requirement, str):
-                raise ManifestFailure(f"PyPI metadata for {name} has malformed requires_dist")
-            marker = requirement.partition(";")[2]
-            if re.search(r"extra\s*==", marker):
+            raise ManifestFailure(f"hash truth requires_dist for {name} is malformed")
+        for edge in requires_dist:
+            if not isinstance(edge, dict) or set(edge) not in (
+                {"name", "extras", "marker", "specifier"},
+                {"name", "extras", "marker", "specifier", "url"},
+            ):
+                raise ManifestFailure(f"hash truth edge for {name} is malformed")
+            if not _marker_eval(str(edge["marker"]), processed[key]):
                 continue
-            dep = _requirement_name(requirement)
-            if dep is None:
-                raise ManifestFailure(f"unparsable requirement from {name}: {requirement!r}")
-            if _normalize(dep) not in seen:
-                queue.append(dep)
+            if edge.get("url"):
+                raise ManifestFailure(
+                    f"hf closure edge {name} -> {edge['name']} is a direct "
+                    "reference, not a lock-derived pin"
+                )
+            dep_specifiers = (
+                artifact_census._canonical_specifiers(str(edge["specifier"]))
+                if edge["specifier"]
+                else ()
+            )
+            if dep_specifiers is None:
+                raise ManifestFailure(f"hash truth specifier for {name} is malformed")
+            queue.append(
+                (
+                    _normalize(str(edge["name"])),
+                    frozenset(_normalize(str(extra)) for extra in edge["extras"]),
+                    dep_specifiers,
+                )
+            )
+    for key, (name, version) in closure.items():
+        if key in expected:
+            if expected[key][1] != version:
+                raise ManifestFailure(
+                    f"{name} is {expected[key][1]} in pylock.toml but {version} "
+                    "in the dev-hf lock; one component cannot carry both"
+                )
+            continue
+        license_value, license_source = _record_license(records, name, version)
+        expected[key] = (name, version, "hf", license_value, license_source)
+    return expected
 
+
+def build_sbom(
+    source: Path,
+    package_version: str,
+) -> tuple[dict[str, Any], list[str]]:
+    """Build the CycloneDX SBOM from source locks; no network fetch.
+
+    Returns (sbom, unresolved license names). The component set is
+    ``_expected_components(source)`` verbatim, so emit and
+    verify+source derive the identical expectation (BH22-10).
+    """
+    expected = _expected_components(source)
+    components = [
+        _component(
+            name,
+            version,
+            closure,
+            "excluded" if closure == "dev" else "optional",
+            license_value,
+            license_source,
+        )
+        for name, version, closure, license_value, license_source in expected.values()
+    ]
     components.sort(key=lambda c: str(c["name"]).lower())
+    unresolved = sorted(
+        name for name, _v, _c, license_value, _s in expected.values() if license_value is None
+    )
+    with (source / "pyproject.toml").open("rb") as handle:
+        project = tomllib.load(handle)
     declared_license = project.get("project", {}).get("license")
-    root_license = declared_license if isinstance(declared_license, str) else "MIT"
+    if not isinstance(declared_license, str) or not _is_spdx_expression(declared_license):
+        raise ManifestFailure("pyproject.toml declares no SPDX license for the SBOM root component")
     sbom = {
         "bomFormat": "CycloneDX",
         "specVersion": "1.5",
@@ -762,13 +1118,13 @@ def build_sbom(
                 "type": "application",
                 "name": "model-protocol-lab",
                 "version": package_version,
-                "licenses": [{"license": {"id": root_license}}],
+                "licenses": [_license_entry(declared_license)],
                 "purl": f"pkg:pypi/model-protocol-lab@{package_version}",
             }
         },
         "components": components,
     }
-    return sbom, sorted(unresolved)
+    return sbom, unresolved
 
 
 # Exact producer shapes (tools/artifact_smoke.py report lines). The
@@ -930,10 +1286,130 @@ def _version_satisfies(version: str, specifiers: tuple[tuple[str, str], ...]) ->
     return True
 
 
+def _expected_subcommands(source: Path) -> int | None:
+    """Top-level subcommand count from cli_parser.py, or None.
+
+    Static census (BH22-23): ``sub.add_parser("<literal>")`` calls
+    in ``model_protocol_lab/cli_parser.py`` -- the same set the
+    smoke probe reads from ``action.choices``. Any non-literal
+    registration on ``sub`` makes the count underivable (None,
+    fail-closed at the caller), never a guess.
+    """
+    try:
+        tree = ast.parse((source / "model_protocol_lab" / "cli_parser.py").read_text("utf-8"))
+    except (OSError, UnicodeError, SyntaxError):
+        return None
+    count = 0
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "add_parser"
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "sub"
+        ):
+            continue
+        if (
+            not node.args
+            or not isinstance(node.args[0], ast.Constant)
+            or not isinstance(node.args[0].value, str)
+        ):
+            return None
+        count += 1
+    return count or None
+
+
+def _expected_catalog_bytes(source: Path) -> int | None:
+    """Catalog stdout length recomputed from the source tree.
+
+    The smoke producer byte-compares the installed catalog against
+    ``main(["catalog"])`` run from the source tree; emit and
+    verify+source recompute the same quantity the same way
+    (BH22-23), in a bounded subprocess with an allowlisted
+    environment. Supplying ``--source`` therefore executes the
+    source tree's catalog command -- stated, bounded (timeout,
+    output cap), and the only honest derivation: the catalog is
+    generated, not a committed file whose size could be read.
+    """
+    env = {
+        key: os.environ[key]
+        for key in ("PATH", "HOME", "SystemRoot", "windir", "TEMP", "TMP")
+        if key in os.environ
+    }
+    env["PYTHONNOUSERSITE"] = "1"
+    env["PYTHONPATH"] = str(source)
+    try:
+        completed = subprocess.run(  # nosec B603 -- fixed argv, shell disabled
+            [
+                sys.executable,
+                "-c",
+                "from model_protocol_lab.cli import main; raise SystemExit(main(['catalog']))",
+            ],
+            cwd=source,
+            env=env,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if completed.returncode != 0 or len(completed.stdout) > 16 * 1024 * 1024:
+        return None
+    return len(completed.stdout)
+
+
+def _expected_smoke(source: Path, version: str) -> dict[str, object] | None:
+    """Source-derived smoke values, or None when underivable."""
+    subcommands = _expected_subcommands(source)
+    catalog = _expected_catalog_bytes(source)
+    if subcommands is None or catalog is None:
+        return None
+    return {"version": version, "subcommands": subcommands, "catalog_bytes": catalog}
+
+
+def _executed_cap(source: Path) -> int | None:
+    """AST test-method census of the selected scope modules.
+
+    The executed+skipped denominator bound (BH22-23): a scope
+    receipt cannot have run more tests than the selected modules
+    declare. Dynamic test generation would raise the true count
+    above this census; the genuine scope run must be measured
+    against it when this lands (see design), and any generator
+    must join the census explicitly rather than widen the cap.
+    """
+    try:
+        checkout = sdist_scope.parse_checkout_only(
+            (source / "tests" / "CHECKOUT_ONLY").read_text(encoding="utf-8")
+        )
+        in_scope, hf = sdist_scope.layer_scope(
+            (source / "tests" / "test_layers.json").read_text(encoding="utf-8")
+        )
+    except (OSError, UnicodeError, sdist_scope.ScopeFailure):
+        return None
+    excluded = {module for module, _reason in checkout} | set(hf)
+    total = 0
+    for module in in_scope:
+        if module in excluded:
+            continue
+        try:
+            tree = ast.parse((source / "tests" / module).read_text("utf-8"))
+        except (OSError, UnicodeError, SyntaxError):
+            return None
+        total += sum(
+            1
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name.startswith("test")
+        )
+    return total or None
+
+
 def _result_report_ok(
     tool: str,
     result: dict[str, Any],
     expected_scope: tuple[int, int, int, int] | None = None,
+    expected_smoke: dict[str, object] | None = None,
+    executed_cap: int | None = None,
 ) -> bool:
     """Whether a verification receipt proves its exercised denominator.
 
@@ -955,11 +1431,38 @@ def _result_report_ok(
         return False
     if tool == "artifact_smoke":
         # Exactly the producer's lines: an extra line is a claim
-        # emit never made, not decoration (B21-9).
-        return len(report) == len(_SMOKE_PATTERNS) and all(
-            sum(re.fullmatch(pattern, line) is not None for line in report) == 1
-            for pattern in _SMOKE_PATTERNS
-        )
+        # emit never made, not decoration (B21-9). Values bind when
+        # the caller supplies source-derived expectations (BH22-23):
+        # version always (wheel/manifest identity), subcommand count
+        # and catalog bytes with source. Without expectations this
+        # is shape-only and the claim vocabulary says so.
+        if not (
+            len(report) == len(_SMOKE_PATTERNS)
+            and all(
+                sum(re.fullmatch(pattern, line) is not None for line in report) == 1
+                for pattern in _SMOKE_PATTERNS
+            )
+        ):
+            return False
+        if expected_smoke is None:
+            return True
+        version_line = next(line for line in report if line.startswith("version:"))
+        if version_line != f"version: installed {expected_smoke['version']} == wheel METADATA":
+            return False
+        if "subcommands" in expected_smoke:
+            help_line = next(line for line in report if line.startswith("help:"))
+            if help_line != (
+                f"help: top level plus {expected_smoke['subcommands']} subcommands render"
+            ):
+                return False
+        if "catalog_bytes" in expected_smoke:
+            catalog_line = next(line for line in report if line.startswith("catalog:"))
+            if catalog_line != (
+                f"catalog: {expected_smoke['catalog_bytes']} bytes, "
+                "byte-identical to the source tree"
+            ):
+                return False
+        return True
     if tool == "sdist_scope":
         if len(report) != 5:  # scope, origin, collection, executed, green
             return False
@@ -969,6 +1472,7 @@ def _result_report_ok(
             return False
         selected, dev, checkout, hf = (int(group) for group in scopes[0].groups())
         ran = int(executed[0].group(1))
+        skipped = int(executed[0].group(2))
         return (
             "collection: zero errors" in report
             and (
@@ -979,6 +1483,7 @@ def _result_report_ok(
             and 1 <= selected <= dev
             and dev - selected <= checkout
             and ran >= selected
+            and (executed_cap is None or ran + skipped <= executed_cap)
             and (expected_scope is None or (selected, dev, checkout, hf) == expected_scope)
             and _scope_tests_executed(result)
         )
@@ -1002,6 +1507,8 @@ def _read_result(
     tool: str,
     artifact: Path,
     expected_scope: tuple[int, int, int, int] | None = None,
+    expected_smoke: dict[str, object] | None = None,
+    executed_cap: int | None = None,
 ) -> dict[str, Any]:
     """Load a verification tool's result JSON and check its artifact binding."""
     if not path.is_file():
@@ -1012,12 +1519,24 @@ def _read_result(
         raise ManifestFailure(f"{tool} result is unreadable: {error}") from error
     if data.get("tool") != tool or data.get("result") != "passed":
         raise ManifestFailure(f"{tool} result does not record a pass: {path}")
+    # Emit/verify symmetry (BH22-23): emit exact-key-checks the
+    # receipt shape verify's document-shape claim requires, so emit
+    # can never produce a manifest its own verify refuses.
+    expected_keys = (
+        {"tool", "artifact", "report", "result"}
+        if tool == "artifact_smoke"
+        else {"tool", "phase", "artifact", "report", "result"}
+    )
+    if set(data) != expected_keys or (tool == "sdist_scope" and data.get("phase") != "run"):
+        raise ManifestFailure(f"{tool} result keys are not the producer shape: {path}")
     bound = _as_object(data.get("artifact"))
+    if set(bound) != {"name", "sha256"}:
+        raise ManifestFailure(f"{tool} result artifact keys are not the producer shape: {path}")
     if bound.get("name") != artifact.name or bound.get("sha256") != _sha256_file(artifact):
         raise ManifestFailure(
             f"{tool} result is bound to a different artifact than {artifact.name}"
         )
-    if not _result_report_ok(tool, data, expected_scope):
+    if not _result_report_ok(tool, data, expected_scope, expected_smoke, executed_cap):
         raise ManifestFailure(f"{tool} result does not prove its exercised denominator")
     # Normalize only the exact producer origin lines (they name the
     # caller's isolated venv); any other origin line already failed
@@ -1070,7 +1589,6 @@ def emit_manifest(
     build_record_path: Path,
     smoke_result_path: Path,
     scope_result_path: Path,
-    fetch: Callable[[str], dict[str, Any]],
 ) -> Path:
     """Emit dist/artifact-manifest.json + dist/sbom.cdx.json; returns the manifest path.
 
@@ -1090,9 +1608,6 @@ def emit_manifest(
         Installed wheel smoke receipt.
     scope_result_path
         Executed source-distribution test-scope receipt.
-    fetch
-        Metadata callback used to assemble the SBOM.
-
     Returns
     -------
     Path
@@ -1114,7 +1629,6 @@ def emit_manifest(
             build_record_path=build_record_path,
             smoke_result_path=smoke_result_path,
             scope_result_path=scope_result_path,
-            fetch=fetch,
         )
     for artifact, entry in zip((wheel, sdist), manifest["artifacts"], strict=True):
         if _sha256_file(artifact) != entry["sha256"]:
@@ -1135,10 +1649,12 @@ def _manifest_documents(
     build_record_path: Path,
     smoke_result_path: Path,
     scope_result_path: Path,
-    fetch: Callable[[str], dict[str, Any]],
 ) -> tuple[dict[str, Any], bytes]:
     if re.fullmatch(r"[0-9a-f]{40}", commit) is None:
         raise ManifestFailure("commit is not a full lowercase SHA")
+    head = _git_head(source)
+    if head is not None and head != commit:
+        raise ManifestFailure("commit does not match the source checkout HEAD")
     wheel_name, wheel_version = _wheel_identity(wheel)
     sdist_name, sdist_version = _sdist_identity(sdist)
     with (source / "pyproject.toml").open("rb") as handle:
@@ -1161,6 +1677,20 @@ def _manifest_documents(
         raise ManifestFailure(f"build record is unreadable: {error}") from error
     if not isinstance(record, dict):
         raise ManifestFailure("build record is not a JSON object")
+    if set(record) != {
+        "tool",
+        "version",
+        "epoch",
+        "source_tree_digest",
+        "sdist",
+        "wheel",
+        "census_findings",
+        "verdict",
+    } or any(
+        set(_as_object(record.get(label))) != {"name", "sha256_run1", "sha256_run2"}
+        for label in ("wheel", "sdist")
+    ):
+        raise ManifestFailure("build record keys are not the producer shape")
     if record.get("tool") != "release_build" or record.get("version") != tree_version:
         raise ManifestFailure("build record tool or package version does not match the source")
     record_epoch = record.get("epoch")
@@ -1189,12 +1719,18 @@ def _manifest_documents(
     source_digest = _tree_digest(source)
     if record["source_tree_digest"] != source_digest:
         raise ManifestFailure("build record source tree digest does not match the source")
-    smoke = _read_result(smoke_result_path, "artifact_smoke", wheel)
+    expected_smoke = _expected_smoke(source, tree_version)
+    if expected_smoke is None:
+        raise ManifestFailure("smoke expectations are not derivable from the source tree")
+    smoke = _read_result(smoke_result_path, "artifact_smoke", wheel, expected_smoke=expected_smoke)
     try:
         expected_scope = _expected_scope(source)
     except (OSError, UnicodeError, sdist_scope.ScopeFailure) as error:
         raise ManifestFailure(f"source scope declaration unreadable: {error}") from error
-    scope = _read_result(scope_result_path, "sdist_scope", sdist, expected_scope)
+    cap = _executed_cap(source)
+    if cap is None:
+        raise ManifestFailure("executed-test denominator is not derivable from the source tree")
+    scope = _read_result(scope_result_path, "sdist_scope", sdist, expected_scope, executed_cap=cap)
     findings = (
         artifact_census.check_source_tree(source)
         + artifact_census.check_wheel(wheel, source)
@@ -1204,7 +1740,7 @@ def _manifest_documents(
         raise ManifestFailure(f"artifact census failed: {'; '.join(findings)}")
     wheel_members = _member_digests(wheel)
     sdist_members = _member_digests(sdist)
-    sbom, unresolved = build_sbom(source, tree_version, fetch)
+    sbom, unresolved = build_sbom(source, tree_version)
     if _tree_digest(source) != source_digest:
         raise ManifestFailure("source tree changed during manifest generation")
     sbom_bytes = _dump(sbom)
@@ -1294,6 +1830,51 @@ def _as_object(value: object) -> dict[str, Any]:
     claim, so every block is coerced through here before use.
     """
     return value if isinstance(value, dict) else {}
+
+
+def _git_head(source: Path) -> str | None:
+    """HEAD sha of a git checkout, read from .git files, or None."""
+    git = source / ".git"
+    try:
+        if git.is_file():
+            text = git.read_text(encoding="utf-8").strip()
+            if not text.startswith("gitdir:"):
+                return None
+            git = (source / text.removeprefix("gitdir:").strip()).resolve()
+        head = (git / "HEAD").read_text(encoding="utf-8").strip()
+        if re.fullmatch(r"[0-9a-f]{40}", head):
+            return head
+        if not head.startswith("ref:"):
+            return None
+        ref = head.removeprefix("ref:").strip()
+        ref_file = git / ref
+        if ref_file.is_file():
+            value = ref_file.read_text(encoding="utf-8").strip()
+            return value if re.fullmatch(r"[0-9a-f]{40}", value) else None
+        packed = git / "packed-refs"
+        if packed.is_file():
+            for line in packed.read_text(encoding="utf-8").splitlines():
+                sha, _, name = line.partition(" ")
+                if name.strip() == ref and re.fullmatch(r"[0-9a-f]{40}", sha):
+                    return sha
+    except OSError:
+        return None
+    return None
+
+
+def _commit_binding(source: Path, commit: object) -> tuple[bool, bool]:
+    """(ok, bound): commit vs supplied git HEAD when present.
+
+    With a git checkout, a mismatched commit fails. Without one,
+    the commit is unbound provenance -- ok for tree consistency,
+    never presented as proven (BH22-10 residual, stated).
+    """
+    if not (isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit)):
+        return False, False
+    head = _git_head(source)
+    if head is None:
+        return True, False
+    return head == commit, True
 
 
 def verify_manifest(
@@ -1503,11 +2084,23 @@ def verify_manifest(
             )
         )
         scope_expectation: tuple[int, int, int, int] | None = None
+        # Version binds even without source (manifest/wheel identity);
+        # help/catalog/executed bind with source (BH22-23). Without
+        # source those values are shape-only -- disclosed in the
+        # claim detail, never silently upgraded.
+        smoke_expectation: dict[str, object] = {"version": package.get("version")}
+        cap_expectation: int | None = None
         if source is not None:
             try:
                 scope_expectation = _expected_scope(source)
             except (OSError, UnicodeError, sdist_scope.ScopeFailure):
                 bindings_ok = False
+            derived = _expected_smoke(source, str(package.get("version") or ""))
+            cap_expectation = _executed_cap(source)
+            if derived is None or cap_expectation is None:
+                bindings_ok = False
+            else:
+                smoke_expectation = derived
         for block, tool, artifact in (
             ("origin_smoke", "artifact_smoke", wheel),
             ("sdist_scope", "sdist_scope", sdist),
@@ -1523,10 +2116,18 @@ def verify_manifest(
                     tool,
                     block_data,
                     scope_expectation if tool == "sdist_scope" else None,
+                    smoke_expectation if tool == "artifact_smoke" else None,
+                    cap_expectation if tool == "sdist_scope" else None,
                 )
             ):
                 bindings_ok = False
-        claim("verification-bindings", bindings_ok)
+        claim(
+            "verification-bindings",
+            bindings_ok,
+            "receipt values source-derived"
+            if source is not None
+            else "version bound; help/catalog/executed shape-only without source",
+        )
         reproducibility = _as_object(data.get("reproducibility"))
         built_epoch = reproducibility.get("epoch")
         source_bound = (
@@ -1689,85 +2290,62 @@ def verify_manifest(
                     + artifact_census.check_wheel(wheel, source)
                     + artifact_census.check_sdist(sdist, source)
                 )
-            dev_expected: set[tuple[str, str]] = set()
+            # BH22-10: the whole component set -- dev and hf,
+            # versions, closures, licenses -- is recomputed from
+            # source locks and compared exactly. Enumeration in the
+            # manifest (hf_components/licenses) binds only the
+            # no-source mode; with source it adds nothing and is
+            # not trusted.
             try:
-                with (source / "pylock.toml").open("rb") as handle:
-                    dev_expected = {
-                        (str(pkg.get("name") or ""), str(pkg.get("version") or ""))
-                        for pkg in tomllib.load(handle).get("packages", [])
-                        if isinstance(pkg, dict)
-                    }
-            except (OSError, tomllib.TOMLDecodeError):
-                dev_expected = set()
-
-            def closure_of(component: Any) -> str | None:
-                """The component's mpl:closure, via the one exact reader."""
-                properties = _component_properties(component)
-                return properties["mpl:closure"] if properties else None
-
-            # Exact (name, version): the producer copies pylock names
-            # verbatim, so a case respelling is a divergence.
-            dev_actual = {
-                (str(c.get("name") or ""), str(c.get("version") or ""))
-                for c in sbom_components
-                if isinstance(c, dict) and closure_of(c) == "dev"
-            }
-            hf_actual = {
-                _normalize(str(c.get("name") or ""))
-                for c in sbom_components
-                if isinstance(c, dict) and closure_of(c) == "hf"
-            }
-            hf_versions = {
-                _normalize(str(c.get("name") or "")): str(c.get("version") or "")
-                for c in sbom_components
-                if isinstance(c, dict) and closure_of(c) == "hf"
-            }
-            # BH20-11: the hf closure cannot be recomputed offline,
-            # but its direct dependencies are declared in pyproject
-            # and must be present; a vanished hf closure fails here.
-            hf_direct: set[str] = set()
-            root_license_ok = True
+                expected_components = _expected_components(source)
+            except ManifestFailure:
+                expected_components = {}
+            actual_components: dict[str, tuple[str, str, str, str | None, str]] = {}
+            components_wellformed = True
+            for component in sbom_components:
+                if not isinstance(component, dict):
+                    components_wellformed = False
+                    break
+                properties = _component_properties(component) or {}
+                key = _normalize(str(component.get("name") or ""))
+                if key in actual_components:
+                    components_wellformed = False
+                    break
+                actual_components[key] = (
+                    str(component.get("name") or ""),
+                    str(component.get("version") or ""),
+                    str(properties.get("mpl:closure") or ""),
+                    (
+                        None
+                        if _license_value(component.get("licenses")) == "NOASSERTION"
+                        else _license_value(component.get("licenses"))
+                    ),
+                    str(properties.get("mpl:license-source") or ""),
+                )
+            components_ok_source = bool(
+                expected_components
+                and components_wellformed
+                and actual_components == expected_components
+            )
+            root_license_ok = False
             try:
                 with (source / "pyproject.toml").open("rb") as handle:
                     project_table = tomllib.load(handle).get("project") or {}
-                optional = project_table.get("optional-dependencies") or {}
-                for requirement in optional.get("hf") or []:
-                    dep = _requirement_name(requirement) if isinstance(requirement, str) else None
-                    canonical = (
-                        artifact_census._canonical_requirement(requirement)
-                        if isinstance(requirement, str)
-                        else None
-                    )
-                    if dep is None or canonical is None:
-                        hf_direct = set()
-                        break
-                    hf_direct.add(_normalize(dep))
-                    # The recorded hf version must satisfy the
-                    # declared specifiers (torch 9999 refuses; a
-                    # range-admitted version is the walk's record,
-                    # bound by hf_components above).
-                    specifiers = canonical[2]
-                    if (
-                        isinstance(specifiers, tuple)
-                        and specifiers
-                        and specifiers[0][0] != "@"
-                        and not _version_satisfies(hf_versions.get(_normalize(dep), ""), specifiers)
-                    ):
-                        hf_direct = set()
-                        break
                 declared_license = project_table.get("license")
                 if isinstance(declared_license, str):
-                    root_licenses = sbom_root.get("licenses")
-                    root_license_ok = root_licenses == [{"license": {"id": declared_license}}]
+                    root_license_ok = sbom_root.get("licenses") == [
+                        _license_entry(declared_license)
+                    ]
             except (OSError, tomllib.TOMLDecodeError, AttributeError):
-                hf_direct = set()
                 root_license_ok = False
+            # Commit binds only when a git checkout is supplied;
+            # otherwise it is a provenance label the tree digest
+            # does not prove, and the claim detail says so.
+            commit_ok, commit_bound = _commit_binding(source, source_record.get("commit"))
             source_ok = bool(
-                dev_expected
-                and dev_actual == dev_expected
-                and bool(hf_direct)
-                and hf_direct <= hf_actual
+                components_ok_source
                 and root_license_ok
+                and commit_ok
                 and matches
                 and not census_findings
                 and builder.get("tool") == "tools/release_build.py"
@@ -1787,7 +2365,14 @@ def verify_manifest(
                 source_ok,
                 (
                     "consistency with supplied source only; unsigned manifest, "
-                    "authenticity not established. " + "; ".join(census_findings)
+                    "authenticity not established; commit "
+                    + (
+                        "bound to supplied git HEAD"
+                        if commit_bound
+                        else "UNBOUND (no git checkout supplied)"
+                    )
+                    + ". "
+                    + "; ".join(census_findings)
                 ),
             )
     return claims
@@ -2009,7 +2594,6 @@ def main(argv: list[str] | None = None) -> int:
                 build_record_path=args.build_record,
                 smoke_result_path=args.smoke_result,
                 scope_result_path=args.scope_result,
-                fetch=_pypi_fetch,
             )
         except (ManifestFailure, OSError, UnicodeError) as error:
             print(f"artifact manifest refused: {error}", file=sys.stderr)

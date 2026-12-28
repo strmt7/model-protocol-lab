@@ -9,16 +9,21 @@ sdist-scope results, each naming the artifact hash it ran against, so
 an independent verifier given only the artifacts + manifest + SBOM can
 reproduce every claim or name the one that fails.
 
-These tests pin that contract with synthetic artifacts and a canned
-PyPI fetcher (no network): the genuine set verifies; a wrong-version
-manifest, an altered artifact, a swapped manifest, a tampered SBOM
-and a member-level tamper with a re-written file hash are each
-rejected by the named claim. The SBOM pins: the dev closure is
-exactly pylock.toml's package set; hf licenses resolve through the
-documented PyPI cascade (license_expression, then the license field,
-then unambiguous OSI classifiers); a license the primary source does
-not state unambiguously is NOASSERTION in the SBOM and named in the
-manifest — never silently dropped and never guessed.
+These tests pin that contract with synthetic artifacts and a
+recorded hash-truth manifest (no network): the genuine set verifies;
+a wrong-version manifest, an altered artifact, a swapped manifest, a
+tampered SBOM and a member-level tamper with a re-written file hash
+are each rejected by the named claim. The SBOM pins (BH22-10/23):
+the dev closure is exactly pylock.toml's package set; the hf closure
+and every license derive from the declared hf deps, the hash-pinned
+dev-hf lock, and the schema-3 hash-truth records (the PyPI license
+cascade is recorded by lock_hash_truth, not replayed at emit); a
+license the primary source does not state unambiguously is
+NOASSERTION in the SBOM and named in the manifest — never silently
+dropped and never guessed. The smoke/scope receipts bind values
+derived from the source tree (version, subcommand count, catalog
+bytes, executed-test cap), so the fixture source carries a genuine
+cli/cli_parser pair and a selected test module with enough methods.
 """
 
 from __future__ import annotations
@@ -39,6 +44,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
 from tools import artifact_manifest as manifest  # noqa: E402
+from tools import lock_hash_truth  # noqa: E402
 
 _VERSION = "0.2.0"
 _DIST_INFO = f"model_protocol_lab-{_VERSION}.dist-info"
@@ -75,6 +81,7 @@ _EGG_INFO_FILES = (
 # RECORD/SOURCES are computed from the members actually written.
 _METADATA = (
     f"Metadata-Version: 2.4\nName: model-protocol-lab\nVersion: {_VERSION}\n"
+    "License-Expression: MIT\n"
     "License-File: LICENSE\n"
     "Dynamic: license-file\n"
     "Provides-Extra: hf\n"
@@ -89,7 +96,8 @@ _REQUIRES_TXT = "\n[hf]\nalpha>=1\nbeta>=2\n"
 _COMMIT = "a" * 40
 _EPOCH = 1794481907
 
-# Canned PyPI metadata, shaped like the responses measured on
+# Canned PyPI metadata for the lock_hash_truth recording cascade,
+# shaped like the responses measured on
 # 2026-11-17 for the real packages (see the W5 work log): torch's
 # composite license_expression, transformers' free-text license field,
 # safetensors'/tokenizers' classifier-only Apache, jinja2's ambiguous
@@ -188,12 +196,80 @@ _PYPI: dict[str, dict] = {
 }
 
 
-def _fetch(url: str) -> dict:
-    """Canned PyPI JSON: /pypi/<name>[/<version>]/json from _PYPI."""
-    name = url.split("/pypi/", 1)[1].split("/", 1)[0].lower()
-    if name not in _PYPI:
-        raise AssertionError(f"unexpected PyPI fetch: {url}")
-    return _PYPI[name]
+# The schema-3 hash-truth records the SBOM derives from (BH22-10):
+# requires_dist edges and the license the cascade resolved, recorded
+# per release. gamma is deliberately absent: it is extra-gated in
+# alpha's requires_dist and never enters the closure.
+_TRUTH: dict[str, tuple[str, str | None, str, list[dict]]] = {
+    "alpha": (
+        "1.0",
+        "Apache-2.0 AND MIT",
+        "pypi:license_expression",
+        [
+            {"name": "delta", "extras": [], "specifier": ">=1", "marker": "", "url": ""},
+            {
+                "name": "gamma",
+                "extras": [],
+                "specifier": ">=1",
+                "marker": 'extra == "docs"',
+                "url": "",
+            },
+        ],
+    ),
+    "beta": (
+        "2.0",
+        "Apache-2.0",
+        "pypi:license",
+        [
+            {"name": "zeta", "extras": [], "specifier": ">=1", "marker": "", "url": ""},
+            {"name": "eta", "extras": [], "specifier": ">=1", "marker": "", "url": ""},
+        ],
+    ),
+    "delta": (
+        "3.0",
+        "Apache-2.0",
+        "pypi:classifier",
+        [{"name": "epsilon", "extras": [], "specifier": ">=1", "marker": "", "url": ""}],
+    ),
+    "epsilon": ("4.0", None, "unresolved", []),
+    "zeta": ("6.0", "BSD-3-Clause AND 0BSD AND MIT", "pypi:license_expression", []),
+    "eta": ("7.0", "ISC", "pypi:license", []),
+    "devfake1": ("0.1", "MIT", "pypi:license_expression", []),
+    "devfake2": ("0.2", "MIT", "pypi:license", []),
+}
+_HF_PINS = ("alpha", "beta", "delta", "epsilon", "zeta", "eta")
+
+
+def _hash_truth() -> dict:
+    """Schema-3 hash truth for the fixture's dev+hf releases."""
+    releases = {}
+    for name, (version, license_value, license_source, edges) in _TRUTH.items():
+        releases[f"{name}=={version}"] = {
+            "files": [{"filename": f"{name}-{version}-py3-none-any.whl", "sha256": "a" * 64}],
+            "yanked_files": [],
+            "requires_python": ">=3.11",
+            "requires_dist": edges,
+            "license": {"value": license_value, "source": license_source},
+        }
+
+    def pins(names: tuple[str, ...]) -> list[dict]:
+        return [
+            {"name": name, "version": _TRUTH[name][0], "extras": [], "marker": ""} for name in names
+        ]
+
+    return {
+        "schema": "lock-hash-truth-3",
+        "source": "https://pypi.org/pypi/<name>/<version>/json",
+        "releases": releases,
+        "lock_pins": {
+            "pip.txt": [{"name": "pip", "version": "26.3", "extras": [], "marker": ""}],
+            "pip-setuptools.txt": [
+                {"name": "setuptools", "version": "84.2.1", "extras": [], "marker": ""}
+            ],
+            "build.txt": [{"name": "build", "version": "1.3.0", "extras": [], "marker": ""}],
+            "dev-hf.txt": pins(_HF_PINS),
+        },
+    }
 
 
 def _fake_source(root: Path) -> Path:
@@ -202,6 +278,25 @@ def _fake_source(root: Path) -> Path:
     package.mkdir(parents=True)
     for name in ("__init__.py", "a.py", "b.py"):
         (package / name).write_text(f"# {name}\n", encoding="utf-8")
+    # Genuine smoke derivations (BH22-23): catalog stdout is the
+    # 8 bytes "catalog\n" and cli_parser registers the receipt's
+    # 13 literal top-level subcommands.
+    (package / "cli.py").write_text(
+        '"""Fixture CLI."""\n\n\n'
+        "def main(argv=None):\n"
+        '    """Print the catalog."""\n'
+        '    if argv == ["catalog"]:\n'
+        '        print("catalog")\n'
+        "    return 0\n",
+        encoding="utf-8",
+    )
+    (package / "cli_parser.py").write_text(
+        '"""Fixture parser."""\n\n\n'
+        "def build(sub):\n"
+        '    """Register subcommands."""\n'
+        + "".join(f'    sub.add_parser("cmd{index:02d}")\n' for index in range(1, 14)),
+        encoding="utf-8",
+    )
     (package / "py.typed").write_text("", encoding="utf-8")
     (package / "pack.py").write_text(
         "MAX_BUNDLE_ZIP_BYTES = 288 * 1024 * 1024\n"
@@ -217,6 +312,7 @@ def _fake_source(root: Path) -> Path:
         "[project]\n"
         'name = "model-protocol-lab"\n'
         f'version = "{_VERSION}"\n'
+        'license = "MIT"\n'
         "[project.optional-dependencies]\n"
         'hf = ["alpha>=1", "beta>=2"]\n',
         encoding="utf-8",
@@ -240,6 +336,17 @@ def _fake_source(root: Path) -> Path:
     (requirements / "build.txt").write_text(
         "build==1.3.0 \\\n    --hash=sha256:cc\n", encoding="utf-8"
     )
+    # The hf closure's versions are lock-derived (BH22-10): pin
+    # every closure member in dev-hf.txt and record its truth.
+    (requirements / "dev-hf.txt").write_text(
+        "".join(
+            f"{name}=={_TRUTH[name][0]} \\\n    --hash=sha256:{'a' * 64}\n" for name in _HF_PINS
+        ),
+        encoding="utf-8",
+    )
+    (requirements / "hash_truth.json").write_text(
+        json.dumps(_hash_truth(), indent=1, sort_keys=True) + "\n", encoding="utf-8"
+    )
     (root / "tools" / "release_build.py").write_text("# builder\n", encoding="utf-8")
     for name in _ROOT_FILES:
         if name in ("PKG-INFO", "setup.cfg", "pyproject.toml"):
@@ -247,7 +354,12 @@ def _fake_source(root: Path) -> Path:
         (root / name).write_text(f"# {name}\n", encoding="utf-8")
     tests = root / "tests"
     (tests / "data").mkdir(parents=True)
-    (tests / "test_a.py").write_text("# test a\n", encoding="utf-8")
+    # The selected module carries executed+skipped (5+1) methods:
+    # the scope receipt cannot claim more than the census (BH22-23).
+    (tests / "test_a.py").write_text(
+        "".join(f"def test_{index}():\n    assert True\n\n\n" for index in range(6)),
+        encoding="utf-8",
+    )
     (tests / "test_b.py").write_text("# test b\n", encoding="utf-8")
     (tests / "_mutation_gate.py").write_text("# helper\n", encoding="utf-8")
     (tests / "_test_conventions.py").write_text("# helper\n", encoding="utf-8")
@@ -270,7 +382,15 @@ def _wheel_members() -> list[str]:
     """Return the wheel members."""
     members = [
         f"model_protocol_lab/{name}"
-        for name in ("__init__.py", "a.py", "b.py", "pack.py", "py.typed")
+        for name in (
+            "__init__.py",
+            "a.py",
+            "b.py",
+            "cli.py",
+            "cli_parser.py",
+            "pack.py",
+            "py.typed",
+        )
     ]
     members += [f"{_DIST_INFO}/{name}" for name in _DIST_FILES]
     return members
@@ -348,7 +468,15 @@ def _write_sdist(path: Path, source: Path | None = None) -> None:
     members = [f"{top}/{name}" for name in _ROOT_FILES]
     members += [
         f"{top}/model_protocol_lab/{name}"
-        for name in ("__init__.py", "a.py", "b.py", "pack.py", "py.typed")
+        for name in (
+            "__init__.py",
+            "a.py",
+            "b.py",
+            "cli.py",
+            "cli_parser.py",
+            "pack.py",
+            "py.typed",
+        )
     ]
     members += [f"{top}/model_protocol_lab.egg-info/{name}" for name in _EGG_INFO_FILES]
     members += [
@@ -403,7 +531,7 @@ def _result_json(path: Path, tool: str, artifact: Path) -> Path:
             "origin: package, cli and mcp_server resolve in the isolated venv",
             "version: installed 0.2.0 == wheel METADATA",
             "help: top level plus 13 subcommands render",
-            "catalog: 1 bytes, byte-identical to the source tree",
+            "catalog: 8 bytes, byte-identical to the source tree",
             "fixtures build + inspect: round-trip on external inputs",
             "diff-reports: the sample report compares identical to its copy",
             "pack + verify --bundle: the sealed sample report verifies",
@@ -481,7 +609,6 @@ class _Fixture(unittest.TestCase):
             "build_record_path": self.build_record,
             "smoke_result_path": self.smoke_result,
             "scope_result_path": self.scope_result,
-            "fetch": _fetch,
         }
         kwargs.update(overrides)
         return manifest.emit_manifest(**kwargs)  # type: ignore[arg-type]
@@ -505,18 +632,25 @@ class _Fixture(unittest.TestCase):
 class EmitTests(_Fixture):
     """The emitted manifest carries every block, bound to the artifacts."""
 
-    def test_emit_refuses_wheel_replaced_during_sbom_fetch(self) -> None:
+    def test_emit_refuses_wheel_replaced_during_sbom_derivation(self) -> None:
+        # BH22-10: there is no emit-time fetch to race; the guard
+        # that remains is the post-derivation artifact re-hash, so
+        # replace the wheel while the SBOM derives from source.
         replacement = Path(self._tmp.name) / self.wheel.name
         _write_wheel(replacement, {"model_protocol_lab/a.py": "# replacement\n"})
         self.assertNotEqual(_sha256(replacement), _sha256(self.wheel))
+        derive = manifest.build_sbom
 
-        def fetch(package: str) -> dict:
+        def replacing_derive(source: Path, version: str) -> tuple[dict, list[str]]:
             if replacement.exists():
                 replacement.replace(self.wheel)
-            return _fetch(package)
+            return derive(source, version)
 
-        with self.assertRaisesRegex(manifest.ManifestFailure, "changed during manifest generation"):
-            self.emit(fetch=fetch)
+        with (
+            mock.patch.object(manifest, "build_sbom", replacing_derive),
+            self.assertRaisesRegex(manifest.ManifestFailure, "changed during manifest generation"),
+        ):
+            self.emit()
         self.assertFalse(replacement.exists())
         self.assertFalse((self.dist / "artifact-manifest.json").exists())
         self.assertFalse((self.dist / "sbom.cdx.json").exists())
@@ -586,22 +720,25 @@ class EmitTests(_Fixture):
             self.emit()
 
     def test_emit_requires_an_executed_sdist_suite(self) -> None:
+        # BH22-23: a collect-phase or phase-less receipt is not the
+        # producer shape at all; a run-phase receipt whose report
+        # proves no executed denominator fails the denominator.
         run = json.loads(self.scope_result.read_text(encoding="utf-8"))
         collected = {**run, "report": ["collection: zero errors"]}
-        for records in (
-            {**collected, "phase": "collect"},
-            {key: value for key, value in collected.items() if key != "phase"},
+        for records, refusal in (
+            ({**collected, "phase": "collect"}, "producer shape"),
+            ({key: value for key, value in collected.items() if key != "phase"}, "producer shape"),
+            (collected, "denominator"),
         ):
             with self.subTest(records=records):
                 self.scope_result.write_text(json.dumps(records), encoding="utf-8")
-                with self.assertRaisesRegex(manifest.ManifestFailure, "denominator"):
+                with self.assertRaisesRegex(manifest.ManifestFailure, refusal):
                     self.emit()
 
     def test_emit_refuses_legacy_scope_receipt_with_scratch_origin(self) -> None:
         # BH19-6: the legacy scratch-path origin shape is retired; a
         # receipt must carry the exact producer origin line.
         legacy = json.loads(self.scope_result.read_text(encoding="utf-8"))
-        legacy.pop("phase")
         scratch_path = self.dist.parent / "extraction" / "model_protocol_lab" / "__init__.py"
         legacy["report"] = [
             f"origin: {scratch_path}" if line.startswith("origin: ") else line
@@ -638,7 +775,10 @@ class EmitTests(_Fixture):
         _write_wheel(self.wheel, {f"{_DIST_INFO}/METADATA": bad_metadata})
         with self.assertRaises(manifest.ManifestFailure) as caught:
             self.emit()
-        self.assertIn("version", str(caught.exception))
+        # B22-8: identity is canonical-only, so the 9.9.9 METADATA
+        # inside the 0.2.0 dist-info refuses by name before the
+        # version-agreement comparison is even reached.
+        self.assertIn("canonical model_protocol_lab-9.9.9.dist-info", str(caught.exception))
 
 
 class VerifyTests(_Fixture):
@@ -809,7 +949,7 @@ class SbomTests(_Fixture):
 
     def _sbom(self) -> dict:
         """Return the sbom."""
-        sbom, _unresolved = manifest.build_sbom(self.source, _VERSION, _fetch)
+        sbom, _unresolved = manifest.build_sbom(self.source, _VERSION)
         return sbom
 
     def test_sbom_shape_and_root(self) -> None:
@@ -829,8 +969,8 @@ class SbomTests(_Fixture):
         }
         self.assertEqual(dev, {"devfake1", "devfake2"})
 
-    def test_hf_cascade(self) -> None:
-        """Test hf cascade."""
+    def test_hf_licenses_come_from_recorded_truth(self) -> None:
+        """BH22-10: SBOM licenses are the hash-truth records verbatim."""
         sbom = self._sbom()
         by_name = {component["name"]: component for component in sbom["components"]}
         self.assertEqual(
@@ -848,10 +988,77 @@ class SbomTests(_Fixture):
         self.assertEqual(by_name["eta"]["licenses"], [{"license": {"id": "ISC"}}])
         # gamma is extra-gated in alpha's requires_dist: not in the closure.
         self.assertNotIn("gamma", by_name)
+        sources = {
+            component["name"]: next(
+                prop["value"]
+                for prop in component["properties"]
+                if prop["name"] == "mpl:license-source"
+            )
+            for component in sbom["components"]
+        }
+        self.assertEqual(sources["alpha"], "pypi:license_expression")
+        self.assertEqual(sources["beta"], "pypi:license")
+        self.assertEqual(sources["delta"], "pypi:classifier")
+        self.assertEqual(sources["epsilon"], "unresolved")
+
+    def test_license_cascade_is_recorded_by_lock_hash_truth(self) -> None:
+        """BH22-10: the cascade runs at recording time, not emit.
+
+        Measured PyPI forms (2026-11-17): torch's composite
+        license_expression, transformers' free-text license field,
+        classifier-only Apache, jinja2's ambiguous "BSD License"
+        classifier, numpy's 0BSD composite, shellingham's ISC field.
+        """
+        expected = {
+            "alpha": ("Apache-2.0 AND MIT", "pypi:license_expression"),
+            "beta": ("Apache-2.0", "pypi:license"),
+            "delta": ("Apache-2.0", "pypi:classifier"),
+            "epsilon": (None, "unresolved"),
+            "zeta": ("BSD-3-Clause AND 0BSD AND MIT", "pypi:license_expression"),
+            "eta": ("ISC", "pypi:license"),
+        }
+        for name, (value, source) in expected.items():
+            info = _PYPI[name]["info"]
+            payload = {
+                "info": info,
+                "urls": [
+                    {
+                        "filename": f"{name}-{info['version']}-py3-none-any.whl",
+                        "digests": {"sha256": "a" * 64},
+                        "yanked": False,
+                    }
+                ],
+            }
+            with mock.patch.object(
+                lock_hash_truth.urllib.request,
+                "urlopen",
+                return_value=io.BytesIO(json.dumps(payload).encode("utf-8")),
+            ):
+                record = lock_hash_truth.fetch_release(name, info["version"])
+            with self.subTest(name=name):
+                self.assertEqual(record["license"], {"value": value, "source": source})
+        # The recorded edges are structured, marker included.
+        payload = {
+            "info": _PYPI["alpha"]["info"],
+            "urls": [
+                {
+                    "filename": "alpha-1.0-py3-none-any.whl",
+                    "digests": {"sha256": "a" * 64},
+                    "yanked": False,
+                }
+            ],
+        }
+        with mock.patch.object(
+            lock_hash_truth.urllib.request,
+            "urlopen",
+            return_value=io.BytesIO(json.dumps(payload).encode("utf-8")),
+        ):
+            record = lock_hash_truth.fetch_release("alpha", "1.0")
+        self.assertEqual(record["requires_dist"], _TRUTH["alpha"][3])
 
     def test_unresolved_license_is_noassertion_and_named(self) -> None:
         """Test unresolved license is noassertion and named."""
-        sbom, unresolved = manifest.build_sbom(self.source, _VERSION, _fetch)
+        sbom, unresolved = manifest.build_sbom(self.source, _VERSION)
         by_name = {component["name"]: component for component in sbom["components"]}
         self.assertEqual(
             by_name["epsilon"]["licenses"],
