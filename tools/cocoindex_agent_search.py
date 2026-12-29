@@ -224,29 +224,34 @@ def install(base: Path) -> None:
         changes unexpectedly.
     """
     identity = _runtime_identity()
-    venv = _paths(base, ROOT, identity)[0]
+    venv, _mirror, config, runtime = _paths(base, ROOT, identity)
+    # Every install child, the ccc version probe included, runs with
+    # the hardened environment: an ambient token or a litellm import
+    # by ccc must not egress during install either (BH23-3).
+    env = _environment(base, config, runtime)
     command = ccc_path(venv)
     python = _venv_python(venv)
     receipt = venv / "install-receipt.json"
     if receipt.is_file():
         if not _installation_matches(venv, identity):
             raise RuntimeError("CocoIndex install receipt changed; inspect the external cache")
-        version = _run([str(command), "version"], timeout=30).stdout.strip()
+        version = _run([str(command), "version"], timeout=30, env=env).stdout.strip()
         if version != VERSION:
             raise RuntimeError(f"existing CocoIndex version {version}; expected {VERSION}")
-        _run([str(python), "-m", "pip", "check"], timeout=120)
+        _run([str(python), "-m", "pip", "check"], timeout=120, env=env)
         if _runtime_identity() != identity:
             raise RuntimeError("CocoIndex lock changed during verification")
         print(f"CocoIndex Code {version} already installed")
         return
     venv.parent.mkdir(parents=True, exist_ok=True)
     if not python.is_file():
-        _run([sys.executable, "-m", "venv", str(venv)], timeout=300)
+        _run([sys.executable, "-m", "venv", str(venv)], timeout=300, env=env)
     uv = shutil.which("uv")
     if uv:
         _run(
             [uv, "pip", "install", "--python", str(python), "--require-hashes", "-r", str(LOCK)],
             timeout=3600,
+            env=env,
         )
     else:
         _run(
@@ -262,9 +267,10 @@ def install(base: Path) -> None:
                 str(LOCK),
             ],
             timeout=3600,
+            env=env,
         )
-    _run([str(python), "-m", "pip", "check"], timeout=120)
-    version = _run([str(command), "version"], timeout=30).stdout.strip()
+    _run([str(python), "-m", "pip", "check"], timeout=120, env=env)
+    version = _run([str(command), "version"], timeout=30, env=env).stdout.strip()
     if version != VERSION:
         raise RuntimeError(f"CocoIndex version verification failed: {version}")
     if _runtime_identity() != identity:
@@ -374,15 +380,35 @@ def prepare_mirror(mirror: Path, entries: list[tuple[str, Path]]) -> None:
 def _environment(base: Path, config: Path, runtime: Path) -> dict[str, str]:
     """Purpose: Isolate CLI state
     Inputs: external paths
-    Outputs: child environment without telemetry.
+    Outputs: child environment with dependency telemetry disabled.
+
+    The opt-outs are the spellings proven against the pinned closure
+    (wave-23 BH23-3/BH23-4): litellm's import-time model-cost-map
+    fetch ignores ``LITELLM_TELEMETRY``/``DO_NOT_TRACK`` and is
+    suppressed only by ``LITELLM_LOCAL_MODEL_COST_MAP=True`` (exact
+    ``true``; ``=1`` does not work) or ``LITELLM_OFFLINE_MODE=true``,
+    and huggingface-hub's agent-registry fetch is suppressed by
+    ``HF_HUB_DISABLE_TELEMETRY=1``. Ambient Hugging Face tokens are
+    dropped rather than inherited: the pinned embedding model is
+    public, and ``get_token()`` reads them even under
+    ``HF_HUB_DISABLE_IMPLICIT_TOKEN=1``. This is not an offline
+    claim: a first index still downloads the embedding model.
     """
     result = dict(os.environ)
+    result.pop("HF_TOKEN", None)
+    result.pop("HUGGING_FACE_HUB_TOKEN", None)
     result.update(
         {
             "COCOINDEX_CODE_DIR": str(config),
             "COCOINDEX_CODE_RUNTIME_DIR": str(runtime),
             "COCOINDEX_DISABLE_USAGE_TRACKING": "1",
+            "DO_NOT_TRACK": "1",
             "HF_HOME": str(base / "hf-cache"),
+            "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",  # nosec B105 -- env flag, not a credential
+            "HF_HUB_DISABLE_TELEMETRY": "1",
+            "LITELLM_LOCAL_MODEL_COST_MAP": "True",
+            "LITELLM_OFFLINE_MODE": "true",
+            "LITELLM_TELEMETRY": "False",
         }
     )
     return result

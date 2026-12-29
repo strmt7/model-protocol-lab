@@ -119,6 +119,13 @@ _SPDX_IDS = {
     "CC0-1.0",
     "Apache-1.1",
     "Python-2.0",
+    # BH23-26: valid SPDX ids the classifier cascade can emit
+    # (ZPL-2.1) or dependency metadata commonly carries; emit and
+    # verify must roundtrip the same set.
+    "ZPL-2.1",
+    "CC-BY-4.0",
+    "EPL-2.0",
+    "BSD-3-Clause-Clear",
 }
 
 # SPDX exception identifiers a WITH term may name (BH20-11): an
@@ -196,6 +203,8 @@ _SBOM_NOTES = (
     "and hash-truth requires_dist/licenses for CPython 3.12 on Linux "
     "x86_64 (other targets' components are not listed)"
 )
+# BH23-16: see artifact_census -- tarfile sparse pax parsing
+# raises ValueError on hostile records.
 _ARCHIVE_ERRORS = (
     zipfile.BadZipFile,
     zipfile.LargeZipFile,
@@ -203,6 +212,7 @@ _ARCHIVE_ERRORS = (
     EOFError,
     OSError,
     RuntimeError,
+    ValueError,
     zlib.error,
 )
 
@@ -596,7 +606,9 @@ def _is_spdx_expression(text: str) -> bool:
         if current is None or current in ("AND", "OR", "WITH", ")"):
             return False
         base = current[:-1] if current.endswith("+") else current
-        if base not in _SPDX_IDS:
+        if base not in _SPDX_IDS and not re.fullmatch(
+            r"LicenseRef-[A-Za-z0-9][A-Za-z0-9.-]*", base
+        ):
             return False
         pos += 1
         if peek() == "WITH":
@@ -752,26 +764,35 @@ def _marker_eval(marker: str, extras: frozenset[str]) -> bool:
         pos += 1
         return token
 
-    def compare(var: str, operator: str, value: str) -> bool:
+    def compare(var: str, operator: str, value: str, flipped: bool = False) -> bool:
         if var == "extra":
             if operator == "==":
                 return _normalize(value) in {_normalize(e) for e in extras}
             if operator == "!=":
                 return _normalize(value) not in {_normalize(e) for e in extras}
+            if flipped and operator in ("in", "not in"):
+                found = _normalize(value) in {_normalize(e) for e in extras}
+                return found if operator == "in" else not found
             raise ManifestFailure(f"unsupported extra marker operator: {operator}")
         if var not in _SBOM_ENV:
             raise ManifestFailure(f"unknown marker variable: {var}")
         actual = _SBOM_ENV[var]
+        # BH23-19: `in` is string containment in written operand
+        # order ("lin" in sys_platform, python_version in "3.12").
+        if operator in ("in", "not in"):
+            found = value in actual if flipped else actual in value
+            return found if operator == "in" else not found
         if var in ("python_version", "python_full_version"):
-            left = tuple(int(p) for p in actual.split("."))
-            right = tuple(int(p) for p in value.rstrip(".*").split(".") if p.isdigit())
-            width = max(len(left), len(right))
-            left += (0,) * (width - len(left))
-            right += (0,) * (width - len(right))
-            if operator == "==" and value.endswith(".*"):
-                return left[: len(right)] == right
-            if operator == "!=" and value.endswith(".*"):
-                return left[: len(right)] != right
+            left_raw = tuple(int(p) for p in actual.split("."))
+            right_raw = tuple(int(p) for p in value.removesuffix(".*").split(".") if p.isdigit())
+            if operator in ("==", "!=") and value.endswith(".*"):
+                # BH23-19: prefix on the unpadded tuples, so
+                # python_version == "3.*" matches 3.12.
+                matched = left_raw[: len(right_raw)] == right_raw
+                return matched if operator == "==" else not matched
+            width = max(len(left_raw), len(right_raw))
+            left = left_raw + (0,) * (width - len(left_raw))
+            right = right_raw + (0,) * (width - len(right_raw))
             ops = {
                 "==": left == right,
                 "!=": left != right,
@@ -793,10 +814,6 @@ def _marker_eval(marker: str, extras: frozenset[str]) -> bool:
             ">": actual > value,
             ">=": actual >= value,
         }
-        if operator == "in":
-            return actual in value
-        if operator == "not in":
-            return actual not in value
         if operator not in ops:
             raise ManifestFailure(f"unsupported marker operator: {operator}")
         return ops[operator]
@@ -822,8 +839,8 @@ def _marker_eval(marker: str, extras: frozenset[str]) -> bool:
         if left_is_string == right_is_string:
             raise ManifestFailure(f"unparsable marker comparison: {marker!r}")
         if left_is_string:
-            flipped = {"<": ">", "<=": ">=", ">": "<", ">=": "<="}.get(operator, operator)
-            return compare(right, flipped, left[1:-1])
+            flipped_op = {"<": ">", "<=": ">=", ">": "<", ">=": "<="}.get(operator, operator)
+            return compare(right, flipped_op, left[1:-1], flipped=True)
         return compare(left, operator, right[1:-1])
 
     def parse_and() -> bool:
@@ -881,7 +898,11 @@ def _lock_pins(source: Path) -> dict[str, tuple[str, str]]:
         )
         if match is None:
             raise ManifestFailure(f"dev-hf lock pin is not an exact pin: {requirement!r}")
-        name, _extras, version, marker = match.groups()
+        name, pin_extras, version, marker = match.groups()
+        if pin_extras:
+            # BH23-26: extras on a lock pin change the closure the
+            # pin claims; the SBOM derivation must not ignore them.
+            raise ManifestFailure(f"dev-hf lock pin carries extras: {requirement!r}")
         if marker and not _marker_eval(marker.strip(), frozenset()):
             continue
         key = _normalize(name)
@@ -908,7 +929,14 @@ def _truth_records(source: Path) -> dict[tuple[str, str], dict[str, Any]]:
         name, separator, version = str(key).partition("==")
         if not separator or not isinstance(record, dict):
             raise ManifestFailure(f"hash truth release key is malformed: {key!r}")
-        records[(_normalize(name), version)] = record
+        key = (_normalize(name), version)
+        if key in records:
+            # BH23-26: a duplicate normalized key silently swapped
+            # the recorded license (last wins).
+            raise ManifestFailure(
+                f"hash truth carries duplicate normalized release {key[0]}=={version}"
+            )
+        records[key] = record
     return records
 
 
@@ -981,6 +1009,9 @@ def _expected_components(
         name, version = str(package.get("name") or ""), str(package.get("version") or "")
         if not name or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+!-]*", version):
             raise ManifestFailure("pylock.toml package identity is malformed")
+        if _normalize(name) in expected:
+            # BH23-26: duplicate [[packages]] silently last-won.
+            raise ManifestFailure(f"pylock.toml carries duplicate package {name}")
         license_value, license_source = _record_license(records, name, version)
         expected[_normalize(name)] = (name, version, "dev", license_value, license_source)
     with (source / "pyproject.toml").open("rb") as handle:
@@ -1044,7 +1075,16 @@ def _expected_components(
                 {"name", "extras", "marker", "specifier", "url"},
             ):
                 raise ManifestFailure(f"hash truth edge for {name} is malformed")
-            if not _marker_eval(str(edge["marker"]), processed[key]):
+            if (
+                not isinstance(edge["name"], str)
+                or not isinstance(edge["marker"], str)
+                or not isinstance(edge["specifier"], str)
+                or not isinstance(edge["extras"], list)
+                or not all(isinstance(extra, str) for extra in edge["extras"])
+            ):
+                # BH23-26: extras-as-string iterated per character.
+                raise ManifestFailure(f"hash truth edge for {name} is malformed")
+            if not _marker_eval(edge["marker"], processed[key]):
                 continue
             if edge.get("url"):
                 raise ManifestFailure(
@@ -1060,8 +1100,8 @@ def _expected_components(
                 raise ManifestFailure(f"hash truth specifier for {name} is malformed")
             queue.append(
                 (
-                    _normalize(str(edge["name"])),
-                    frozenset(_normalize(str(extra)) for extra in edge["extras"]),
+                    _normalize(edge["name"]),
+                    frozenset(_normalize(extra) for extra in edge["extras"]),
                     dep_specifiers,
                 )
             )
@@ -1227,7 +1267,12 @@ _VERSION_PARTS = re.compile(
 
 
 def _version_key(version: str) -> tuple[Any, ...] | None:
-    """PEP 440-lite ordering key, or None if not a release version."""
+    """PEP 440-lite ordering key, or None if not a release version.
+
+    BH23-26: a dev-only release (``1.0.dev1``) sorts before any
+    pre-release of the same release, and a local segment orders
+    after the public version it qualifies.
+    """
     match = _VERSION_PARTS.fullmatch(version.lower())
     if match is None:
         return None
@@ -1237,10 +1282,21 @@ def _version_key(version: str) -> tuple[Any, ...] | None:
     pre_label = {"alpha": "a", "beta": "b", "c": "rc", "pre": "rc", "preview": "rc"}.get(
         match.group(3) or "", match.group(3)
     )
-    pre = (pre_label, int(match.group(4) or 0)) if pre_label else ("z", 0)
     post = int(match.group(5)) if match.group(5) is not None else -1
     dev = int(match.group(6)) if match.group(6) is not None else 10**9
-    return (epoch, release, pre, post, dev)
+    if pre_label:
+        pre = ({"a": 0, "b": 1, "rc": 2}[pre_label], int(match.group(4) or 0))
+    elif post == -1 and match.group(6) is not None:
+        pre = (-1, 0)
+    else:
+        pre = (3, 0)
+    local = match.group(7)
+    local_key: tuple[tuple[int, Any], ...] = (
+        tuple((0, int(part)) if part.isdigit() else (1, part) for part in local.split("."))
+        if local
+        else ()
+    )
+    return (epoch, release, pre, post, dev, local_key)
 
 
 def _version_satisfies(version: str, specifiers: tuple[tuple[str, str], ...]) -> bool:
@@ -1248,24 +1304,29 @@ def _version_satisfies(version: str, specifiers: tuple[tuple[str, str], ...]) ->
 
     Fail-closed on unparsable versions/specifiers and on ``===``
     (arbitrary equality is not a version claim verify can bind).
+    BH23-26: prefix matching compares release segments only
+    (``1.0a1 ==1.0.*``), and ``==`` without a local segment in the
+    specifier ignores the candidate's local segment while a
+    specifier local segment must match exactly (PEP 440).
     """
     key = _version_key(version)
     if key is None:
         return False
     for operator, wanted in specifiers:
-        wanted_key = _version_key(wanted.rstrip(".*"))
+        wanted_key = _version_key(wanted.removesuffix(".*"))
         if wanted_key is None:
             return False
-        if operator == "==" and wanted.endswith(".*"):
-            prefix = wanted[:-2].split(".")
-            ok = version.split(".")[: len(prefix)] == prefix
-        elif operator == "!=" and wanted.endswith(".*"):
-            prefix = wanted[:-2].split(".")
-            ok = version.split(".")[: len(prefix)] != prefix
-        elif operator == "==":
-            ok = key == wanted_key
-        elif operator == "!=":
-            ok = key != wanted_key
+        if operator in ("==", "!=") and wanted.endswith(".*"):
+            prefix = tuple(
+                int(part) for part in wanted.removesuffix(".*").split(".") if part.isdigit()
+            )
+            if not prefix:
+                return False
+            matched = key[1][: len(prefix)] == prefix
+            ok = matched if operator == "==" else not matched
+        elif operator in ("==", "!="):
+            matched = key == wanted_key if wanted_key[5] else key[:5] == wanted_key[:5]
+            ok = matched if operator == "==" else not matched
         elif operator == ">=":
             ok = key >= wanted_key
         elif operator == "<=":
@@ -1275,9 +1336,15 @@ def _version_satisfies(version: str, specifiers: tuple[tuple[str, str], ...]) ->
         elif operator == "<":
             ok = key < wanted_key
         elif operator == "~=":
-            parts = wanted.split(".")
-            upper = ".".join([*parts[:-2], str(int(parts[-2]) + 1)]) if len(parts) >= 2 else None
-            upper_key = _version_key(upper) if upper else None
+            wanted_match = _VERSION_PARTS.fullmatch(wanted.lower())
+            if wanted_match is None:
+                return False
+            segments = [int(part) for part in wanted_match.group(2).split(".")]
+            if len(segments) < 2:
+                return False
+            upper_segments = [*segments[:-2], segments[-2] + 1]
+            epoch_prefix = f"{wanted_match.group(1)}!" if wanted_match.group(1) else ""
+            upper_key = _version_key(epoch_prefix + ".".join(str(part) for part in upper_segments))
             ok = upper_key is not None and wanted_key <= key < upper_key
         else:
             return False
@@ -2501,7 +2568,7 @@ def _rebuild_in_work(
     try:
         with tarfile.open(sdist, "r:gz") as archive:
             archive.extractall(extract, filter="data")
-    except (tarfile.TarError, OSError) as error:
+    except (tarfile.TarError, OSError, ValueError) as error:
         raise ManifestFailure(f"sdist extraction refused (data filter): {error}") from error
     roots = sorted(p for p in extract.iterdir() if p.is_dir())
     if len(roots) != 1:

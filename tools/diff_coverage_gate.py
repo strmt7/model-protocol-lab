@@ -11,7 +11,7 @@ CHANGELOG cycle 281); it is a floor, not a target.
 Denominator integrity rules (wave-19 repairs BH19-1/2/3/4/8/9/12/13/
 14/27/28/29; wave-20 repairs BH20-1/2/3/7/9/18/26/27; wave-21 repairs
 BH21-6/7/16, A-4/A-5/A-6; wave-22 repairs BH22-7/8/18/19/20,
-A22-6/7/8/9): coverage.py's
+A22-6/7/8/9; wave-23 repairs BH23-6/7/13/14/18/23/24): coverage.py's
 executed/missing classification is evidence about a line, never the
 definition of the denominator.
 
@@ -29,6 +29,13 @@ definition of the denominator.
   (``level == 0``; a relative import names a package-local module)
   from ``typing`` and never shadowed in an enclosing scope. The
   same absolute-import proof gates ``__future__`` annotations.
+  Class scopes prove only for direct class-body uses after a direct
+  class-body import (BH23-6: nested class bodies and comprehensions
+  skip enclosing class scopes, and a use before the import resolves
+  outward), and any dynamic mutation of the proven binding in the
+  file (``typing.TYPE_CHECKING = ...``, ``globals()[...]``,
+  ``exec``/``eval``, ``setattr(..., 'TYPE_CHECKING', ...)``,
+  ``sys.modules[...]`` assignment) voids the proof (BH23-13).
 - A line coverage.py does not classify (continuation, ``# pragma:
   no cover``, ``exclude_lines``, stale report) is covered only when
   it is a continuation of a statement whose first line executed and
@@ -75,7 +82,14 @@ definition of the denominator.
   unwrapped it -- is charged one unit per ten such lines per
   construct when head evidence does not prove it ran, capped
   remainder stated. Signature-unchanged context (siblings inside
-  an existing region, a renamed condition) pays nothing.
+  an existing region, a renamed condition) pays nothing. The
+  signature also carries a guard fingerprint (BH23-7): the shape
+  of the enclosing header (match subject, decorator identity,
+  comprehension iterable, preceding ``BoolOp`` operands, handler
+  type, class bases), with condition names abstracted so a rename
+  still pays nothing, so strengthening conditionality inside the
+  same level/kind is visible even where no branch arc leaves the
+  changed line.
 - Packing (BH22-20): a provably-dead same-line region costs one
   unit per call it packs; runtime-conditional candidates cost one
   unit per started three calls per file; a provably-dead deferred
@@ -100,7 +114,7 @@ import token
 import tokenize
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING or __package__:
     from tools import coverage_gate
@@ -458,6 +472,15 @@ class _Scope:
     global_names: set[str] = field(default_factory=set)
     nonlocal_names: set[str] = field(default_factory=set)
     star_other: bool = False
+    # Earliest binding line per name, and the line of a direct
+    # (suite-level) typing import: class bodies execute
+    # sequentially, so order decides what a use resolves to
+    # (BH23-6). Nested imports bind too, but only a direct import
+    # proves the binding was made before a later direct use.
+    bound_lines: dict[str, int] = field(default_factory=dict)
+    tc_lines: dict[str, int] = field(default_factory=dict)
+    typing_lines: dict[str, int] = field(default_factory=dict)
+    star_line: int | None = None
 
 
 def _scope_info(kind: str, body: list[ast.AST], params: list[str]) -> _Scope:
@@ -469,6 +492,16 @@ def _scope_info(kind: str, body: list[ast.AST], params: list[str]) -> _Scope:
     ``typing`` import itself; any such binding shadows the name.
     """
     scope = _Scope(kind=kind, bound_other=set(params))
+    scope.bound_lines = dict.fromkeys(params, 0)
+    direct = {id(node) for node in body}
+
+    def bind_other(name: str, node: ast.AST) -> None:
+        scope.bound_other.add(name)
+        line = getattr(node, "lineno", 0)
+        if type(line) is int:
+            current = scope.bound_lines.get(name)
+            scope.bound_lines[name] = line if current is None else min(current, line)
+
     stack: list[ast.AST] = list(body)
     while stack:
         node = stack.pop()
@@ -477,8 +510,12 @@ def _scope_info(kind: str, body: list[ast.AST], params: list[str]) -> _Scope:
                 bound = alias.asname or alias.name.split(".")[0]
                 if alias.name == "typing":
                     scope.typing_modules.add(bound)
+                    if id(node) in direct:
+                        scope.typing_lines[bound] = min(
+                            scope.typing_lines.get(bound, node.lineno), node.lineno
+                        )
                 else:
-                    scope.bound_other.add(bound)
+                    bind_other(bound, node)
             continue
         if isinstance(node, ast.ImportFrom):
             for alias in node.names:
@@ -488,17 +525,27 @@ def _scope_info(kind: str, body: list[ast.AST], params: list[str]) -> _Scope:
                         # relative import names a package-local module
                         # that may set TYPE_CHECKING = True (BH22-7).
                         scope.tc_names.add("TYPE_CHECKING")
+                        if id(node) in direct:
+                            scope.tc_lines["TYPE_CHECKING"] = min(
+                                scope.tc_lines.get("TYPE_CHECKING", node.lineno), node.lineno
+                            )
                     else:
                         scope.star_other = True
+                        if scope.star_line is None or node.lineno < scope.star_line:
+                            scope.star_line = node.lineno
                     continue
                 bound = alias.asname or alias.name
                 if node.level == 0 and node.module == "typing" and alias.name == "TYPE_CHECKING":
                     scope.tc_names.add(bound)
+                    if id(node) in direct:
+                        scope.tc_lines[bound] = min(
+                            scope.tc_lines.get(bound, node.lineno), node.lineno
+                        )
                 else:
-                    scope.bound_other.add(bound)
+                    bind_other(bound, node)
             continue
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            scope.bound_other.add(node.name)
+            bind_other(node.name, node)
             # Decorators, defaults, bases, and annotations evaluate
             # in this scope and may bind via walrus; the body is a
             # nested scope. (Annotations: a walrus there binds
@@ -543,7 +590,7 @@ def _scope_info(kind: str, body: list[ast.AST], params: list[str]) -> _Scope:
             while inner:
                 child = inner.pop()
                 if isinstance(child, ast.NamedExpr) and isinstance(child.target, ast.Name):
-                    scope.bound_other.add(child.target.id)
+                    bind_other(child.target.id, child)
                 if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                     inner.extend(child.decorator_list)
                     if isinstance(child, ast.ClassDef):
@@ -560,11 +607,11 @@ def _scope_info(kind: str, body: list[ast.AST], params: list[str]) -> _Scope:
                 inner.extend(ast.iter_child_nodes(child))
             continue
         if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
-            scope.bound_other.add(node.id)
+            bind_other(node.id, node)
         elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and node.name:
-            scope.bound_other.add(node.name)
+            bind_other(node.name, node)
         elif isinstance(node, ast.MatchMapping) and node.rest:
-            scope.bound_other.add(node.rest)
+            bind_other(node.rest, node)
         elif isinstance(node, ast.Global):
             scope.global_names.update(node.names)
         elif isinstance(node, ast.Nonlocal):
@@ -582,15 +629,335 @@ def _param_names(args: ast.arguments) -> list[str]:
     return names
 
 
-def _resolve_typing(chain: list[_Scope], name: str, attribute: bool) -> bool:
+def _const_number(node: ast.AST) -> int | float | complex | None:
+    """Fold a numeric literal expression (``-1``, ``2 - 3``), or None."""
+    if isinstance(node, ast.Constant):
+        value = node.value
+        if isinstance(value, bool) or not isinstance(value, (int, float, complex)):
+            return None
+        return value
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd, ast.Invert)):
+        inner = _const_number(node.operand)
+        if inner is None:
+            return None
+        if isinstance(node.op, ast.USub):
+            return -inner
+        if isinstance(node.op, ast.UAdd):
+            return +inner
+        return ~inner if isinstance(inner, int) else None
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub, ast.Mult)):
+        left, right = _const_number(node.left), _const_number(node.right)
+        if left is None or right is None:
+            return None
+        # Bound the fold: huge literal arithmetic is not a guard.
+        if abs(left) > 1 << 62 or abs(right) > 1 << 62:
+            return None
+        if isinstance(node.op, ast.Add):
+            return left + right
+        if isinstance(node.op, ast.Sub):
+            return left - right
+        return left * right
+    return None
+
+
+def _const_value(node: ast.AST) -> object:
+    """Fold a comparable literal (number/str/bytes/bool/None).
+
+    Returns the ``_NO_CONST`` sentinel when not foldable, so a
+    folded ``None`` stays distinguishable.
+    """
+    number = _const_number(node)
+    if number is not None:
+        return number
+    if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes, bool, type(None))):
+        return node.value
+    return _NO_CONST
+
+
+_NO_CONST = object()
+
+
+def _literal_truth(node: ast.AST) -> bool | None:
+    """Truth of a literal guard expression, or None (BH23-14).
+
+    Folds more than bare constants: container literals without
+    starred/unpacking elements (``[1] or ...`` decides the chain),
+    signed numbers, f-strings with a nonempty literal part,
+    ``BoolOp``/``IfExp``/chained comparisons of foldable operands.
+    Element expressions still evaluate; only the guard outcome is
+    folded, which is what decides whether a sibling region runs.
+    """
+    if isinstance(node, ast.Constant):
+        return bool(node.value)
+    number = _const_number(node)
+    if number is not None:
+        return bool(number)
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        if any(isinstance(elt, ast.Starred) for elt in node.elts):
+            return None
+        return bool(node.elts)
+    if isinstance(node, ast.Dict):
+        if any(key is None for key in node.keys):
+            return None
+        return bool(node.keys)
+    if isinstance(node, ast.JoinedStr):
+        literal = "".join(
+            value.value
+            for value in node.values
+            if isinstance(value, ast.Constant) and isinstance(value.value, str)
+        )
+        if literal:
+            return True
+        if all(isinstance(value, ast.Constant) for value in node.values):
+            return False
+        return None
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        inner = _literal_truth(node.operand)
+        return None if inner is None else not inner
+    if isinstance(node, ast.BoolOp):
+        truths = [_literal_truth(value) for value in node.values]
+        if isinstance(node.op, ast.Or):
+            if any(truth is True for truth in truths):
+                return True
+            return False if all(truth is False for truth in truths) else None
+        if any(truth is False for truth in truths):
+            return False
+        return True if all(truth is True for truth in truths) else None
+    if isinstance(node, ast.IfExp):
+        test = _literal_truth(node.test)
+        if test is not None:
+            return _literal_truth(node.body if test else node.orelse)
+        body, orelse = _literal_truth(node.body), _literal_truth(node.orelse)
+        return body if body is not None and body is orelse else None
+    if isinstance(node, ast.Compare):
+        operands = [node.left, *node.comparators]
+        values = [_const_value(operand) for operand in operands]
+        if any(value is _NO_CONST for value in values):
+            return None
+        for position, op in enumerate(node.ops):
+            left, right = values[position], values[position + 1]
+            if type(left) is not type(right) and not (
+                isinstance(left, (int, float))
+                and isinstance(right, (int, float))
+                and not isinstance(left, bool)
+                and not isinstance(right, bool)
+            ):
+                return None
+            try:
+                if isinstance(op, ast.Eq):
+                    held = left == right
+                elif isinstance(op, ast.NotEq):
+                    held = left != right
+                elif isinstance(op, ast.Lt):
+                    held = cast(Any, left) < cast(Any, right)
+                elif isinstance(op, ast.LtE):
+                    held = cast(Any, left) <= cast(Any, right)
+                elif isinstance(op, ast.Gt):
+                    held = cast(Any, left) > cast(Any, right)
+                elif isinstance(op, ast.GtE):
+                    held = cast(Any, left) >= cast(Any, right)
+                elif isinstance(op, ast.Is):
+                    held = left is right
+                elif isinstance(op, ast.IsNot):
+                    held = left is not right
+                else:
+                    return None
+            except TypeError:
+                return None
+            if not held:
+                return False
+        return True
+    return None
+
+
+def _shape(node: ast.AST | None, *, exact_names: bool = False, exact_consts: bool = False) -> str:
+    """Guard fingerprint for context signatures (BH23-7).
+
+    Structure of a header expression with condition names abstracted
+    (a renamed condition pays nothing) and constants reduced to
+    type/truth (a changed threshold pays nothing), while added
+    operands, wrappers, and operators change the fingerprint.
+    Decorators, handler types, and bases use exact names: swapping
+    ``@deco`` for ``@skip`` redirects the body even though the
+    shape is unchanged.
+    """
+    if node is None:
+        return "-"
+    if isinstance(node, ast.Name):
+        return node.id if exact_names else "N"
+    if isinstance(node, ast.Constant):
+        if exact_consts:
+            return f"C{node.value!r}"
+        return f"C:{type(node.value).__name__}:{bool(node.value)}"
+    parts = []
+    for field_name, value in ast.iter_fields(node):
+        if field_name in {"ctx", "type_comment", "type_params"}:
+            continue
+        if isinstance(value, list):
+            rendered = ",".join(
+                _shape(item, exact_names=exact_names, exact_consts=exact_consts)
+                if isinstance(item, ast.AST)
+                else repr(item)
+                for item in value
+            )
+            parts.append(f"{field_name}=[{rendered}]")
+        elif isinstance(value, ast.AST):
+            parts.append(
+                f"{field_name}={_shape(value, exact_names=exact_names, exact_consts=exact_consts)}"
+            )
+        elif value is not None:
+            parts.append(f"{field_name}={value!r}")
+    return f"{type(node).__name__}({';'.join(parts)})"
+
+
+# (taints every use, earliest sequential taint line or None)
+_Taint = tuple[bool, int | None]
+
+
+def _tc_taint(tree: ast.Module) -> _Taint:
+    """Dynamic mutation that voids the TYPE_CHECKING proof (BH23-13).
+
+    The binding proof is syntactic; ``typing.TYPE_CHECKING = True``,
+    ``globals()['TYPE_CHECKING'] = True``, ``exec(...)``,
+    ``setattr(typing, 'TYPE_CHECKING', True)``, and replacing
+    ``sys.modules['typing']`` all make a proven body run. A mutation
+    inside a function/lambda body taints every use (it may be called
+    before any of them); a sequential module/class-body mutation
+    taints uses at or after its line.
+    """
+    typing_aliases = {
+        alias.asname or alias.name.split(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+        if alias.name == "typing"
+    }
+    taint_all = False
+    taint_from: int | None = None
+
+    def note(node: ast.AST, in_function: bool) -> None:
+        nonlocal taint_all, taint_from
+        if in_function:
+            taint_all = True
+            return
+        line = getattr(node, "lineno", None)
+        if type(line) is int and (taint_from is None or line < taint_from):
+            taint_from = line
+
+    def is_tc_const(node: ast.AST) -> bool:
+        return isinstance(node, ast.Constant) and node.value == "TYPE_CHECKING"
+
+    def target_mutates(target: ast.AST) -> bool:
+        for child in ast.walk(target):
+            if isinstance(child, ast.Attribute) and child.attr == "TYPE_CHECKING":
+                return True
+            if isinstance(child, ast.Subscript):
+                if is_tc_const(child.slice):
+                    return True
+                if isinstance(child.value, ast.Attribute) and child.value.attr == "modules":
+                    return True
+        return False
+
+    def call_mutates(node: ast.Call) -> bool:
+        func = node.func
+        if isinstance(func, ast.Name) and func.id in {"exec", "eval"}:
+            return True
+        if isinstance(func, ast.Name) and func.id == "setattr":
+            if len(node.args) >= 2 and is_tc_const(node.args[1]):
+                return True
+            return bool(
+                node.args
+                and isinstance(node.args[0], ast.Name)
+                and node.args[0].id in typing_aliases
+            )
+        if isinstance(func, ast.Attribute):
+            if func.attr == "__setattr__" and any(is_tc_const(arg) for arg in node.args):
+                return True
+            if func.attr in {"update", "setdefault", "pop", "__setitem__"}:
+                if any(keyword.arg == "TYPE_CHECKING" for keyword in node.keywords):
+                    return True
+                if any(is_tc_const(arg) for arg in node.args):
+                    receiver = func.value
+                    if (
+                        isinstance(receiver, ast.Call)
+                        and isinstance(receiver.func, ast.Name)
+                        and receiver.func.id in {"globals", "locals", "vars"}
+                    ) or func.attr in {"setdefault", "__setitem__"}:
+                        return True
+                receiver = func.value
+                if isinstance(receiver, ast.Attribute) and receiver.attr == "modules":
+                    return True
+                if (
+                    isinstance(receiver, ast.Call)
+                    and isinstance(receiver.func, ast.Name)
+                    and receiver.func.id in {"globals", "locals", "vars"}
+                    and (node.args or node.keywords)
+                ):
+                    return True
+        return False
+
+    def walk(node: ast.AST, in_function: bool) -> None:
+        if isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Delete)):
+            targets = node.targets if isinstance(node, (ast.Assign, ast.Delete)) else [node.target]
+            if any(target_mutates(target) for target in targets):
+                note(node, in_function)
+        elif isinstance(node, ast.Call) and call_mutates(node):
+            note(node, in_function)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for child in [*node.decorator_list, node.args]:
+                walk(child, in_function)
+            if node.returns is not None:
+                walk(node.returns, in_function)
+            for stmt in node.body:
+                walk(stmt, True)
+            return
+        if isinstance(node, ast.Lambda):
+            walk(node.args, in_function)
+            walk(node.body, True)
+            return
+        for child in ast.iter_child_nodes(node):
+            walk(child, in_function)
+
+    walk(tree, False)
+    return taint_all, taint_from
+
+
+def _resolve_typing(
+    chain: list[_Scope],
+    name: str,
+    attribute: bool,
+    use_line: int = 0,
+    taint: _Taint = (False, None),
+) -> bool:
     """True when ``name`` is proven to be typing's TYPE_CHECKING.
 
     ``attribute`` selects the ``typing.TYPE_CHECKING`` form, where
-    ``name`` must resolve to the ``typing`` module itself.
+    ``name`` must resolve to the ``typing`` module itself. Class
+    scopes are sequential and skipped by nested scopes (BH23-6):
+    only the innermost scope may be a proving class, only via a
+    direct import before the use, and an earlier competing binding
+    in that class body shadows it; a use before the import resolves
+    outward. Dynamic mutation voids the proof (BH23-13).
     """
+    if taint[0] or (taint[1] is not None and use_line >= taint[1]):
+        return False
     module_scope = chain[0]
     skip_module = False
-    for scope in reversed(chain):
+    for index in range(len(chain) - 1, -1, -1):
+        scope = chain[index]
+        if scope.kind == "class":
+            if index != len(chain) - 1:
+                continue  # nested scopes skip enclosing class scopes
+            bound_line = scope.bound_lines.get(name)
+            if bound_line is not None and bound_line <= use_line:
+                return False
+            if scope.star_line is not None and scope.star_line <= use_line:
+                return False
+            proven_lines = scope.typing_lines if attribute else scope.tc_lines
+            import_line = proven_lines.get(name)
+            if import_line is not None and import_line < use_line:
+                return True
+            continue  # not yet bound here: resolves outward
         if scope.kind in {"function", "lambda"} and name in scope.global_names:
             # ``global TYPE_CHECKING`` plus the typing import in the
             # same function binds the module name to the proven value
@@ -620,11 +987,13 @@ def _resolve_typing(chain: list[_Scope], name: str, attribute: bool) -> bool:
     return False
 
 
-def _is_type_checking_test(test: ast.expr, chain: list[_Scope]) -> bool:
+def _is_type_checking_test(
+    test: ast.expr, chain: list[_Scope], taint: _Taint = (False, None)
+) -> bool:
     # ``not not TYPE_CHECKING`` / ``bool(TYPE_CHECKING)`` spellings
     # (A22-9); bool must be the unshadowed builtin.
     if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
-        return _is_negated_type_checking_test(test.operand, chain)
+        return _is_negated_type_checking_test(test.operand, chain, taint)
     if (
         isinstance(test, ast.Call)
         and isinstance(test.func, ast.Name)
@@ -633,15 +1002,16 @@ def _is_type_checking_test(test: ast.expr, chain: list[_Scope]) -> bool:
         and not test.keywords
         and _is_unbound_builtin(chain, "bool")
     ):
-        return _is_type_checking_test(test.args[0], chain)
+        return _is_type_checking_test(test.args[0], chain, taint)
+    use_line = getattr(test, "lineno", 0)
     if isinstance(test, ast.Name):
-        return _resolve_typing(chain, test.id, attribute=False)
+        return _resolve_typing(chain, test.id, attribute=False, use_line=use_line, taint=taint)
     if (
         isinstance(test, ast.Attribute)
         and test.attr == "TYPE_CHECKING"
         and isinstance(test.value, ast.Name)
     ):
-        return _resolve_typing(chain, test.value.id, attribute=True)
+        return _resolve_typing(chain, test.value.id, attribute=True, use_line=use_line, taint=taint)
     if isinstance(test, ast.Compare) and len(test.ops) == 1:
         # `TYPE_CHECKING == True` / `TYPE_CHECKING is False` style
         # comparisons against a bool constant (A-6): the outcome
@@ -649,7 +1019,7 @@ def _is_type_checking_test(test: ast.expr, chain: list[_Scope]) -> bool:
         left, right = test.left, test.comparators[0]
         for tc_side, const_side in ((left, right), (right, left)):
             if (
-                _is_type_checking_test(tc_side, chain)
+                _is_type_checking_test(tc_side, chain, taint)
                 and isinstance(const_side, ast.Constant)
                 and isinstance(const_side.value, bool)
             ):
@@ -661,22 +1031,27 @@ def _is_type_checking_test(test: ast.expr, chain: list[_Scope]) -> bool:
     return False
 
 
-def _is_negated_type_checking_test(test: ast.expr, chain: list[_Scope]) -> bool:
+def _is_negated_type_checking_test(
+    test: ast.expr, chain: list[_Scope], taint: _Taint = (False, None)
+) -> bool:
     return (
         isinstance(test, ast.UnaryOp)
         and isinstance(test.op, ast.Not)
-        and _is_type_checking_test(test.operand, chain)
+        and _is_type_checking_test(test.operand, chain, taint)
     )
 
 
 def _is_unbound_builtin(chain: list[_Scope], name: str) -> bool:
     # True when no enclosing scope binds ``name`` (builtin assumed).
+    # Enclosing class scopes are skipped by nested scopes (BH23-6),
+    # so only an innermost class scope can shadow the builtin.
     return all(
         name not in scope.bound_other
         and name not in scope.tc_names
         and name not in scope.typing_modules
         and not scope.star_other
-        for scope in chain
+        for index, scope in enumerate(chain)
+        if scope.kind != "class" or index == len(chain) - 1
     )
 
 
@@ -700,10 +1075,11 @@ class _Classification:
     # Irrefutable guard-free case line -> match line if first case,
     # else None (reached-ness then needs an arc into the line).
     match_irrefutable: dict[int, int | None] = field(default_factory=dict)
-    # Per code line: (level, kind, group) region signature for
-    # conditionalized-context charging (BH22-8). Level 0 plain,
-    # 1 conditional/deferred, 2 provably dead, 3 TYPE_CHECKING-hard.
-    signatures: dict[int, tuple[int, str, int]] = field(default_factory=dict)
+    # Per code line: (level, kind, group, guard fingerprint) region
+    # signature for conditionalized-context charging (BH22-8/23-7).
+    # Level 0 plain, 1 conditional/deferred, 2 provably dead,
+    # 3 TYPE_CHECKING-hard.
+    signatures: dict[int, tuple[int, str, int, str]] = field(default_factory=dict)
     code_lines: frozenset[int] = frozenset()
 
 
@@ -764,7 +1140,13 @@ def _possible_arcs(tree: ast.Module) -> tuple[dict[int, set[int]], set[int]]:
             if node.orelse:
                 targets.add(_stmt_start(node.orelse[0]))
                 targets |= clause_lines(node.body, node.orelse)
-                complete.add(node.lineno)
+                # A provably-true while test never falls through to
+                # its else: coverage.py emits only the body arc
+                # (``while True: break / else:``), so requiring both
+                # arcs is an evidence error on genuine output
+                # (BH23-23).
+                if not (isinstance(node, ast.While) and _literal_truth(node.test) is True):
+                    complete.add(node.lineno)
             else:
                 targets |= after
             add(node.lineno, targets)
@@ -896,13 +1278,18 @@ def _classify_added(
     # line or None, kind, provably-not-evaluated, contains-call).
     # One uncovered unit per ten added lines per group (BH21-16),
     # further added lines capped and stated.
-    # Trailing field: call count inside the region (BH22-20 packing).
-    deferred: list[tuple[int, int, int, int, int, int | None, str, bool, bool, int, int]] = []
+    # Trailing fields: call count inside the region (BH22-20
+    # packing) and the guard fingerprint (BH23-7).
+    deferred: list[tuple[int, int, int, int, int, int | None, str, bool, bool, int, int, str]] = []
+    taint = _tc_taint(tree)
+    match_subjects: list[str] = []
+    outer_iter_chains: dict[int, list[_Scope]] = {}
     statements: list[tuple[int, int, int]] = []  # (span start, span end, coverage start)
     group_counter = [0]
-    # Suite region signatures (start, end, level, kind, group) and
-    # match-case successor lines, for BH22-8 / A22-8.
-    suite_regions: list[tuple[int, int, int, str, int]] = []
+    # Suite region signatures (start, end, level, kind, group,
+    # guard fingerprint) and match-case successor lines, for
+    # BH22-8 / A22-8 / BH23-7.
+    suite_regions: list[tuple[int, int, int, str, int, str]] = []
     match_next: dict[int, int | None] = {}
     match_irrefutable: dict[int, int | None] = {}
     # Lambda bodies immediately invoked: they evaluate with the
@@ -925,6 +1312,7 @@ def _classify_added(
         kind: str = "conditional",
         dead: bool = False,
         construct: int | None = None,
+        fingerprint: str = "",
     ) -> None:
         if node is None:
             return
@@ -943,6 +1331,7 @@ def _classify_added(
                 call_count > 0,
                 construct if construct is not None else group_counter[0],
                 call_count,
+                fingerprint,
             )
         )
 
@@ -971,8 +1360,10 @@ def _classify_added(
             # evidence it ran; charge it even when it fits on the
             # header line (lint/format already ban the shape, so
             # the tax is zero in this tree). Entry-proven later
-            # semicolon statements keep the continuation-only rule:
-            # the header line itself is already an uncovered unit.
+            # semicolon statements are runtime-conditional
+            # candidates (BH23-24): the header line proves only the
+            # first statement started, so packing calls behind it
+            # pays the candidate rate instead of passing free.
             add_deferred(
                 stmt,
                 kind=kind if first_is_conditional else "entry-semi",
@@ -983,16 +1374,11 @@ def _classify_added(
         # A binding-proven TYPE_CHECKING test is provably False in
         # deferred positions too (BH22-19).
         if chain is not None and isinstance(node, ast.expr):
-            if _is_type_checking_test(node, chain):
+            if _is_type_checking_test(node, chain, taint):
                 return False
-            if _is_negated_type_checking_test(node, chain):
+            if _is_negated_type_checking_test(node, chain, taint):
                 return True
-        if isinstance(node, ast.Constant):
-            return bool(node.value)
-        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
-            inner = const_truth(node.operand, chain)
-            return None if inner is None else not inner
-        return None
+        return _literal_truth(node)
 
     def empty_iter(node: ast.AST, chain: list[_Scope] | None = None) -> bool:
         if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
@@ -1001,6 +1387,18 @@ def _classify_added(
             return not node.keys
         if isinstance(node, ast.Constant) and node.value in ("", b""):
             return True
+        # Slices and views of a provably-empty container are empty
+        # (BH23-14): ``[][ : ]``, ``{}.keys()``, ``[].copy()``.
+        if isinstance(node, ast.Subscript):
+            return empty_iter(node.value, chain)
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"keys", "values", "items", "copy"}
+            and not node.args
+            and not node.keywords
+        ):
+            return empty_iter(node.func.value, chain)
         # Provably-empty builtin iterables (BH22-19): range with
         # constant bounds, iter/reversed/container of an empty
         # literal or no argument, with the builtin unshadowed.
@@ -1011,21 +1409,21 @@ def _classify_added(
             if name == "range" and 1 <= len(node.args) <= 3:
                 bounds = []
                 for arg in node.args:
-                    if isinstance(arg, ast.UnaryOp) and isinstance(arg.op, ast.USub):
-                        arg = arg.operand
-                        sign = -1
-                    else:
-                        sign = 1
-                    if not (
-                        isinstance(arg, ast.Constant)
-                        and type(arg.value) is int
-                        and abs(arg.value) < 1 << 62
-                    ):
+                    value = _const_number(arg)
+                    if type(value) is not int or abs(value) >= 1 << 62:
                         return False
-                    bounds.append(sign * arg.value)
+                    bounds.append(value)
                 return len(range(*bounds)) == 0
             if name in {"iter", "reversed", "list", "tuple", "set", "frozenset", "dict"}:
                 return not node.args or (len(node.args) == 1 and empty_iter(node.args[0], chain))
+            # zip/enumerate/map/filter over an empty iterable never
+            # yield (BH23-14).
+            if name == "zip":
+                return not node.args or any(empty_iter(arg, chain) for arg in node.args)
+            if name == "enumerate":
+                return bool(node.args) and empty_iter(node.args[0], chain)
+            if name in {"map", "filter"}:
+                return len(node.args) >= 2 and any(empty_iter(arg, chain) for arg in node.args[1:])
         return False
 
     def add_lazy_annotation(node: ast.AST | None) -> None:
@@ -1040,11 +1438,13 @@ def _classify_added(
         else:
             add_region(soft_regions, node)
 
-    def add_suite_region(body: list[ast.stmt], level: int, kind: str, group: int) -> None:
+    def add_suite_region(
+        body: list[ast.stmt], level: int, kind: str, group: int, fingerprint: str = ""
+    ) -> None:
         for stmt in body:
             span = _span(stmt)
             if span is not None:
-                suite_regions.append((_stmt_start(stmt), span[1], level, kind, group))
+                suite_regions.append((_stmt_start(stmt), span[1], level, kind, group, fingerprint))
 
     def compare_dead(node: ast.Compare, index: int) -> bool:
         # Comparator `index` (into comparators, >=1) evaluates only
@@ -1053,9 +1453,9 @@ def _classify_added(
         operands = [node.left, *node.comparators]
         for position in range(index):
             left, right = operands[position], operands[position + 1]
-            if not (isinstance(left, ast.Constant) and isinstance(right, ast.Constant)):
+            left_value, right_value = _const_value(left), _const_value(right)
+            if left_value is _NO_CONST or right_value is _NO_CONST:
                 continue
-            left_value, right_value = left.value, right.value
             if type(left_value) is not type(right_value) or not isinstance(
                 left_value, (int, float, str)
             ):
@@ -1130,12 +1530,29 @@ def _classify_added(
             truth = const_truth(node.test, chain)
             # Exactly one branch evaluates; the construct costs at
             # most one same-line unit, not one per branch.
-            add_deferred(node.body, dead=truth is False, construct=id(node))
-            add_deferred(node.orelse, dead=truth is True, construct=id(node))
+            fingerprint = f"ifexp:{_shape(node.test)}"
+            add_deferred(
+                node.body, dead=truth is False, construct=id(node), fingerprint=fingerprint
+            )
+            add_deferred(
+                node.orelse, dead=truth is True, construct=id(node), fingerprint=fingerprint
+            )
         elif isinstance(node, ast.BoolOp):
             decided = False
-            for value in node.values[1:]:
-                add_deferred(value, dead=decided)
+            for position, value in enumerate(node.values[1:], start=1):
+                # Fingerprint: preceding operands' shapes/truths, so
+                # inserting an operand before this one (``FLAG or
+                # True or evil()``) changes its signature (BH23-7)
+                # while renaming a preceding name does not.
+                preceding = ",".join(
+                    f"{_shape(operand)}={const_truth(operand, chain)}"
+                    for operand in node.values[:position]
+                )
+                add_deferred(
+                    value,
+                    dead=decided,
+                    fingerprint=f"boolop:{type(node.op).__name__}:{preceding}",
+                )
                 value_truth = const_truth(value, chain)
                 if isinstance(node.op, ast.Or) and value_truth:
                     decided = True
@@ -1148,16 +1565,30 @@ def _classify_added(
             ):
                 for entry_index in range(len(deferred) - len(node.values) + 1, len(deferred)):
                     entry = deferred[entry_index]
-                    deferred[entry_index] = (*entry[:7], True, entry[8], entry[9], entry[10])
+                    deferred[entry_index] = (*entry[:7], True, *entry[8:])
         elif isinstance(node, ast.Compare):
             # Comparators after the first evaluate only when every
             # earlier comparison held; coverage.py emits no arcs
             # for chained comparisons (BH20-7).
             for index, comparator in enumerate(node.comparators):
                 if index >= 1:
-                    add_deferred(comparator, dead=compare_dead(node, index))
+                    preceding = ",".join(
+                        f"{_shape(operand)}:{type(op).__name__}"
+                        for operand, op in zip(
+                            [node.left, *node.comparators[:index]], node.ops[:index], strict=False
+                        )
+                    )
+                    add_deferred(
+                        comparator,
+                        dead=compare_dead(node, index),
+                        fingerprint=f"compare:{preceding}",
+                    )
         elif isinstance(node, ast.Assert):
-            add_deferred(node.msg, dead=const_truth(node.test, chain) is True)
+            add_deferred(
+                node.msg,
+                dead=const_truth(node.test, chain) is True,
+                fingerprint=f"assert:{_shape(node.test)}",
+            )
         elif isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
             # Element is provably dead when any iterable is empty
             # or any condition is constant-false / TYPE_CHECKING
@@ -1167,30 +1598,51 @@ def _classify_added(
                 or any(const_truth(cond, chain) is False for cond in gen.ifs)
                 for gen in node.generators
             )
+            fingerprint = "comp:" + ",".join(
+                f"{_shape(gen.iter)}|{','.join(_shape(cond) for cond in gen.ifs)}"
+                for gen in node.generators
+            )
             if isinstance(node, ast.DictComp):
-                add_deferred(node.key, dead=dead, construct=id(node))
-                add_deferred(node.value, dead=dead, construct=id(node))
+                add_deferred(node.key, dead=dead, construct=id(node), fingerprint=fingerprint)
+                add_deferred(node.value, dead=dead, construct=id(node), fingerprint=fingerprint)
             else:
-                add_deferred(node.elt, dead=dead)
+                add_deferred(node.elt, dead=dead, fingerprint=fingerprint)
         elif isinstance(node, ast.comprehension):
             decided = empty_iter(node.iter, chain)
             for condition in node.ifs:
-                add_deferred(condition, dead=decided)
+                add_deferred(condition, dead=decided, fingerprint=f"compcond:{_shape(node.iter)}")
                 if const_truth(condition, chain) is False:
                     decided = True
         elif isinstance(node, ast.ExceptHandler):
             # The handler type evaluated exactly when the handler
             # was entered, which its header line records.
-            add_deferred(node.type, evidence=node.lineno, kind="handler")
+            add_deferred(
+                node.type,
+                evidence=node.lineno,
+                kind="handler",
+                fingerprint=f"handler:{_shape(node.type, exact_names=True)}",
+            )
+            add_suite_region(
+                node.body,
+                1,
+                "handler-suite",
+                id(node),
+                f"handler:{_shape(node.type, exact_names=True)}",
+            )
             add_header_body_deferred(node.body, node.lineno, first_is_conditional=False)
         elif isinstance(node, ast.match_case):
             # The pattern evaluates when its case line executes;
             # only its continuations are deferred. The guard is
             # conditional on the pattern matching.
-            add_deferred(node.pattern, kind="pattern")
+            subject = match_subjects[-1] if match_subjects else ""
+            case_fingerprint = (
+                f"match:{subject}|{_shape(node.pattern, exact_consts=True)}|{_shape(node.guard)}"
+            )
+            add_deferred(node.pattern, kind="pattern", fingerprint=case_fingerprint)
             add_deferred(
                 node.guard,
                 dead=node.guard is not None and const_truth(node.guard, chain) is False,
+                fingerprint=case_fingerprint,
             )
             add_header_body_deferred(
                 node.body, node.pattern.lineno, first_is_conditional=True, kind="match-case"
@@ -1209,11 +1661,12 @@ def _classify_added(
             # A type alias value is lazy; it never evaluates at
             # definition time.
             add_deferred(node.value, kind="typealias", dead=True)
-        # PEP 695 type-parameter bounds/defaults are lazy too.
-        # Unshippable under the 3.11 floor today; charging them
-        # keeps the gate honest on 3.12+ instead of covering them.
+        # PEP 695 type-parameter bounds and PEP 696 defaults are
+        # lazy too. The default field is ``default_value`` (3.13+;
+        # absent on 3.12) -- ``default`` matched no version, so a
+        # ``def f[T = evil()]`` default was never charged (BH23-18).
         for type_param in getattr(node, "type_params", None) or []:
-            for attr in ("bound", "default"):
+            for attr in ("bound", "default_value"):
                 bound = getattr(type_param, attr, None)
                 if bound is not None:
                     add_deferred(bound, kind="pep695", dead=True)
@@ -1249,30 +1702,62 @@ def _classify_added(
         if isinstance(node, (ast.If, ast.While)):
             truth = const_truth(node.test, chain)
             body_level = (
-                3 if _is_type_checking_test(node.test, chain) else (2 if truth is False else 1)
+                3
+                if _is_type_checking_test(node.test, chain, taint)
+                else (2 if truth is False else 1)
             )
-            add_suite_region(node.body, body_level, "suite", id(node))
-            add_suite_region(node.orelse, 2 if truth is True else 1, "suite", id(node))
+            fingerprint = f"{type(node).__name__}:{_shape(node.test)}"
+            add_suite_region(node.body, body_level, "suite", id(node), fingerprint)
+            add_suite_region(node.orelse, 2 if truth is True else 1, "suite", id(node), fingerprint)
         elif isinstance(node, (ast.For, ast.AsyncFor)):
             body_level = 2 if empty_iter(node.iter, chain) else 1
-            add_suite_region(node.body, body_level, "suite", id(node))
-            add_suite_region(node.orelse, 1, "suite", id(node))
+            fingerprint = f"for:{_shape(node.iter)}"
+            add_suite_region(node.body, body_level, "suite", id(node), fingerprint)
+            add_suite_region(node.orelse, 1, "suite", id(node), fingerprint)
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            add_suite_region(node.body, 1, "function-suite", id(node))
+            decorators = ",".join(
+                _shape(decorator, exact_names=True, exact_consts=True)
+                for decorator in node.decorator_list
+            )
+            add_suite_region(node.body, 1, "function-suite", id(node), f"def:{decorators}")
+        elif isinstance(node, ast.ClassDef):
+            header = ",".join(
+                [
+                    *(
+                        _shape(decorator, exact_names=True, exact_consts=True)
+                        for decorator in node.decorator_list
+                    ),
+                    *(_shape(base, exact_names=True) for base in node.bases),
+                    *(
+                        f"{keyword.arg}={_shape(keyword.value, exact_names=True)}"
+                        for keyword in node.keywords
+                    ),
+                ]
+            )
+            add_suite_region(node.body, 1, "class-suite", id(node), f"class:{header}")
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            items = ",".join(_shape(item.context_expr, exact_names=True) for item in node.items)
+            add_suite_region(node.body, 1, "with-suite", id(node), f"with:{items}")
         elif isinstance(node, ast.Match):
             for index, case in enumerate(node.cases):
                 match_next[case.pattern.lineno] = (
                     node.cases[index + 1].pattern.lineno if index + 1 < len(node.cases) else None
                 )
                 guard_dead = case.guard is not None and const_truth(case.guard, chain) is False
-                add_suite_region(case.body, 2 if guard_dead else 1, "match-suite", id(case))
+                fingerprint = (
+                    f"match:{_shape(node.subject)}"
+                    f"|{_shape(case.pattern, exact_consts=True)}|{_shape(case.guard)}"
+                )
+                add_suite_region(
+                    case.body, 2 if guard_dead else 1, "match-suite", id(case), fingerprint
+                )
                 if (
                     case.guard is None
                     and isinstance(case.pattern, ast.MatchAs)
                     and (case.pattern.pattern is None)
                 ):
                     match_irrefutable[case.pattern.lineno] = node.lineno if index == 0 else None
-        if isinstance(node, ast.If) and _is_type_checking_test(node.test, chain):
+        if isinstance(node, ast.If) and _is_type_checking_test(node.test, chain, taint):
             test_region = _region(node.test)
             if test_region is not None:
                 hard_regions.append((node.lineno, node.col_offset, test_region[2], test_region[3]))
@@ -1280,7 +1765,7 @@ def _classify_added(
                 region = _region(stmt)
                 if region is not None:
                     hard_regions.append((_stmt_start(stmt), 0, region[2], region[3]))
-        elif isinstance(node, ast.If) and _is_negated_type_checking_test(node.test, chain):
+        elif isinstance(node, ast.If) and _is_negated_type_checking_test(node.test, chain, taint):
             # `if not TYPE_CHECKING: ... else: <tc body>` (A-6):
             # the else suite is provably dead at runtime. The else
             # header line itself is hard-excluded with the suite;
@@ -1299,7 +1784,9 @@ def _classify_added(
                 last_region = _region(node.orelse[-1])
                 if last_region is not None:
                     hard_regions.append((else_line, 0, last_region[2], last_region[3]))
-        elif isinstance(node, ast.While) and _is_negated_type_checking_test(node.test, chain):
+        elif isinstance(node, ast.While) and _is_negated_type_checking_test(
+            node.test, chain, taint
+        ):
             # ``while not TYPE_CHECKING: ... else: <tc body>``: the
             # else suite runs only when the test was false at entry,
             # which TYPE_CHECKING never is (A22-9).
@@ -1317,7 +1804,7 @@ def _classify_added(
                 last_region = _region(node.orelse[-1])
                 if last_region is not None:
                     hard_regions.append((else_line, 0, last_region[2], last_region[3]))
-        elif isinstance(node, ast.While) and _is_type_checking_test(node.test, chain):
+        elif isinstance(node, ast.While) and _is_type_checking_test(node.test, chain, taint):
             # `while TYPE_CHECKING:` body never runs; the header
             # line stays measured (it executes).
             for stmt in node.body:
@@ -1367,8 +1854,18 @@ def _classify_added(
                     child.id for child in ast.walk(generator.target) if isinstance(child, ast.Name)
                 )
             scope = _scope_info("comprehension", [], targets)
-            for child in ast.iter_child_nodes(node):
-                visit(child, [*chain, scope], in_function)
+            # The outermost iterable evaluates in the enclosing
+            # scope (BH23-6: a class-body comprehension's iterable
+            # sees the class namespace; its element/conditions do
+            # not), so visit it without the comprehension scope.
+            if node.generators:
+                outer_iter_chains[id(node.generators[0])] = chain
+            try:
+                for child in ast.iter_child_nodes(node):
+                    visit(child, [*chain, scope], in_function)
+            finally:
+                if node.generators:
+                    outer_iter_chains.pop(id(node.generators[0]), None)
             return
         if isinstance(node, (ast.With, ast.AsyncWith)):
             # Entry-proven like try/class (A22-9): the first body
@@ -1399,6 +1896,20 @@ def _classify_added(
                         prefix = source_lines[first.lineno - 1][: first.col_offset]
                     if "else" in prefix or "finally" in prefix:
                         add_header_body_deferred(suite, first.lineno, first_is_conditional=False)
+        if isinstance(node, ast.comprehension) and id(node) in outer_iter_chains:
+            visit(node.iter, outer_iter_chains[id(node)], in_function)
+            visit(node.target, chain, in_function)
+            for condition in node.ifs:
+                visit(condition, chain, in_function)
+            return
+        if isinstance(node, ast.Match):
+            match_subjects.append(_shape(node.subject))
+            try:
+                for child in ast.iter_child_nodes(node):
+                    visit(child, chain, in_function)
+            finally:
+                match_subjects.pop()
+            return
         for child in ast.iter_child_nodes(node):
             visit(child, chain, in_function)
 
@@ -1455,7 +1966,7 @@ def _classify_added(
         entries = [
             entry
             for entry in deferred
-            if entry[0] == line == entry[2] and entry[6] not in {"handler", "entry-semi", "pattern"}
+            if entry[0] == line == entry[2] and entry[6] not in {"handler", "pattern"}
         ]
         dead_entries = sorted(
             (entry for entry in entries if entry[7]),
@@ -1472,7 +1983,12 @@ def _classify_added(
             kept_dead.append(span)
             dead_constructs.add(entry[9])
             # Packing (BH22-20): a dead region costs one unit per
-            # call it packs, not one per region.
+            # call it packs, not one per region. Call-free lazy
+            # type syntax (``type X = int``, ``def f[T: int]``) is
+            # annotation, not untested behaviour, and pays nothing
+            # (BH23-23); a call inside it still charges.
+            if entry[6] in {"typealias", "pep695"} and entry[10] == 0:
+                continue
             same_line_units.append((line, entry[6], max(1, entry[10])))
         candidates = sorted(
             (entry for entry in entries if not entry[7]),
@@ -1587,34 +2103,46 @@ def _classify_added(
     for group, lines in group_lines.items():
         units = -(-len(lines) // 10)
         meta = group_meta.get(group)
-        if meta is not None and meta[7]:  # provably dead
+        if meta is not None and meta[6] in {"typealias", "pep695"} and meta[10] == 0:
+            units = 0  # call-free lazy type syntax (BH23-23)
+        elif meta is not None and meta[7]:  # provably dead
             units = max(units, min(len(lines), -(-meta[10] // 3)))
         uncovered.update(lines[:units])
         capped.update(lines[units:])
-    # Region signatures per code line (BH22-8).
-    signatures: dict[int, tuple[int, str, int]] = {}
+    # Region signatures per code line (BH22-8/23-7). The innermost
+    # region wins ties (smallest span), so a match case inside a
+    # function signs with the match guard, not the function suite.
+    signatures: dict[int, tuple[int, str, int, str]] = {}
+    _sig_key: dict[int, tuple[int, int, int]] = {}
 
-    def note_signature(line: int, level: int, kind: str, group: int, rank: int) -> None:
-        current = signatures.get(line)
-        if current is None or (level, rank) > (current[0], _sig_rank.get(line, 0)):
-            signatures[line] = (level, kind, group)
-            _sig_rank[line] = rank
+    def note_signature(
+        line: int, level: int, kind: str, group: int, rank: int, span: int, fingerprint: str
+    ) -> None:
+        key = (level, rank, -span)
+        if line not in signatures or key > _sig_key[line]:
+            signatures[line] = (level, kind, group, fingerprint)
+            _sig_key[line] = key
 
-    _sig_rank: dict[int, int] = {}
-    for start, end, level, kind, group in suite_regions:
+    for start, end, level, kind, group, fingerprint in suite_regions:
         for line in range(start, end + 1):
             if line in code_lines:
-                note_signature(line, level, kind, group, 1)
+                note_signature(line, level, kind, group, 1, end - start, fingerprint)
     for entry in deferred:
-        if entry[6] in {"handler", "pattern", "entry-semi"}:
-            continue
         for line in range(entry[0], entry[2] + 1):
             if line in code_lines:
-                note_signature(line, 2 if entry[7] else 1, entry[6], entry[4], 2)
+                note_signature(
+                    line,
+                    2 if entry[7] else 1,
+                    entry[6],
+                    entry[4],
+                    2,
+                    entry[2] - entry[0],
+                    entry[11],
+                )
     for start_line, _sc, end_line, _ec in hard_regions:
         for line in range(start_line, end_line + 1):
             if line in code_lines:
-                note_signature(line, 3, "type-checking", -start_line, 3)
+                note_signature(line, 3, "type-checking", -start_line, 3, end_line - start_line, "")
     possible_arcs, complete_sources = _possible_arcs(tree)
     return _Classification(
         covered=covered,
@@ -1739,8 +2267,12 @@ def evaluate(repo: Path, base_ref: str, head_ref: str, coverage_raw: bytes) -> D
                 base_line = _base_line(hunks.get(path, []), line)
                 if base_line is None or base_line not in base_result.code_lines:
                     continue
-                base_signature = base_result.signatures.get(base_line, (0, "plain", 0))
-                if signature[:2] == base_signature[:2]:
+                base_signature = base_result.signatures.get(base_line, (0, "plain", 0, ""))
+                if (signature[0], signature[1], signature[3]) == (
+                    base_signature[0],
+                    base_signature[1],
+                    base_signature[3],
+                ):
                     continue
                 context_groups.setdefault(signature[2], []).append(line)
             for group_lines in context_groups.values():

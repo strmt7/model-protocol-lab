@@ -6,6 +6,55 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 318, wave-23 repairs 5: fence/discrimination — 2026-12-29)
+
+- BH23-8/15: discrimination identity and hypothesis floor/
+  registry censuses resolve ``__builtins__``, aliases, binding
+  forms, container slots, code-object routes and call-selected
+  settings; settings-object mutation is refused.
+- BH23-16: hostile sdist pax sparse shapes earn named refusals
+  instead of uncaught ``ValueError`` crashes.
+- BH23-19/26: SBOM marker evaluation and shape validation
+  follow PEP 508/440 semantics; duplicate keys refuse and
+  license identifiers round-trip.
+- BH23-25: wheel/tar/gzip container payload channels are
+  censused and refused; stated no-payload residuals remain.
+
+### Fixed (cycle 317, wave-23 repairs 4: diff-gate/canonical — 2026-12-29)
+
+- BH23-6/13: TYPE_CHECKING proof respects class scope and is
+  voided by dynamic mutation.
+- BH23-7/14/23/24: diff-gate context signatures carry guard
+  fingerprints, literal/empty-iterable folding is complete,
+  call-free type regions pay nothing, provably-true
+  ``while``/``else`` is not a complete arc, and entry-semicolon
+  packing is charged.
+- BH23-18/22: PEP 696 ``default_value`` is charged/rendered
+  canonically; the argv census binds comments and type
+  comments via ``comments_sha256``.
+
+### Fixed (cycle 316, wave-23 repairs 3: tool-env egress — 2026-12-29)
+
+- BH23-3/4: CocoIndex and Crawl4AI tool environments strip
+  ambient Hugging Face tokens and force the proven litellm
+  offline/cost-map opt-outs plus Hugging Face telemetry and
+  implicit-token opt-outs, including install-time probes.
+  Claim wording no longer overstates offline behaviour;
+  ccc-to-litellm reachability and the crawl4ai fork remain
+  explicitly unprobed, with the fix reachability-independent.
+
+### Fixed (cycle 315, wave-23 repairs 2: wiring census — 2026-12-29)
+
+- BH23-2/9: the shadow census no longer inherits ``.gitignore``
+  exclusions; importable shadows are refused at any depth in
+  ``.py``/``.pyi``/``.so``/package/``.pth`` shapes.
+- BH23-10/11/27: workflow and config censuses cover
+  ``.yaml``/nested/CRLF/merge-key/anchor shapes, pytest/zizmor/
+  codecov/dependabot and inert residue configs fail-closed.
+- BH23-17: lock pins parse pip-valid spellings, unparseable
+  lock lines refuse, and required tools must be installable
+  in every usage cell.
+
 ### Fixed (cycle 314, wave-23 repairs 1: specials parity — 2026-12-29)
 
 - BH23-1: an ``encoder-decoder`` config whose encoder is absent,

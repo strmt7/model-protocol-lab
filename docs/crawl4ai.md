@@ -91,6 +91,16 @@ profile is used. Headless does not guarantee that an OS security product will
 never display a first-use prompt. The repository does not create firewall
 exceptions or silence security prompts.
 
+Every crawler child process runs with dependency telemetry disabled in its
+environment: `DO_NOT_TRACK=1`, `HF_HUB_DISABLE_TELEMETRY=1` and
+`HF_HUB_DISABLE_IMPLICIT_TOKEN=1`, plus the litellm opt-outs
+`LITELLM_LOCAL_MODEL_COST_MAP=True` and `LITELLM_OFFLINE_MODE=true` (the
+spellings proven to suppress litellm's import-time model-cost-map fetch;
+`LITELLM_TELEMETRY=False` alone does not). Ambient `HF_TOKEN` /
+`HUGGING_FACE_HUB_TOKEN` values are removed from the child environment
+rather than inherited. Crawling itself still contacts the pages it is
+asked to read; these settings cover dependency phone-home, not the crawl.
+
 ## Qualification And Reuse
 
 Run the offline integration contracts without installing or crawling:

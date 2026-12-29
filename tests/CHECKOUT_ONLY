@@ -73,6 +73,10 @@ test_cycle305_diffgate_wave21.py | imports tools.diff_coverage_gate; tools/ is n
 test_cycle306_fence_wave21.py | imports tools.* fence modules; tools/ is not shipped in the sdist
 test_cycle309_diffgate_wave22.py | imports tools.diff_coverage_gate; tools/ is not shipped in the sdist
 test_cycle310_fence_wave22.py | imports tools.artifact_census/artifact_manifest/release_policy; tools/ is not shipped in the sdist
+test_cycle315_wave23_wiring.py | reads .github/, pyproject.toml, tools/ and tests/golden/wiring_snapshot.json via the wiring census; .github/ and tools/ are not shipped in the sdist
+test_cycle316_wave23_egress.py | imports tools.cocoindex_agent_search and tools.crawl4ai_tool; tools/ is not shipped in the sdist
+test_cycle317_wave23_diffgate.py | imports tools.diff_coverage_gate; tools/ is not shipped in the sdist
+test_cycle318_wave23_fence.py | imports tools.artifact_census/artifact_manifest; tools/ is not shipped in the sdist
 test_cycle4.py | imports tests._collect_cache in a spawned interpreter that resolves it through the development install's path entry
 test_cycle41_api_surface_verify.py | verifies surfaces against examples/fixtures.json and the examples/ datasets; examples/ is not shipped in the sdist
 test_cycle43_leak_sweep.py | reads examples/sample-report/results.json; examples/ is not shipped in the sdist

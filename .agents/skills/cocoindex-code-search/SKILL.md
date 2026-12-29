@@ -31,8 +31,12 @@ part of the lab's measurement runtime or training data.
    refreshes the code-only mirror. Successful searches record a local,
    per-checkout receipt with the source/config digests, runtime identity and query hash; an
    installation or index marker alone does not prove search use. This receipt
-   is development evidence, not a proof of complete source review. The wrapper disables usage telemetry
-   and uses CPU embeddings.
+   is development evidence, not a proof of complete source review. The wrapper disables dependency telemetry in every child
+   environment (CocoIndex usage tracking, litellm's model-cost-map fetch via
+   `LITELLM_LOCAL_MODEL_COST_MAP=True`/`LITELLM_OFFLINE_MODE=true`, and the
+   Hugging Face agent-registry fetch via `HF_HUB_DISABLE_TELEMETRY=1`), drops
+   ambient `HF_TOKEN`/`HUGGING_FACE_HUB_TOKEN` instead of inheriting them, and
+   uses CPU embeddings. A first index still downloads the embedding model.
 3. Confirm each relevant candidate with `rg -n` and an exact source
    read. The first-five ranking is a hint, not evidence of completeness
    or correctness. If semantic results miss the target, use bounded

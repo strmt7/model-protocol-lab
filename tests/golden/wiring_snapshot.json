@@ -532,6 +532,8 @@
   ".codecov.yml",
   ".editorconfig",
   ".gitattributes",
+  ".github/CODEOWNERS",
+  ".github/dependabot.yml",
   ".gitleaks.toml",
   ".pre-commit-config.yaml",
   "MANIFEST.in",
@@ -1374,6 +1376,7 @@
     "missing"
    ]
   ],
+  "comments_sha256": "b6fa8d9a286dd6f50871599c07a120aac17b08ff8e1655c0ab03ece45fd0d81f",
   "ifexps": [
    "IfExp(test=Attribute(value=Name(id='diff', ctx=Load()), attr='passes', ctx=Load()), body=Constant(value='pass'), orelse=Constant(value='fail'))",
    "IfExp(test=Attribute(value=Name(id='diff', ctx=Load()), attr='total', ctx=Load()), body=BinOp(left=BinOp(left=Constant(value=100), op=Mult(), right=Attribute(value=Name(id='diff', ctx=Load()), attr='covered', ctx=Load())), op=Div(), right=Attribute(value=Name(id='diff', ctx=Load()), attr='total', ctx=Load())), orelse=Constant(value=None))",
@@ -10659,6 +10662,101 @@
     "e9716f2502fa306c"
    ]
   ],
+  "tests/test_cycle316_wave23_egress.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "a32ce6a5096e3a86"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "b37fb61791ef5f54"
+   ]
+  ],
+  "tests/test_cycle318_wave23_fence.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "2a490ced44aed2f1"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "6bfb51e95d254a03"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "a65b6803e5cb9676"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "033e89885348a750"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "2c3225b28c067a28"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "2ee6dbe9ad82d529"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "439f8f41f6c4064a"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "cdbf729d5a0b1f6b"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "d6595f2eee46f131"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "e4c1ea1e3e4ef729"
+   ],
+   [
+    "type-ignore",
+    [
+     "assignment"
+    ],
+    "38922fe811a9bfb1"
+   ]
+  ],
   "tests/test_cycle32_core_verify.py": [
    [
     ":noqa",
@@ -13401,6 +13499,13 @@
    [
     ":nosec",
     [
+     "B105"
+    ],
+    "046b398dd6fdfc77"
+   ],
+   [
+    ":nosec",
+    [
      "B404"
     ],
     "7d8752c4c7ea34c2"
@@ -13472,6 +13577,20 @@
    ]
   ],
   "tools/crawl4ai_tool.py": [
+   [
+    ":noqa",
+    [
+     "S106"
+    ],
+    "fb8719c44e88a825"
+   ],
+   [
+    ":nosec",
+    [
+     "B106"
+    ],
+    "193a6b7af892651d"
+   ],
    [
     ":nosec",
     [

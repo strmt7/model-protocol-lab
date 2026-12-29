@@ -81,6 +81,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import binascii
 import csv
 import fnmatch
 import hashlib
@@ -139,12 +140,16 @@ _TEST_FILES = (
 )
 
 
+# BH23-16: tarfile's pax sparse parsing raises ValueError (not
+# TarError) on hostile GNU.sparse.* records; a hostile archive
+# must earn a named refusal, never crash the census.
 _ARCHIVE_ERRORS = (
     zipfile.BadZipFile,
     tarfile.TarError,
     EOFError,
     OSError,
     RuntimeError,
+    ValueError,
     zlib.error,
 )
 _GENERATED_LIMIT = 16 * 1024 * 1024
@@ -1063,8 +1068,12 @@ def _wheel_container_findings(wheel: Path) -> list[str]:
         if offset + 46 > eocd_offset or data[offset : offset + 4] != b"PK\x01\x02":
             refuse("central directory does not tile to the EOCD record")
             return findings
+        version_made = int.from_bytes(data[offset + 4 : offset + 6], "little")
+        version_needed = int.from_bytes(data[offset + 6 : offset + 8], "little")
         flags = int.from_bytes(data[offset + 8 : offset + 10], "little")
         method = int.from_bytes(data[offset + 10 : offset + 12], "little")
+        dos_time = int.from_bytes(data[offset + 12 : offset + 14], "little")
+        dos_date = int.from_bytes(data[offset + 14 : offset + 16], "little")
         crc = int.from_bytes(data[offset + 16 : offset + 20], "little")
         comp = int.from_bytes(data[offset + 20 : offset + 24], "little")
         uncomp = int.from_bytes(data[offset + 24 : offset + 28], "little")
@@ -1072,6 +1081,8 @@ def _wheel_container_findings(wheel: Path) -> list[str]:
         extra_len = int.from_bytes(data[offset + 30 : offset + 32], "little")
         comment_len = int.from_bytes(data[offset + 32 : offset + 34], "little")
         disk_start = int.from_bytes(data[offset + 34 : offset + 36], "little")
+        internal_attr = int.from_bytes(data[offset + 36 : offset + 38], "little")
+        external_attr = int.from_bytes(data[offset + 38 : offset + 42], "little")
         local_offset = int.from_bytes(data[offset + 42 : offset + 46], "little")
         end = offset + 46 + name_len + extra_len + comment_len
         if end > eocd_offset:
@@ -1081,6 +1092,26 @@ def _wheel_container_findings(wheel: Path) -> list[str]:
         extra = data[offset + 46 + name_len : offset + 46 + name_len + extra_len]
         if disk_start:
             refuse("central entry claims a non-zero start disk")
+        # BH23-25: bytes outside member content are bound too.
+        # Per-file comments and extra fields are payload channels
+        # the producer never writes; version/internal/DOS fields
+        # must carry producer shapes, not arbitrary payload.
+        if comment_len:
+            refuse(f"central entry for {name!r} carries a per-file comment")
+        if extra_len:
+            refuse(f"central entry for {name!r} carries an extra field")
+        if version_made >> 8 not in (0, 3) or version_made & 0xFF != 20:
+            refuse(f"central entry for {name!r} carries a non-producer version-made-by")
+        if version_needed != 20:
+            refuse(f"central entry for {name!r} carries a non-producer version-needed")
+        if internal_attr:
+            refuse(f"central entry for {name!r} carries internal attributes")
+        if external_attr & 0xFF not in (0, 0x20):
+            refuse(f"central entry for {name!r} carries DOS attribute payload")
+        if not _dos_datetime_valid(dos_time, dos_date):
+            refuse(f"central entry for {name!r} carries an invalid DOS datetime")
+        if method not in (0, 8):
+            refuse(f"central entry for {name!r} carries unsupported method {method}")
         if 0xFFFFFFFF in (comp, uncomp, local_offset) or _zip_extra_has_zip64(extra):
             refuse("carries zip64 sizes or extra fields")
         if flags & 0x0001:
@@ -1096,6 +1127,9 @@ def _wheel_container_findings(wheel: Path) -> list[str]:
                 "comp": comp,
                 "uncomp": uncomp,
                 "local_offset": local_offset,
+                "dos_time": dos_time,
+                "dos_date": dos_date,
+                "version_needed": version_needed,
             }
         )
         offset = end
@@ -1112,8 +1146,11 @@ def _wheel_container_findings(wheel: Path) -> list[str]:
         if offset + 30 > cd_offset or data[offset : offset + 4] != b"PK\x03\x04":
             refuse("local-header region does not tile to the central directory")
             return findings
+        version_needed = int.from_bytes(data[offset + 4 : offset + 6], "little")
         flags = int.from_bytes(data[offset + 6 : offset + 8], "little")
         method = int.from_bytes(data[offset + 8 : offset + 10], "little")
+        dos_time = int.from_bytes(data[offset + 10 : offset + 12], "little")
+        dos_date = int.from_bytes(data[offset + 12 : offset + 14], "little")
         crc = int.from_bytes(data[offset + 14 : offset + 18], "little")
         comp = int.from_bytes(data[offset + 18 : offset + 22], "little")
         uncomp = int.from_bytes(data[offset + 22 : offset + 26], "little")
@@ -1132,8 +1169,47 @@ def _wheel_container_findings(wheel: Path) -> list[str]:
         seen_offsets.add(offset)
         if _zip_extra_has_zip64(extra):
             refuse("carries zip64 extra fields")
-        if name != entry["name"] or method != entry["method"] or flags != entry["flags"]:
+        if extra_len:
+            refuse(f"local header for {name!r} carries an extra field")
+        if (
+            name != entry["name"]
+            or method != entry["method"]
+            or flags != entry["flags"]
+            or dos_time != entry["dos_time"]
+            or dos_date != entry["dos_date"]
+            or version_needed != entry["version_needed"]
+        ):
             refuse(f"local header for {name!r} diverges from its central entry")
+        # BH23-25: the compressed stream must be exactly one
+        # deflate stream (no trailing garbage inside the declared
+        # compressed size) decompressing to the central CRC/size.
+        entry_uncomp = int(entry["uncomp"])
+        if entry_uncomp > _MAX_MEMBER_BYTES:
+            refuse(f"member {name!r} exceeds the member ceiling")
+        elif method == 8:
+            payload = data[header_end : header_end + int(entry["comp"])]
+            decompressor = zlib.decompressobj(-15)
+            try:
+                plain = decompressor.decompress(payload, entry_uncomp + 1)
+                plain += decompressor.flush()
+            except zlib.error:
+                plain = b""
+                refuse(f"member {name!r} deflate stream does not decode")
+            else:
+                if (
+                    not decompressor.eof
+                    or decompressor.unused_data
+                    or len(plain) != entry_uncomp
+                    or binascii.crc32(plain) & 0xFFFFFFFF != int(entry["crc"])
+                ):
+                    refuse(
+                        f"member {name!r} deflate stream carries trailing "
+                        "garbage or diverges from its central entry"
+                    )
+        elif method == 0:
+            payload = data[header_end : header_end + int(entry["comp"])]
+            if binascii.crc32(payload) & 0xFFFFFFFF != int(entry["crc"]):
+                refuse(f"member {name!r} stored data diverges from its central CRC")
         entry_comp = int(entry["comp"])
         if flags & 0x0008:
             # Data descriptor: local CRC/sizes may be zero; the
@@ -1168,6 +1244,16 @@ def _wheel_container_findings(wheel: Path) -> list[str]:
     return findings
 
 
+def _dos_datetime_valid(dos_time: int, dos_date: int) -> bool:
+    """True for a real DOS date/time (1980-2107, BH23-25)."""
+    seconds = (dos_time & 0x1F) * 2
+    minutes = (dos_time >> 5) & 0x3F
+    hours = (dos_time >> 11) & 0x1F
+    day = dos_date & 0x1F
+    month = (dos_date >> 5) & 0x0F
+    return seconds < 60 and minutes < 60 and hours < 24 and 1 <= day <= 31 and 1 <= month <= 12
+
+
 def _zip_extra_has_zip64(extra: bytes) -> bool:
     """True when a zip extra field carries the zip64 block (0x0001)."""
     offset = 0
@@ -1180,6 +1266,98 @@ def _zip_extra_has_zip64(extra: bytes) -> bool:
     return offset != len(extra)
 
 
+_PAX_ALLOWED_KEYS = frozenset(
+    {
+        "path",
+        "linkpath",
+        "size",
+        "mtime",
+        "atime",
+        "ctime",
+        "uid",
+        "gid",
+        "uname",
+        "gname",
+        "hdrcharset",
+    }
+)
+
+
+def _tar_field_clean(field: bytes) -> bool:
+    """NUL-padded printable field: no payload after the terminator."""
+    head, separator, tail = field.partition(b"\0")
+    if separator and any(tail):
+        return False
+    return all(0x20 <= byte != 0x7F for byte in head)
+
+
+def _tar_numeric(field: bytes) -> int | None:
+    """Canonical octal numeric field, or None (BH23-25).
+
+    Base-256 (high-bit) encodings and junk after the terminator
+    are payload channels the producer never writes for the member
+    sizes/ids/times an sdist carries.
+    """
+    if not field or field[0] & 0x80:
+        return None
+    text = field.rstrip(b"\0 ")
+    if not text:
+        return 0  # producer writes all-NUL device fields
+    if any(byte not in b"01234567" for byte in text):
+        return None
+    # Everything after the digits must be terminator padding.
+    if field[len(text) :].strip(b"\0 "):
+        return None
+    return int(text, 8)
+
+
+def _pax_problem(data: bytes) -> str | None:
+    """Refuse pax records outside the producer's key set (BH23-25).
+
+    A pax global/per-member header is a payload channel up to the
+    member ceiling (comment, SCHILY.xattr, GNU.sparse.*); only the
+    keys tarfile's pax writer emits for a regular sdist member
+    are admitted, each once, numerics numeric.
+    """
+    offset = 0
+    seen: set[str] = set()
+    while offset < len(data):
+        space = data.find(b" ", offset)
+        if space < 0:
+            return "tar pax header record is malformed"
+        try:
+            length = int(data[offset:space])
+        except ValueError:
+            return "tar pax header record is malformed"
+        record = data[offset : offset + length]
+        if length < space - offset + 2 or len(record) != length or not record.endswith(b"\n"):
+            return "tar pax header record is malformed"
+        key, separator, value = record[space - offset + 1 : -1].partition(b"=")
+        if not separator:
+            return "tar pax header record is malformed"
+        try:
+            key_text = key.decode("ascii")
+            value_text = value.decode("utf-8")
+        except UnicodeDecodeError:
+            return "tar pax header record is not utf-8"
+        if key_text not in _PAX_ALLOWED_KEYS:
+            return f"tar pax header carries non-producer key {key_text!r}"
+        if key_text in seen:
+            return f"tar pax header repeats key {key_text!r}"
+        seen.add(key_text)
+        if key_text in ("size", "uid", "gid") and not value_text.isdigit():
+            return f"tar pax header {key_text} is not numeric"
+        if key_text in ("mtime", "atime", "ctime"):
+            try:
+                float(value_text)
+            except ValueError:
+                return f"tar pax header {key_text} is not numeric"
+        if key_text in ("path", "linkpath") and ("\n" in value_text or "\0" in value_text):
+            return f"tar pax header {key_text} is malformed"
+        offset += length
+    return None
+
+
 def _tar_trailing_findings(sdist: Path, decompressor: Any) -> list[str]:
     """Exact tar layer: one archive, EOF blocks, zero padding only.
 
@@ -1189,22 +1367,29 @@ def _tar_trailing_findings(sdist: Path, decompressor: Any) -> list[str]:
     ``tar --ignore-zeros`` (BH22-9, the BH21-6 polyglot class one
     layer in). This walks the decompressed stream in 512-byte
     blocks: each header block's checksum must verify, member data
-    is skipped by its declared size (pax/gnu longname headers are
-    ordinary sized members at this layer), the archive must end
-    with at least two zero blocks, and every byte after the first
-    zero block must be zero to a 512-byte boundary. Streaming: the
-    decompressed stream is never materialised whole, and a
-    decompressed-size ceiling refuses zip-bomb shapes by name.
+    is skipped by its declared size, the archive must end with at
+    least two zero blocks, and every byte after the first zero
+    block must be zero to a 512-byte boundary. BH23-25 binds the
+    remaining payload channels: member-data padding is zero,
+    header fields are producer-shaped (ustar magic, canonical
+    octal numerics, NUL-padded printable names, zero device
+    numbers and header pad, no linkname on a regular member),
+    only regular/dir/pax typeflags appear, and pax records carry
+    only producer keys. Streaming: the decompressed stream is
+    never materialised whole (a pax header is capped and held),
+    and a decompressed-size ceiling refuses zip-bomb shapes.
     """
     ceiling = _MAX_MEMBER_BYTES * 8
     buffer = bytearray()
     total = 0
     state = "header"  # header -> data -> header ... -> eof
     data_remaining = 0
+    member_remaining = 0
+    pax_capture: bytearray | None = None
     zero_blocks = 0
 
     def feed(chunk: bytes) -> str | None:
-        nonlocal total, state, data_remaining, zero_blocks
+        nonlocal total, state, data_remaining, member_remaining, pax_capture, zero_blocks
         total += len(chunk)
         if total > ceiling:
             return "decompressed tar exceeds the container ceiling"
@@ -1213,9 +1398,20 @@ def _tar_trailing_findings(sdist: Path, decompressor: Any) -> list[str]:
             block = bytes(buffer[:512])
             del buffer[:512]
             if state == "data":
+                valid = min(512, member_remaining)
+                if any(block[valid:]):
+                    return "tar member data padding is not zero"
+                if pax_capture is not None:
+                    pax_capture.extend(block[:valid])
+                member_remaining -= valid
                 data_remaining -= 512
                 if data_remaining <= 0:
                     state = "header"
+                    if pax_capture is not None:
+                        problem = _pax_problem(bytes(pax_capture))
+                        pax_capture = None
+                        if problem is not None:
+                            return problem
                 continue
             if not any(block):
                 state = "eof"
@@ -1223,8 +1419,6 @@ def _tar_trailing_findings(sdist: Path, decompressor: Any) -> list[str]:
                 continue
             if state == "eof":
                 return "carries a second tar archive or garbage after the tar EOF blocks"
-            # Header block: verify the checksum (field treated as
-            # spaces) and read the size (octal, or base-256).
             stored = block[148:156].split(b"\0", 1)[0].strip()
             try:
                 checksum = int(stored, 8) if stored else -1
@@ -1238,16 +1432,58 @@ def _tar_trailing_findings(sdist: Path, decompressor: Any) -> list[str]:
             )
             if checksum not in (computed, signed):
                 return "tar header checksum does not verify"
-            size_field = block[124:136]
-            if size_field[0] & 0x80:
-                member_size = int.from_bytes(bytes([size_field[0] & 0x7F]) + size_field[1:], "big")
-            else:
-                try:
-                    member_size = int(size_field.split(b"\0", 1)[0].strip() or b"0", 8)
-                except ValueError:
-                    return "tar header size is not octal"
-            if member_size < 0 or member_size > _MAX_MEMBER_BYTES:
+            if block[257:265] != b"ustar\0" + b"00":
+                return "tar header magic is not the producer ustar magic"
+            if any(block[500:512]):
+                return "tar header pad bytes are not zero"
+            typeflag = block[156:157]
+            # Regular/dir/pax, plus the non-regular kinds the
+            # member census names with their target (symlink,
+            # hardlink, device, fifo). Every other typeflag
+            # (global pax, GNU longname/longlink, contiguous,
+            # volume/dump/multivolume) is an unjudged channel.
+            if typeflag not in (b"0", b"\0", b"5", b"x", b"1", b"2", b"3", b"4", b"6"):
+                return f"tar member typeflag {typeflag!r} is not a producer typeflag"
+            for label, field in (
+                ("name", block[0:100]),
+                ("uname", block[265:297]),
+                ("gname", block[297:329]),
+                ("prefix", block[345:500]),
+            ):
+                if not _tar_field_clean(field):
+                    return f"tar header {label} field carries payload"
+            if typeflag not in (b"1", b"2") and any(block[157:257].split(b"\0", 1)[0]):
+                return "tar regular member carries a linkname payload"
+            if not _tar_field_clean(block[157:257]):
+                return "tar header linkname field carries payload"
+            numerics: dict[str, int | None] = {}
+            for label, field in (
+                ("mode", block[100:108]),
+                ("uid", block[108:116]),
+                ("gid", block[116:124]),
+                ("size", block[124:136]),
+                ("mtime", block[136:148]),
+                ("devmajor", block[329:337]),
+                ("devminor", block[337:345]),
+            ):
+                numerics[label] = _tar_numeric(field)
+                if numerics[label] is None:
+                    return f"tar header {label} field is not canonical octal"
+            if typeflag not in (b"3", b"4") and (numerics["devmajor"] or numerics["devminor"]):
+                return "tar header device numbers are not zero"
+            member_size = numerics["size"] or 0
+            if member_size > _MAX_MEMBER_BYTES:
                 return "tar member exceeds the member ceiling"
+            if typeflag == b"x":
+                if member_size > 1024 * 1024:
+                    return "tar pax header exceeds the pax ceiling"
+                pax_capture = bytearray()
+                if member_size == 0:
+                    problem = _pax_problem(b"")
+                    pax_capture = None
+                    if problem is not None:
+                        return problem
+            member_remaining = member_size
             data_remaining = ((member_size + 511) // 512) * 512
             state = "data" if data_remaining else "header"
         return None
@@ -1292,9 +1528,10 @@ def _sdist_container_findings(sdist: Path) -> list[str]:
     try:
         with sdist.open("rb") as handle:
             header = handle.read(10)
-            if len(header) == 10 and header[3] & 0b10110:
+            if len(header) == 10 and header[3] & ~0b01000:
                 return [
-                    f"sdist:container: {sdist.name} gzip header carries extra/comment/crc fields"
+                    f"sdist:container: {sdist.name} gzip header carries "
+                    "extra/comment/crc/ftext fields"
                 ]
             if len(header) == 10 and header[3] & 0b01000:  # FNAME
                 handle.seek(10)

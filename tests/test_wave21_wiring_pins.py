@@ -21,11 +21,14 @@ import ast
 import collections
 import copy
 import hashlib
+import io
 import json
 import pathlib
 import re
 import sys
 import tempfile
+import token
+import tokenize
 import tomllib
 import unittest
 from typing import Any
@@ -999,6 +1002,9 @@ _CONFIG_ALLOW = {
     "MANIFEST.in",
     ".editorconfig",
     ".gitattributes",
+    ".github/dependabot.yml",  # the one reviewed .github config
+    ".github/CODEOWNERS",
+    ".env.example",
 }
 _MARKER_RE = re.compile(
     r"#\s*(?:(ruff|flake8):\s*)?(nosec|noqa|" + "skip" + r"cq)\b[:\s]*([A-Za-z0-9_,\s-]*)"
@@ -1152,6 +1158,38 @@ _CONFIG_NAMES |= {
     "CODEOWNERS",
     "bandit.yml",
     ".bandit.yml",
+    # wave-23 (BH23-11/27): live discovery names + inert residue,
+    # censused fail-closed rather than left golden-only.
+    "pytest.toml",  # pytest >=9, highest precedence (executed)
+    ".pytest.toml",
+    "zizmor.yaml",  # zizmor discovery set (also .github/, below)
+    ".zizmor.yaml",
+    "codecov.json",
+    ".codecov.json",
+    "pyright.toml",
+    ".pyrightconfig.json",
+    ".pre-commit-hooks.yaml",
+    ".pre-commit-hooks.yml",
+    "pre-commit-config.yaml",  # dotless: inert, censused anyway
+    "dependabot.yml",
+    "dependabot.yaml",
+    "codeql-config.yaml",
+    "dependency-review-config.yml",
+    "dependency-review-config.yaml",
+    "actionlint.yml",
+    "actionlint.yaml",
+    "uv.toml",
+    "uv.lock",
+    ".pypirc",
+    ".envrc",
+    ".codecov.yml",
+    ".gitleaks.toml",
+    "mkdocs.yml",
+    ".mkdocs.yml",
+    "MANIFEST.in",
+    ".pre-commit-config.yaml",
+    "requirements.txt",  # dependabot pip would discover at root
+    "constraints.txt",
 }
 _MARKER_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("type-ignore", re.compile(r"#\s*type:" + r"\s*ignore(?:\[([^\]]*)\])?")),
@@ -1291,6 +1329,54 @@ def _resolved_key_id(key: Any) -> Any:
     return ("node", type(key).__name__)
 
 
+_IMPORTABLE_SUFFIXES = (".py", ".pyw", ".pyc", ".pyo", ".pyi", ".so", ".pyd")
+# Script roots: a script run from inside one puts it on sys.path[0]
+# (fuzz/, examples/), and root/tools are the cwd/-m roots. .pth is
+# refused under these (site-packages shape); elsewhere *.pth is
+# model-weight residue and inert in repo positions (BH23-9 proof).
+_SCRIPT_ROOTS = ("", "tools", "fuzz", "examples", "tests", "docs")
+
+
+def _is_importable_name(name: str) -> bool:
+    return name.lower().endswith(_IMPORTABLE_SUFFIXES)
+
+
+def _importable_stem(name: str) -> str:
+    # yaml.cpython-312-x86_64-linux-gnu.so -> yaml; YAML.py -> yaml
+    return name.split(".", 1)[0].lower()
+
+
+def _shadow_stems(lock_names: set[str]) -> set[str]:
+    return (
+        set(sys.stdlib_module_names)
+        | lock_names
+        | {
+            "conftest",
+            "sitecustomize",
+            "usercustomize",
+            "yaml",
+            "coverage",
+            "pytest",
+            "ruff",
+            "mypy",
+            "bandit",
+            "pip",
+            "build",
+            "twine",
+            "mkdocs",
+            "zizmor",
+            "packaging",
+            "hypothesis",
+            "setup",
+            "credentials",
+            "atheris",
+            "codecov",
+            "gitleaks",
+            "actionlint",
+        }
+    )
+
+
 def _config_files(root: pathlib.Path) -> list[str]:
     """Any-depth config census (relative POSIX paths, sorted)."""
     configs = []
@@ -1298,9 +1384,18 @@ def _config_files(root: pathlib.Path) -> list[str]:
         if not path.is_file():
             continue
         rel = path.relative_to(root)
-        if _SKIP_DIRS & set(rel.parts) or ".github" in rel.parts:
-            continue
-        if path.name in _CONFIG_NAMES or path.name == "pyproject.toml" or str(rel) in _CONFIG_ALLOW:
+        if _SKIP_DIRS & set(rel.parts) or rel.parts[:2] == (".github", "workflows"):
+            continue  # workflows are censused by name, separately
+        # BH23-11: .github/ is a live config location (zizmor,
+        # codecov, dependabot); it is censused like everywhere else,
+        # with the reviewed files named in _CONFIG_ALLOW.
+        if (
+            path.name in _CONFIG_NAMES
+            or path.name == "pyproject.toml"
+            or path.name.startswith(".env")
+            or rel.as_posix().endswith(".config/mypy/config")
+            or str(rel) in _CONFIG_ALLOW
+        ):
             configs.append(rel.as_posix())
     return sorted(configs)
 
@@ -1319,9 +1414,12 @@ def _entry_census(root: pathlib.Path, sub: str) -> list[str]:
 
     Complete by construction for the two sys.path roots (repo root
     for ``-m``/cwd imports, tools/ for gate scripts): any new
-    importable name or config file there is a new entry. Exclusions
-    derive from the hash-pinned .gitignore, so hiding a plant
-    requires editing a pinned file.
+    importable name or config file there is a new entry. BH23-2:
+    .gitignore exclusions apply ONLY to non-importable,
+    non-config residue -- the pinned patterns themselves name
+    shadow shapes (``*.py[cod]``, ``secrets*``, ``build/``), so
+    inheriting them for importable/config names punched holes
+    exactly where live shadows sit.
     """
     import fnmatch
 
@@ -1331,7 +1429,12 @@ def _entry_census(root: pathlib.Path, sub: str) -> list[str]:
     for path in sorted(base.iterdir()):
         if path.name in _SKIP_DIRS or path.name in (".git", ".hypothesis"):
             continue
-        if any(fnmatch.fnmatch(path.name, pat) for pat in patterns):
+        if any(fnmatch.fnmatch(path.name, pat) for pat in patterns) and not (
+            _is_importable_name(path.name)
+            or path.name in _CONFIG_NAMES
+            or path.name.startswith(".env")
+            or (path.is_dir() and path.name.lower() in _shadow_stems(set()))
+        ):
             continue
         names.append(path.name + ("/" if path.is_dir() else ""))
     return names
@@ -1352,7 +1455,11 @@ def _config_content(root: pathlib.Path) -> dict[str, str]:
         if (
             path.is_file()
             and path.name.startswith(".")
-            and not any(fnmatch.fnmatch(path.name, pat) for pat in patterns)
+            and (
+                not any(fnmatch.fnmatch(path.name, pat) for pat in patterns)
+                or path.name in _CONFIG_NAMES
+                or path.name.startswith(".env")
+            )
         ):
             targets.add(path)
     for name in ("MANIFEST.in", "mkdocs.yml", "pylock.toml", "requirements-docs.txt"):
@@ -1370,8 +1477,14 @@ def _config_content(root: pathlib.Path) -> dict[str, str]:
     }
 
 
+# BH23-17: pip accepts leading whitespace, spaces around == and
+# inside extras, a BOM, and a continuation before ==; the census
+# must parse every spelling pip does, or the pin is invisible here
+# while live for pip (hash-truth's parse_lock strips whitespace).
 _LOCK_PIN_RE = re.compile(
-    r"^([A-Za-z0-9_.-]+)(?:\[([^\]]*)\])?==([^\s;\\]+)\s*(?:;\s*([^\\]+?))?\s*(?:\\|$)",
+    r"^[ \t\ufeff]*([A-Za-z0-9_.-]+)[ \t]*"
+    r"(?:\[[ \t]*([^\]]*?)[ \t]*\])?[ \t]*(?:\\\n[ \t]*)?"
+    r"==[ \t]*([^\s;\\]+)[ \t]*(?:;[ \t]*([^\\]+?))?[ \t]*(?:\\|$)",
     re.M,
 )
 
@@ -1379,7 +1492,12 @@ _LOCK_PIN_RE = re.compile(
 def _lock_pins(text: str) -> list[list[str]]:
     """[name, extras, version, marker] per pin (BH22-6: marker-bound)."""
     return [
-        [name, extras or "", version, " ".join((marker or "").split())]
+        [
+            name,
+            ",".join(sorted(e.strip() for e in (extras or "").split(",") if e.strip())),
+            version,
+            " ".join((marker or "").split()),
+        ]
         for name, extras, version, marker in _LOCK_PIN_RE.findall(text)
     ]
 
@@ -1412,6 +1530,15 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
     these.
     """
     violations: list[str] = []
+    # BH23-10: GitHub honours .yaml workflows too; the raw layer
+    # censuses the whole workflows directory, not just *.yml, so an
+    # extra evil.yaml (or evil.YML, or a nested file) is refused
+    # golden-independently, not only by the Layer B file census.
+    wf_dir = root / ".github/workflows"
+    if wf_dir.is_dir():
+        for path in sorted(wf_dir.rglob("*")):
+            if path.is_file() and path.relative_to(wf_dir).as_posix() not in _WF_NAMES:
+                violations.append(f"unexpected workflow file: {path.relative_to(root).as_posix()}")
     for path in nonempty_glob(root / ".github/workflows", "*.yml"):
         text = path.read_text(encoding="utf-8")
         keys = _raw_top_keys(text)
@@ -1430,7 +1557,18 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
         if p.is_file() and p.suffix in (".yml", ".yaml")
     ] + [".pre-commit-config.yaml"]
     for rel in yaml_rels:
-        for problem in _scalar_spelling_problems((root / rel).read_text(encoding="utf-8")):
+        # Bytes, not read_text: universal-newline translation hid
+        # CRLF from the spelling check (BH23-10). Strict problems
+        # (merge keys, anchors, aliases, duplicates) are raw-layer
+        # refusals too, not Layer-B-only (BH23-10): a golden regen
+        # must not be able to bless a parse-differential.
+        try:
+            text = (root / rel).read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            violations.append(f"{rel}: unreadable:{exc.__class__.__name__}")
+            continue
+        _doc, problems = _strict_yaml(text)
+        for problem in dict.fromkeys(problems):
             violations.append(f"{rel}: {problem}")
     allowed_configs = set(_CONFIG_ALLOW) | {"pyproject.toml"}
     for rel in _config_files(root):
@@ -1442,39 +1580,87 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
     for lock in nonempty_glob(root / "tools/requirements", "*.txt"):
         for pin in _lock_pins(lock.read_text(encoding="utf-8")):
             lock_names.add(pin[0].lower().replace("-", "_"))
-    shadowable = (
-        set(sys.stdlib_module_names)
-        | lock_names
-        | {
-            "conftest",
-            "sitecustomize",
-            "usercustomize",
-            "yaml",
-            "coverage",
-            "pytest",
-            "ruff",
-            "mypy",
-            "bandit",
-            "pip",
-            "build",
-            "twine",
-            "mkdocs",
-            "zizmor",
-            "packaging",
-            "hypothesis",
-        }
-    )
-    for sub in ("", "tools"):
-        for entry in _entry_census(root, sub):
-            stem = entry.rstrip("/").removesuffix(".py")
-            if entry.endswith(".py") or entry.endswith("/"):
-                if sub == "" and entry.endswith(".py"):
-                    violations.append(f"root module: {entry}")
-                elif stem in shadowable:
-                    violations.append(
-                        f"shadow module: {sub}/{entry}" if sub else f"shadow module: {entry}"
-                    )
-    # Lock markers must be satisfiable somewhere on the matrix.
+    shadowable = _shadow_stems(lock_names)
+    # BH23-2/9: shadow census walks the whole tree and never
+    # inherits .gitignore exclusions. Root carries no importable
+    # file at all (any stem, any importable form incl. .pyc/.pyi/
+    # .so); elsewhere a shadowable stem in any importable form is
+    # refused at any depth (fuzz/examples script roots, tests,
+    # package, tools subdirs), case-insensitively. Package dirs
+    # named for a shadowable stem are refused at script roots and
+    # wherever they carry __init__/__main__ importable forms.
+    for path in sorted(root.rglob("*")):
+        rel_path = path.relative_to(root)
+        if _SKIP_DIRS & set(rel_path.parts) or ".hypothesis" in rel_path.parts:
+            continue
+        if any(part.endswith(".egg-info") for part in rel_path.parts):
+            continue
+        if path.is_dir():
+            if path.name.lower() in shadowable and (
+                len(rel_path.parts) == 1
+                or rel_path.parts[0] in _SCRIPT_ROOTS[1:]
+                and len(rel_path.parts) == 2
+                or any(
+                    (path / f"{stem}{suffix}").is_file()
+                    for stem in ("__init__", "__main__")
+                    for suffix in _IMPORTABLE_SUFFIXES
+                )
+            ):
+                violations.append(f"shadow package: {rel_path.as_posix()}/")
+            continue
+        if not path.is_file():
+            continue
+        name = path.name
+        if name.lower().endswith(".pth"):
+            if len(rel_path.parts) == 1 or rel_path.parts[0] in _SCRIPT_ROOTS[1:]:
+                violations.append(f"pth plant: {rel_path.as_posix()}")
+            continue
+        if not _is_importable_name(name):
+            continue
+        if len(rel_path.parts) == 1:
+            violations.append(f"root module: {name}")
+        elif _importable_stem(name) in shadowable:
+            violations.append(f"shadow module: {rel_path.as_posix()}")
+    # BH23-17: a marker must be satisfiable in a cell where that
+    # lock is actually installed, not merely somewhere on the
+    # matrix (sys_platform=="win32" on dev.txt's ruff was raw-clean
+    # while the linux/3.12 static job silently skipped it). Cells
+    # are (sys_platform, python_version) from the workflows that
+    # install each lock; cocoindex/crawl4ai are local-tool locks
+    # with no workflow cell, so any-cell remains their rule and
+    # Layer B + hash-truth are the compensating controls there.
+    _lock_usage: dict[str, set[tuple[str, str]] | None] = {
+        "dev.txt": {("linux", "3.12")},
+        "audit.txt": {("linux", "3.12")},
+        "fuzz.txt": {("linux", "3.12")},
+        "zizmor.txt": {("linux", "3.12")},
+        "requirements-docs.txt": {("linux", "3.12")},
+        "dev-hf.txt": {
+            ("linux", "3.11"),
+            ("linux", "3.12"),
+            ("linux", "3.13"),
+            ("win32", "3.12"),
+        },
+        "build.txt": {("linux", "3.12"), ("win32", "3.12"), ("darwin", "3.12")},
+        "pip-setuptools.txt": {("linux", "3.12"), ("win32", "3.12"), ("darwin", "3.12")},
+        "pip.txt": {
+            (plat, ver) for plat in ("linux", "win32", "darwin") for ver in ("3.11", "3.12", "3.13")
+        },
+        "cocoindex.txt": None,
+        "crawl4ai.txt": None,
+    }
+    _LOCK_REQUIRED: dict[str, set[str]] = {
+        "dev.txt": {"ruff", "mypy", "pytest", "coverage", "hypothesis", "packaging"},
+        "dev-hf.txt": {"ruff", "mypy", "pytest", "coverage", "hypothesis"},
+        "audit.txt": {"bandit", "pip-audit", "pip"},
+        "zizmor.txt": {"zizmor"},
+        "fuzz.txt": {"atheris"},
+        "build.txt": {"build", "twine"},
+        "requirements-docs.txt": {"mkdocs", "mkdocs-material"},
+        "pip.txt": {"pip"},
+        "pip-setuptools.txt": {"pip", "setuptools"},
+    }
+    # Lock markers must be satisfiable in a usage cell.
     try:
         from packaging.markers import Marker
     except ImportError:
@@ -1485,9 +1671,53 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
         if (root / "requirements-docs.txt").is_file():
             lock_paths.append(root / "requirements-docs.txt")
         for lock in lock_paths:
-            for name, _extras, _version, marker in _lock_pins(lock.read_text(encoding="utf-8")):
+            text = lock.read_text(encoding="utf-8")
+            usage = _lock_usage.get(lock.name)
+            lock_cells = (
+                cells
+                if usage is None
+                else [c for c in cells if (c["sys_platform"], c["python_version"]) in usage]
+            )
+            pins = _lock_pins(text)
+            for name, _extras, _version, marker in pins:
                 if marker and not any(Marker(marker).evaluate(cell) for cell in cells):
                     violations.append(f"{lock.name}: unsatisfiable marker {name} ; {marker}")
+            # Conditional transitive pins legitimately miss every
+            # usage cell (colorama/win32 in dev.txt, executed), so
+            # the usage rule binds the tools each lock exists to
+            # provide: in every usage cell, some pin of that name
+            # must be installable there (grouped, so complementary
+            # version-split pins stay legal).
+            required = _LOCK_REQUIRED.get(lock.name, set())
+            if usage is not None:
+                for tool in sorted(required):
+                    tool_pins = [pin for pin in pins if pin[0].lower().replace("_", "-") == tool]
+                    if not tool_pins:
+                        violations.append(f"{lock.name}: required tool missing {tool}")
+                        continue
+                    for cell in lock_cells:
+                        if not any(
+                            not pin[3] or Marker(pin[3]).evaluate(cell) for pin in tool_pins
+                        ):
+                            violations.append(
+                                f"{lock.name}: required tool {tool} gated out of "
+                                f"{cell['sys_platform']}/py{cell['python_version']}"
+                            )
+            # Any non-comment, non-hash line the pin census cannot
+            # parse is a pip-visible shape this layer cannot see
+            # (options, URL/direct references, editable installs):
+            # refuse it rather than census around it.
+            pin_spans = [m.span() for m in _LOCK_PIN_RE.finditer(text)]
+            offset = 0
+            for line in text.splitlines(keepends=True):
+                stripped = line.strip()
+                start = offset
+                offset += len(line)
+                if not stripped or stripped.startswith("#") or stripped.startswith("--hash"):
+                    continue
+                if any(a <= start < b for a, b in pin_spans):
+                    continue
+                violations.append(f"{lock.name}: unparsed lock line {stripped[:60]!r}")
     return violations
 
 
@@ -1589,14 +1819,18 @@ def _canonical_ast(node: ast.AST) -> str:
     ``ast.dump`` grows fields across CPython versions
     (``type_params`` in 3.12, Constant ``kind`` spellings), so a
     golden regenerated on 3.12 failed 3.11/3.13 CI. Render fields
-    recursively, skipping empty ``type_params`` and ``kind=None``
-    so the census binds structure, not interpreter vintage.
+    recursively, skipping empty ``type_params``, ``kind=None``, and
+    PEP 696 ``default_value=None`` (3.13 type parameters, BH23-18)
+    so the census binds structure, not interpreter vintage. A
+    present ``default_value`` still renders.
     """
     parts = []
     for field, value in ast.iter_fields(node):
         if field == "type_params" and not value:
             continue
         if field == "kind" and value is None:
+            continue
+        if field == "default_value" and value is None:
             continue
         if isinstance(value, list):
             rendered = (
@@ -1616,7 +1850,16 @@ def _canonical_ast(node: ast.AST) -> str:
 
 
 def _argv_census(source: str) -> dict[str, Any]:
-    tree = ast.parse(source)
+    # type_comments=True binds ``# type: ...`` annotation comments
+    # into the AST hash (BH23-22); the comment census below binds
+    # every comment in local_ci.py -- plain comments, shebang, and
+    # encoding cookie included -- which the AST alone cannot see.
+    tree = ast.parse(source, type_comments=True)
+    comments = [
+        [tok.string, " ".join(source.splitlines()[tok.start[0] - 1][: tok.start[1]].split())]
+        for tok in tokenize.generate_tokens(io.StringIO(source).readline)
+        if tok.type == token.COMMENT
+    ]
     seqs: list[list[str]] = []
     for node in ast.walk(tree):
         if isinstance(node, (ast.List, ast.Tuple)):
@@ -1676,6 +1919,9 @@ def _argv_census(source: str) -> dict[str, Any]:
         "ifexps": sorted(ifexps),
         "mutations": sorted(mutations),
         "ast_sha256": hashlib.sha256(_canonical_ast(tree).encode("utf-8")).hexdigest(),
+        "comments_sha256": hashlib.sha256(
+            json.dumps(comments, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        ).hexdigest(),
     }
 
 
@@ -1893,8 +2139,10 @@ def layer_a_violations(docs: dict[str, Any]) -> list[str]:
 
 def _load_docs(root: pathlib.Path) -> dict[str, Any]:
     docs = {}
-    for path in nonempty_glob(root / ".github/workflows", "*.yml"):
-        docs[path.name] = yaml.safe_load(path.read_text(encoding="utf-8"))
+    wf_dir = root / ".github/workflows"
+    for path in sorted(wf_dir.iterdir()):
+        if path.is_file() and path.suffix.lower() in (".yml", ".yaml"):
+            docs[path.name] = yaml.safe_load(path.read_text(encoding="utf-8"))
     return docs
 
 

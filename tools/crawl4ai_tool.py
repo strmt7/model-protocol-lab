@@ -105,16 +105,30 @@ def tool_environment(home: Path) -> dict[str, str]:
     """Return the child process environment for crawler cache root ``home``.
 
     The returned copy includes Playwright and crawler cache settings and
-    applies the integration's telemetry defaults.
+    applies the integration's telemetry defaults. The litellm opt-outs
+    use the spellings proven against litellm 1.114.2 (wave-23 BH23-3):
+    ``LITELLM_TELEMETRY="False"`` alone does not stop its import-time
+    model-cost-map fetch, while ``LITELLM_LOCAL_MODEL_COST_MAP="True"``
+    (exact ``true``; ``"1"`` does not work) and
+    ``LITELLM_OFFLINE_MODE="true"`` do; this closure's
+    ``unclecode-litellm`` fork was not probed, so the variables are set
+    on the chance it honours them and are inert if it does not.
+    Ambient Hugging Face tokens are dropped rather than inherited
+    (BH23-4 lead): nothing in this closure needs one.
     """
     env = dict(os.environ)
+    env.pop("HF_TOKEN", None)
+    env.pop("HUGGING_FACE_HUB_TOKEN", None)
     env.update(
         PLAYWRIGHT_BROWSERS_PATH=str(home / "browsers"),
         CRAWL4_AI_BASE_DIRECTORY=str(home / "data"),
         PYTHONUTF8="1",
         PYTHONNOUSERSITE="1",
         DO_NOT_TRACK="1",
+        LITELLM_LOCAL_MODEL_COST_MAP="True",
+        LITELLM_OFFLINE_MODE="true",
         LITELLM_TELEMETRY="False",
+        HF_HUB_DISABLE_IMPLICIT_TOKEN="1",  # noqa: S106 -- env flag, not a credential  # nosec B106 -- env flag name, not a credential
         HF_HUB_DISABLE_TELEMETRY="1",
         TOKENIZERS_PARALLELISM="false",
     )
