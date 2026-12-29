@@ -13014,6 +13014,27 @@
      "E402"
     ],
     "fee9f2709c05b75c"
+   ],
+   [
+    "type-ignore",
+    [
+     "attr-defined"
+    ],
+    "79302fd619e47a34"
+   ],
+   [
+    "type-ignore",
+    [
+     "attr-defined"
+    ],
+    "7adaaaa14657524f"
+   ],
+   [
+    "type-ignore",
+    [
+     "attr-defined"
+    ],
+    "c250ba11f1d72d42"
    ]
   ],
   "tests/test_w7_marker_census.py": [
@@ -13072,6 +13093,20 @@
     "flake8:noqa",
     [
      "F401"
+    ],
+    "8a331fdde7032f33"
+   ],
+   [
+    "mypy-file",
+    [
+     "disable-error-code=assignment\\n\": \"mypy_disable_error_code\""
+    ],
+    "8a331fdde7032f33"
+   ],
+   [
+    "mypy-file",
+    [
+     "ignore-errors"
     ],
     "8a331fdde7032f33"
    ],

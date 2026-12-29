@@ -6,6 +6,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 311, wave-22 repairs 4: discrimination/pins — 2026-12-28)
+
+- BH22-13/14/24: census identity model — builtin/operator/types
+  aliases, container/class slot paths, helper/conftest scope,
+  registry selection off the settings class/subclass, constant-env
+  admission requires exactly one binding event of any kind.
+- BH22-25: taint sinks derived (any tainted path construction to
+  a non-pure callee), import-time labels, `..` normalization,
+  symlink/tracked-content derivation, identity-resolved dynamic
+  tools imports.
+- BH22-26: marker census case-insensitive, mypy file-directive
+  classes, tokenized comment counting (SELF counted), per-file
+  maps for every tree.
+- D22-6/7: A3 except*/getattr-alias/custom-cause/add-note
+  evasions; fixturefuzz foreign-subclass and stall-boundary
+  discrimination tests. Collections denominator re-derived
+  (widened scope + wiring-pin census exceptions enumerated).
+
 ### Fixed (cycle 310, wave-22 repairs 3: fence — 2026-12-28)
 
 - BH22-9/21/22, B22-5: sdist/wheel container census (second-tar

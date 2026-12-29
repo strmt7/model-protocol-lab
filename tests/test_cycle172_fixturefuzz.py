@@ -225,6 +225,32 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(result.kind, "message_mismatch")
         self.assertFalse(result.conform)
 
+    def test_message_pin_rejects_foreign_subclass_with_pinned_message(self):
+        # D22-7 mutant kill: the message-pin arm's type check
+        # (exact ValueError or lab family) vs isinstance(ValueError).
+        # A foreign subclass whose message CONTAINS the pin must
+        # still mismatch; the codec test above cannot kill the
+        # mutant because its message lacks the pin.
+        def foreign(_text):
+            raise UnicodeEncodeError("utf-8", "x", 0, 1, "lone surrogate in field")
+
+        case = _case(expected="reject", message_pin="lone surrogate")
+        result = _eval(case, parse_json=foreign)
+        self.assertEqual(result.kind, "message_mismatch")
+        self.assertFalse(result.conform)
+
+        # Controls: exact ValueError and a lab family with the
+        # pinned message conform.
+        def exact(_text):
+            raise ValueError("lone surrogate in field")
+
+        self.assertTrue(_eval(case, parse_json=exact).conform)
+
+        def lab(_text):
+            raise InvalidInputError("lone surrogate in field")
+
+        self.assertTrue(_eval(case, parse_json=lab).conform)
+
     def test_message_mismatch_wrong_message(self):
         def wrong(_text):
             raise ValueError("some other problem")

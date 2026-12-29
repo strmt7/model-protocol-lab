@@ -1449,6 +1449,24 @@ class ProgressDeadlineTests(unittest.TestCase):
         with self.assertRaisesRegex(_ProgressStalled, "progress limit"):
             self._run(lambda t: (False, int(t * 100)), progress_limit=5000)
 
+    def test_progress_limit_boundary_and_validation(self) -> None:
+        # D22-7 mutant kills: token == limit is not exceeded
+        # (> not >=); the BH21-6 finite/non-negative/non-bool
+        # validation of progress_limit itself is pinned.
+        token, _elapsed = self._run(
+            lambda t: (t >= 20, 5000 if t < 20 else 5000),
+            progress_limit=5000,
+        )
+        self.assertEqual(token, 5000)
+        with self.assertRaisesRegex(_ProgressStalled, "progress limit"):
+            self._run(lambda t: (False, 5001), progress_limit=5000)
+        for bad in (float("nan"), float("inf"), -1, True, "5000"):
+            with self.subTest(progress_limit=bad), self.assertRaises(ValueError):
+                self._run(lambda t: (True, 1), progress_limit=bad)
+        # Zero is a valid limit: token 0 done passes, token 1 stalls.
+        token, _elapsed = self._run(lambda t: (True, 0), progress_limit=0)
+        self.assertEqual(token, 0)
+
     def test_nonfinite_budgets_refused(self) -> None:
         for kwargs in (
             {"stall_budget": float("nan")},

@@ -8342,6 +8342,10 @@ def _evasive_raises_in_source(
     instance_tainted: set[str] = set()
     throw_names: set[str] = set()
     exec_names: set[str] = {"exec", "eval"}
+    # BH22-13 identity sets, alias-propagated like exec_names.
+    getattr_names: set[str] = {"getattr"}
+    attrgetter_names: set[str] = {"attrgetter"}
+    setattr_names: set[str] = {"setattr"}
     evasive: list[tuple[int, str]] = []
     nodes = list(ast.walk(tree))
     # Constant string env: names bound exactly once to a constant.
@@ -8366,7 +8370,14 @@ def _evasive_raises_in_source(
             if node.attr in tracked or node.attr in reparented or node.attr in tainted:
                 return True
             # BH21-21: e.__class__ constructs the caught type.
-            return node.attr == "__class__" and (
+            if node.attr == "__class__" and (
+                isinstance(node.value, ast.Name) and node.value.id in instance_tainted
+            ):
+                return True
+            # D22-6: except* group members — eg.exceptions[i] is a
+            # caught member instance; constructing/raising it is
+            # not a census-counted form.
+            return node.attr in ("exceptions", "subgroup") and (
                 isinstance(node.value, ast.Name) and node.value.id in instance_tainted
             )
         if isinstance(node, ast.Subscript):
@@ -8387,15 +8398,19 @@ def _evasive_raises_in_source(
                 ):
                     return True
             # args[0] / box[0]: subscript of a tainted container.
-            return bool(isinstance(node.value, ast.Name) and node.value.id in tainted)
+            if isinstance(node.value, ast.Name) and node.value.id in tainted:
+                return True
+            return is_ref(node.value)
         if isinstance(node, ast.Call):
             # type(e) where e is a caught instance (BH21-21).
             if (
                 isinstance(node.func, ast.Name)
                 and node.func.id == "type"
                 and node.args
-                and isinstance(node.args[0], ast.Name)
-                and node.args[0].id in instance_tainted
+                and (
+                    (isinstance(node.args[0], ast.Name) and node.args[0].id in instance_tainted)
+                    or contains_ref(node.args[0])
+                )
             ):
                 return True
             # attrgetter('InvalidInputError')(core) (BH21-21).
@@ -8403,14 +8418,14 @@ def _evasive_raises_in_source(
                 inner = node.func
                 if (
                     isinstance(inner.func, ast.Name)
-                    and inner.func.id == "attrgetter"
+                    and inner.func.id in attrgetter_names
                     and inner.args
                     and _const_str(inner.args[0], string_env) in tracked | reparented
                 ):
                     return True
             return (
                 isinstance(node.func, ast.Name)
-                and node.func.id == "getattr"
+                and node.func.id in getattr_names
                 and len(node.args) >= 2
                 and _const_str(node.args[1], string_env) in tracked | reparented
             )
@@ -8565,6 +8580,26 @@ def _evasive_raises_in_source(
                 if any(contains_ref(base) for base in node.bases) and (node.name not in tainted):
                     tainted.add(node.name)
                     changed = True
+                # D22-6: a custom __cause__/__context__ returning a
+                # tracked instance makes the class itself evasive.
+                for _child in node.body:
+                    _cause_ref = False
+                    if isinstance(_child, (ast.FunctionDef, ast.AsyncFunctionDef)) and (
+                        _child.name in ("__cause__", "__context__")
+                    ):
+                        _cause_ref = any(
+                            contains_ref(_ret.value)
+                            for _ret in ast.walk(_child)
+                            if isinstance(_ret, ast.Return) and _ret.value is not None
+                        )
+                    if isinstance(_child, ast.Assign) and any(
+                        isinstance(_t, ast.Name) and _t.id in ("__cause__", "__context__")
+                        for _t in _child.targets
+                    ):
+                        _cause_ref = contains_ref(_child.value)
+                    if _cause_ref and node.name not in tainted:
+                        tainted.add(node.name)
+                        changed = True
             elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
                 targets = list(node.targets) if isinstance(node, ast.Assign) else [node.target]
                 if node.value is not None and contains_ref(node.value):
@@ -8600,6 +8635,33 @@ def _evasive_raises_in_source(
                         for target in targets:
                             if isinstance(target, ast.Name) and target.id not in exec_names:
                                 exec_names.add(target.id)
+                                changed = True
+                    for _names in (getattr_names, attrgetter_names, setattr_names):
+                        if isinstance(node.value, ast.Name) and node.value.id in _names:
+                            for target in targets:
+                                if isinstance(target, ast.Name) and target.id not in _names:
+                                    _names.add(target.id)
+                                    changed = True
+                    # ga = builtins.getattr / getattr(builtins, 'getattr')
+                    _selected = None
+                    if isinstance(node.value, ast.Attribute) and node.value.attr in (
+                        "getattr",
+                        "exec",
+                        "eval",
+                    ):
+                        _selected = node.value.attr
+                    if (
+                        isinstance(node.value, ast.Call)
+                        and isinstance(node.value.func, ast.Name)
+                        and node.value.func.id in getattr_names
+                        and len(node.value.args) >= 2
+                    ):
+                        _selected = _const_str(node.value.args[1], string_env)
+                    if _selected in ("getattr", "exec", "eval"):
+                        _set = getattr_names if _selected == "getattr" else exec_names
+                        for target in targets:
+                            if isinstance(target, ast.Name) and target.id not in _set:
+                                _set.add(target.id)
                                 changed = True
                     # getattr(module, nonconst) / vars(module)[nonconst]
                     # bound to a name: the member could be tracked.
@@ -8967,7 +9029,7 @@ def _evasive_raises_in_source(
                 or (
                     isinstance(node.func, ast.Call)
                     and isinstance(node.func.func, ast.Name)
-                    and node.func.func.id == "getattr"
+                    and node.func.func.id in getattr_names
                     and len(node.func.args) >= 2
                     and _const_str(node.func.args[1], string_env) in ("throw", "athrow")
                 )
@@ -8987,7 +9049,7 @@ def _evasive_raises_in_source(
                 or (
                     isinstance(node.func, ast.Call)
                     and isinstance(node.func.func, ast.Name)
-                    and node.func.func.id == "getattr"
+                    and node.func.func.id in getattr_names
                     and len(node.func.args) >= 2
                     and _const_str(node.func.args[1], string_env) in ("exec", "eval")
                 )
@@ -9010,8 +9072,27 @@ def _evasive_raises_in_source(
                 evasive.append((node.lineno, "exec/eval may raise a tracked type"))
         elif (
             isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in ("add_note", "append")
+            and any(contains_ref(argument) for argument in node.args)
+            and (
+                node.func.attr == "add_note"
+                or (
+                    isinstance(node.func.value, ast.Attribute)
+                    and node.func.value.attr == "__notes__"
+                )
+            )
+        ):
+            evasive.append((node.lineno, "tracked type in exception note"))
+        elif isinstance(node, ast.Call) and (
+            (isinstance(node.func, ast.Attribute) and node.func.attr == "FunctionType")
+            or (isinstance(node.func, ast.Name) and node.func.id == "FunctionType")
+        ):
+            evasive.append((node.lineno, "dynamic code construction"))
+        elif (
+            isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
-            and node.func.id == "setattr"
+            and node.func.id in setattr_names
             and len(node.args) >= 3
             and _const_str(node.args[1], string_env) is None
             and contains_ref(node.args[2])
@@ -9606,6 +9687,13 @@ class TaxonomyShapeTests(unittest.TestCase):
             "assert False, ValueError('p')",
             "exec(\"raise ValueError('p')\")",
             "eval(\"ValueError('p')\")",
+            # D22-6 plants.
+            "try:\n    pass\nexcept* ValueError as eg:\n    raise type(eg.exceptions[0])('p')",
+            "try:\n    pass\nexcept* ValueError as eg:\n    raise eg.exceptions[0]",
+            "ga = getattr\n_E = ga(core, 'InvalidInputError')\nraise _E('p')",
+            "class C(Exception):\n    @property\n    def __cause__(self):\n"
+            "        return InvalidInputError('p')\nraise C()",
+            "e = RuntimeError()\ne.add_note(str(InvalidInputError))\nraise e",
         ]
         for plant in plants:
             with self.subTest(plant=plant.splitlines()[0]):

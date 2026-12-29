@@ -20,9 +20,10 @@ line suppresses findings across a whole file while matching no
 per-line marker pattern, so without its own classes it would be
 an exclusion the gate cannot see (wave-15 BH15-4).
 
-This file is excluded from its own census: it defines the marker
-patterns as string literals, which the line-based count cannot
-distinguish from markers themselves. It carries no markers.
+BH22-26: counting is tokenized-comment based, so this file is
+counted like every other (its pattern literals are strings, not
+comments); honored case variants and mypy file directives are
+classes; per-file maps cover every tree.
 """
 
 from __future__ import annotations
@@ -37,27 +38,51 @@ from tests._test_conventions import nonempty_rglob
 ROOT = Path(__file__).resolve().parent.parent
 SELF = "tests/test_w7_marker_census.py"
 TREES = ["model_protocol_lab", "tests", "examples", "tools", "fuzz"]
+# BH22-26: case-insensitive — ruff honors uppercase NOQA
+# (executed); uppercase NOSEC / TYPE-IGNORE / RUFF-NOQA are
+# not honored (executed) but counted so form cannot drift.
+_I = re.IGNORECASE
 PATTERNS = {
-    "noqa": re.compile(r"#\s*noqa\b"),
-    "nosec": re.compile(r"#\s*nosec\b"),
-    "type_ignore": re.compile(r"#\s*type:\s*ignore"),
-    "pragma_no_cover": re.compile(r"#\s*pragma:\s*no cover"),
-    "skipcq": re.compile(r"skip" + "cq"),
+    "noqa": re.compile(r"#\s*noqa\b", _I),
+    "nosec": re.compile(r"#\s*nosec\b", _I),
+    "type_ignore": re.compile(r"#\s*type:\s*ignore", _I),
+    "pragma_no_cover": re.compile(r"#\s*pragma:\s*no cover", _I),
+    "skipcq": re.compile(r"skip" + "cq", _I),
     # File-level directives: the bare class excludes the coded
     # form (a colon after noqa), the coded class requires it.
-    "file_noqa_ruff": re.compile(r"#\s*ruff:\s*noqa\b(?!\s*:)"),
-    "file_noqa_ruff_coded": re.compile(r"#\s*ruff:\s*noqa\s*:\s*[A-Z]"),
-    "file_noqa_flake8": re.compile(r"#\s*flake8:\s*noqa\b(?!\s*:)"),
-    "file_noqa_flake8_coded": re.compile(r"#\s*flake8:\s*noqa\s*:\s*[A-Z]"),
+    "file_noqa_ruff": re.compile(r"#\s*ruff:\s*noqa\b(?!\s*:)", _I),
+    "file_noqa_ruff_coded": re.compile(r"#\s*ruff:\s*noqa\s*:\s*[A-Z]", _I),
+    "file_noqa_flake8": re.compile(r"#\s*flake8:\s*noqa\b(?!\s*:)", _I),
+    "file_noqa_flake8_coded": re.compile(r"#\s*flake8:\s*noqa\s*:\s*[A-Z]", _I),
+    # mypy whole-file directives (honored, executed BH22-26).
+    "mypy_ignore_errors": re.compile(r"#\s*mypy:\s*ignore-errors\b", _I),
+    "mypy_disable_error_code": re.compile(r"#\s*mypy:\s*disable-error-code\b", _I),
 }
 
 
 def _count_text(text: str) -> dict[str, int]:
-    """Count marker occurrences in one file's text."""
+    """Count marker occurrences in comments only (BH22-26).
+
+    Tokenized, so marker text inside string literals (plants,
+    pattern definitions in this file) is not counted and SELF
+    needs no exclusion. Unparseable text falls back to line
+    counting (conservative overcount, never silent zero).
+    """
+    import io
+    import tokenize
+
     counts = dict.fromkeys(PATTERNS, 0)
-    for line in text.splitlines():
+    try:
+        comments = [
+            token.string
+            for token in tokenize.generate_tokens(io.StringIO(text).readline)
+            if token.type == tokenize.COMMENT
+        ]
+    except (tokenize.TokenError, SyntaxError, IndentationError):
+        comments = text.splitlines()
+    for comment in comments:
         for name, pat in PATTERNS.items():
-            counts[name] += len(pat.findall(line))
+            counts[name] += len(pat.findall(comment))
     return counts
 
 
@@ -75,8 +100,6 @@ def _count_tree(tree: str) -> tuple[dict[str, int], dict[str, dict[str, int]]]:
         # nothing, and counted this file's own pattern literals
         # (RR-18 follow-up).
         rel = path.relative_to(ROOT).as_posix()
-        if rel == SELF:
-            continue
         counts = _count_text(path.read_text(encoding="utf-8", errors="replace"))
         if any(counts.values()):
             per_file[rel] = counts
@@ -101,23 +124,14 @@ class MarkerCensusTests(unittest.TestCase):
                     "regenerate tests/marker_census.json in the same commit "
                     "that deliberately adds or removes an exclusion",
                 )
-                if tree == "model_protocol_lab":
-                    self.assertEqual(
-                        per_file,
-                        pinned["package_per_file"],
-                        "package marker distribution drifted from the "
-                        "pinned census (see tests/marker_census.json)",
-                    )
-                if tree == "tools":
-                    # BH20-37: tools distribution was count-only, so
-                    # code/reason/placement drift inside tools was
-                    # census-invisible.
-                    self.assertEqual(
-                        per_file,
-                        pinned["tools_per_file"],
-                        "tools marker distribution drifted from the "
-                        "pinned census (see tests/marker_census.json)",
-                    )
+                # BH22-26: per-file for every tree; redistribution
+                # inside tests/examples/fuzz is no longer invisible.
+                self.assertEqual(
+                    per_file,
+                    pinned["per_file"][tree],
+                    f"{tree} marker distribution drifted from the "
+                    "pinned census (see tests/marker_census.json)",
+                )
 
     def test_withdrawn_marker_class_is_zero_everywhere(self):
         """The withdrawn DeepSource marker class stays at zero."""
@@ -139,6 +153,8 @@ class FileLevelDirectiveCensusTests(unittest.TestCase):
     """
 
     SPELLINGS = {
+        "# mypy: ignore-errors\n": "mypy_ignore_errors",
+        "# mypy: disable-error-code=assignment\n": "mypy_disable_error_code",
         "# ruff: noqa\n": "file_noqa_ruff",
         "import os\n# ruff: noqa\n": "file_noqa_ruff",
         '"""Doc."""\n# ruff: noqa\n': "file_noqa_ruff",
@@ -149,7 +165,9 @@ class FileLevelDirectiveCensusTests(unittest.TestCase):
 
     def test_each_spelling_counts_in_its_own_class(self):
         """Every honored spelling is visible to the census."""
-        file_classes = [name for name in PATTERNS if name.startswith("file_noqa")]
+        file_classes = [
+            name for name in PATTERNS if name.startswith("file_noqa") or name.startswith("mypy_")
+        ]
         for text, expected in self.SPELLINGS.items():
             with self.subTest(spelling=text):
                 counts = _count_text(text)
@@ -193,7 +211,7 @@ def _nosec_form_violations(tree: str, text: str) -> list[str]:
     except (tokenize.TokenError, SyntaxError, IndentationError):
         return ["unparseable source"]
     for token in comments:
-        if "nosec" not in token.string:
+        if not re.search(r"#\s*nosec\b", token.string, re.IGNORECASE):
             continue
         if not _NOSEC_FORM.search(token.string):
             violations.append(f"line {token.start[0]}: bare/lowercase nosec")
@@ -212,8 +230,6 @@ class NosecFormTests(unittest.TestCase):
                 if "__pycache__" in path.parts:
                     continue
                 rel = path.relative_to(ROOT).as_posix()
-                if rel == SELF:
-                    continue
                 violations = _nosec_form_violations(
                     tree, path.read_text(encoding="utf-8", errors="replace")
                 )

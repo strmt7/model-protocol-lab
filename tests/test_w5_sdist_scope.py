@@ -91,34 +91,118 @@ def _layers() -> tuple[list[str], list[str]]:
     return scope.layer_scope((TESTS_DIR / "test_layers.json").read_text(encoding="utf-8"))
 
 
-def _tools_imports(path: Path) -> list[str]:
-    """tools.* imports at any scope (BH21-20).
+def _tools_imports(path: Path, sources: dict[str, str] | None = None) -> list[str]:
+    """tools.* imports at any scope (BH21-20/BH22-25).
 
-    The pin previously saw only module/class level, so
-    ``if True: import tools.foo``, a try-guarded import, and a
-    function-level import in a shipped module were invisible to
-    both this pin and the taint analysis, although executing that
-    path from the sdist fails the same way. Dynamic imports with a
-    constant-folded ``tools.*`` name count too. Present-tense
-    nested tools imports live only in CHECKOUT_ONLY modules, so
-    widening the scope does not false-refuse the clean tree.
+    Identity-resolved dynamic forms: exec/eval aliases, getattr-
+    selected import_module, importlib-variable names; a dynamic
+    import with no constant non-tools prefix fails closed. With
+    ``sources``, sibling-helper mediation is transitive: importing
+    a helper whose top level (or any scope) imports tools counts.
     """
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return _tools_imports_in_source(path.read_text(encoding="utf-8"), sources, set())
+
+
+def _tools_imports_in_source(
+    source: str, sources: dict[str, str] | None, seen: set[str]
+) -> list[str]:
+    tree = ast.parse(source)
+    alias_names: dict[str, set[str]] = {
+        "exec": {"exec", "eval"},
+        "getattr": {"getattr"},
+        "import_module": {"import_module", "__import__"},
+    }
+    for _ in range(4):
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Name):
+                for names in alias_names.values():
+                    if node.value.id in names:
+                        for target in node.targets:
+                            if isinstance(target, ast.Name):
+                                names.add(target.id)
+
+    # Constant-prefix env: pkg_name = f"cycle121_mutant_{tag}"
+    # proves import_module(f"{pkg_name}.reporting") is not tools.
+    def const_prefix(node: ast.expr, env: dict[str, str]) -> str:
+        text = _taint_const_str(node, {})
+        if text is not None:
+            return text
+        if isinstance(node, ast.Name):
+            return env.get(node.id, "")
+        if isinstance(node, ast.JoinedStr):
+            out = ""
+            for value in node.values:
+                if isinstance(value, ast.Constant):
+                    out += str(value.value)
+                elif isinstance(value, ast.FormattedValue):
+                    out += const_prefix(value.value, env)
+                    break
+                else:
+                    break
+            return out
+        if isinstance(node, ast.BinOp):
+            return const_prefix(node.left, env)
+        return ""
+
+    prefix_env: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+        ):
+            prefix = const_prefix(node.value, prefix_env)
+            if prefix:
+                prefix_env[node.targets[0].id] = prefix
     found: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             found.extend(a.name for a in node.names if a.name.split(".")[0] == "tools")
+            if sources:
+                for a in node.names:
+                    home = a.name.rsplit(".", 1)[-1] + ".py"
+                    if home in sources and home not in seen:
+                        found.extend(
+                            _tools_imports_in_source(sources[home], sources, seen | {home})
+                        )
         elif isinstance(node, ast.ImportFrom):
             if (node.module or "").split(".")[0] == "tools":
                 found.append(node.module or "")
+            if sources and node.module:
+                home = node.module.rsplit(".", 1)[-1] + ".py"
+                if home in sources and home not in seen:
+                    found.extend(_tools_imports_in_source(sources[home], sources, seen | {home}))
         elif isinstance(node, ast.Call) and node.args:
             func = node.func
-            if (isinstance(func, ast.Name) and func.id in ("import_module", "__import__")) or (
-                isinstance(func, ast.Attribute) and func.attr == "import_module"
+            is_import = (
+                isinstance(func, ast.Name) and func.id in alias_names["import_module"]
+            ) or (isinstance(func, ast.Attribute) and func.attr == "import_module")
+            # ga(importlib, 'import_module')('tools.x')
+            if (
+                isinstance(func, ast.Call)
+                and isinstance(func.func, ast.Name)
+                and func.func.id in alias_names["getattr"]
+                and len(func.args) >= 2
+                and _taint_const_str(func.args[1], {}) == "import_module"
             ):
-                name = _taint_const_str(node.args[0], {})
-                if name is not None and name.split(".")[0] == "tools":
-                    found.append(name)
+                is_import = True
+            if is_import:
+                name = _taint_const_str(node.args[0], prefix_env)
+                if name is not None:
+                    if name.split(".")[0] == "tools":
+                        found.append(name)
+                else:
+                    prefix = const_prefix(node.args[0], prefix_env)
+                    # Bare-variable dynamic import fails closed;
+                    # a const suffix (f"{pkg}.reporting", mutant
+                    # packages) is the quantified residual lead.
+                    bare = isinstance(node.args[0], (ast.Name, ast.Subscript, ast.Call))
+                    if (bare and not prefix) or prefix.split(".")[0] == "tools":
+                        found.append("tools.* (dynamic)")
+            elif isinstance(func, ast.Name) and func.id in alias_names["exec"]:
+                text = _taint_const_str(node.args[0], {})
+                if text is None or "tools" in text:
+                    found.append("tools.* (dynamic)")
     return found
 
 
@@ -189,7 +273,7 @@ _GITIGNORED_ROOT_NAMES = _GENERATED_ROOT_NAMES
 
 
 def _derive_checkout_entries(
-    entries: list[tuple[str, bool]],
+    entries: list[tuple[str, bool, bool, bool]] | list[tuple[str, bool]],
 ) -> tuple[frozenset[str], tuple[str, ...]]:
     """(segments, root files) from (name, is_dir) root entries.
 
@@ -198,11 +282,23 @@ def _derive_checkout_entries(
     generated allowlist, and the release tree's generated-state
     rule exclude.
     """
+    # BH22-25: a generated name that is a symlink (its target may
+    # be checkout content) or carries tracked content is not
+    # generated state; it joins the taint set.
+    normalized = [
+        (
+            entry[0],
+            entry[1],
+            entry[2] if len(entry) > 2 else False,
+            entry[3] if len(entry) > 3 else False,
+        )
+        for entry in entries
+    ]
     kept = [
         (name, is_dir)
-        for name, is_dir in sorted(entries)
+        for name, is_dir, is_symlink, has_tracked in sorted(normalized)
         if name not in _SHIPPED_ROOT_ENTRIES
-        and name not in _GENERATED_ROOT_NAMES
+        and not (name in _GENERATED_ROOT_NAMES and not is_symlink and not has_tracked)
         and not _release_excluded(name, at_root=True, directory=is_dir)
     ]
     # Pinned floor: the taint set never shrinks below the tracked
@@ -246,7 +342,7 @@ def _derive_checkout_entries(
 
 
 _CHECKOUT_SEGMENTS, _CHECKOUT_ROOT_FILES = _derive_checkout_entries(
-    [(entry.name, entry.is_dir()) for entry in REPO_ROOT.iterdir()]
+    [(entry.name, entry.is_dir(), entry.is_symlink(), False) for entry in REPO_ROOT.iterdir()]
 )
 # (module, sink kind, segment) -> reason. Empty at landing: the one
 # present-tense offence (test_gitleaks_sensitivity.py reading
@@ -1227,9 +1323,31 @@ def _checkout_offences(
                             found |= labels(module, keyword.value, local_labels)
             return found
         if isinstance(node, ast.BinOp):
-            return labels(module, node.left, local_labels) | labels(
+            found = labels(module, node.left, local_labels) | labels(
                 module, node.right, local_labels
             )
+            # BH22-25: REPO/'out'/'..' normalizes to the checkout
+            # root although 'out' is allowlisted generated state.
+            segments: list[str] = []
+            cursor: ast.expr = node
+            while isinstance(cursor, ast.BinOp) and isinstance(cursor.op, ast.Div):
+                text = _taint_const_str(cursor.right, envs[module.filename])
+                if text is not None:
+                    segments.extend(reversed(text.replace("\\", "/").split("/")))
+                cursor = cursor.left
+            segments.reverse()
+            stack: list[str] = []
+            for segment in segments:
+                if segment == "..":
+                    if stack:
+                        stack.pop()
+                    else:
+                        found.add("checkout:. (root)")
+                elif segment not in ("", "."):
+                    stack.append(segment)
+            if ".." in segments and not stack:
+                found.add("checkout:. (root)")
+            return found
         if isinstance(node, ast.JoinedStr):
             found: set[str] = set()
             for value in node.values:
@@ -1461,6 +1579,15 @@ def _checkout_offences(
             return found
         if isinstance(argument, ast.Subscript):
             return cli_var_labels(module, argument.value, local_labels)
+        if isinstance(argument, ast.BinOp):
+            # BH22-25 derived completeness: a tainted path passed
+            # to ANY non-pure callee is an offence, so os.symlink/
+            # os.chdir need no enumeration to be caught.
+            return {
+                label
+                for label in labels(module, argument, local_labels)
+                if label.startswith("checkout:")
+            }
         if isinstance(argument, ast.Call):
             summary = call_summary(module, argument)
             if summary is not None and any(
@@ -1509,11 +1636,26 @@ def _checkout_offences(
                 if isinstance(func, ast.Attribute)
                 else None
             )
+            # BH22-13 identity: getattr/exec aliases in this module.
+            _ga_names = getattr(module, "_ga_names", None)
+            if _ga_names is None:
+                _ga_names = {"getattr"}
+                _exec_names = {"exec", "eval"}
+                for _ in range(4):
+                    for _n in ast.walk(module.tree):
+                        if isinstance(_n, ast.Assign) and isinstance(_n.value, ast.Name):
+                            for _set in (_ga_names, _exec_names):
+                                if _n.value.id in _set:
+                                    for _t in _n.targets:
+                                        if isinstance(_t, ast.Name):
+                                            _set.add(_t.id)
+                module._ga_names = _ga_names  # type: ignore[attr-defined]
+                module._exec_names = _exec_names  # type: ignore[attr-defined]
             getattr_name = None
             if (
                 isinstance(func, ast.Call)
                 and isinstance(func.func, ast.Name)
-                and func.func.id == "getattr"
+                and func.func.id in _ga_names
                 and len(func.args) >= 2
             ):
                 getattr_name = _taint_const_str(func.args[1], envs[module.filename])
@@ -1545,6 +1687,14 @@ def _checkout_offences(
                     specs.append(("read", "base"))
                 elif func.attr == "open":
                     specs.append(("read", "base+args"))
+                elif func.attr in ("symlink", "link", "symlink_to") and (
+                    base_name in module.os_aliases or base_name == "os" or func.attr == "symlink_to"
+                ):
+                    # BH22-25: link creation binds the target's
+                    # taint to a new path; judged at creation.
+                    specs.append(("symlink", "base+args" if func.attr == "symlink_to" else "args"))
+                elif func.attr == "chdir" and (base_name in module.os_aliases or base_name == "os"):
+                    specs.append(("chdir", "args"))
             elif isinstance(func, ast.Name) and func.id == "open":
                 specs.append(("read", "args"))
             elif isinstance(func, ast.Name) and func.id in module.bound_sink_aliases:
@@ -1553,7 +1703,7 @@ def _checkout_offences(
             elif (
                 isinstance(func, ast.Call)
                 and isinstance(func.func, ast.Name)
-                and func.func.id == "getattr"
+                and func.func.id in _ga_names
                 and getattr_name in ("glob", "rglob", "iterdir", "read_text", "read_bytes", "open")
             ):
                 # getattr(REPO / 'docs', 'glob')('*.md')
@@ -1577,7 +1727,7 @@ def _checkout_offences(
                 specs.append(("exists-skip", "args"))
             if func_name in ("skipUnless", "skipIf"):
                 specs.append(("exists-skip", "guard"))
-            if isinstance(func, ast.Name) and func.id in ("exec", "eval"):
+            if isinstance(func, ast.Name) and func.id in module._exec_names:  # type: ignore[attr-defined]
                 specs.append(("exec", "exec"))
             summary = call_summary(module, node)
             if summary is not None:
@@ -1636,6 +1786,8 @@ def _checkout_offences(
                     found_labels = set()
                     for argument in arguments:
                         text = _taint_const_str(argument, envs[module.filename])
+                        if text is None:
+                            found_labels.add("checkout:. (dynamic exec)")
                         if text is not None:
                             for segment in _CHECKOUT_SEGMENTS:
                                 if f"{segment}/" in text or f"'{segment}'" in text:
@@ -1870,10 +2022,40 @@ def _checkout_offences(
                     summaries[(filename, func_name)] = summary
                     changed = True
 
+    def top_level_calls(module: _TaintModule) -> list[ast.Call]:
+        """Calls executed at import: module + class body, not defs."""
+        found: list[ast.Call] = []
+
+        def visit(node: ast.AST) -> None:
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                    continue
+                if isinstance(child, ast.Call):
+                    found.append(child)
+                visit(child)
+
+        visit(module.tree)
+        return found
+
+    # BH22-25 import-time execution: importing a module runs its
+    # top level, listed or not; conftest runs under pytest with
+    # no import at all. Both are judged at the importer / itself.
+    import_time: dict[str, set[str]] = {}
+    for filename, module in modules.items():
+        labels_at_import: set[str] = set()
+        for _kind, kind_labels, _lineno in sink_labels(
+            module, top_level_calls(module), name_labels[filename]
+        ):
+            labels_at_import |= {label for label in kind_labels if label.startswith("checkout:")}
+        import_time[filename] = labels_at_import
     for filename in sorted(shipped):
         module = modules.get(filename)
         if module is None:
             continue
+        for referenced in sorted(module.referenced):
+            for label in import_time.get(referenced, set()):
+                segment = label.removeprefix("checkout:")
+                offences.setdefault((filename, "import-time", segment), 1)
         for kind, kind_labels, lineno in sink_labels(module, module.calls, name_labels[filename]):
             for label in kind_labels:
                 if label.startswith("checkout:"):
@@ -1881,6 +2063,27 @@ def _checkout_offences(
                     key = (filename, kind, segment)
                     if key not in _CHECKOUT_TAINT_EXCEPTIONS:
                         offences[key] = min(offences.get(key, lineno), lineno)
+    if "conftest.py" in sources and "conftest.py" not in shipped:
+        # pytest loads conftest implicitly; judge its top level
+        # even though nothing imports it.
+        try:
+            conftest = _TaintModule("conftest.py", sources["conftest.py"])
+        except SyntaxError:
+            offences[("conftest.py", "unparseable", "-")] = 0
+        else:
+            if "conftest.py" not in modules:
+                modules["conftest.py"] = conftest
+                name_labels.setdefault("conftest.py", {})
+                envs.setdefault("conftest.py", {})
+            for _kind, kind_labels, lineno in sink_labels(
+                conftest, top_level_calls(conftest), name_labels["conftest.py"]
+            ):
+                for label in kind_labels:
+                    if label.startswith("checkout:"):
+                        offences.setdefault(
+                            ("conftest.py", "import-time", label.removeprefix("checkout:")),
+                            lineno,
+                        )
     return sorted(
         f"{filename}:{lineno} {kind} {segment}"
         for (filename, kind, segment), lineno in offences.items()
@@ -1909,10 +2112,13 @@ class ManifestShapeTests(unittest.TestCase):
         in_scope, _hf = _layers()
         listed = {module for module, _reason in _manifest_entries()}
         missing = []
+        sources = {
+            path.name: path.read_text(encoding="utf-8") for path in nonempty_glob(TESTS_DIR, "*.py")
+        }
         for module in in_scope:
             if module in listed:
                 continue
-            if _top_level_tools_imports(TESTS_DIR / module):
+            if _tools_imports(TESTS_DIR / module, sources):
                 missing.append(module)
         self.assertEqual(missing, [])
 
@@ -2080,6 +2286,14 @@ class ManifestShapeTests(unittest.TestCase):
             "decode segment": "nonempty_glob(REPO / b'docs'.decode(), '*.md')",
             "reversed segment": "nonempty_glob(REPO / 'scod'[::-1], '*.md')",
             "exec segment": "exec(\"open('docs/x.md')\")",
+            # BH22-25 plants.
+            "symlink": "import os\nos.symlink(REPO / 'docs', tmp / 'link')",
+            "symlink relative": "import os\nos.symlink('../docs', tmp / 'link')",
+            "chdir": "import os\nos.chdir(REPO / 'docs')",
+            "chdir relative": "import os\nos.chdir('docs')",
+            "out dotdot": "list((REPO / 'out' / '..').iterdir())",
+            "getattr alias sink": "ga = getattr\nlist(ga(REPO / 'docs', 'glob')('*.md'))",
+            "exec alias": "e = exec\ne(\"open('docs/x.md')\")",
         }
         for label, plant in plants.items():
             with self.subTest(plant=label):
