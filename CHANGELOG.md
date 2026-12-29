@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 312, wave-22 repairs 5: CI 3.11/3.13 wiring golden — 2026-12-29)
+
+- The local_ci argv census hashed ``ast.dump`` output, whose
+  fields drift across CPython versions (``type_params``), so the
+  golden regenerated on 3.12 failed 3.11/3.13 CI at cycles
+  308-310 (failure identified from the CI unittest-log
+  artifacts). Canonical AST rendering skips empty
+  ``type_params``/``kind=None``; census binds structure.
+
 ### Fixed (cycle 311, wave-22 repairs 4: discrimination/pins — 2026-12-28)
 
 - BH22-13/14/24: census identity model — builtin/operator/types

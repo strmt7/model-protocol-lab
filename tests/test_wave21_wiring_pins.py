@@ -1583,6 +1583,38 @@ def _markers(text: str) -> list[list[Any]]:
     return sorted(out)
 
 
+def _canonical_ast(node: ast.AST) -> str:
+    """Version-stable AST rendering for the wiring golden.
+
+    ``ast.dump`` grows fields across CPython versions
+    (``type_params`` in 3.12, Constant ``kind`` spellings), so a
+    golden regenerated on 3.12 failed 3.11/3.13 CI. Render fields
+    recursively, skipping empty ``type_params`` and ``kind=None``
+    so the census binds structure, not interpreter vintage.
+    """
+    parts = []
+    for field, value in ast.iter_fields(node):
+        if field == "type_params" and not value:
+            continue
+        if field == "kind" and value is None:
+            continue
+        if isinstance(value, list):
+            rendered = (
+                "["
+                + ", ".join(
+                    _canonical_ast(item) if isinstance(item, ast.AST) else repr(item)
+                    for item in value
+                )
+                + "]"
+            )
+        elif isinstance(value, ast.AST):
+            rendered = _canonical_ast(value)
+        else:
+            rendered = repr(value)
+        parts.append(f"{field}={rendered}")
+    return f"{type(node).__name__}({', '.join(parts)})"
+
+
 def _argv_census(source: str) -> dict[str, Any]:
     tree = ast.parse(source)
     seqs: list[list[str]] = []
@@ -1626,7 +1658,7 @@ def _argv_census(source: str) -> dict[str, Any]:
             if consts:
                 calls.append([ast.unparse(node.func), *consts])
         elif isinstance(node, ast.IfExp):
-            ifexps.append(ast.dump(node))
+            ifexps.append(_canonical_ast(node))
         elif isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             for target in targets:
@@ -1643,7 +1675,7 @@ def _argv_census(source: str) -> dict[str, Any]:
         "calls": sorted(calls),
         "ifexps": sorted(ifexps),
         "mutations": sorted(mutations),
-        "ast_sha256": hashlib.sha256(ast.dump(tree).encode("utf-8")).hexdigest(),
+        "ast_sha256": hashlib.sha256(_canonical_ast(tree).encode("utf-8")).hexdigest(),
     }
 
 
