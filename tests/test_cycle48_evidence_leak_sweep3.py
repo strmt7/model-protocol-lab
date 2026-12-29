@@ -408,6 +408,10 @@ def _write_tiny_checkpoint(root: Path):
         BpeTrainer(special_tokens=["[UNK]", "[BOS]", "[EOS]"], vocab_size=64),
     )
     tok.save(str(root / "tokenizer.json"))
+    (root / "tokenizer_config.json").write_text(
+        json.dumps({"tokenizer_class": "PreTrainedTokenizerFast"}),
+        encoding="utf-8",
+    )
     vocab = tok.get_vocab()
 
     from transformers import GPT2Config, GPT2LMHeadModel

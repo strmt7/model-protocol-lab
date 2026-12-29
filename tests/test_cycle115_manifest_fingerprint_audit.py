@@ -177,7 +177,8 @@ class TestBackendSingleHash(unittest.TestCase):
             # Both asset groups re-verified after load with the fingerprints
             # captured during the single hash pass.
             verified = {names for names, _ in verify_calls}
-            self.assertIn(("tokenizer.json",), verified)
+            # BH23-21: tokenizer identity binds config/generation too.
+            self.assertIn(("tokenizer.json", "config.json", "generation_config.json"), verified)
             self.assertTrue(
                 any("model.safetensors" in names for names in verified),
                 f"model weights not re-verified: {verified}",

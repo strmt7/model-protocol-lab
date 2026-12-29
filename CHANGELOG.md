@@ -6,6 +6,31 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 314, wave-23 repairs 1: specials parity — 2026-12-29)
+
+- BH23-1: an ``encoder-decoder`` config whose encoder is absent,
+  null, non-dict, or lacks ``model_type`` now derives the serving
+  default encoder (Bert) and is refused instead of bypassing the
+  tokenizer-class allowlist.
+- BH23-5: GPT2 admission requires a BPE ``tokenizer.json`` with
+  the complete byte alphabet; declared Llama requires BPE;
+  derived/forced Llama is refused, matching serving encode
+  behaviour instead of destroying it. Synthetic fixtures now
+  declare ``PreTrainedTokenizerFast`` where a WordLevel tokenizer
+  is intended.
+- BH23-12: undeclared truncation/padding sides inherit the
+  ``tokenizer.json`` direction; declared sides still win.
+- BH23-20: malformed derivation surfaces fail closed
+  (``auto_map`` shape, list/dict ``model_type``/``model_name``,
+  known-config construction mirrored from transformers).
+- BH23-21: ``config.json``, ``generation_config.json`` and
+  ``tekken.json`` are bound into tokenizer fingerprints;
+  directory-form assets are refused rather than excluded.
+  Fingerprint values change for checkpoints carrying
+  ``config.json`` (intended identity change).
+- Template conformance reports a genuinely absent template
+  without first admitting the tokenizer for encoding.
+
 ### Changed (cycle 313, dependency window #70-#77 — 2026-12-29)
 
 - Landed by execution under the standing conditional order:

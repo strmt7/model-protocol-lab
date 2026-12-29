@@ -232,6 +232,9 @@ def _write_checkpoint(root: Path) -> Path:
         BpeTrainer(special_tokens=["[UNK]", "[BOS]", "[EOS]"], vocab_size=64),
     )
     tok.save(str(root / "tokenizer.json"))
+    (root / "tokenizer_config.json").write_text(
+        json.dumps({"tokenizer_class": "PreTrainedTokenizerFast"}), encoding="utf-8"
+    )
     return root
 
 

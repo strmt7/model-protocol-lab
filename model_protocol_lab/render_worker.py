@@ -46,6 +46,7 @@ the operator's terminal.
 from __future__ import annotations
 
 import contextlib
+import copy
 import json
 import math
 import os
@@ -423,7 +424,11 @@ def _added_token_specs(value: Any) -> list[AddedTokenSpec]:
 
 
 def _declared_tokenizer_attrs(
-    config: dict[str, Any], map_doc: dict[str, Any] | None, *, map_is_read: bool
+    config: dict[str, Any],
+    map_doc: dict[str, Any] | None,
+    *,
+    map_is_read: bool,
+    tokenizer_doc: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Declared tokenizer attributes (BH21-5, C21-4, snapshot leads).
 
@@ -455,13 +460,27 @@ def _declared_tokenizer_attrs(
             merged[key] = config[key]
         if map_is_read and map_doc is not None and key in map_doc:
             merged[key] = map_doc[key]
+    # BH23-12: an undeclared side inherits tokenizer.json's
+    # truncation/padding section direction in serving; defaulting
+    # to "right" and plumbing it unconditionally overwrote a Left
+    # direction the bare load had already inherited. A declared
+    # side (config, then map) still wins below.
+    inherited: dict[str, str] = {}
+    if type(tokenizer_doc) is dict:
+        for key, section in (
+            ("padding_side", "padding"),
+            ("truncation_side", "truncation"),
+        ):
+            value = tokenizer_doc.get(section)
+            if type(value) is dict and value.get("direction") in ("Left", "Right"):
+                inherited[key] = str(value["direction"]).lower()
     out: dict[str, Any] = {
         "split_special_tokens": False,
         # B105 false positive: boolean flags, not credentials.
         "add_bos_token": False,  # nosec B105 -- boolean flag, not a credential
         "add_eos_token": False,  # nosec B105 -- boolean flag, not a credential
-        "padding_side": "right",
-        "truncation_side": "right",
+        "padding_side": inherited.get("padding_side", "right"),
+        "truncation_side": inherited.get("truncation_side", "right"),
         "model_max_length": None,
         "add_prefix_space": False,
         "add_bos_eos_declared": False,
@@ -498,7 +517,11 @@ def _declared_tokenizer_attrs(
 #: tokenize=False, encode add_special_tokens=False/default),
 #: execute-verified on WordLevel and byte-BPE fixtures (BH21-10).
 #: GPT2 classes are conditional: with split_special_tokens or
-#: add_prefix_space declared, serving's slow conversion diverges.
+#: add_prefix_space declared, serving's slow conversion diverges,
+#: and BH23-5 conditions GPT2 on a complete-byte BPE model and
+#: Llama on a BPE model (derived Llama refused outright) -- the
+#: Llama names stay in the allowlist set but are checked first in
+#: validate_tokenizer_class.
 _TOKENIZER_CLASS_ALLOWLIST = frozenset(
     {
         "PreTrainedTokenizer",
@@ -509,12 +532,54 @@ _TOKENIZER_CLASS_ALLOWLIST = frozenset(
     }
 )
 _TOKENIZER_CLASS_CONDITIONAL = frozenset({"GPT2Tokenizer", "GPT2TokenizerFast"})
+_TOKENIZER_CLASS_LLAMA = frozenset({"LlamaTokenizer", "LlamaTokenizerFast"})
+
+
+def _byte_level_alphabet() -> frozenset[str]:
+    """The 256 byte-level BPE alphabet characters (GPT2's bytes_to_unicode)."""
+    printable = (
+        list(range(ord("!"), ord("~") + 1))
+        + list(range(ord("¡"), ord("¬") + 1))
+        + list(range(ord("®"), ord("ÿ") + 1))
+    )
+    chars = printable[:]
+    extra = 0
+    for byte in range(256):
+        if byte not in printable:
+            printable.append(byte)
+            chars.append(256 + extra)
+            extra += 1
+    return frozenset(chr(char) for char in chars)
+
+
+_BYTE_LEVEL_ALPHABET = _byte_level_alphabet()
+
+
+def _auto_map_shape_ok(value: Any) -> bool:
+    """Whether an ``auto_map`` AutoTokenizer value survives serving (BH23-20).
+
+    Serving subscripts the value for its slow/fast entries and
+    iterates each entry as a dotted path: a list needs at least
+    two entries, each a string or null, not both null (``[]``,
+    ``["x"]``, ``[None, None]``, ``[123, None]`` all serving-fail);
+    a bare string and null are accepted verbatim.
+    """
+    if value is None or type(value) is str:
+        return True
+    if type(value) is not list or len(value) < 2:
+        return False
+    slow, fast = value[0], value[1]
+    return all(entry is None or type(entry) is str for entry in (slow, fast)) and not (
+        slow is None and fast is None
+    )
 
 
 def validate_tokenizer_class(
     config_doc: dict[str, Any] | None,
     declared: DeclaredSpecials,
     model_config_doc: dict[str, Any] | None,
+    *,
+    tokenizer_doc: dict[str, Any] | None = None,
 ) -> None:
     """Fail closed on an effective tokenizer class the lab cannot reproduce.
 
@@ -545,17 +610,56 @@ def validate_tokenizer_class(
     surface that could derive a class fails closed. Doctor-path
     only: the generation backend's raw tokenizer policy does not
     consult tokenizer_class and its model_type gate is gpt2/llama.
+
+    BH23-1/5/20 (execute-verified, transformers 5.27.1): serving
+    mirrors the *constructed* config, not the literal document --
+    an ``encoder-decoder`` config with no encoder ``model_type``
+    defaults its encoder to BertConfig and loads BertTokenizer,
+    and a config whose construction itself fails (gemma4_assistant
+    validation, gemma3n_vision/timm_wrapper's missing timm) fails
+    the serving tokenizer load even behind an allowlisted class,
+    so construction is mirrored here. GPT2/Llama classes convert
+    tokenizer.json through a slow-tokenizer reconstruction that
+    destroys encode on a non-BPE model (WordLevel/Unigram encD
+    ``[]`` vs the lab's ``[3, 4]``): a declared GPT2 needs a BPE
+    model with the complete byte alphabet (an incomplete-byte BPE
+    still diverges on unknown text), a declared Llama needs BPE,
+    and a *derived/forced* Llama (idefics/idefics2) diverges on
+    every fixture shape probed, complete-byte BPE included, so it
+    is refused outright. ``tokenizer_doc`` is the checkpoint's
+    tokenizer.json document; without it the BPE condition is
+    unprovable and GPT2/Llama fail closed.
     """
 
     def refuse() -> NoReturn:
         raise StackUnavailableError("special_tokens_unplumbable")
 
-    def check_declared(name: str) -> None:
+    def tokenizer_model() -> dict[str, Any]:
+        if type(tokenizer_doc) is dict:
+            model = tokenizer_doc.get("model")
+            if type(model) is dict:
+                return model
+        return {}
+
+    def check_declared(name: str, *, derived: bool = False) -> None:
+        if name in _TOKENIZER_CLASS_LLAMA:
+            # Declared Llama on a BPE tokenizer.json loads as the
+            # lab's own TokenizersBackend in serving; derived
+            # Llama reconstructs and diverges (BH23-5).
+            if derived or tokenizer_model().get("type") != "BPE":
+                refuse()
+            return
         if name in _TOKENIZER_CLASS_ALLOWLIST:
             return
         if name in _TOKENIZER_CLASS_CONDITIONAL and not (
             declared.split_special_tokens or declared.add_prefix_space
         ):
+            model = tokenizer_model()
+            vocab = model.get("vocab")
+            if model.get("type") != "BPE" or type(vocab) is not dict:
+                refuse()
+            if not _BYTE_LEVEL_ALPHABET.issubset(vocab):
+                refuse()
             return
         refuse()
 
@@ -563,7 +667,7 @@ def validate_tokenizer_class(
         # A derived TokenizersBackend is the lab's own bare load.
         if name in ("TokenizersBackend", "PythonBackend"):
             return
-        check_declared(name)
+        check_declared(name, derived=True)
 
     config = config_doc if type(config_doc) is dict else {}
     model_config = model_config_doc if type(model_config_doc) is dict else {}
@@ -571,8 +675,9 @@ def validate_tokenizer_class(
     tok_class = config.get("tokenizer_class")
     if tok_present and tok_class is not None and type(tok_class) is not str:
         refuse()
-    # auto_map: a malformed value serving-fails (.get on a string);
-    # a dict without AutoTokenizer, or no auto_map, leaves the
+    # auto_map: a malformed value serving-fails (.get on a string,
+    # subscripting a short/non-string entry list -- BH23-20); a
+    # dict without AutoTokenizer, or no auto_map, leaves the
     # mismatch override below active, exactly as serving.
     auto_map: Any = None
     if "auto_map" in config:
@@ -583,11 +688,31 @@ def validate_tokenizer_class(
             auto_map = raw_auto
         else:
             refuse()
+        if not _auto_map_shape_ok(auto_map):
+            refuse()
     cfg_class = model_config.get("tokenizer_class")
     hub = tok_class or cfg_class
     if hub is not None and type(hub) is not str:
         refuse()
+    # BH23-20: a list/dict model_type is unhashable in serving's
+    # registry lookup on every path (allowlisted and empty-string
+    # declarations included); a list/dict model_name is hashed
+    # only when a declared class meets a non-empty string
+    # model_type (the mismatch check), and is inert otherwise.
+    model_type_raw = model_config.get("model_type")
+    if type(model_type_raw) in (list, dict):
+        refuse()
+    if (
+        hub
+        and type(model_type_raw) is str
+        and model_type_raw
+        and type(model_config.get("model_name")) in (list, dict)
+    ):
+        refuse()
     try:
+        from transformers.models.auto.configuration_auto import (
+            CONFIG_MAPPING,
+        )
         from transformers.models.auto.tokenization_auto import (
             MODELS_WITH_INCORRECT_HUB_TOKENIZER_CLASS,
             TOKENIZER_MAPPING_NAMES,
@@ -606,6 +731,23 @@ def validate_tokenizer_class(
         return
     model_type = model_config.get("model_type")
     registered = TOKENIZER_MAPPING_NAMES.get(model_type) if type(model_type) is str else None
+    # BH23-20: serving constructs the model config before loading
+    # the tokenizer, so a config.json whose construction fails
+    # outside serving's own fallback (validation, a missing
+    # optional dependency, a malformed encoder sub-config) fails
+    # the serving load on every path, allowlisted declaration
+    # included. Mirror that construction for known model_types,
+    # including serving's ValueError/OSError fallback to a generic
+    # config (an encoder sub-config with a null/unknown model_type
+    # takes that fallback and derives TokenizersBackend); an
+    # unknown/absent model_type is not constructed there either.
+    if type(model_type) is str and model_type in CONFIG_MAPPING:
+        try:
+            CONFIG_MAPPING[model_type].from_dict(copy.deepcopy(model_config))
+        except (ValueError, OSError):
+            pass
+        except Exception:  # noqa: BLE001 -- construction failure is serving's
+            refuse()
     if (
         auto_map is None
         and hub
@@ -641,15 +783,28 @@ def validate_tokenizer_class(
     if model_config_doc is None:
         return
     # model_type derivation (encoder-decoder derives from its
-    # encoder sub-config, as serving does).
+    # encoder sub-config, as serving does). BH23-1: serving
+    # constructs the EncoderDecoderConfig, whose default encoder
+    # is BertConfig -- an absent/null/empty/architectures-only
+    # encoder (or a decoder-only document) therefore derives
+    # BertTokenizer, not the literal document's silence. An
+    # encoder explicitly declaring a null model_type derives
+    # TokenizersBackend in serving and passes.
     deriving: dict[str, Any] = model_config
     if model_type == "encoder-decoder" or (
         registered is None and type(model_config.get("encoder")) is dict
     ):
         encoder = model_config.get("encoder")
-        deriving = encoder if type(encoder) is dict else {}
+        if model_type == "encoder-decoder" and (
+            type(encoder) is not dict or "model_type" not in encoder
+        ):
+            deriving = {"model_type": "bert"}
+        else:
+            deriving = encoder if type(encoder) is dict else {}
         model_type = deriving.get("model_type")
         registered = TOKENIZER_MAPPING_NAMES.get(model_type) if type(model_type) is str else None
+        if model_type is None and "model_type" in deriving:
+            return
     if "model_type" in deriving and (model_type is None or type(model_type) in (list, dict)):
         refuse()
     if type(model_type) is not str or not model_type:
@@ -790,6 +945,8 @@ def declared_specials_from_docs(
     config_doc: dict[str, Any] | None,
     map_doc: dict[str, Any] | None,
     added_doc: dict[str, Any] | None = None,
+    *,
+    tokenizer_doc: dict[str, Any] | None = None,
 ) -> DeclaredSpecials:
     """Resolve declared specials from the declaration documents.
 
@@ -1038,7 +1195,10 @@ def declared_specials_from_docs(
         named_specs=named_specs,
         extra_specs=extra_specs,
         **_declared_tokenizer_attrs(
-            config, map_doc if map_is_read else None, map_is_read=map_is_read
+            config,
+            map_doc if map_is_read else None,
+            map_is_read=map_is_read,
+            tokenizer_doc=tokenizer_doc,
         ),
     )
 

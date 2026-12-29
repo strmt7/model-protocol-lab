@@ -40,6 +40,8 @@ brief's assumptions and the actual code -- no real bug was found):
 
 from __future__ import annotations
 
+import contextlib
+import copy
 import hashlib
 import importlib
 import json
@@ -296,6 +298,15 @@ def oracle_examine_model(
     specials: dict[str, int] = {}
     added_tokens = _o_added_tokens(tokenizer_doc)
     try:
+        # BH23-20: a known model_type whose config document cannot be
+        # constructed by transformers' own config class is a deep-check
+        # failure (serving derivation would fail the same way), except
+        # ValueError/OSError shapes serving tolerates.
+        from transformers import CONFIG_MAPPING
+
+        if model_type in CONFIG_MAPPING:
+            with contextlib.suppress(ValueError, OSError):
+                CONFIG_MAPPING[model_type].from_dict(copy.deepcopy(config))
         tokenizer = _o_load_tokenizer(root)
         vocab_size = len(tokenizer.get_vocab())  # type: ignore[union-attr]
         specials = _o_specials(tokenizer)
@@ -652,6 +663,7 @@ def _write_checkpoint(
     root.mkdir(parents=True, exist_ok=True)
     _write_json(root / "config.json", config)
     _write_wordlevel_tokenizer(root)
+    _write_json(root / "tokenizer_config.json", {"tokenizer_class": "PreTrainedTokenizerFast"})
     if weights in ("valid", "truncated", "bad-magic"):
         _write_safetensors_file(root / "model.safetensors", weights)
     elif weights == "sharded":
@@ -1187,6 +1199,7 @@ class WeightHeadersCheckTests(unittest.TestCase):
         root.mkdir(parents=True, exist_ok=True)
         _write_json(root / "config.json", {"model_type": "gpt2"})
         _write_wordlevel_tokenizer(root)
+        _write_json(root / "tokenizer_config.json", {"tokenizer_class": "PreTrainedTokenizerFast"})
         (root / filename).write_bytes(payload)
         if filename != "model.safetensors":
             _write_json(

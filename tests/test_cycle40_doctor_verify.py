@@ -114,6 +114,7 @@ def _write_checkpoint(
     root.mkdir(parents=True, exist_ok=True)
     _write_json(root / "config.json", {"model_type": "gpt2"} if config is None else config)
     _write_wordlevel_tokenizer(root, extra_specials=extra_specials)
+    _write_json(root / "tokenizer_config.json", {"tokenizer_class": "PreTrainedTokenizerFast"})
     _write_valid_safetensors(root / "model.safetensors")
     for name, data in (raw_files or {}).items():
         (root / name).write_bytes(data)
@@ -1256,6 +1257,7 @@ class TemplateConformanceTests(_TmpTestCase, unittest.TestCase):
         finds no template.
         """
         root = self.ckpt()
+        (root / "tokenizer_config.json").unlink()
         result = doctor_mod.template_conformance(root, *self._formats_cases())
         self.assertEqual(result["status"], "no_template_declared")
         self.assertEqual(result["detail"], "no_chat_template_declared")
@@ -1279,7 +1281,8 @@ class TemplateConformanceTests(_TmpTestCase, unittest.TestCase):
         )
         for config, status, detail in cases:
             with self.subTest(config=config):
-                root = self.ckpt(raw_files={"tokenizer_config.json": json.dumps(config).encode()})
+                declared = {"tokenizer_class": "PreTrainedTokenizerFast", **config}
+                root = self.ckpt(raw_files={"tokenizer_config.json": json.dumps(declared).encode()})
                 result = doctor_mod.template_conformance(root, *self._formats_cases())
                 self.assertEqual(result["status"], status)
                 self.assertEqual(result["detail"], detail)
@@ -1288,7 +1291,12 @@ class TemplateConformanceTests(_TmpTestCase, unittest.TestCase):
         """Test oversized template unavailable."""
         root = self.ckpt(
             raw_files={
-                "tokenizer_config.json": json.dumps({"chat_template": "x" * 1_000_001}).encode()
+                "tokenizer_config.json": json.dumps(
+                    {
+                        "tokenizer_class": "PreTrainedTokenizerFast",
+                        "chat_template": "x" * 1_000_001,
+                    }
+                ).encode()
             }
         )
         result = doctor_mod.template_conformance(root, *self._formats_cases())
@@ -1300,7 +1308,11 @@ class TemplateConformanceTests(_TmpTestCase, unittest.TestCase):
         """Test happy path structure."""
         template = "{% for m in messages %}{{ m['role'] }}: {{ m['content'] }}\n{% endfor %}"
         root = self.ckpt(
-            raw_files={"tokenizer_config.json": json.dumps({"chat_template": template}).encode()}
+            raw_files={
+                "tokenizer_config.json": json.dumps(
+                    {"tokenizer_class": "PreTrainedTokenizerFast", "chat_template": template}
+                ).encode()
+            }
         )
         formats, cases = self._formats_cases()
         result = doctor_mod.template_conformance(root, formats, cases)

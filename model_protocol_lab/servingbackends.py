@@ -3932,8 +3932,16 @@ _TOKENIZER_ASSETS = (
     # A standalone chat template changes what serving renders, so
     # the tokenizer fingerprint must cover it (BH17-31).
     "chat_template.jinja",
+    # BH23-21: config.json determines the effective tokenizer
+    # class (BH22-1), generation_config.json carries the declared
+    # EOS union, and tekken.json is the Mistral-common tokenizer
+    # where that stack is installed; differing only there must
+    # not collide.
+    "config.json",
+    "generation_config.json",
     "merges.txt",
     "special_tokens_map.json",
+    "tekken.json",
     "tokenizer.json",
     "tokenizer.model",
     "tokenizer_config.json",
@@ -3965,7 +3973,15 @@ def _tokenizer_fingerprint(model_dir: Path) -> str:
     """
     from .backends import _manifest
 
-    present = tuple(name for name in _TOKENIZER_ASSETS if (model_dir / name).is_file())
+    # BH23-21: presence is exists-or-symlink, matching the HF
+    # declaration census -- a directory-form asset is included
+    # and refused by the manifest machinery instead of silently
+    # excluded from the fingerprint.
+    present = tuple(
+        name
+        for name in _TOKENIZER_ASSETS
+        if (model_dir / name).exists() or (model_dir / name).is_symlink()
+    )
     manifest = _manifest(model_dir, present) if present else []
     manifest = [*manifest, *_additional_chat_template_records(model_dir)]
     return "sha256:" + sha256_hex(canonical_json(manifest).encode("utf-8"))

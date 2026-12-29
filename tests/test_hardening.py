@@ -1176,6 +1176,10 @@ class RenderRobustnessTests(unittest.TestCase):
             from tests.test_adapter_integration import build_tiny_gpt2
 
             build_tiny_gpt2(root)
+            (root / "tokenizer_config.json").write_text(
+                json.dumps({"tokenizer_class": "PreTrainedTokenizerFast"}),
+                encoding="utf-8",
+            )
             with patch("socket.socket", BlockedSocket):
                 report = examine_model(root)
                 self.assertEqual(report["verdict"], "ok")

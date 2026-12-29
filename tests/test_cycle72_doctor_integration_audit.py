@@ -94,12 +94,18 @@ def _healthy(
         (root / "model.safetensors").write_bytes(_valid_safetensors_bytes())
     if tokenizer:
         _write_loadable_tokenizer(root)
+        (root / "tokenizer_config.json").write_text(
+            json.dumps({"tokenizer_class": "PreTrainedTokenizerFast"}), encoding="utf-8"
+        )
     return root
 
 
 def _write_sharded_layout(root: Path, shards: dict[str, bytes]) -> None:
     """Sharded (index.json) layout with caller-controlled shard payloads."""
     _write_config(root, {"model_type": "gpt2"})
+    (root / "tokenizer_config.json").write_text(
+        json.dumps({"tokenizer_class": "PreTrainedTokenizerFast"}), encoding="utf-8"
+    )
     index = {
         "metadata": {},
         "weight_map": {f"tensor{i}": name for i, name in enumerate(shards)},

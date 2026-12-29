@@ -263,6 +263,11 @@ def _tokenizer_declaration_names(root: Path) -> tuple[str, ...]:
     identity agree on what "the tokenizer" is (BH22-12). A
     symlinked asset is included here and refused by _member when
     the manifest is built, as serving's fingerprint refuses it.
+    BH23-21: config.json (it determines the effective tokenizer
+    class, BH22-1), generation_config.json (the declared EOS
+    union), and tekken.json (the Mistral-common tokenizer where
+    that stack is installed) are bound too -- two checkpoints
+    differing only there must not share a tokenizer fingerprint.
     """
     return tuple(
         name
@@ -275,6 +280,9 @@ def _tokenizer_declaration_names(root: Path) -> tuple[str, ...]:
             "merges.txt",
             "vocab.txt",
             "tokenizer.model",
+            "config.json",
+            "generation_config.json",
+            "tekken.json",
         )
         if (root / name).exists() or (root / name).is_symlink()
     )
@@ -1551,7 +1559,8 @@ class LocalHFBackend:
                 )
             ):
                 raise StackUnavailableError("unsupported_model_configuration")
-            token_model = _read_json(_member(root, "tokenizer.json")).get("model")
+            _tokenizer_doc = _read_json(_member(root, "tokenizer.json"))
+            token_model = _tokenizer_doc.get("model")
             if type(token_model) is not dict:
                 raise StackUnavailableError("invalid_tokenizer")
             if token_model.get("dropout") not in (None, 0, 0.0):
@@ -1615,7 +1624,9 @@ class LocalHFBackend:
             _decoder_declared = _config_doc is not None and "added_tokens_decoder" in _config_doc
             _map_doc = None if _decoder_declared else _declaration_doc("special_tokens_map.json")
             _added_doc = None if _decoder_declared else _declaration_doc("added_tokens.json")
-            declared = declared_specials_from_docs(_config_doc, _map_doc, _added_doc)
+            declared = declared_specials_from_docs(
+                _config_doc, _map_doc, _added_doc, tokenizer_doc=_tokenizer_doc
+            )
             declared_roles = declared.roles
             from .render_worker import tokenizer_ctor_kwargs
 

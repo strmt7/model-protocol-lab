@@ -58,6 +58,9 @@ def write_model_dir(
         (root / "tokenizer.json").write_text(
             json.dumps({"model": tokenizer_model}), encoding="utf-8"
         )
+    (root / "tokenizer_config.json").write_text(
+        json.dumps({"tokenizer_class": "PreTrainedTokenizerFast"}), encoding="utf-8"
+    )
     if adapter:
         (root / "adapter_config.json").write_text("{}", encoding="utf-8")
     return root

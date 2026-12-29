@@ -198,6 +198,9 @@ def make_synthetic_checkpoint(
     if weights:
         write_minimal_safetensors(root / "model.safetensors")
     write_word_tokenizer(root, words or [f"tok{i}" for i in range(16)])
+    (root / "tokenizer_config.json").write_text(
+        json.dumps({"tokenizer_class": "PreTrainedTokenizerFast"}), encoding="utf-8"
+    )
     return root
 
 

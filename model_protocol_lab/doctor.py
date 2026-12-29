@@ -142,20 +142,32 @@ def _resolve_declared_specials(root: Path) -> DeclaredSpecials:
     the map and ``added_tokens.json`` entirely, so neither is even
     read then (BH18-1, BH19-16).
     """
+    # BH23-5/12: tokenizer.json's model type/vocab and its
+    # truncation/padding directions decide GPT2/Llama admission
+    # and the undeclared sides. Read tolerantly: an absent or
+    # unreadable tokenizer.json is the tokenizer load's own
+    # failure to report, and admission fails closed without the
+    # document rather than guessing a model type.
+    try:
+        tokenizer_doc: dict[str, Any] | None = _read_json(_member(root, "tokenizer.json"))
+    except Exception:  # noqa: BLE001 -- load path reports this failure
+        tokenizer_doc = None
     config_doc = _optional_json_doc(root, "tokenizer_config.json")
     if config_doc is not None and "added_tokens_decoder" in config_doc:
-        declared = declared_specials_from_docs(config_doc, None)
+        declared = declared_specials_from_docs(config_doc, None, tokenizer_doc=tokenizer_doc)
     else:
         map_doc = _optional_json_doc(root, "special_tokens_map.json")
         added_doc = _optional_json_doc(root, "added_tokens.json")
-        declared = declared_specials_from_docs(config_doc, map_doc, added_doc)
+        declared = declared_specials_from_docs(
+            config_doc, map_doc, added_doc, tokenizer_doc=tokenizer_doc
+        )
     # BH21-10/BH22-1: doctor-path only (see validate_tokenizer_class).
     # config.json is a derivation surface for the effective class,
     # so it is read with the same member discipline; absent is
     # None (serving derives TokenizersBackend), present-but-invalid
     # fails closed instead of guessing a derivation.
     model_config_doc = _optional_json_doc(root, "config.json")
-    validate_tokenizer_class(config_doc, declared, model_config_doc)
+    validate_tokenizer_class(config_doc, declared, model_config_doc, tokenizer_doc=tokenizer_doc)
     return declared
 
 
@@ -1183,8 +1195,6 @@ def template_conformance(
         root = _directory(model_path)
         try:
             template, detail = _resolve_chat_template(root)
-            declared = _resolve_declared_specials(root)
-            roles, extra = declared.roles, declared.extra
         except ValueError as exc:
             # A present-but-invalid declaration surface fails closed
             # (BH17-27); it is not "no template declared".
@@ -1194,9 +1204,22 @@ def template_conformance(
                 "diffs": [],
             }
         if template is None:
+            # BH23-5: template absence is knowable without admitting
+            # the tokenizer for encoding; a derived class that would
+            # destroy encode does not turn "no template" into
+            # "unavailable" when there is nothing to render.
             if detail == "no_chat_template_declared":
                 return {"status": "no_template_declared", "detail": detail, "diffs": []}
             return {"status": "unavailable", "detail": detail, "diffs": []}
+        try:
+            declared = _resolve_declared_specials(root)
+            roles, extra = declared.roles, declared.extra
+        except ValueError as exc:
+            return {
+                "status": "unavailable",
+                "detail": _loader_failure_code(exc),
+                "diffs": [],
+            }
         # Firewall: static AST scan before the template reaches any Jinja
         # compiler. A denied template is never rendered (fail closed).
         from .template_audit import scan_template_ast

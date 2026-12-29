@@ -619,6 +619,9 @@ class SyntheticCheckpointMixin:
         tok.decoder = _BLDec()
         tok.add_special_tokens(["<|eos|>"])
         tok.save(str(root / "tokenizer.json"))
+        (root / "tokenizer_config.json").write_text(
+            json.dumps({"tokenizer_class": "PreTrainedTokenizerFast"}), encoding="utf-8"
+        )
 
         (root / "config.json").write_text(
             json.dumps(

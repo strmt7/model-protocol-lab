@@ -149,14 +149,11 @@ class ConfigJsonDerivationTests(_Mixin):
             "MistralTokenizer",
         ):
             with self.subTest(value=value):
-                # LlamaTokenizerFast is allowlisted; it must pass.
+                # BH23-5: LlamaTokenizerFast is allowlisted only on
+                # a BPE tokenizer.json; this WordLevel fixture is
+                # refused like the unlisted names.
                 files = {**_config(tokenizer_class=None), "config.json": {"tokenizer_class": value}}
-                if value == "LlamaTokenizerFast":
-                    self.assertEqual(
-                        self.build(files).encode("hello", add_special_tokens=False), [3]
-                    )
-                else:
-                    self.assert_refused(files)
+                self.assert_refused(files)
 
     def test_incorrect_hub_class_override_refused(self) -> None:
         self.assert_refused(
@@ -176,8 +173,11 @@ class ConfigJsonDerivationTests(_Mixin):
         )
 
     def test_gpt2_derivation_conditional(self) -> None:
-        tok = self.build({**_config(tokenizer_class=None), "config.json": {"model_type": "gpt2"}})
-        self.assertEqual(tok.encode("hello", add_special_tokens=False), [3])
+        # BH23-5: derived GPT2 on this WordLevel fixture is
+        # refused (complete-byte BPE control in cycle 314 tests).
+        self.assert_refused(
+            {**_config(tokenizer_class=None), "config.json": {"model_type": "gpt2"}}
+        )
         self.assert_refused(
             {
                 **_config(tokenizer_class=None, split_special_tokens=True),

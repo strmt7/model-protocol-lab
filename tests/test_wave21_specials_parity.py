@@ -163,14 +163,21 @@ class TokenizerClassTests(_Mixin):
             "PreTrainedTokenizer",
             "PreTrainedTokenizerFast",
             "MistralTokenizerFast",
+        ):
+            with self.subTest(name=name):
+                tok = self.build(_config(tokenizer_class=name))
+                self.assertEqual(tok.encode("hello", add_special_tokens=False), [3])
+        # BH23-5: GPT2/Llama on this WordLevel fixture diverge in
+        # serving (conversion destroys encode) and are refused;
+        # their BPE controls live in test_cycle314_wave23_specials.
+        for name in (
             "LlamaTokenizer",
             "LlamaTokenizerFast",
             "GPT2Tokenizer",
             "GPT2TokenizerFast",
         ):
             with self.subTest(name=name):
-                tok = self.build(_config(tokenizer_class=name))
-                self.assertEqual(tok.encode("hello", add_special_tokens=False), [3])
+                self.assert_refused(_config(tokenizer_class=name))
 
     def test_unlisted_classes_refused(self) -> None:
         for name in (
