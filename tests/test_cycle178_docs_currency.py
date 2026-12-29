@@ -477,7 +477,7 @@ class MovementReviewDocsCoherenceTests(unittest.TestCase):
         self.assertNotIn("no existing complete `tools/local_ci.py`", handover)
         self.assertIn("Current-state pointer (updated 2026-12-24)", handover)
         release_notes = self._doc("docs/RELEASE_NOTES_0.2.0.md")
-        self.assertIn("litellm 1.113.4", release_notes)
+        self.assertIn("litellm 1.114.2", release_notes)
         self.assertNotIn("litellm 1.112.2; see", release_notes)
         self.assertIn("dependency window #59-#69", CHANGELOG)
         self.assertIn("Retrospective follow-up recorded in cycle 287", CHANGELOG)

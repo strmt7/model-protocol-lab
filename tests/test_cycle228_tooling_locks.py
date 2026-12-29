@@ -109,12 +109,12 @@ class TestCrawl4aiLock(unittest.TestCase):
     def test_top_level_pins_present(self) -> None:
         """Purpose: Pin the reviewed top-level packages
         Inputs: Lock entries
-        Outputs: Crawl4AI 0.9.5 and Playwright 1.66.0 entries.
+        Outputs: Crawl4AI 0.9.5 and Playwright 1.66.1 entries.
         """
         self.assertEqual(len(_entry(self.entries, "Crawl4AI")), 1)
         self.assertEqual(_entry(self.entries, "Crawl4AI")[0][0].lower(), "crawl4ai==0.9.5")
         self.assertEqual(len(_entry(self.entries, "playwright")), 1)
-        self.assertEqual(_entry(self.entries, "playwright")[0][0], "playwright==1.66.0")
+        self.assertEqual(_entry(self.entries, "playwright")[0][0], "playwright==1.66.1")
         self.assertEqual(len(_entry(self.entries, "playwright")[0][1]), 9)
         # The closure is far larger than the two top-level packages.
         self.assertGreater(len(self.entries), 90)

@@ -6,6 +6,30 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (cycle 313, dependency window #70-#77 — 2026-12-29)
+
+- Landed by execution under the standing conditional order:
+  ruff-pre-commit/ruff 0.17.8 (coupled dev/dev-hf/pylock/
+  pyproject/pre-commit pins), codeql-action v4.39.7,
+  upload-pages-artifact v5.0.1, docs lock (backrefs 8.3.3,
+  mkdocs-material 9.8.3, platformdirs 4.16.0,
+  pymdown-extensions 14.0.1, PyYAML 6.0.5, urllib3 2.8.1),
+  huggingface-hub 2.8.0 (dev-hf/cocoindex/crawl4ai),
+  cuda-pathfinder 1.10.1 (dev-hf/cocoindex; the one clean
+  torch-runtime item), litellm 1.114.2 + cachetools 7.3.6
+  (new closure pin, cocoindex), playwright 1.66.1 +
+  soupsieve 4.1.6 (crawl4ai; header corrected to pin truth
+  crawl4ai==0.9.5), typer 0.29.5 (cocoindex only). Hash-truth
+  manifest refreshed in the same push (231 releases).
+- Closed unforced with resolver evidence: the other 15
+  torch-runtime items (torch 2.16.0 / cuda-toolkit 13.2.2
+  exact pins; sympy 1.14.0 caps mpmath<1.4), cocoindex 1.4.0
+  (pinned cocoindex-code 0.2.44 caps cocoindex<1.1;
+  cocoindex-code 0.2.45 exists as the unblock path, a tool
+  qualification cycle), typer 0.29.5 in dev-hf (pydantic
+  absent). Pillow GHSA-rr9w-vmjp-9cg9 still has no patched
+  release (13.0.0 latest) and stands open.
+
 ### Fixed (cycle 312, wave-22 repairs 5: CI 3.11/3.13 wiring golden — 2026-12-29)
 
 - The local_ci argv census hashed ``ast.dump`` output, whose

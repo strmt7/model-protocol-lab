@@ -132,7 +132,7 @@ version decision. The headline additions:
   duty.
 - **Dependency fixes.** At the time of that fix the CocoIndex lock
   pinned filelock 4.2.9 and litellm 1.108.4 (historical figures: the
-  lock has since moved to filelock 4.3.2 and litellm 1.113.4; see
+  lock has since moved to filelock 4.3.2 and litellm 1.114.2; see
   `CHANGELOG.md`). The verified lock cleared the 13 previously
   recorded filelock Dependabot alerts. The separate dev-hf dependency
   update and its resolver limits remain documented in the security

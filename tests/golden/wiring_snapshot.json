@@ -92,7 +92,7 @@
    "# run metadata for the CodeQL action": 1,
    "# triaged like any other CI signal; they do not gate ci.yml.": 1,
    "# upload results to code scanning": 1,
-   "# v4.39.6": 2,
+   "# v4.39.7": 2,
    "# v7.0.1": 1
   },
   ".github/workflows/dependency-review.yml": {
@@ -174,8 +174,7 @@
    "# steps and verification evidence live in the cycle-236 report": 1,
    "# the log; it is a console notice, not a build warning, and": 1,
    "# upload-pages-artifact publishes the site artifact": 1,
-   "# v5.0.0": 1,
-   "# v5.0.1": 1,
+   "# v5.0.1": 2,
    "# v7.0.1": 1,
    "# v7.1.0": 1,
    "# would be inherited by every job, present and future (cycle 215,": 1,
@@ -401,7 +400,7 @@
    "# the autonomous push pipeline), and there are no signed releases yet": 1,
    "# upload the SARIF results": 1,
    "# v2.6.0": 1,
-   "# v4.39.6": 1,
+   "# v4.39.7": 1,
    "# v7.0.1": 1
   },
   ".github/workflows/smoke.yml": {
@@ -523,11 +522,11 @@
   ".github/PULL_REQUEST_TEMPLATE.md": "985b0b7a8560a42dca764e0044eeba462e379e862270b3966ecf489c2ab008bc",
   ".gitignore": "2de8d7d099324a17b2d858bc234473a741eeb900a8ac351faecb876a8cd76b2f",
   ".gitleaks.toml": "e7a4429e2d339ee3233167bb9f281cb6d792c831e5351254bfd7bbdd0f9d2fdb",
-  ".pre-commit-config.yaml": "8d8c0b2c0495adc0abb54c4dd5b37cdc67beb74ef582daead1ca3552f3a1532a",
+  ".pre-commit-config.yaml": "e803f119de501a83e69288d4a2b98a7b07a8ab76947b46ae4583359be631d464",
   "MANIFEST.in": "1e8a733cf698b6230ba91ab3cb05ebe8454c54fe19b165eda3c7d3dda6b7836c",
   "mkdocs.yml": "78bc47a119f5668c08c5174eb41b837f8d3b6197cc513fa7fe834f010557a38e",
-  "pylock.toml": "3ec6d7a06eb840f836ac16010571686b34f3c59b3482945a7d6f5f508aa26fdf",
-  "requirements-docs.txt": "b63ed256cb0eac38563af82bd6756e6df16b9ba3a606015bb52c99fa8148acb3"
+  "pylock.toml": "ca36d8e723994b7d43d2f83dedf64c0c24763f9a0d8e1464107865289db0d051",
+  "requirements-docs.txt": "f120d2a8968244bfa631aa032a9592f0f71faaa1139e5e638dcfb4c8a5ad4e97"
  },
  "configs": [
   ".codecov.yml",
@@ -2306,6 +2305,12 @@
     ""
    ],
    [
+    "cachetools",
+    "",
+    "7.3.6",
+    ""
+   ],
+   [
     "certifi",
     "",
     "2026.11.20",
@@ -2368,7 +2373,7 @@
    [
     "cuda-pathfinder",
     "",
-    "1.9.1",
+    "1.10.1",
     ""
    ],
    [
@@ -2458,7 +2463,7 @@
    [
     "huggingface_hub",
     "",
-    "2.7.0",
+    "2.8.0",
     ""
    ],
    [
@@ -2524,7 +2529,7 @@
    [
     "litellm",
     "",
-    "1.113.4",
+    "1.114.2",
     ""
    ],
    [
@@ -2980,7 +2985,7 @@
    [
     "typer",
     "",
-    "0.29.3",
+    "0.29.5",
     ""
    ],
    [
@@ -3258,7 +3263,7 @@
    [
     "huggingface_hub",
     "",
-    "2.7.0",
+    "2.8.0",
     ""
    ],
    [
@@ -3408,7 +3413,7 @@
    [
     "playwright",
     "",
-    "1.66.0",
+    "1.66.1",
     ""
    ],
    [
@@ -3558,7 +3563,7 @@
    [
     "soupsieve",
     "",
-    "4.1.5",
+    "4.1.6",
     ""
    ],
    [
@@ -3680,7 +3685,7 @@
    [
     "cuda-pathfinder",
     "",
-    "1.9.1",
+    "1.10.1",
     ""
    ],
    [
@@ -3728,7 +3733,7 @@
    [
     "huggingface_hub",
     "",
-    "2.7.0",
+    "2.8.0",
     ""
    ],
    [
@@ -3968,7 +3973,7 @@
    [
     "ruff",
     "",
-    "0.17.7",
+    "0.17.8",
     ""
    ],
    [
@@ -4138,7 +4143,7 @@
    [
     "ruff",
     "",
-    "0.17.7",
+    "0.17.8",
     ""
    ],
    [
@@ -4194,7 +4199,7 @@
    [
     "backrefs",
     "",
-    "8.3.2",
+    "8.3.3",
     ""
    ],
    [
@@ -4272,7 +4277,7 @@
    [
     "mkdocs-material",
     "",
-    "9.8.2",
+    "9.8.3",
     ""
    ],
    [
@@ -4302,7 +4307,7 @@
    [
     "platformdirs",
     "",
-    "4.14.10",
+    "4.16.0",
     ""
    ],
    [
@@ -4314,7 +4319,7 @@
    [
     "pymdown-extensions",
     "",
-    "14.0",
+    "14.0.1",
     ""
    ],
    [
@@ -4326,7 +4331,7 @@
    [
     "PyYAML",
     "",
-    "6.0.4",
+    "6.0.5",
     ""
    ],
    [
@@ -4350,7 +4355,7 @@
    [
     "urllib3",
     "",
-    "2.8.0",
+    "2.8.1",
     ""
    ],
    [
@@ -13694,7 +13699,7 @@
    "name": "model-protocol-lab",
    "optional-dependencies": {
     "dev": [
-     "ruff>=0.17.7",
+     "ruff>=0.17.8",
      "mypy>=2.4.1",
      "coverage>=7.17.0",
      "hypothesis>=6.170.14",
@@ -17517,7 +17522,7 @@
                 ],
                 [
                  "str",
-                 "github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3"
+                 "github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c"
                 ]
                ],
                [
@@ -17553,7 +17558,7 @@
                 ],
                 [
                  "str",
-                 "github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3"
+                 "github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c"
                 ]
                ]
               ]
@@ -18187,7 +18192,7 @@
                 ],
                 [
                  "str",
-                 "actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9"
+                 "actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf"
                 ]
                ],
                [
@@ -21818,7 +21823,7 @@
                 ],
                 [
                  "str",
-                 "github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3"
+                 "github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c"
                 ]
                ],
                [
@@ -23536,7 +23541,7 @@
           ],
           [
            "str",
-           "v0.17.7"
+           "v0.17.8"
           ]
          ]
         ]

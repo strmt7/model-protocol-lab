@@ -604,8 +604,8 @@ _STEPORDER: dict[str, Any] = {
     ],
     "codeql.yml:analyze": [
         [None, "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", None],
-        [None, "github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3", None],
-        [None, "github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3", None],
+        [None, "github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c", None],
+        [None, "github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c", None],
     ],
     "dependency-review.yml:review": [
         [None, "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", None],
@@ -617,7 +617,7 @@ _STEPORDER: dict[str, Any] = {
         [None, None, "python -m pip install --require-hashes -r tools/requirements/pip.txt"],
         [None, None, "python -m pip install --require-hashes -r requirements-docs.txt"],
         [None, None, "mkdocs build --strict"],
-        [None, "actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9", None],
+        [None, "actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf", None],
     ],
     "docs.yml:deploy": [
         [None, "actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346", None]
@@ -848,7 +848,7 @@ _STEPORDER: dict[str, Any] = {
     "scorecard.yml:analysis": [
         [None, "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", None],
         [None, "ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5", None],
-        [None, "github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3", None],
+        [None, "github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c", None],
     ],
     "smoke.yml:smoke": [
         [None, "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", None],
