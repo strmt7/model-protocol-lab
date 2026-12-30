@@ -295,20 +295,28 @@ def _additional_chat_template_entries(
 
     BH21-22: the backend identity must bind every declaration asset;
     these named templates change what serving renders. Mirrors
-    servingbackends' records (symlinked directory/template or a
-    non-directory fails closed; non-.jinja entries ignored; absent
-    directory yields nothing, so existing fingerprints are unchanged).
+    doctor's ``_additional_chat_templates`` (BH24-22): a symlinked
+    directory/template fails closed, but a non-directory container
+    and non-regular ``*.jinja`` entries (a directory or FIFO named
+    ``default.jinja``) are ignored exactly as doctor and serving
+    ignore them, so identity stays available where measurement
+    succeeds; non-.jinja entries ignored; absent directory yields
+    nothing, so existing fingerprints are unchanged.
     """
     directory = root / "additional_chat_templates"
     if not directory.exists() and not directory.is_symlink():
         return
-    if directory.is_symlink() or not directory.is_dir():
+    if directory.is_symlink():
         raise StackUnavailableError("missing_or_unsafe_asset")
+    if not directory.is_dir():
+        return
     for entry in sorted(directory.iterdir(), key=lambda item: item.name):
         if not entry.name.endswith(".jinja"):
             continue
-        if entry.is_symlink() or not entry.is_file():
+        if entry.is_symlink():
             raise StackUnavailableError("missing_or_unsafe_asset")
+        if not entry.is_file():
+            continue
         fd = _open_regular_read(entry)
         try:
             before = os.fstat(fd)
@@ -1778,6 +1786,15 @@ class LocalHFBackend:
             raise RuntimeError("local_hf_extra_not_installed") from None
         except Exception:  # noqa: BLE001 -- init must fail closed on any dependency error
             self._model = self._tokenizer = None
+            raise RuntimeError("local_backend_initialization_failed") from None
+        except BaseException as exc:  # noqa: BLE001 -- BH24-7 panic boundary
+            # The Rust tokenizer loader's PanicException is a
+            # BaseException and escaped the handler above as a raw
+            # traceback; it earns the same fixed code. Operator
+            # interrupts pass through.
+            self._model = self._tokenizer = None
+            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                raise
             raise RuntimeError("local_backend_initialization_failed") from None
 
     def close(self) -> None:

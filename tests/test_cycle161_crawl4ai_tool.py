@@ -215,9 +215,12 @@ class CrawlerContracts(unittest.TestCase):
             )
             (home / "browsers/chromium-1200").mkdir(parents=True)
             (home / "browsers/chromium_headless_shell-1201").mkdir()
+            (home / "browsers/ffmpeg-1011").mkdir()
             with (
                 patch.object(tool, "verify_versions") as version,
-                patch.object(tool, "_pinned_chromium_revisions", return_value=("1200", "1201")),
+                patch.object(
+                    tool, "_pinned_chromium_revisions", return_value=("1200", "1201", "1011")
+                ),
                 patch.object(tool, "_run") as install,
             ):
                 self.assertEqual(tool.install(home), python)
@@ -250,10 +253,13 @@ class CrawlerContracts(unittest.TestCase):
                 """Supply the missing browser component during Playwright setup."""
                 if args[2:] == ["playwright", "install", "chromium"]:
                     (browsers / "chromium_headless_shell-1201").mkdir()
+                    (browsers / "ffmpeg-1011").mkdir()
 
             with (
                 patch.object(tool, "verify_versions"),
-                patch.object(tool, "_pinned_chromium_revisions", return_value=("1200", "1201")),
+                patch.object(
+                    tool, "_pinned_chromium_revisions", return_value=("1200", "1201", "1011")
+                ),
                 patch.object(tool, "_run", side_effect=provision) as install,
             ):
                 self.assertEqual(tool.install(home), python)

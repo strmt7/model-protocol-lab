@@ -6,6 +6,67 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 325, wave-24 registration + coverage — 2026-12-30)
+
+- Registration pins re-derived for the wave-24 test modules
+  (layers, marker census, checkout-only scope, glob exceptions,
+  A3 census, wiring golden with the egress env block pinned
+  semantically); mypy-over-tools and deterministic recursion
+  refusal repaired; genuine branch tests for the GPT2 canonical
+  pipeline and stochastic-tokenizer guard.
+
+### Fixed (cycle 324, wave-24 repairs 5: egress — 2026-12-30)
+
+- BH24-23: cached embedding snapshot forces HF offline mode;
+  cold-daemon freshness-check recurrence disclosed accurately.
+- BH24-24: local-CI and workflow environments strip HF tokens
+  and force proven egress opt-outs; render worker env pinned.
+- Playwright ffmpeg presence is required and receipt-recorded;
+  tool children no longer inherit unrelated credentials.
+
+### Fixed (cycle 323, wave-24 repairs 4: fence/discrimination — 2026-12-30)
+
+- BH24-6/11: discrimination and A3 censuses resolve second-order
+  selection routes (dict get, stored selectors, containers,
+  subclass slots, reload and registry mutation).
+- BH24-9: lock usage cells bind every PEP 508 variable instead
+  of leaking host implementation values.
+- BH24-18/19/20/21: container pax values bounded and cross-bound,
+  SBOM marker semantics match packaging, malformed project
+  metadata refuses instead of collapsing, hash-truth offline
+  fields are shape-bound (truth remains --check-only, stated).
+
+### Fixed (cycle 322, wave-24 repairs 3: wiring census — 2026-12-30)
+
+- BH24-8: shadow stems derive from import names for every pinned
+  distribution including the docs lock; unmapped pins fail closed.
+- BH24-12/13: nested gitignore and skip-directory blindness
+  closed, including tracked skip-dir files via the git index.
+- BH24-25/26/27: namespace-package shadows, residual config
+  names, and symlink/FIFO census forms refused.
+
+### Fixed (cycle 321, wave-24 repairs 2: diff-gate — 2026-12-30)
+
+- BH24-2/3: terminator insertion and continuation-line packing
+  are charged; packed units enter the denominator explicitly.
+- BH24-4/5/10: TYPE_CHECKING taint forms, async fingerprints,
+  and literal-fold residuals no longer evade the denominator.
+- BH24-15: false charges removed on the same surfaces.
+- BH24-16/17: canonical census binds line endings and comment
+  positions; recursion bounds refuse by name.
+
+### Fixed (cycle 320, wave-24 repairs 1: specials — 2026-12-30)
+
+- BH24-1: GPT2 admission now requires the canonical ByteLevel
+  pipeline serving rebuilds; divergent normalizer/pre-tokenizer/
+  decoder/suffix/dropout shapes refuse on every admission path.
+- BH24-7: tokenizer PanicException (BaseException) is converted
+  to a named loader refusal at every loader boundary.
+- BH24-14: BPE dropout refusal guards debug/diff/exec paths via
+  the shared primary-tokenizer builder.
+- BH24-22: fingerprint additional-template handling mirrors
+  doctor (container/non-regular entries ignored, symlinks refuse).
+
 ### Fixed (cycle 319, wave-23 CI repair-forward — 2026-12-29)
 
 - Python 3.11 CI: cycle317 PEP 695 syntax plants are gated to

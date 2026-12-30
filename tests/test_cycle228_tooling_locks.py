@@ -213,13 +213,14 @@ class TestWrapperHashEnforcement(unittest.TestCase):
             home = Path(temp)
             (home / "browsers" / "chromium-1234").mkdir(parents=True)
             (home / "browsers" / "chromium_headless_shell-1235").mkdir()
+            (home / "browsers" / "ffmpeg-1011").mkdir()
             directory, expected_python, _identity = crawl_tool.environment_paths(home)
             with (
                 patch.object(crawl_tool.venv, "EnvBuilder") as builder,
                 patch.object(crawl_tool, "_run", lambda args, env, timeout=0: calls.append(args)),
                 patch.object(crawl_tool, "verify_versions", lambda python, env: None),
                 patch.object(
-                    crawl_tool, "_pinned_chromium_revisions", return_value=("1234", "1235")
+                    crawl_tool, "_pinned_chromium_revisions", return_value=("1234", "1235", "1011")
                 ),
             ):
                 builder.return_value.create.side_effect = _stub_venv_create

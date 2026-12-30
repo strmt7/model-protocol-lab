@@ -44,12 +44,16 @@ from pathlib import Path
 from typing import Any
 
 if __package__:
-    from tools.artifact_manifest import _resolve_license
+    from tools.artifact_manifest import _is_spdx_expression, _resolve_license
 else:  # script invocation from tools/
-    from artifact_manifest import _resolve_license  # type: ignore[import-not-found,no-redef]
+    from artifact_manifest import (  # type: ignore[import-not-found,no-redef]
+        _is_spdx_expression,
+        _resolve_license,
+    )
 
-from packaging.markers import Marker
+from packaging.markers import InvalidMarker, Marker
 from packaging.requirements import Requirement
+from packaging.specifiers import InvalidSpecifier, Specifier
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
@@ -148,7 +152,10 @@ def parse_lock(path: Path) -> list[dict[str, Any]]:
         current = {
             "name": canonicalize_name(requirement.name),
             "version": version,
-            "extras": sorted(requirement.extras),
+            # BH24-21: extras record lower-cased (PEP 685 compares
+            # them case-insensitively); the manifest reader refuses
+            # a non-lowercase spelling as a manifest-only edit.
+            "extras": sorted(extra.lower() for extra in requirement.extras),
             "marker": str(requirement.marker) if requirement.marker else "",
             "hashes": hashes,
         }
@@ -322,7 +329,7 @@ def fetch_release(name: str, version: str) -> dict[str, Any]:
         requires_dist.append(
             {
                 "name": canonicalize_name(requirement.name),
-                "extras": sorted(requirement.extras),
+                "extras": sorted(extra.lower() for extra in requirement.extras),
                 "specifier": str(requirement.specifier),
                 "marker": str(requirement.marker) if requirement.marker else "",
                 # Direct-reference URL (BH20-32 lead): recorded, so
@@ -353,6 +360,86 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
             raise ValueError(f"hash truth manifest: duplicate JSON key {key!r}")
         result[key] = value
     return result
+
+
+_EXTRA_RE = re.compile(r"[a-z0-9]+(?:[-_.][a-z0-9]+)*")
+
+
+def _extras_canonical(extras: object) -> bool:
+    """Recorded extras are sorted, unique, lower-case (BH24-21)."""
+    return (
+        type(extras) is list
+        and extras == sorted(set(extras))
+        and all(type(extra) is str and _EXTRA_RE.fullmatch(extra) for extra in extras)
+    )
+
+
+def _specifier_canonical(text: str) -> bool:
+    """Each specifier clause in canonical spelling (BH24-21).
+
+    Clause order is PyPI's own and stays unbound; spacing inside a
+    clause is the recorder's ``str(Specifier)`` form, so
+    ``">= 2.7"`` in the manifest is a manifest-only edit.
+    """
+    if not text:
+        return True
+    for clause in text.split(","):
+        clause = clause.strip()
+        if not clause:
+            return False
+        try:
+            if str(Specifier(clause)) != clause:
+                return False
+        except InvalidSpecifier:
+            return False
+    return True
+
+
+def _marker_canonical(text: str) -> bool:
+    """Recorded markers are ``str(Marker)`` canonical (BH24-21)."""
+    if not text:
+        return True
+    try:
+        return str(Marker(text)) == text
+    except InvalidMarker:
+        return False
+
+
+def _filename_belongs(name: str, version: str, filename: str) -> bool:
+    """True when filename is this release's artifact (BH24-21).
+
+    The same identity ``fetch_release`` enforces against PyPI,
+    applied offline: a manifest-only filename forgery carrying a
+    genuine digest no longer loads.
+    """
+    stem = filename
+    for suffix in (".whl", ".tar.gz", ".zip", ".tar.bz2", ".tar.xz"):
+        if stem.endswith(suffix):
+            stem = stem[: -len(suffix)]
+            break
+    else:
+        return False
+    parts = stem.split("-")
+    if filename.endswith(".whl"):
+        if len(parts) not in (5, 6):
+            return False
+        tags = parts[2:] if len(parts) == 5 else parts[3:]
+        build_tag = parts[2] if len(parts) == 6 else None
+        if any(re.fullmatch(r"[A-Za-z0-9_.]+", tag) is None for tag in tags) or (
+            build_tag is not None and re.fullmatch(r"[0-9][A-Za-z0-9_.]*", build_tag) is None
+        ):
+            return False
+        file_name, file_version = parts[0], parts[1]
+    else:
+        if len(parts) < 2:
+            return False
+        file_name, file_version = "-".join(parts[:-1]), parts[-1]
+    try:
+        return canonicalize_name(file_name) == canonicalize_name(name) and Version(
+            file_version.replace("_", ".")
+        ) == Version(version)
+    except InvalidVersion:
+        return False
 
 
 def load_manifest(path: Path) -> dict[str, Any]:
@@ -430,7 +517,13 @@ def load_manifest(path: Path) -> dict[str, Any]:
                 raise ValueError(f"hash truth manifest: {key} file {filename} digest malformed")
             if filename in files:
                 raise ValueError(f"hash truth manifest: {key} duplicate file {filename}")
+            if not _filename_belongs(name, version, filename):
+                raise ValueError(
+                    f"hash truth manifest: {key} file {filename} is not this release's artifact"
+                )
             files[filename] = digest
+        if list(files) != sorted(files):
+            raise ValueError(f"hash truth manifest: {key} files are not sorted")
         record["files"] = files
         yanked = record["yanked_files"]
         if (
@@ -439,7 +532,9 @@ def load_manifest(path: Path) -> dict[str, Any]:
             or any(type(item) is not str or item not in files for item in yanked)
         ):
             raise ValueError(f"hash truth manifest: {key} yanked_files malformed")
-        if type(record["requires_python"]) is not str:
+        if type(record["requires_python"]) is not str or not _specifier_canonical(
+            record["requires_python"]
+        ):
             raise ValueError(f"hash truth manifest: {key} requires_python malformed")
         license_record = record["license"]
         if (
@@ -449,6 +544,10 @@ def load_manifest(path: Path) -> dict[str, Any]:
             not in ("pypi:license_expression", "pypi:license", "pypi:classifier", "unresolved")
             or (license_record["value"] is None) != (license_record["source"] == "unresolved")
             or (license_record["value"] is not None and type(license_record["value"]) is not str)
+            or (
+                license_record["value"] is not None
+                and not _is_spdx_expression(license_record["value"])
+            )
         ):
             raise ValueError(f"hash truth manifest: {key} license malformed")
         requires_dist = record["requires_dist"]
@@ -466,9 +565,9 @@ def load_manifest(path: Path) -> dict[str, Any]:
                 or type(dep["specifier"]) is not str
                 or type(dep["marker"]) is not str
                 or type(dep.get("url", "")) is not str
-                or type(dep["extras"]) is not list
-                or dep["extras"] != sorted(set(dep["extras"]))
-                or any(type(extra) is not str or not extra for extra in dep["extras"])
+                or not _extras_canonical(dep["extras"])
+                or not _specifier_canonical(dep["specifier"])
+                or not _marker_canonical(dep["marker"])
             ):
                 raise ValueError(f"hash truth manifest: {key} requires_dist entry malformed")
             # Recorded manifests predate the url field; normalize
@@ -508,9 +607,9 @@ def load_manifest(path: Path) -> dict[str, Any]:
                 or type(pin["version"]) is not str
                 or not pin["version"]
                 or type(pin["marker"]) is not str
-                or type(pin["extras"]) is not list
-                or pin["extras"] != sorted(set(pin["extras"]))
-                or any(type(extra) is not str or not extra for extra in pin["extras"])
+                or not _extras_canonical(pin["extras"])
+                or not _marker_canonical(pin["marker"])
+                or "*" in pin["version"]
             ):
                 raise ValueError(f"hash truth manifest: {filename} lock pin malformed")
             identity = (pin["name"], pin["version"], pin["marker"])

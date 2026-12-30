@@ -346,6 +346,7 @@
       "test_cycle317_wave23_diffgate.py",
       "test_cycle318_wave23_fence.py",
       "test_cycle31_cli_verify.py",
+      "test_cycle324_wave24_egress.py",
       "test_cycle32_core_verify.py",
       "test_cycle33_reporting_verify.py",
       "test_cycle34_experiments_verify.py",
@@ -465,6 +466,9 @@
       "test_wave21_specials_parity.py",
       "test_wave21_wiring_pins.py",
       "test_wave22_specials_parity.py",
+      "test_wave24_diffgate.py",
+      "test_wave24_specials_repairs.py",
+      "test_wave24_wiring.py",
       "test_workflows.py"
     ],
     "hf": [
@@ -486,10 +490,10 @@
     ]
   },
   "module_counts": {
-    "base": 312,
+    "base": 316,
     "hf": 12,
     "posix": 1,
-    "total": 325
+    "total": 329
   },
   "posix_classes": {
     "test_cycle132_security_findings.py": [

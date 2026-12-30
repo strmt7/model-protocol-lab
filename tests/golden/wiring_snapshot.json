@@ -27,6 +27,7 @@
    "# (--no-isolation fails unless the ambient setuptools is exactly": 1,
    "# (wave-17 BH17-33): the offline guards compare locks to the": 1,
    "# API-accessible). pipefail preserves unittest's exit status.": 1,
+   "# BH24-24: this workflow installs dev-hf and runs the suite; force the": 1,
    "# CVE posture is tracked manually in docs/SECURITY.md.": 1,
    "# Capture the full unittest output to a file so CI-only failures are": 1,
    "# Codecov OIDC upload": 1,
@@ -53,11 +54,13 @@
    "# https://github.com/actions/checkout and": 1,
    "# https://github.com/actions/setup-python before bumping.": 1,
    "# in his other repos): OIDC tokenless upload, fails the job when": 1,
+   "# inherit a disabling value. No HF token is configured or needed.": 1,
    "# inside the script. The values are repo-controlled literals": 1,
    "# intentionally use fake secrets and subprocess for CLI testing).": 1,
    "# lock+manifest forgery or drift.": 1,
    "# manifest, so only this networked leg catches a consistent": 1,
    "# other jobs get nothing beyond contents:read.": 1,
+   "# proven hub/litellm egress opt-outs workflow-wide so no step can": 1,
    "# reaches the script through env, never by template expansion": 1,
    "# the default branch only.": 1,
    "# the matrix ever takes a less trusted value.": 1,
@@ -255,6 +258,7 @@
   },
   ".github/workflows/release-readiness.yml": {
    "#": 1,
+   "# BH24-24: this workflow installs dev-hf and runs the suite; force the": 1,
    "# Least-privilege default: the verifier only reads workflow runs,": 1,
    "# Match CI's full-suite environment after static checks have run without HF.": 1,
    "# Non-publishing release readiness (audit RR-06, W1).": 1,
@@ -266,7 +270,9 @@
    "# coverage and audit checks before asking tools/release_policy.py": 1,
    "# environment, no credentials beyond the read-only API token. The job": 1,
    "# for the exact-SHA workflow evidence. The policy decision is": 1,
+   "# inherit a disabling value. No HF token is configured or needed.": 1,
    "# jobs and file contents through the API.": 1,
+   "# proven hub/litellm egress opt-outs workflow-wide so no step can": 1,
    "# retained as a workflow artifact for review.": 1,
    "# the verifier reads workflow runs and jobs for the supplied SHA": 1,
    "# v7.0.1": 2,
@@ -430,6 +436,7 @@
    "# 2026-11-23) plus the hashed install and the Phase-1 steps, with": 1,
    "# A chunk that fails or is interrupted records status=1 and": 1,
    "# A native fault must not erase the other control or the base-layer": 1,
+   "# BH24-24: this workflow installs dev-hf and runs the suite; force the": 1,
    "# Capture the collect output so a Windows-only collection": 1,
    "# Cycle 215 pattern: the matrix value reaches the script": 1,
    "# Each chunk below is its own pytest invocation whose": 1,
@@ -453,11 +460,13 @@
    "# failure is diagnosable via the uploaded artifact (job logs": 1,
    "# failures are named twice over: -rf prints the short": 1,
    "# headroom for a first-of-kind platform run; it is a cap, not a": 1,
+   "# inherit a disabling value. No HF token is configured or needed.": 1,
    "# installs the hashed dev-hf lock (the exact route the CI test job": 1,
    "# is deselected here.": 1,
    "# its coverage floor stay Linux-only in ci.yml, and the run here is": 1,
    "# names and tracebacks to a file pytest produces itself.": 1,
    "# prove. The 120-minute timeout is sized from the timed local": 1,
+   "# proven hub/litellm egress opt-outs workflow-wide so no step can": 1,
    "# reference run the Phase-2 promotion requires (the base layer": 1,
    "# remaining chunks' evidence nor let the step pass.": 1,
    "# runs `pip check`, type-checks with native mypy (win32 typeshed \u2014": 1,
@@ -534,8 +543,10 @@
   ".gitattributes",
   ".github/CODEOWNERS",
   ".github/dependabot.yml",
+  ".gitignore",
   ".gitleaks.toml",
   ".pre-commit-config.yaml",
+  "AGENTS.md",
   "MANIFEST.in",
   "mkdocs.yml",
   "pyproject.toml"
@@ -674,7 +685,7 @@
    "work": 1,
    "workflow": 1
   },
-  "ast_sha256": "2f96da005da64c1ba89bbd5f91767c18d436c2cdcf0152cb76f7368fe0a9070d",
+  "ast_sha256": "3e4173bb8d65d759a1ae57eb6c4af4055b51a503aa63225516ad887f73978dfa",
   "calls": [
    [
     "Path",
@@ -1376,7 +1387,7 @@
     "missing"
    ]
   ],
-  "comments_sha256": "b6fa8d9a286dd6f50871599c07a120aac17b08ff8e1655c0ab03ece45fd0d81f",
+  "comments_sha256": "4aa8c85af04a256df26dc0461ccf1902bb86c9078c969d2475c044e0771afced",
   "ifexps": [
    "IfExp(test=Attribute(value=Name(id='diff', ctx=Load()), attr='passes', ctx=Load()), body=Constant(value='pass'), orelse=Constant(value='fail'))",
    "IfExp(test=Attribute(value=Name(id='diff', ctx=Load()), attr='total', ctx=Load()), body=BinOp(left=BinOp(left=Constant(value=100), op=Mult(), right=Attribute(value=Name(id='diff', ctx=Load()), attr='covered', ctx=Load())), op=Div(), right=Attribute(value=Name(id='diff', ctx=Load()), attr='total', ctx=Load())), orelse=Constant(value=None))",
@@ -1400,6 +1411,12 @@
    "IfExp(test=Name(id='passed', ctx=Load()), body=Constant(value='pass'), orelse=Constant(value='fail'))",
    "IfExp(test=Name(id='ready', ctx=Load()), body=Constant(value='ready'), orelse=Constant(value='not-ready'))"
   ],
+  "line_endings": {
+   "cr": 0,
+   "crlf": 0,
+   "final_newline": true,
+   "lf": 1378
+  },
   "mutations": [
    "display[display.index('-c') + 1]",
    "identity['run_attempt']"
@@ -4589,6 +4606,14 @@
    [
     ":noqa",
     [
+     "BH24",
+     "BLE001"
+    ],
+    "f0ea563bcce3ecc4"
+   ],
+   [
+    ":noqa",
+    [
      "BLE001"
     ],
     "762a0332b304f1dd"
@@ -5376,9 +5401,24 @@
    [
     ":noqa",
     [
+     "BH24",
+     "BLE001"
+    ],
+    "f0ea563bcce3ecc4"
+   ],
+   [
+    ":noqa",
+    [
      "BLE001"
     ],
     "762a0332b304f1dd"
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ],
+    "e9dc52bf3963abec"
    ],
    [
     ":noqa",
@@ -6457,6 +6497,14 @@
    [
     ":noqa",
     [
+     "BH24",
+     "BLE001"
+    ],
+    "f0ea563bcce3ecc4"
+   ],
+   [
+    ":noqa",
+    [
      "BLE001"
     ],
     "e9dc52bf3963abec"
@@ -6522,6 +6570,13 @@
     [
      "B105"
     ],
+    "046b398dd6fdfc77"
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ],
     "3d712d2b301412e1"
    ],
    [
@@ -6577,6 +6632,14 @@
    ]
   ],
   "model_protocol_lab/servingbackends.py": [
+   [
+    ":noqa",
+    [
+     "BH24",
+     "BLE001"
+    ],
+    "f0ea563bcce3ecc4"
+   ],
    [
     ":noqa",
     [
@@ -10757,6 +10820,36 @@
     "38922fe811a9bfb1"
    ]
   ],
+  "tests/test_cycle324_wave24_egress.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "13038e4980a2edda"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "a32ce6a5096e3a86"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "b30b2438ea65718e"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "b37fb61791ef5f54"
+   ]
+  ],
   "tests/test_cycle32_core_verify.py": [
    [
     ":noqa",
@@ -13642,6 +13735,13 @@
     [
      "B105"
     ],
+    "046b398dd6fdfc77"
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ],
     "166991d00a40115d"
    ],
    [
@@ -13694,7 +13794,7 @@
      "import-not-found",
      "no-redef"
     ],
-    "8bc33eeff2950dbd"
+    "a072fb6100cf9b84"
    ]
   ],
   "tools/native_precision_check.py": [
@@ -15967,6 +16067,97 @@
         [
          "str",
          "${{ github.workflow }}-${{ github.ref }}-${{ github.sha }}"
+        ]
+       ]
+      ]
+     ]
+    ],
+    [
+     [
+      "str",
+      "env"
+     ],
+     [
+      "dict",
+      [
+       [
+        [
+         "str",
+         "DO_NOT_TRACK"
+        ],
+        [
+         "str",
+         "1"
+        ]
+       ],
+       [
+        [
+         "str",
+         "HF_HUB_DISABLE_IMPLICIT_TOKEN"
+        ],
+        [
+         "str",
+         "1"
+        ]
+       ],
+       [
+        [
+         "str",
+         "HF_HUB_DISABLE_TELEMETRY"
+        ],
+        [
+         "str",
+         "1"
+        ]
+       ],
+       [
+        [
+         "str",
+         "HF_HUB_OFFLINE"
+        ],
+        [
+         "str",
+         "1"
+        ]
+       ],
+       [
+        [
+         "str",
+         "LITELLM_LOCAL_MODEL_COST_MAP"
+        ],
+        [
+         "str",
+         "True"
+        ]
+       ],
+       [
+        [
+         "str",
+         "LITELLM_OFFLINE_MODE"
+        ],
+        [
+         "str",
+         "true"
+        ]
+       ],
+       [
+        [
+         "str",
+         "LITELLM_TELEMETRY"
+        ],
+        [
+         "str",
+         "False"
+        ]
+       ],
+       [
+        [
+         "str",
+         "TRANSFORMERS_OFFLINE"
+        ],
+        [
+         "str",
+         "1"
         ]
        ]
       ]
@@ -19826,6 +20017,97 @@
     [
      [
       "str",
+      "env"
+     ],
+     [
+      "dict",
+      [
+       [
+        [
+         "str",
+         "DO_NOT_TRACK"
+        ],
+        [
+         "str",
+         "1"
+        ]
+       ],
+       [
+        [
+         "str",
+         "HF_HUB_DISABLE_IMPLICIT_TOKEN"
+        ],
+        [
+         "str",
+         "1"
+        ]
+       ],
+       [
+        [
+         "str",
+         "HF_HUB_DISABLE_TELEMETRY"
+        ],
+        [
+         "str",
+         "1"
+        ]
+       ],
+       [
+        [
+         "str",
+         "HF_HUB_OFFLINE"
+        ],
+        [
+         "str",
+         "1"
+        ]
+       ],
+       [
+        [
+         "str",
+         "LITELLM_LOCAL_MODEL_COST_MAP"
+        ],
+        [
+         "str",
+         "True"
+        ]
+       ],
+       [
+        [
+         "str",
+         "LITELLM_OFFLINE_MODE"
+        ],
+        [
+         "str",
+         "true"
+        ]
+       ],
+       [
+        [
+         "str",
+         "LITELLM_TELEMETRY"
+        ],
+        [
+         "str",
+         "False"
+        ]
+       ],
+       [
+        [
+         "str",
+         "TRANSFORMERS_OFFLINE"
+        ],
+        [
+         "str",
+         "1"
+        ]
+       ]
+      ]
+     ]
+    ],
+    [
+     [
+      "str",
       "jobs"
      ],
      [
@@ -22589,6 +22871,97 @@
         [
          "str",
          "${{ github.workflow }}-${{ github.ref }}"
+        ]
+       ]
+      ]
+     ]
+    ],
+    [
+     [
+      "str",
+      "env"
+     ],
+     [
+      "dict",
+      [
+       [
+        [
+         "str",
+         "DO_NOT_TRACK"
+        ],
+        [
+         "str",
+         "1"
+        ]
+       ],
+       [
+        [
+         "str",
+         "HF_HUB_DISABLE_IMPLICIT_TOKEN"
+        ],
+        [
+         "str",
+         "1"
+        ]
+       ],
+       [
+        [
+         "str",
+         "HF_HUB_DISABLE_TELEMETRY"
+        ],
+        [
+         "str",
+         "1"
+        ]
+       ],
+       [
+        [
+         "str",
+         "HF_HUB_OFFLINE"
+        ],
+        [
+         "str",
+         "1"
+        ]
+       ],
+       [
+        [
+         "str",
+         "LITELLM_LOCAL_MODEL_COST_MAP"
+        ],
+        [
+         "str",
+         "True"
+        ]
+       ],
+       [
+        [
+         "str",
+         "LITELLM_OFFLINE_MODE"
+        ],
+        [
+         "str",
+         "true"
+        ]
+       ],
+       [
+        [
+         "str",
+         "LITELLM_TELEMETRY"
+        ],
+        [
+         "str",
+         "False"
+        ]
+       ],
+       [
+        [
+         "str",
+         "TRANSFORMERS_OFFLINE"
+        ],
+        [
+         "str",
+         "1"
         ]
        ]
       ]

@@ -377,6 +377,37 @@ def prepare_mirror(mirror: Path, entries: list[tuple[str, Path]]) -> None:
             stale.unlink()
 
 
+_MODEL_SNAPSHOT_FILES = ("config.json", "modules.json", "model.safetensors", "tokenizer.json")
+_STRIPPED_CREDENTIALS = (
+    "HF_TOKEN",
+    "HUGGING_FACE_HUB_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_TOKEN",
+    "DEEPSOURCE_TOKEN",
+    "OPENAI_API_KEY",
+)
+
+
+def _model_snapshot_cached(base: Path) -> bool:
+    """Whether a complete pinned-model snapshot sits in ``base``'s HF cache.
+
+    Wave-24 BH24-23: without ``HF_HUB_OFFLINE=1`` every cold daemon
+    (idle timeout 1 minute) HEAD-checks huggingface.co per model file
+    before embedding from cache. Offline may only be forced once the
+    snapshot is complete, or the first index could never download it;
+    a partial snapshot therefore counts as absent.
+    """
+    snapshots = base / "hf-cache" / "hub" / f"models--{MODEL.replace('/', '--')}" / "snapshots"
+    try:
+        candidates = [entry for entry in snapshots.iterdir() if entry.is_dir()]
+    except OSError:
+        return False
+    return any(
+        all((candidate / name).is_file() for name in _MODEL_SNAPSHOT_FILES)
+        for candidate in candidates
+    )
+
+
 def _environment(base: Path, config: Path, runtime: Path) -> dict[str, str]:
     """Purpose: Isolate CLI state
     Inputs: external paths
@@ -392,11 +423,22 @@ def _environment(base: Path, config: Path, runtime: Path) -> dict[str, str]:
     dropped rather than inherited: the pinned embedding model is
     public, and ``get_token()`` reads them even under
     ``HF_HUB_DISABLE_IMPLICIT_TOKEN=1``. This is not an offline
-    claim: a first index still downloads the embedding model.
+    claim: until a complete model snapshot is cached, every cold
+    daemon load contacts huggingface.co (HEAD freshness checks per
+    model file; the first index also downloads the model). Once the
+    snapshot is cached the child is forced ``HF_HUB_OFFLINE=1`` --
+    the arm wave 24 proved makes zero socket calls -- so steady-state
+    index/search egress nothing. Unrelated ambient credentials
+    (GitHub/DeepSource/OpenAI) are stripped too (D24-3 lead).
     """
     result = dict(os.environ)
-    result.pop("HF_TOKEN", None)
-    result.pop("HUGGING_FACE_HUB_TOKEN", None)
+    for name in _STRIPPED_CREDENTIALS:
+        result.pop(name, None)
+    # Ambient offline values never decide: unset until cached (first
+    # download stays possible), forced once cached (BH24-23).
+    result.pop("HF_HUB_OFFLINE", None)
+    if _model_snapshot_cached(base):
+        result["HF_HUB_OFFLINE"] = "1"
     result.update(
         {
             "COCOINDEX_CODE_DIR": str(config),

@@ -22,6 +22,19 @@ concurrency:
 permissions:
   contents: read
 
+# BH24-24: this workflow installs dev-hf and runs the suite; force the
+# proven hub/litellm egress opt-outs workflow-wide so no step can
+# inherit a disabling value. No HF token is configured or needed.
+env:
+  HF_HUB_OFFLINE: "1"
+  TRANSFORMERS_OFFLINE: "1"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  HF_HUB_DISABLE_IMPLICIT_TOKEN: "1"
+  DO_NOT_TRACK: "1"
+  LITELLM_LOCAL_MODEL_COST_MAP: "True"
+  LITELLM_OFFLINE_MODE: "true"
+  LITELLM_TELEMETRY: "False"
+
 jobs:
   static:
     name: lint and typecheck (no optional deps)

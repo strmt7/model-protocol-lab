@@ -279,11 +279,12 @@ class BackendIdentityTests(unittest.TestCase):
                 list(_additional_chat_template_entries(root))
         self.assertEqual(str(caught.exception), "missing_or_unsafe_asset")
 
-    def test_additional_template_non_directory_refused(self) -> None:
+    def test_additional_template_non_directory_ignored(self) -> None:
+        # BH24-22: doctor and serving ignore a non-directory
+        # container, so the fingerprint entries ignore it too.
         with tempfile.TemporaryDirectory() as tmp:
             root = _write(Path(tmp) / "ckpt", {"additional_chat_templates": "x"})
-            with self.assertRaises(StackUnavailableError):
-                list(_additional_chat_template_entries(root))
+            self.assertEqual(list(_additional_chat_template_entries(root)), [])
 
 
 class BranchCoverageTests(_Mixin):

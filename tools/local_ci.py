@@ -340,6 +340,9 @@ def _environment(source: Path, work: Path) -> dict[str, str]:
         "GITHUB_TOKEN",
         "GH_TOKEN",
         "DEEPSOURCE_TOKEN",
+        # BH24-24: HF tokens must not reach dev-hf test children.
+        "HF_TOKEN",
+        "HUGGING_FACE_HUB_TOKEN",
         "GITLEAKS_CONFIG",
         "GITLEAKS_CONFIG_TOML",
     }
@@ -356,6 +359,17 @@ def _environment(source: Path, work: Path) -> dict[str, str]:
         ),
         "TMPDIR": str(work / "tmp"),
         "XDG_CACHE_HOME": str(work / "cache"),
+        # BH24-24: force (never inherit) the proven egress opt-outs so
+        # a disabling ambient value cannot re-enable hub/litellm
+        # fetches in children running against the dev-hf closure.
+        "HF_HUB_OFFLINE": "1",
+        "TRANSFORMERS_OFFLINE": "1",
+        "HF_HUB_DISABLE_TELEMETRY": "1",
+        "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",  # nosec B105 -- env flag
+        "DO_NOT_TRACK": "1",
+        "LITELLM_LOCAL_MODEL_COST_MAP": "True",
+        "LITELLM_OFFLINE_MODE": "true",
+        "LITELLM_TELEMETRY": "False",
     }
 
 

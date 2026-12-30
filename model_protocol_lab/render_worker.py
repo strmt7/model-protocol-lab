@@ -518,8 +518,10 @@ def _declared_tokenizer_attrs(
 #: execute-verified on WordLevel and byte-BPE fixtures (BH21-10).
 #: GPT2 classes are conditional: with split_special_tokens or
 #: add_prefix_space declared, serving's slow conversion diverges,
-#: and BH23-5 conditions GPT2 on a complete-byte BPE model and
-#: Llama on a BPE model (derived Llama refused outright) -- the
+#: and BH23-5 conditions GPT2 on a complete-byte BPE model with
+#: the canonical ByteLevel pipeline serving's conversion rebuilds
+#: (BH24-1) and Llama on a BPE model (derived Llama refused
+#: outright) -- the
 #: Llama names stay in the allowlist set but are checked first in
 #: validate_tokenizer_class.
 _TOKENIZER_CLASS_ALLOWLIST = frozenset(
@@ -553,6 +555,62 @@ def _byte_level_alphabet() -> frozenset[str]:
 
 
 _BYTE_LEVEL_ALPHABET = _byte_level_alphabet()
+
+
+def _gpt2_pipeline_canonical(tokenizer_doc: dict[str, Any] | None, model: dict[str, Any]) -> bool:
+    """Whether tokenizer.json carries GPT2's canonical pipeline (BH24-1).
+
+    Serving's GPT2 slow conversion discards tokenizer.json's
+    pipeline and rebuilds canonical ByteLevel; the lab's bare load
+    honours the declared pipeline, so any non-canonical shape is
+    admitted-and-divergent (execute-verified, wave 24 lane C):
+    a non-ByteLevel (or prefix-space) pre-tokenizer, any
+    normalizer, a non-ByteLevel decoder, and the BPE model fields
+    conversion drops (``end_of_word_suffix``,
+    ``continuing_subword_prefix``, ``fuse_unk``, ``byte_fallback``,
+    ``ignore_merges``). A lone-ByteLevel ``Sequence`` pre-tokenizer
+    and either ByteLevel ``use_regex``/``trim_offsets`` value
+    measured MATCH and stay admitted; absent optional model
+    fields and an absent/null normalizer are canonical. Without
+    the document the pipeline is unprovable and fails closed.
+    """
+    if type(tokenizer_doc) is not dict:
+        return False
+    if tokenizer_doc.get("normalizer") is not None:
+        return False
+
+    def byte_level_pre(value: Any) -> bool:
+        return (
+            type(value) is dict
+            and value.get("type") == "ByteLevel"
+            and value.get("add_prefix_space") is False
+        )
+
+    pre_tokenizer = tokenizer_doc.get("pre_tokenizer")
+    if not byte_level_pre(pre_tokenizer):
+        inner = pre_tokenizer.get("pretokenizers") if type(pre_tokenizer) is dict else None
+        if not (
+            type(pre_tokenizer) is dict
+            and pre_tokenizer.get("type") == "Sequence"
+            and type(inner) is list
+            and len(inner) == 1
+            and byte_level_pre(inner[0])
+        ):
+            return False
+    decoder = tokenizer_doc.get("decoder")
+    if not (
+        type(decoder) is dict
+        and decoder.get("type") == "ByteLevel"
+        and decoder.get("add_prefix_space") is True
+    ):
+        return False
+    if model.get("end_of_word_suffix") is not None:
+        return False
+    if model.get("continuing_subword_prefix") is not None:
+        return False
+    return all(
+        model.get(key) in (None, False) for key in ("fuse_unk", "byte_fallback", "ignore_merges")
+    )
 
 
 def _auto_map_shape_ok(value: Any) -> bool:
@@ -623,7 +681,11 @@ def validate_tokenizer_class(
     destroys encode on a non-BPE model (WordLevel/Unigram encD
     ``[]`` vs the lab's ``[3, 4]``): a declared GPT2 needs a BPE
     model with the complete byte alphabet (an incomplete-byte BPE
-    still diverges on unknown text), a declared Llama needs BPE,
+    still diverges on unknown text) and the canonical ByteLevel
+    pipeline the conversion rebuilds (BH24-1: the lab honours a
+    declared Whitespace pre-tokenizer, Lowercase normalizer,
+    Metaspace decoder, ``end_of_word_suffix`` etc. that serving
+    discards), a declared Llama needs BPE,
     and a *derived/forced* Llama (idefics/idefics2) diverges on
     every fixture shape probed, complete-byte BPE included, so it
     is refused outright. ``tokenizer_doc`` is the checkpoint's
@@ -659,6 +721,8 @@ def validate_tokenizer_class(
             if model.get("type") != "BPE" or type(vocab) is not dict:
                 refuse()
             if not _BYTE_LEVEL_ALPHABET.issubset(vocab):
+                refuse()
+            if not _gpt2_pipeline_canonical(tokenizer_doc, model):
                 refuse()
             return
         refuse()
@@ -1699,6 +1763,30 @@ def _exchange_frame(
     return reply
 
 
+def _worker_environment() -> dict[str, str]:
+    """Child env for the render worker: ambient minus HF egress surface.
+
+    The worker imports transformers but loads only a local
+    ``tokenizer_file=``; stripping HF tokens and forcing offline /
+    telemetry opt-outs (BH24-24) means a future hub-id regression
+    cannot egress with an ambient credential. Unrelated ambient
+    settings pass through untouched.
+    """
+    env = dict(os.environ)
+    env.pop("HF_TOKEN", None)
+    env.pop("HUGGING_FACE_HUB_TOKEN", None)
+    env.update(
+        {
+            "HF_HUB_OFFLINE": "1",
+            "TRANSFORMERS_OFFLINE": "1",
+            "HF_HUB_DISABLE_TELEMETRY": "1",
+            "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",  # nosec B105 -- env flag
+            "DO_NOT_TRACK": "1",
+        }
+    )
+    return env
+
+
 class RenderSession:
     """Parent-side client for one per-invocation render worker.
 
@@ -1882,6 +1970,9 @@ class RenderSession:
             # module), never a shell, never checkpoint-derived input.
             proc: subprocess.Popen[bytes] = subprocess.Popen(  # noqa: S603  # nosec B603
                 list(self._argv),
+                # BH24-24: the worker loads a local tokenizer file only;
+                # never inherit ambient HF tokens or disabling opt-outs.
+                env=_worker_environment(),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
@@ -2225,6 +2316,14 @@ def _init_worker(frame: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
             "tokenizer_vocab_size": len(tokenizer),
         }
     except Exception:  # noqa: BLE001 -- any load failure maps to the fixed code
+        return None, {"status": "init_error", "code": "tokenizer_load_failed"}
+    except BaseException as exc:  # noqa: BLE001 -- BH24-7 panic boundary
+        # tokenizers' Rust loader raises PanicException (a
+        # BaseException) on hostile shapes such as
+        # continuing_subword_prefix="##"; it must earn the fixed
+        # code, not kill the worker. Operator interrupts pass.
+        if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+            raise
         return None, {"status": "init_error", "code": "tokenizer_load_failed"}
 
 

@@ -11,7 +11,8 @@ CHANGELOG cycle 281); it is a floor, not a target.
 Denominator integrity rules (wave-19 repairs BH19-1/2/3/4/8/9/12/13/
 14/27/28/29; wave-20 repairs BH20-1/2/3/7/9/18/26/27; wave-21 repairs
 BH21-6/7/16, A-4/A-5/A-6; wave-22 repairs BH22-7/8/18/19/20,
-A22-6/7/8/9; wave-23 repairs BH23-6/7/13/14/18/23/24): coverage.py's
+A22-6/7/8/9; wave-23 repairs BH23-6/7/13/14/18/23/24;
+wave-24 repairs BH24-2/3/4/5/10/15/17): coverage.py's
 executed/missing classification is evidence about a line, never the
 definition of the denominator.
 
@@ -97,6 +98,18 @@ definition of the denominator.
   lines. Candidate deferred continuations keep the per-ten-lines
   cap (a wrapped comprehension that executed cannot be told from
   one that did not at line granularity).
+- Statements after an unconditional terminator in the same suite
+  sign at the provably-dead level (BH24-2), so inserting a
+  ``return``/``raise``/``break``/``continue`` before unchanged lines
+  charges conditionalized context for them; async-ness is part of
+  function/for/with/comprehension fingerprints (BH24-5), so an
+  ``async`` conversion conditionalizes its body visibly. Deferred
+  groups packed onto few continuation lines pay the per-three-calls
+  rate beyond their line count (BH24-3), matching the same-line
+  candidate rate. Call-free lambda bodies pay nothing, like
+  call-free lazy type syntax (BH24-15); a call inside still charges.
+  Expression nesting beyond a stated depth is an evidence error,
+  never a silent pass (BH24-17).
 - Clause headers (``else:``/``try:``/``finally:``) are unrecorded by
   coverage.py and count uncovered when added: adding one redirects
   an existing body, which arc accounting does not capture. This is
@@ -629,15 +642,21 @@ def _param_names(args: ast.arguments) -> list[str]:
     return names
 
 
-def _const_number(node: ast.AST) -> int | float | complex | None:
-    """Fold a numeric literal expression (``-1``, ``2 - 3``), or None."""
+def _const_number(node: ast.AST, _depth: int = 0) -> int | float | complex | None:
+    """Fold a numeric literal expression (``-1``, ``2 - 3``), or None.
+
+    Depth-bounded (BH24-17): beyond the bound the fold abstains
+    instead of recursing into ``RecursionError``.
+    """
+    if _depth > 100:
+        return None
     if isinstance(node, ast.Constant):
         value = node.value
         if isinstance(value, bool) or not isinstance(value, (int, float, complex)):
             return None
         return value
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd, ast.Invert)):
-        inner = _const_number(node.operand)
+        inner = _const_number(node.operand, _depth + 1)
         if inner is None:
             return None
         if isinstance(node.op, ast.USub):
@@ -646,7 +665,8 @@ def _const_number(node: ast.AST) -> int | float | complex | None:
             return +inner
         return ~inner if isinstance(inner, int) else None
     if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub, ast.Mult)):
-        left, right = _const_number(node.left), _const_number(node.right)
+        left = _const_number(node.left, _depth + 1)
+        right = _const_number(node.right, _depth + 1)
         if left is None or right is None:
             return None
         # Bound the fold: huge literal arithmetic is not a guard.
@@ -677,7 +697,33 @@ def _const_value(node: ast.AST) -> object:
 _NO_CONST = object()
 
 
-def _literal_truth(node: ast.AST) -> bool | None:
+def _repetition_truth(node: ast.AST) -> bool | None:
+    """Truth of a sequence repetition (``[1] * 0``, ``'' * 3``).
+
+    Provably empty when a literal sequence repeats a non-positive
+    count, or an empty literal repeats any constant count; provably
+    non-empty when a non-empty literal repeats a positive count.
+    Element expressions still evaluate; only the outcome folds.
+    """
+    if not (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult)):
+        return None
+    for seq, count_node in ((node.left, node.right), (node.right, node.left)):
+        count = _const_number(count_node)
+        if type(count) is not int:
+            continue
+        if isinstance(seq, ast.Constant) and isinstance(seq.value, (str, bytes)):
+            length: int | None = len(seq.value)
+        elif isinstance(seq, (ast.List, ast.Tuple, ast.Set)):
+            if any(isinstance(elt, ast.Starred) for elt in seq.elts):
+                continue
+            length = len(seq.elts)
+        else:
+            continue
+        return length is not None and length > 0 and count > 0
+    return None
+
+
+def _literal_truth(node: ast.AST, _depth: int = 0) -> bool | None:
     """Truth of a literal guard expression, or None (BH23-14).
 
     Folds more than bare constants: container literals without
@@ -687,6 +733,8 @@ def _literal_truth(node: ast.AST) -> bool | None:
     Element expressions still evaluate; only the guard outcome is
     folded, which is what decides whether a sibling region runs.
     """
+    if _depth > 100:
+        return None
     if isinstance(node, ast.Constant):
         return bool(node.value)
     number = _const_number(node)
@@ -711,11 +759,14 @@ def _literal_truth(node: ast.AST) -> bool | None:
         if all(isinstance(value, ast.Constant) for value in node.values):
             return False
         return None
+    repetition = _repetition_truth(node)
+    if repetition is not None:
+        return repetition
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
-        inner = _literal_truth(node.operand)
+        inner = _literal_truth(node.operand, _depth + 1)
         return None if inner is None else not inner
     if isinstance(node, ast.BoolOp):
-        truths = [_literal_truth(value) for value in node.values]
+        truths = [_literal_truth(value, _depth + 1) for value in node.values]
         if isinstance(node.op, ast.Or):
             if any(truth is True for truth in truths):
                 return True
@@ -724,10 +775,11 @@ def _literal_truth(node: ast.AST) -> bool | None:
             return False
         return True if all(truth is True for truth in truths) else None
     if isinstance(node, ast.IfExp):
-        test = _literal_truth(node.test)
+        test = _literal_truth(node.test, _depth + 1)
         if test is not None:
-            return _literal_truth(node.body if test else node.orelse)
-        body, orelse = _literal_truth(node.body), _literal_truth(node.orelse)
+            return _literal_truth(node.body if test else node.orelse, _depth + 1)
+        body = _literal_truth(node.body, _depth + 1)
+        orelse = _literal_truth(node.orelse, _depth + 1)
         return body if body is not None and body is orelse else None
     if isinstance(node, ast.Compare):
         operands = [node.left, *node.comparators]
@@ -770,7 +822,16 @@ def _literal_truth(node: ast.AST) -> bool | None:
     return None
 
 
-def _shape(node: ast.AST | None, *, exact_names: bool = False, exact_consts: bool = False) -> str:
+_SHAPE_MAX_DEPTH = 200
+
+
+def _shape(
+    node: ast.AST | None,
+    *,
+    exact_names: bool = False,
+    exact_consts: bool = False,
+    _depth: int = 0,
+) -> str:
     """Guard fingerprint for context signatures (BH23-7).
 
     Structure of a header expression with condition names abstracted
@@ -781,6 +842,10 @@ def _shape(node: ast.AST | None, *, exact_names: bool = False, exact_consts: boo
     ``@deco`` for ``@skip`` redirects the body even though the
     shape is unchanged.
     """
+    if _depth > _SHAPE_MAX_DEPTH:
+        # Explicit refusal (BH24-17): a truncated fingerprint would
+        # collide distinct deep headers into one signature.
+        raise ValueError("expression nested too deeply to fingerprint")
     if node is None:
         return "-"
     if isinstance(node, ast.Name):
@@ -793,18 +858,25 @@ def _shape(node: ast.AST | None, *, exact_names: bool = False, exact_consts: boo
     for field_name, value in ast.iter_fields(node):
         if field_name in {"ctx", "type_comment", "type_params"}:
             continue
+        if field_name in {"name", "rest"} and not exact_names and value is not None:
+            # Capture/handler names are renames, not guard changes
+            # (BH24-15): ``case [a]`` -> ``case [b]`` pays nothing,
+            # while capture presence still binds.
+            parts.append(f"{field_name}=N")
+            continue
         if isinstance(value, list):
             rendered = ",".join(
-                _shape(item, exact_names=exact_names, exact_consts=exact_consts)
+                _shape(item, exact_names=exact_names, exact_consts=exact_consts, _depth=_depth + 1)
                 if isinstance(item, ast.AST)
                 else repr(item)
                 for item in value
             )
             parts.append(f"{field_name}=[{rendered}]")
         elif isinstance(value, ast.AST):
-            parts.append(
-                f"{field_name}={_shape(value, exact_names=exact_names, exact_consts=exact_consts)}"
+            rendered = _shape(
+                value, exact_names=exact_names, exact_consts=exact_consts, _depth=_depth + 1
             )
+            parts.append(f"{field_name}={rendered}")
         elif value is not None:
             parts.append(f"{field_name}={value!r}")
     return f"{type(node).__name__}({';'.join(parts)})"
@@ -815,23 +887,126 @@ _Taint = tuple[bool, int | None]
 
 
 def _tc_taint(tree: ast.Module) -> _Taint:
-    """Dynamic mutation that voids the TYPE_CHECKING proof (BH23-13).
+    """Dynamic mutation that voids the TYPE_CHECKING proof.
 
-    The binding proof is syntactic; ``typing.TYPE_CHECKING = True``,
-    ``globals()['TYPE_CHECKING'] = True``, ``exec(...)``,
-    ``setattr(typing, 'TYPE_CHECKING', True)``, and replacing
-    ``sys.modules['typing']`` all make a proven body run. A mutation
-    inside a function/lambda body taints every use (it may be called
-    before any of them); a sequential module/class-body mutation
+    BH23-13 forms plus BH24-4 same-file evasions (``builtins.exec``,
+    eval/exec aliases, ``getattr(builtins, 'exec')``,
+    ``typing.__dict__.update({...})``, concatenated setattr names on
+    ``sys.modules['typing']``, ``global``/``nonlocal`` rebinds of a
+    proven name, ``__builtins__['exec']``), with BH24-15 false
+    charges removed where the receiver/value proves the mutation
+    cannot flip the proven binding: setting it to a literal falsy
+    value, unrelated dict/attribute ``TYPE_CHECKING`` keys, dead
+    branches, shadowed ``exec``, unrelated ``globals().update``
+    keys, and ``sys.modules['other']``. A mutation inside a
+    function/lambda body taints every use (it may be called before
+    any of them; a never-called function still taints, the stated
+    coarse residual); a sequential module/class-body mutation
     taints uses at or after its line.
     """
-    typing_aliases = {
-        alias.asname or alias.name.split(".")[0]
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Import)
-        for alias in node.names
-        if alias.name == "typing"
-    }
+    typing_aliases: set[str] = set()
+    builtins_aliases: set[str] = set()
+    tc_names = {"TYPE_CHECKING"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "typing":
+                    typing_aliases.add(alias.asname or "typing")
+                elif alias.name == "builtins":
+                    builtins_aliases.add(alias.asname or "builtins")
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == "typing":
+            for alias in node.names:
+                if alias.name == "TYPE_CHECKING":
+                    tc_names.add(alias.asname or alias.name)
+    # Same-file aliases of the typing module, of a namespace dict
+    # that carries the proven binding, and of exec/eval itself.
+    dict_aliases: set[str] = set()
+    exec_aliases: set[str] = set()
+
+    def str_const(node: ast.AST) -> str | None:
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            left, right = str_const(node.left), str_const(node.right)
+            return left + right if left is not None and right is not None else None
+        if isinstance(node, ast.JoinedStr):
+            parts: list[str] = []
+            for value in node.values:
+                if not isinstance(value, ast.Constant):
+                    return None
+                parts.append(str(value.value))
+            return "".join(parts)
+        return None
+
+    def is_tc_const(node: ast.AST) -> bool:
+        return str_const(node) == "TYPE_CHECKING"
+
+    def is_false_const(node: ast.AST | None) -> bool:
+        return node is not None and isinstance(node, ast.Constant) and _literal_truth(node) is False
+
+    def is_typing_ref(node: ast.AST) -> bool:
+        if isinstance(node, ast.Name):
+            return node.id in typing_aliases
+        return (
+            isinstance(node, ast.Subscript)
+            and isinstance(node.value, ast.Attribute)
+            and node.value.attr == "modules"
+            and str_const(node.slice) == "typing"
+        )
+
+    def is_dict_ref(node: ast.AST, chain: list[_Scope]) -> bool:
+        if isinstance(node, ast.Name):
+            return node.id in dict_aliases
+        if isinstance(node, ast.Attribute) and node.attr == "__dict__":
+            return is_typing_ref(node.value)
+        return (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in {"globals", "locals", "vars"}
+            and _taint_unbound(chain, node.func.id, node.lineno)
+        )
+
+    def is_exec_ref(node: ast.AST) -> bool:
+        if isinstance(node, ast.Name):
+            return node.id in {"exec", "eval"} or node.id in exec_aliases
+        if isinstance(node, ast.Attribute) and node.attr in {"exec", "eval"}:
+            return (isinstance(node.value, ast.Name) and node.value.id in builtins_aliases) or (
+                isinstance(node.value, ast.Name) and node.value.id == "__builtins__"
+            )
+        return (
+            isinstance(node, ast.Subscript)
+            and str_const(node.slice) in {"exec", "eval"}
+            and (
+                (isinstance(node.value, ast.Name) and node.value.id == "__builtins__")
+                or (isinstance(node.value, ast.Attribute) and node.value.attr == "__dict__")
+                or (isinstance(node.value, ast.Name) and node.value.id in dict_aliases)
+            )
+        )
+
+    for _ in range(4):  # alias chains settle in a few passes
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+                continue
+            target = node.targets[0]
+            if not isinstance(target, ast.Name):
+                continue
+            if isinstance(node.value, ast.Name) and node.value.id in typing_aliases:
+                typing_aliases.add(target.id)
+            elif isinstance(node.value, ast.Name) and node.value.id in builtins_aliases:
+                builtins_aliases.add(target.id)
+            elif is_exec_ref(node.value):
+                exec_aliases.add(target.id)
+            elif (
+                isinstance(node.value, ast.Call)
+                and isinstance(node.value.func, ast.Name)
+                and node.value.func.id in {"globals", "locals"}
+            ) or (
+                isinstance(node.value, ast.Attribute)
+                and node.value.attr == "__dict__"
+                and is_typing_ref(node.value.value)
+            ):
+                dict_aliases.add(target.id)
+
     taint_all = False
     taint_from: int | None = None
 
@@ -844,82 +1019,263 @@ def _tc_taint(tree: ast.Module) -> _Taint:
         if type(line) is int and (taint_from is None or line < taint_from):
             taint_from = line
 
-    def is_tc_const(node: ast.AST) -> bool:
-        return isinstance(node, ast.Constant) and node.value == "TYPE_CHECKING"
-
-    def target_mutates(target: ast.AST) -> bool:
-        for child in ast.walk(target):
-            if isinstance(child, ast.Attribute) and child.attr == "TYPE_CHECKING":
-                return True
-            if isinstance(child, ast.Subscript):
-                if is_tc_const(child.slice):
-                    return True
-                if isinstance(child.value, ast.Attribute) and child.value.attr == "modules":
-                    return True
+    def target_mutates(target: ast.AST, value: ast.AST | None, chain: list[_Scope]) -> bool:
+        if isinstance(target, (ast.Tuple, ast.List)):
+            return any(target_mutates(elt, None, chain) for elt in target.elts)
+        if isinstance(target, ast.Starred):
+            return target_mutates(target.value, None, chain)
+        if isinstance(target, ast.Attribute) and target.attr == "TYPE_CHECKING":
+            return is_typing_ref(target.value) and not is_false_const(value)
+        if isinstance(target, ast.Subscript):
+            if is_tc_const(target.slice):
+                return is_dict_ref(target.value, chain) and not is_false_const(value)
+            if isinstance(target.value, ast.Attribute) and target.value.attr == "modules":
+                # Replacing sys.modules['typing'] (or an unknown key
+                # that may be 'typing') voids the proof; a constant
+                # other key does not (BH24-15).
+                return str_const(target.slice) in (None, "typing")
         return False
 
-    def call_mutates(node: ast.Call) -> bool:
+    def dict_arg_mutates(node: ast.Dict, key_name: str) -> bool:
+        for key, value in zip(node.keys, node.values, strict=True):
+            if key is None:
+                return True  # ** unpacking: keys unknown
+            if str_const(key) == key_name and not is_false_const(value):
+                return True
+        return False
+
+    def call_mutates(node: ast.Call, chain: list[_Scope]) -> bool:
         func = node.func
-        if isinstance(func, ast.Name) and func.id in {"exec", "eval"}:
-            return True
-        if isinstance(func, ast.Name) and func.id == "setattr":
-            if len(node.args) >= 2 and is_tc_const(node.args[1]):
+        if isinstance(func, ast.Name):
+            if func.id in exec_aliases:
                 return True
-            return bool(
-                node.args
-                and isinstance(node.args[0], ast.Name)
-                and node.args[0].id in typing_aliases
+            if func.id in {"exec", "eval"}:
+                return _taint_unbound(chain, func.id, node.lineno)
+            if func.id == "setattr" and _taint_unbound(chain, "setattr", node.lineno):
+                if len(node.args) < 2:
+                    return False
+                name = str_const(node.args[1])
+                value = node.args[2] if len(node.args) >= 3 else None
+                if name == "TYPE_CHECKING":
+                    if is_false_const(value):
+                        return False
+                    # A plain unknown name is an unrelated object
+                    # (alias tracking covers t = typing); any other
+                    # receiver expression may denote typing.
+                    return not (
+                        isinstance(node.args[0], ast.Name) and node.args[0].id not in typing_aliases
+                    )
+                return name is None and is_typing_ref(node.args[0])
+            return False
+        if isinstance(func, ast.Call):
+            # getattr(builtins, 'exec')(...) and friends.
+            return (
+                isinstance(func.func, ast.Name)
+                and func.func.id == "getattr"
+                and _taint_unbound(chain, "getattr", node.lineno)
+                and len(func.args) >= 2
+                and str_const(func.args[1]) in {"exec", "eval"}
+                and isinstance(func.args[0], ast.Name)
+                and func.args[0].id in builtins_aliases | {"__builtins__"}
             )
+        if is_exec_ref(func):
+            return True
         if isinstance(func, ast.Attribute):
-            if func.attr == "__setattr__" and any(is_tc_const(arg) for arg in node.args):
-                return True
+            if func.attr == "__setattr__":
+                return any(is_tc_const(arg) for arg in node.args) and not (
+                    len(node.args) >= 2 and is_false_const(node.args[1])
+                )
             if func.attr in {"update", "setdefault", "pop", "__setitem__"}:
-                if any(keyword.arg == "TYPE_CHECKING" for keyword in node.keywords):
-                    return True
-                if any(is_tc_const(arg) for arg in node.args):
-                    receiver = func.value
-                    if (
-                        isinstance(receiver, ast.Call)
-                        and isinstance(receiver.func, ast.Name)
-                        and receiver.func.id in {"globals", "locals", "vars"}
-                    ) or func.attr in {"setdefault", "__setitem__"}:
-                        return True
                 receiver = func.value
                 if isinstance(receiver, ast.Attribute) and receiver.attr == "modules":
-                    return True
-                if (
-                    isinstance(receiver, ast.Call)
-                    and isinstance(receiver.func, ast.Name)
-                    and receiver.func.id in {"globals", "locals", "vars"}
-                    and (node.args or node.keywords)
+                    return any(
+                        str_const(arg) in (None, "typing")
+                        if not isinstance(arg, ast.Dict)
+                        else dict_arg_mutates(arg, "typing")
+                        for arg in node.args
+                    ) or any(keyword.arg == "typing" for keyword in node.keywords)
+                if not is_dict_ref(receiver, chain):
+                    return False
+                if any(
+                    keyword.arg == "TYPE_CHECKING" and not is_false_const(keyword.value)
+                    for keyword in node.keywords
                 ):
                     return True
+                for arg in node.args:
+                    if isinstance(arg, ast.Dict):
+                        if dict_arg_mutates(arg, "TYPE_CHECKING"):
+                            return True
+                    elif is_tc_const(arg):
+                        return not (
+                            func.attr == "__setitem__"
+                            and len(node.args) >= 2
+                            and is_false_const(node.args[1])
+                        )
+                    elif func.attr == "update" and not isinstance(arg, ast.Constant):
+                        return True  # unknown mapping may carry the key
         return False
 
-    def walk(node: ast.AST, in_function: bool) -> None:
+    def bound_names(target: ast.AST) -> set[str]:
+        return {
+            child.id
+            for child in ast.walk(target)
+            if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Store)
+        }
+
+    def walk(
+        node: ast.AST, in_function: bool, chain: list[_Scope], declared: frozenset[str]
+    ) -> None:
+        # Provably-dead branches cannot mutate anything (BH24-15);
+        # a TYPE_CHECKING body likewise never runs unless a taint
+        # elsewhere already voids the proof.
+        if isinstance(node, ast.If):
+            truth = _literal_truth(node.test)
+            tc_test = (isinstance(node.test, ast.Name) and node.test.id in tc_names) or (
+                isinstance(node.test, ast.Attribute)
+                and node.test.attr == "TYPE_CHECKING"
+                and is_typing_ref(node.test.value)
+            )
+            walk(node.test, in_function, chain, declared)
+            if truth is False or tc_test:
+                for stmt in node.orelse:
+                    walk(stmt, in_function, chain, declared)
+            elif truth is True:
+                for stmt in node.body:
+                    walk(stmt, in_function, chain, declared)
+            else:
+                for stmt in [*node.body, *node.orelse]:
+                    walk(stmt, in_function, chain, declared)
+            return
+        if isinstance(node, ast.While) and _literal_truth(node.test) is False:
+            walk(node.test, in_function, chain, declared)
+            for stmt in node.orelse:
+                walk(stmt, in_function, chain, declared)
+            return
+        if isinstance(node, ast.BoolOp):
+            for value in node.values:
+                walk(value, in_function, chain, declared)
+                truth = _literal_truth(value)
+                if (isinstance(node.op, ast.Or) and truth is True) or (
+                    isinstance(node.op, ast.And) and truth is False
+                ):
+                    break
+            return
         if isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Delete)):
             targets = node.targets if isinstance(node, (ast.Assign, ast.Delete)) else [node.target]
-            if any(target_mutates(target) for target in targets):
+            assign_value: ast.expr | None = (
+                node.value if isinstance(node, (ast.Assign, ast.AnnAssign)) else None
+            )
+            if any(target_mutates(target, assign_value, chain) for target in targets):
                 note(node, in_function)
-        elif isinstance(node, ast.Call) and call_mutates(node):
+            if declared and isinstance(node, (ast.Assign, ast.AnnAssign)):
+                names = set().union(*(bound_names(target) for target in targets))
+                if names & declared and not is_false_const(assign_value):
+                    note(node, in_function)
+        elif isinstance(node, ast.Call) and call_mutates(node, chain):
             note(node, in_function)
+        elif isinstance(node, ast.NamedExpr) and declared:
+            if bound_names(node.target) & declared and not is_false_const(node.value):
+                note(node, in_function)
+        elif isinstance(node, (ast.For, ast.AsyncFor)) and declared:
+            if bound_names(node.target) & declared:
+                note(node, in_function)
+        elif isinstance(node, (ast.With, ast.AsyncWith)) and declared:
+            for item in node.items:
+                if item.optional_vars is not None and bound_names(item.optional_vars) & declared:
+                    note(node, in_function)
+        elif isinstance(node, ast.ExceptHandler) and declared and node.name in declared:
+            note(node, in_function)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and declared:
+            if node.name in declared:
+                note(node, in_function)
+        elif isinstance(node, ast.MatchMapping) and declared and node.rest in declared:
+            note(node, in_function)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)) and declared:
+            for alias in node.names:
+                bound = alias.asname or alias.name.split(".")[0]
+                proven = (
+                    isinstance(node, ast.ImportFrom)
+                    and node.level == 0
+                    and node.module == "typing"
+                    and alias.name == "TYPE_CHECKING"
+                ) or (isinstance(node, ast.Import) and alias.name == "typing")
+                if bound in declared and not proven:
+                    note(node, in_function)
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             for child in [*node.decorator_list, node.args]:
-                walk(child, in_function)
+                walk(child, in_function, chain, declared)
             if node.returns is not None:
-                walk(node.returns, in_function)
+                walk(node.returns, in_function, chain, declared)
+            scope = _scope_info("function", list(node.body), _param_names(node.args))
+            inner_declared = frozenset(
+                (scope.global_names | scope.nonlocal_names) & (tc_names | typing_aliases)
+            )
             for stmt in node.body:
-                walk(stmt, True)
+                walk(stmt, True, [*chain, scope], inner_declared)
+            return
+        if isinstance(node, ast.ClassDef):
+            for child in [*node.decorator_list, *node.bases]:
+                walk(child, in_function, chain, declared)
+            for keyword in node.keywords:
+                walk(keyword.value, in_function, chain, declared)
+            scope = _scope_info("class", list(node.body), [])
+            for stmt in node.body:
+                walk(stmt, in_function, [*chain, scope], frozenset())
             return
         if isinstance(node, ast.Lambda):
-            walk(node.args, in_function)
-            walk(node.body, True)
+            walk(node.args, in_function, chain, declared)
+            scope = _scope_info("lambda", [node.body], _param_names(node.args))
+            walk(node.body, True, [*chain, scope], declared)
+            return
+        if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            comp_targets: list[str] = []
+            for generator in node.generators:
+                comp_targets.extend(
+                    child.id for child in ast.walk(generator.target) if isinstance(child, ast.Name)
+                )
+            scope = _scope_info("comprehension", [], comp_targets)
+            if node.generators:
+                walk(node.generators[0].iter, in_function, chain, declared)
+            for child in ast.iter_child_nodes(node):
+                if node.generators and child is node.generators[0]:
+                    for part in [child.target, *child.ifs]:
+                        walk(part, in_function, [*chain, scope], declared)
+                else:
+                    walk(child, in_function, [*chain, scope], declared)
             return
         for child in ast.iter_child_nodes(node):
-            walk(child, in_function)
+            walk(child, in_function, chain, declared)
 
-    walk(tree, False)
+    module_scope = _scope_info("module", list(tree.body), [])
+    walk(tree, False, [module_scope], frozenset())
     return taint_all, taint_from
+
+
+def _taint_unbound(chain: list[_Scope], name: str, use_line: int) -> bool:
+    """True when ``name`` resolves to the builtin at ``use_line``.
+
+    Function/lambda/comprehension bindings shadow throughout their
+    scope; module/class bindings are sequential, so only an earlier
+    binding shadows (BH24-15 shadowed ``exec``).
+    """
+    for index in range(len(chain) - 1, -1, -1):
+        scope = chain[index]
+        if scope.kind == "class" and index != len(chain) - 1:
+            continue
+        if scope.kind in {"function", "lambda"} and name in scope.global_names:
+            return True  # module value unknown: stay conservative
+        if scope.kind in {"function", "lambda", "comprehension"}:
+            if name in scope.bound_other or name in scope.tc_names:
+                return False
+            if scope.star_other:
+                return False
+            continue
+        bound_line = scope.bound_lines.get(name)
+        if bound_line is not None and bound_line <= use_line:
+            return False
+        if scope.star_line is not None and scope.star_line <= use_line:
+            return False
+    return True
 
 
 def _resolve_typing(
@@ -1068,6 +1424,9 @@ class _Classification:
     # runtime-conditional ones are candidates for the per-file cap.
     # (line, kind, weight): dead weight is its call count (BH22-20).
     same_line_units: tuple[tuple[int, str, int], ...] = ()
+    # (line, kind, weight) continuation-packing overflow units
+    # beyond the deferred group's own lines (BH24-3).
+    packed_units: tuple[tuple[int, str, int], ...] = ()
     # (line, kind, has_call, call_count).
     same_line_candidates: tuple[tuple[int, str, bool, int], ...] = ()
     # Match case line -> next case line (None for the last case).
@@ -1196,7 +1555,7 @@ def _suites_of(node: ast.AST) -> list[list[ast.stmt]]:
     return suites
 
 
-def _classify_added(
+def _classify_added_impl(
     path: str,
     source: bytes,
     added: set[int],
@@ -1283,6 +1642,7 @@ def _classify_added(
     deferred: list[tuple[int, int, int, int, int, int | None, str, bool, bool, int, int, str]] = []
     taint = _tc_taint(tree)
     match_subjects: list[str] = []
+    comp_constructs: dict[int, int] = {}
     outer_iter_chains: dict[int, list[_Scope]] = {}
     statements: list[tuple[int, int, int]] = []  # (span start, span end, coverage start)
     group_counter = [0]
@@ -1381,6 +1741,8 @@ def _classify_added(
         return _literal_truth(node)
 
     def empty_iter(node: ast.AST, chain: list[_Scope] | None = None) -> bool:
+        if _repetition_truth(node) is False:
+            return True
         if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
             return not node.elts
         if isinstance(node, ast.Dict):
@@ -1457,7 +1819,7 @@ def _classify_added(
             if left_value is _NO_CONST or right_value is _NO_CONST:
                 continue
             if type(left_value) is not type(right_value) or not isinstance(
-                left_value, (int, float, str)
+                left_value, (int, float, str, bytes)
             ):
                 continue
             if isinstance(left_value, bool) or isinstance(right_value, bool):
@@ -1467,23 +1829,32 @@ def _classify_added(
                 held = left_value == right_value
             elif isinstance(op, ast.NotEq):
                 held = left_value != right_value
-            elif isinstance(left_value, (int, float)) and isinstance(right_value, (int, float)):
-                left_number, right_number = float(left_value), float(right_value)
-                if isinstance(op, ast.Lt):
-                    held = left_number < right_number
-                elif isinstance(op, ast.LtE):
-                    held = left_number <= right_number
-                elif isinstance(op, ast.Gt):
-                    held = left_number > right_number
-                elif isinstance(op, ast.GtE):
-                    held = left_number >= right_number
-                else:
+            elif isinstance(op, (ast.Lt, ast.LtE, ast.Gt, ast.GtE)):
+                # Same-type ordering folds for numbers and for
+                # str/bytes (BH24-10: ``'b' < 'a' < pack``).
+                try:
+                    if isinstance(op, ast.Lt):
+                        held = cast(Any, left_value) < cast(Any, right_value)
+                    elif isinstance(op, ast.LtE):
+                        held = cast(Any, left_value) <= cast(Any, right_value)
+                    elif isinstance(op, ast.Gt):
+                        held = cast(Any, left_value) > cast(Any, right_value)
+                    else:
+                        held = cast(Any, left_value) >= cast(Any, right_value)
+                except TypeError:
                     continue
             else:
                 continue
             if not held:
                 return True
         return False
+
+    def handler_shape(node: ast.AST | None) -> str:
+        # ``except ValueError`` -> ``except (ValueError,)`` is the
+        # same handler (BH24-15); unwrap a one-element tuple type.
+        while isinstance(node, ast.Tuple) and len(node.elts) == 1:
+            node = node.elts[0]
+        return _shape(node, exact_names=True)
 
     def visit(node: ast.AST, chain: list[_Scope], in_function: bool) -> None:
         # A-4: statements after a terminator in the same suite are
@@ -1492,13 +1863,19 @@ def _classify_added(
         # (charged even same-line; lint/format ban the shape).
         for suite in _suites_of(node):
             terminated_line: int | None = None
+            terminator: ast.stmt | None = None
             for stmt in suite:
-                if terminated_line is not None and stmt.lineno == terminated_line:
-                    add_deferred(stmt, kind="semi-terminator", dead=True)
+                if terminator is not None:
+                    # BH24-2: unchanged lines after a newly inserted
+                    # terminator sign provably dead, so context
+                    # charging sees them; same-line semicolon form
+                    # also defers (line evidence cannot see it).
+                    add_suite_region([stmt], 2, "after-terminator", id(terminator))
+                    if stmt.lineno == terminated_line:
+                        add_deferred(stmt, kind="semi-terminator", dead=True)
                 elif isinstance(stmt, (ast.Return, ast.Raise, ast.Break, ast.Continue)):
                     terminated_line = stmt.lineno
-                elif stmt.lineno != terminated_line:
-                    terminated_line = None
+                    terminator = stmt
         if isinstance(node, ast.stmt):
             span = _span(node)
             if span is not None:
@@ -1593,24 +1970,36 @@ def _classify_added(
             # Element is provably dead when any iterable is empty
             # or any condition is constant-false / TYPE_CHECKING
             # (BH22-19).
+            # Element/conditions/later iterables skip an enclosing
+            # class scope (BH23-6/BH24-15); only the outermost
+            # iterable resolves in it.
+            inner_chain = chain[:-1] if chain and chain[-1].kind == "class" else chain
             dead = any(
-                empty_iter(gen.iter, chain)
-                or any(const_truth(cond, chain) is False for cond in gen.ifs)
-                for gen in node.generators
+                empty_iter(gen.iter, chain if index == 0 else inner_chain)
+                or any(const_truth(cond, inner_chain) is False for cond in gen.ifs)
+                for index, gen in enumerate(node.generators)
             )
             fingerprint = "comp:" + ",".join(
-                f"{_shape(gen.iter)}|{','.join(_shape(cond) for cond in gen.ifs)}"
+                f"{'async-' if gen.is_async else ''}{_shape(gen.iter)}"
+                f"|{','.join(_shape(cond) for cond in gen.ifs)}"
                 for gen in node.generators
             )
+            for gen in node.generators:
+                comp_constructs[id(gen)] = id(node)
             if isinstance(node, ast.DictComp):
                 add_deferred(node.key, dead=dead, construct=id(node), fingerprint=fingerprint)
                 add_deferred(node.value, dead=dead, construct=id(node), fingerprint=fingerprint)
             else:
-                add_deferred(node.elt, dead=dead, fingerprint=fingerprint)
+                add_deferred(node.elt, dead=dead, construct=id(node), fingerprint=fingerprint)
         elif isinstance(node, ast.comprehension):
             decided = empty_iter(node.iter, chain)
             for condition in node.ifs:
-                add_deferred(condition, dead=decided, fingerprint=f"compcond:{_shape(node.iter)}")
+                add_deferred(
+                    condition,
+                    dead=decided,
+                    construct=comp_constructs.get(id(node)),
+                    fingerprint=f"compcond:{_shape(node.iter)}",
+                )
                 if const_truth(condition, chain) is False:
                     decided = True
         elif isinstance(node, ast.ExceptHandler):
@@ -1620,14 +2009,14 @@ def _classify_added(
                 node.type,
                 evidence=node.lineno,
                 kind="handler",
-                fingerprint=f"handler:{_shape(node.type, exact_names=True)}",
+                fingerprint=f"handler:{handler_shape(node.type)}",
             )
             add_suite_region(
                 node.body,
                 1,
                 "handler-suite",
                 id(node),
-                f"handler:{_shape(node.type, exact_names=True)}",
+                f"handler:{handler_shape(node.type)}",
             )
             add_header_body_deferred(node.body, node.lineno, first_is_conditional=False)
         elif isinstance(node, ast.match_case):
@@ -1676,8 +2065,12 @@ def _classify_added(
             for index, generator in enumerate(node.generators):
                 if index >= 1:
                     dead = any(empty_iter(gen.iter, chain) for gen in node.generators[:index])
-                    add_deferred(generator.iter, dead=dead)
-                    add_deferred(generator.target, dead=dead)
+                    add_deferred(generator.iter, dead=dead, construct=id(node))
+                    # A plain capture target evaluates nothing; only
+                    # a call-bearing target (``for d[k()] in ...``)
+                    # is a deferred region (BH24-15 triple charge).
+                    if any(isinstance(child, ast.Call) for child in ast.walk(generator.target)):
+                        add_deferred(generator.target, dead=dead, construct=id(node))
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
             # map/filter/sorted/min/max over a provably empty
             # iterable never invoke the callable (A22-7). The
@@ -1711,7 +2104,9 @@ def _classify_added(
             add_suite_region(node.orelse, 2 if truth is True else 1, "suite", id(node), fingerprint)
         elif isinstance(node, (ast.For, ast.AsyncFor)):
             body_level = 2 if empty_iter(node.iter, chain) else 1
-            fingerprint = f"for:{_shape(node.iter)}"
+            fingerprint = (
+                f"{'async-for' if isinstance(node, ast.AsyncFor) else 'for'}:{_shape(node.iter)}"
+            )
             add_suite_region(node.body, body_level, "suite", id(node), fingerprint)
             add_suite_region(node.orelse, 1, "suite", id(node), fingerprint)
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -1719,7 +2114,8 @@ def _classify_added(
                 _shape(decorator, exact_names=True, exact_consts=True)
                 for decorator in node.decorator_list
             )
-            add_suite_region(node.body, 1, "function-suite", id(node), f"def:{decorators}")
+            kind = "async-def" if isinstance(node, ast.AsyncFunctionDef) else "def"
+            add_suite_region(node.body, 1, "function-suite", id(node), f"{kind}:{decorators}")
         elif isinstance(node, ast.ClassDef):
             header = ",".join(
                 [
@@ -1737,7 +2133,8 @@ def _classify_added(
             add_suite_region(node.body, 1, "class-suite", id(node), f"class:{header}")
         elif isinstance(node, (ast.With, ast.AsyncWith)):
             items = ",".join(_shape(item.context_expr, exact_names=True) for item in node.items)
-            add_suite_region(node.body, 1, "with-suite", id(node), f"with:{items}")
+            kind = "async-with" if isinstance(node, ast.AsyncWith) else "with"
+            add_suite_region(node.body, 1, "with-suite", id(node), f"{kind}:{items}")
         elif isinstance(node, ast.Match):
             for index, case in enumerate(node.cases):
                 match_next[case.pattern.lineno] = (
@@ -1848,12 +2245,12 @@ def _classify_added(
             visit(node.body, inner, True)
             return
         if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
-            targets: list[str] = []
+            comp_targets: list[str] = []
             for generator in node.generators:
-                targets.extend(
+                comp_targets.extend(
                     child.id for child in ast.walk(generator.target) if isinstance(child, ast.Name)
                 )
-            scope = _scope_info("comprehension", [], targets)
+            scope = _scope_info("comprehension", [], comp_targets)
             # The outermost iterable evaluates in the enclosing
             # scope (BH23-6: a class-body comprehension's iterable
             # sees the class namespace; its element/conditions do
@@ -1947,6 +2344,12 @@ def _classify_added(
     # branches sit on different covered lines (multiline IfExp).
     seen_dead_constructs: set[int] = set()
     seen_candidate_constructs: set[int] = set()
+    # Construct -> (unit index, merged call count): disjoint parts
+    # of one construct (comprehension element/condition/later
+    # iterable, dict-comp key/value) charge once at their summed
+    # call count, not once per part (BH24-15).
+    dead_construct_units: dict[int, tuple[int, int]] = {}
+    candidate_construct_units: dict[int, tuple[int, int]] = {}
 
     def collect_same_line(line: int) -> None:
         """Charge deferred sub-expressions contained in a covered line.
@@ -1976,19 +2379,29 @@ def _classify_added(
         dead_constructs: set[int] = seen_dead_constructs
         for entry in dead_entries:
             span = (entry[1], entry[3])
-            if entry[9] in dead_constructs:
-                continue
             if any(start <= span[0] and span[1] <= end for start, end in kept_dead):
+                continue
+            if entry[9] in dead_construct_units:
+                index, calls = dead_construct_units[entry[9]]
+                calls += entry[10]
+                dead_construct_units[entry[9]] = (index, calls)
+                unit_line, unit_kind, _weight = same_line_units[index]
+                same_line_units[index] = (unit_line, unit_kind, max(1, calls))
+                kept_dead.append(span)
+                continue
+            if entry[9] in dead_constructs:
                 continue
             kept_dead.append(span)
             dead_constructs.add(entry[9])
             # Packing (BH22-20): a dead region costs one unit per
             # call it packs, not one per region. Call-free lazy
-            # type syntax (``type X = int``, ``def f[T: int]``) is
-            # annotation, not untested behaviour, and pays nothing
-            # (BH23-23); a call inside it still charges.
-            if entry[6] in {"typealias", "pep695"} and entry[10] == 0:
+            # type syntax (``type X = int``, ``def f[T: int]``) and
+            # call-free lambda bodies are not untested behaviour
+            # and pay nothing (BH23-23/BH24-15); a call inside
+            # still charges.
+            if entry[6] in {"typealias", "pep695", "lambda"} and entry[10] == 0:
                 continue
+            dead_construct_units[entry[9]] = (len(same_line_units), entry[10])
             same_line_units.append((line, entry[6], max(1, entry[10])))
         candidates = sorted(
             (entry for entry in entries if not entry[7]),
@@ -1997,7 +2410,7 @@ def _classify_added(
         kept: list[tuple[int, int]] = []
         kept_constructs: set[int] = seen_candidate_constructs
         for entry in candidates:
-            if entry[9] in dead_constructs or entry[9] in kept_constructs:
+            if entry[9] in dead_constructs:
                 continue
             span = (entry[1], entry[3])
             if any(
@@ -2007,8 +2420,19 @@ def _classify_added(
                 continue
             if any(start <= span[0] and span[1] <= end for start, end in kept):
                 continue
+            if entry[9] in candidate_construct_units:
+                index, calls = candidate_construct_units[entry[9]]
+                calls += entry[10]
+                candidate_construct_units[entry[9]] = (index, calls)
+                cand_line, cand_kind, _has_call, _calls = same_line_candidates[index]
+                same_line_candidates[index] = (cand_line, cand_kind, calls > 0, calls)
+                kept.append(span)
+                continue
+            if entry[9] in kept_constructs:
+                continue
             kept.append(span)
             kept_constructs.add(entry[9])
+            candidate_construct_units[entry[9]] = (len(same_line_candidates), entry[10])
             same_line_candidates.append((line, entry[6], entry[8], entry[10]))
 
     for line in sorted(added):
@@ -2100,15 +2524,31 @@ def _classify_added(
     group_lines: dict[int, list[int]] = {}
     for line in sorted(deferred_candidates):
         group_lines.setdefault(deferred_candidates[line], []).append(line)
+    packed_units: list[tuple[int, str, int]] = []
     for group, lines in group_lines.items():
         units = -(-len(lines) // 10)
         meta = group_meta.get(group)
         if meta is not None and meta[6] in {"typealias", "pep695"} and meta[10] == 0:
-            units = 0  # call-free lazy type syntax (BH23-23)
+            units = 0  # call-free lazy type syntax (BH23-23); a
+            # multiline call-free lambda body still pays the cap
+            # (BH21-16) -- only the same-line form is exempt.
         elif meta is not None and meta[7]:  # provably dead
-            units = max(units, min(len(lines), -(-meta[10] // 3)))
+            # BH24-3: wrapping a pack onto a continuation line must
+            # not convert the per-call rate into one unit; the
+            # per-three-calls rate is no longer bounded by lines.
+            units = max(units, -(-meta[10] // 3))
+        elif meta is not None and meta[6] not in {"handler", "pattern"}:
+            # Candidate groups keep the line cap for legitimately
+            # wrapped expressions (calls spread over lines), but
+            # calls packed beyond three per line pay the candidate
+            # rate for the excess (BH24-3).
+            excess = meta[10] - 3 * len(lines)
+            if excess > 0:
+                units += -(-excess // 3)
         uncovered.update(lines[:units])
         capped.update(lines[units:])
+        if units > len(lines) and meta is not None:
+            packed_units.append((lines[0], f"{meta[6]}-continuation-pack", units - len(lines)))
     # Region signatures per code line (BH22-8/23-7). The innermost
     # region wins ties (smallest span), so a match case inside a
     # function signs with the match guard, not the function suite.
@@ -2152,12 +2592,27 @@ def _classify_added(
         possible_arcs=possible_arcs,
         complete_arc_sources=complete_sources,
         same_line_units=tuple(same_line_units),
+        packed_units=tuple(packed_units),
         same_line_candidates=tuple(same_line_candidates),
         match_next=match_next,
         match_irrefutable=match_irrefutable,
         signatures=signatures,
         code_lines=frozenset(code_lines),
     )
+
+
+def _classify_added(
+    path: str,
+    source: bytes,
+    added: set[int],
+    executed: set[int],
+    missing_lines: set[int],
+) -> _Classification:
+    """Classify with explicit refusal on unrenderable depth (BH24-17)."""
+    try:
+        return _classify_added_impl(path, source, added, executed, missing_lines)
+    except RecursionError as error:
+        raise ValueError(f"package file nested too deeply to classify: {path}") from error
 
 
 def evaluate(repo: Path, base_ref: str, head_ref: str, coverage_raw: bytes) -> DiffCoverage:
@@ -2211,7 +2666,12 @@ def evaluate(repo: Path, base_ref: str, head_ref: str, coverage_raw: bytes) -> D
             )
         if lines and max(lines) > line_count:
             raise ValueError(f"diff added lines for {path} exceed the head source")
-        result = _classify_added(path, source, lines, executed, missing_lines)
+        try:
+            result = _classify_added(path, source, lines, executed, missing_lines)
+        except RecursionError as error:
+            # BH24-17: explicit evidence refusal, never a verdict
+            # computed from a truncated traversal.
+            raise ValueError(f"changed package file nested too deeply: {path}") from error
         covered, uncovered, excluded = result.covered, result.uncovered, result.excluded
         changed = covered | uncovered
         executed_arcs = _arc_set(record, "executed_branches", path)
@@ -2256,7 +2716,10 @@ def evaluate(repo: Path, base_ref: str, head_ref: str, coverage_raw: bytes) -> D
         except ValueError:
             base_source = None  # new file: every line is added
         if base_source is not None:
-            base_result = _classify_added(base_path, base_source, set(), set(), set())
+            try:
+                base_result = _classify_added(base_path, base_source, set(), set(), set())
+            except RecursionError as error:
+                raise ValueError(f"base package file nested too deeply: {base_path}") from error
             context_groups: dict[int, list[int]] = {}
             for line in sorted(result.code_lines - lines):
                 signature = result.signatures.get(line)
@@ -2334,7 +2797,8 @@ def evaluate(repo: Path, base_ref: str, head_ref: str, coverage_raw: bytes) -> D
         charged_count = -(-sum(c[3] for c in call_candidates) // 3)
         potential = sum(max(1, -(-c[3] // 3)) if c[2] else 1 for c in result.same_line_candidates)
         capped_same_line = max(0, potential - charged_count)
-        same_line_units = sum(unit[2] for unit in proven_units) + charged_count
+        packed_weight = sum(unit[2] for unit in result.packed_units)
+        same_line_units = sum(unit[2] for unit in proven_units) + charged_count + packed_weight
         executable_lines += len(changed) + same_line_units + context_units
         same_line_total += same_line_units
         capped_same_line_total += capped_same_line
@@ -2369,6 +2833,10 @@ def evaluate(repo: Path, base_ref: str, head_ref: str, coverage_raw: bytes) -> D
                 )
         missing.extend(
             f"{path}:{line} (conditionalized context)" for line in sorted(context_missing)
+        )
+        missing.extend(
+            f"{path}:{line} (deferred {kind} x{weight})"
+            for line, kind, weight in result.packed_units
         )
     return DiffCoverage(
         base=base,

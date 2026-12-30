@@ -507,5 +507,474 @@ class SbomShapeTests(unittest.TestCase):
             self.assertEqual(ac._wheel_container_findings(path), [])
 
 
+class Wave24DiscriminationTests(unittest.TestCase):
+    """BH24-6: second-order selection routes census-clean."""
+
+    def test_second_order_exec_selection_refused(self) -> None:
+        for plant in (
+            "globals().get('__builtins__')['exec']('g=given')\n",
+            "import sys\nsys.modules.get('builtins').exec('g=given')\n",
+            "getattr(__builtins__, '__dict__')['exec']('g=given')\n",
+            "from operator import itemgetter\nitemgetter('exec')(__builtins__)('g=given')\n",
+            "[__builtins__][0].exec('g=given')\n",
+            "{'b': __builtins__}['b'].exec('g=given')\n",
+            "(lambda b: b.exec('g=given'))(__builtins__)\n",
+            "next(iter([exec]))('g=given')\n",
+            "list({'e': exec}.values())[0]('g=given')\n",
+            "[e for e in [exec]][0]('g=given')\n",
+            "list(reversed([exec]))[0]('g=given')\n",
+            "max([exec], key=id)('g=given')\n",
+            "sorted([exec], key=id)[0]('g=given')\n",
+            "from functools import partial\nimport builtins\n"
+            "partial(getattr, builtins)('exec')('g=given')\n",
+            "from operator import attrgetter\nimport builtins\n"
+            "a = attrgetter('exec')\na(builtins)('g=given')\n",
+            "from operator import methodcaller\nimport builtins\n"
+            "methodcaller('exec', 'g=given')(builtins)\n",
+            "class C:\n    e = exec\nclass D(C): pass\nD.e('g=given')\n",
+            "from dataclasses import dataclass, field\n@dataclass\n"
+            "class C:\n    e: object = field(default=exec)\nC().e('g=given')\n",
+            "def make(e=exec):\n    return e\nmake()('g=given')\n",
+            "import importlib, builtins\nimportlib.reload(builtins).exec('g=given')\n",
+        ):
+            violations, _given = _census(_HEADER + plant)
+            self.assertTrue(
+                any("exec may rebind" in item for item in violations), (plant, violations)
+            )
+        # Control: ordinary container/next/.get shapes stay clean.
+        violations, given = _census(
+            _HEADER
+            + "d = {'a': 1}\nx = d.get('a')\ny = next(iter([1, 2]))\n"
+            + "@given(x=1)\n@property_settings(50)\ndef t(x): pass\n"
+        )
+        self.assertEqual((violations, given), ([], 1))
+
+    def test_second_order_given_registry_mutation_refused(self) -> None:
+        for plant in (
+            "def f(x): pass\n[given(x=1)][0](f)\n",
+            "def f(x): pass\n{'g': given(x=1)}['g'](f)\n",
+            "def f(x): pass\nimport hypothesis\nvars(hypothesis).get('given')(x=1)(f)\n",
+            "def f(x): pass\nimport hypothesis\nhypothesis.__dict__['given'](x=1)(f)\n",
+        ):
+            violations, given = _census(_HEADER + plant)
+            self.assertEqual(given, 1, (plant, violations))
+            self.assertTrue(any("applied given" in v for v in violations), (plant, violations))
+        violations, given = _census(
+            _HEADER + "@(given(x=1) if True else given(x=1))\ndef t(x): pass\n"
+        )
+        self.assertEqual(given, 1)
+        self.assertTrue(any("without the shared profile" in v for v in violations))
+        for plant in (
+            "from functools import partial\n"
+            "partial(getattr, settings)('register_profile')('evil', settings())\n",
+            "from operator import attrgetter\n"
+            "a = attrgetter('load_profile')\na(settings)('evil')\n",
+            "FUZZ = property_settings(50)\ngetattr(FUZZ, '__dict__')['_derandomize'] = False\n",
+            "FUZZ = property_settings(50)\n"
+            "object.__getattribute__(FUZZ, '__dict__')['_max_examples'] = 1\n",
+        ):
+            violations, _given = _census(_HEADER + plant)
+            self.assertTrue(violations, plant)
+
+    def test_second_order_collections_refused(self) -> None:
+        for plant in (
+            "from pathlib import Path\nROOT = Path('.')\nglobals()['getattr'](ROOT, 'glob')('*')\n",
+            "from functools import partial\nfrom pathlib import Path\n"
+            "ROOT = Path('.')\npartial(getattr, ROOT)('glob')('*')\n",
+            "from pathlib import Path\nROOT = Path('.')\nnext(iter([ROOT.glob]))('*')\n",
+            "import importlib\nim = importlib.import_module\nim('os').listdir('.')\n",
+        ):
+            found = _direct_collections(plant)
+            self.assertTrue(found, plant)
+
+
+class Wave24A3Tests(unittest.TestCase):
+    """BH24-11: A3 closure second-order selection."""
+
+    def test_second_order_raises_flagged_control_counted(self) -> None:
+        from tests.test_a3_error_taxonomy import _evasive_raises_in_source
+
+        for plant in (
+            "def f():\n    raise globals().get('ValueError')('x')\n",
+            "from model_protocol_lab import core\n"
+            "def f():\n    raise vars(core).get('InvalidInputError')('x')\n",
+            "import builtins\ndef f():\n    raise vars(builtins).get('ValueError')('x')\n",
+            "from operator import itemgetter\n"
+            "def f():\n    raise itemgetter('ValueError')(__builtins__)('x')\n",
+            "import builtins\nfrom functools import partial\n"
+            "def f():\n    raise partial(getattr, builtins)('ValueError')('x')\n",
+            "from operator import attrgetter\nfrom model_protocol_lab import core\n"
+            "a = attrgetter('InvalidInputError')\ndef f():\n    raise a(core)('x')\n",
+            "import builtins\nfrom operator import methodcaller\n"
+            "def f():\n    methodcaller('exec', \"raise ValueError('x')\")(builtins)\n",
+            "def f():\n    next(iter([exec]))(\"raise ValueError('x')\")\n",
+            "def apply(fn):\n    fn(ValueError)\n"
+            "def f():\n    apply(lambda e: (_ for _ in ()).throw(e('x')))\n",
+        ):
+            self.assertNotEqual(_evasive_raises_in_source(plant, "x.py"), [], plant)
+        self.assertEqual(
+            _evasive_raises_in_source("def f():\n    raise ValueError('x')\n", "x.py"), []
+        )
+        self.assertEqual(
+            _evasive_raises_in_source(
+                "def f():\n    d = {'a': 1}\n    return d.get('a')\n", "x.py"
+            ),
+            [],
+        )
+
+
+class Wave24LockCellTests(unittest.TestCase):
+    """BH24-9: usage cells must not leak host marker values."""
+
+    def test_cells_bind_every_marker_variable(self) -> None:
+        from packaging.markers import Marker, default_environment
+
+        from tests.test_wave21_wiring_pins import _lock_marker_problem, _marker_env_cells
+
+        cells = _marker_env_cells()
+        self.assertEqual(len(cells), 9)
+        for cell in cells:
+            self.assertEqual(
+                set(cell),
+                set(default_environment()) | {"extra", "python_implementation"},
+                cell,
+            )
+            self.assertEqual(cell["implementation_version"], cell["python_version"] + ".0")
+            self.assertEqual(cell["python_implementation"], "CPython")
+            self.assertEqual(cell["platform_python_implementation"], "CPython")
+        by_version = {
+            version: [c for c in cells if c["python_version"] == version]
+            for version in ("3.11", "3.12", "3.13")
+        }
+        marker = Marker('implementation_version >= "3.12"')
+        self.assertEqual([marker.evaluate(c) for c in by_version["3.11"]], [False] * 3)
+        self.assertEqual([marker.evaluate(c) for c in by_version["3.12"]], [True] * 3)
+        # Unmodelled host-shaped variables refuse by name, never leak.
+        self.assertIsNotNone(_lock_marker_problem('platform_release == "x"'))
+        self.assertIsNotNone(_lock_marker_problem('platform_version == "x"'))
+        self.assertIsNone(_lock_marker_problem('python_version >= "3.12"'))
+
+
+class Wave24ContainerTests(unittest.TestCase):
+    """BH24-18: pax values, deflate encoding, stored-size lie."""
+
+    def test_pax_values_bound(self) -> None:
+        for key, value in (
+            ("uname", "E" * 4000),
+            ("gname", "E" * 4000),
+            ("hdrcharset", "E" * 4000),
+            ("hdrcharset", "UTF-8"),
+            ("atime", "1." + "7" * 4000),
+            ("uid", "9" * 4000),
+            ("linkpath", "E" * 4000),
+            ("mtime", "nan"),
+            ("mtime", "inf"),
+            ("mtime", "1e999"),
+            ("size", "9" * 4000),
+        ):
+            self.assertIsNotNone(ac._pax_problem(_pax_record(key, value)), (key, value[:20]))
+        self.assertIsNone(ac._pax_problem(_pax_record("hdrcharset", "BINARY")))
+        self.assertIsNone(ac._pax_problem(_pax_record("mtime", "1700000000.5")))
+        self.assertIsNone(ac._pax_problem(_pax_record("uname", "root")))
+
+    def test_pax_cross_member_binding(self) -> None:
+        genuine = _genuine_tar()
+        plants = (
+            # Two consecutive pax headers for one member.
+            _tar_member(b"././@PaxHeader", _pax_record("uname", "first"), b"x")
+            + _tar_member(b"././@PaxHeader", _pax_record("uname", "second"), b"x")
+            + genuine,
+            # Pax header name payload.
+            _tar_member(b"PaxHeaders/" + b"E" * 80, _pax_record("uname", "x"), b"x") + genuine,
+            # Pax path genuine, ustar header name freed.
+            _tar_member(
+                b"././@PaxHeader",
+                _pax_record("path", "model_protocol_lab-0.2.0/CHANGELOG.md"),
+                b"x",
+            )
+            + _tar_member(b"evil.py", b"# changelog\n")
+            + genuine[1024:],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            sdist = Path(tmp) / "model_protocol_lab-0.2.0.tar.gz"
+            for plant in plants:
+                sdist.write_bytes(_sdist_bytes(plant))
+                self.assertTrue(ac._sdist_container_findings(sdist), plant[:60])
+
+    def test_wheel_stored_lie_and_padded_deflate_refused(self) -> None:
+        def build(method: int, payload: bytes, uncomp: int) -> bytes:
+            name = b"model_protocol_lab/a.py"
+            data = b"# a\n"
+            crc = binascii.crc32(data) & 0xFFFFFFFF
+            local = (
+                struct.pack(
+                    "<IHHHHHIIIHH",
+                    0x04034B50,
+                    20,
+                    0x800,
+                    method,
+                    0,
+                    0x21,
+                    crc,
+                    len(payload),
+                    uncomp,
+                    len(name),
+                    0,
+                )
+                + name
+                + payload
+            )
+            central = (
+                struct.pack(
+                    "<IHHHHHHIIIHHHHHII",
+                    0x02014B50,
+                    0x0314,
+                    20,
+                    0x800,
+                    method,
+                    0,
+                    0x21,
+                    crc,
+                    len(payload),
+                    uncomp,
+                    len(name),
+                    0,
+                    0,
+                    0,
+                    0,
+                    0o100644 << 16,
+                    0,
+                )
+                + name
+            )
+            eocd = struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, 1, 1, len(central), len(local), 0)
+            return local + central + eocd
+
+        data = b"# a\n"
+        padded = (
+            b"\x00\x00\x00\xff\xff" * 2000
+            + b"\x01"
+            + struct.pack("<HH", len(data), 0xFFFF - len(data))
+            + data
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            wheel = Path(tmp) / "model_protocol_lab-0.2.0-py3-none-any.whl"
+            wheel.write_bytes(build(0, data, len(data)))
+            self.assertEqual(ac._wheel_container_findings(wheel), [])
+            wheel.write_bytes(build(0, data, len(data) + 100))
+            self.assertTrue(ac._wheel_container_findings(wheel))
+            wheel.write_bytes(build(8, padded, len(data)))
+            self.assertTrue(ac._wheel_container_findings(wheel))
+            # DOS Feb-31 is not a calendar date.
+            raw = bytearray(build(0, data, len(data)))
+            struct.pack_into("<H", raw, 12, 31 | (2 << 5))
+            central_at = raw.find(b"PK\x01\x02")
+            struct.pack_into("<H", raw, central_at + 14, 31 | (2 << 5))
+            wheel.write_bytes(bytes(raw))
+            self.assertTrue(ac._wheel_container_findings(wheel))
+
+
+class Wave24SbomTests(unittest.TestCase):
+    """BH24-19: marker/version semantics match packaging; no recursion."""
+
+    def test_marker_semantics(self) -> None:
+        cases = {
+            '"3.*" == python_version': False,
+            '"3" ~= python_version': False,
+            'python_version == "3.12.x"': False,
+            'python_version != "3.12.x"': True,
+            'python_version == "3.x.*"': False,
+            'python_version == ".*"': False,
+            'python_version ~= "3.12"': True,
+        }
+        for marker, expected in cases.items():
+            self.assertEqual(am._marker_eval(marker, frozenset()), expected, marker)
+        for marker in (
+            'python_version ~= "3"',
+            'sys_platform ~= "lin"',
+            "(" * 2000 + 'os_name == "posix"' + ")" * 2000,
+        ):
+            with self.assertRaises(am.ManifestFailure, msg=marker[:40]):
+                am._marker_eval(marker, frozenset())
+
+    def test_version_semantics(self) -> None:
+        cases = (
+            ("1!1.0", (("==", "1.0.*"),), False),
+            ("1!1.0", (("==", "1!1.0.*"),), True),
+            ("2.0a1", (("<", "2.0"),), False),
+            ("1.0.post1", ((">", "1.0"),), False),
+            ("1.0.0.0.0.0.0.0.0", (("==", "1.0"),), True),
+            ("1.0.0.0.0.0.0.0.0", ((">", "1.0"),), False),
+            ("1.0a1", (("==", "1.0.*"),), True),
+        )
+        for version, specifiers, expected in cases:
+            self.assertEqual(
+                am._version_satisfies(version, specifiers), expected, (version, specifiers)
+            )
+
+    def test_resolve_license_hostile_classifiers(self) -> None:
+        self.assertEqual(am._resolve_license({"classifiers": 123}), (None, "unresolved"))
+        self.assertEqual(
+            am._resolve_license({"classifiers": "License :: OSI Approved :: MIT License"}),
+            (None, "unresolved"),
+        )
+
+
+class Wave24MetadataTests(unittest.TestCase):
+    """BH24-20: malformed [project] shapes refuse, never collapse."""
+
+    _META = (
+        "Metadata-Version: 2.4\nName: model-protocol-lab\nVersion: 0.2.0\n"
+        "License-File: LICENSE\nDynamic: license-file\n"
+    )
+
+    def _source(self, tmp: str, extra: str) -> Path:
+        root = Path(tmp)
+        (root / "LICENSE").write_text("MIT\n", encoding="utf-8")
+        (root / "pyproject.toml").write_text(
+            '[build-system]\nrequires = ["setuptools==84.2.1"]\n'
+            '[project]\nname = "model-protocol-lab"\nversion = "0.2.0"\n' + extra,
+            encoding="utf-8",
+        )
+        return root
+
+    def test_malformed_project_shapes_refused_control_clean(self) -> None:
+        shapes = (
+            'dependencies = "evil>=1"\n',
+            "dependencies = [1]\n",
+            'dependencies = ["alpha>=1", 1]\n',
+            'keywords = "a,b"\n',
+            "keywords = [1]\n",
+            'classifiers = "Development Status :: 3 - Alpha"\n',
+            'urls = ["https://example.com"]\n',
+            "[project.urls]\nHomepage = 123\n",
+            "description = 123\n",
+            "requires-python = 311\n",
+            "readme = 123\n",
+            'readme = {file = "README.md", evil = "x"}\n',
+            '[project.optional-dependencies]\nhf = "alpha>=1"\n',
+            "[project.optional-dependencies]\nhf = [1]\n",
+        )
+        for shape in shapes:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = self._source(tmp, shape)
+                findings = ac._metadata_findings(
+                    "wheel", "METADATA", self._META, root, ac._project_table(root)
+                )
+                self.assertTrue(findings, shape)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._source(tmp, "")
+            self.assertEqual(
+                ac._metadata_findings(
+                    "wheel", "METADATA", self._META, root, ac._project_table(root)
+                ),
+                [],
+            )
+
+    def test_malformed_scripts_refused_control_clean(self) -> None:
+        for extra, text in (
+            ("[project.scripts]\nfoo = 123\n", "[console_scripts]\nfoo = 123\n"),
+            ("[project.scripts]\nfoo = true\n", "[console_scripts]\nfoo = True\n"),
+            ('scripts = ["foo"]\n', "[console_scripts]\nfoo = mod:main\n"),
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = self._source(tmp, extra)
+                self.assertTrue(
+                    ac._entry_points_findings(
+                        "wheel", "entry_points.txt", text, ac._project_table(root)
+                    ),
+                    extra,
+                )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._source(tmp, '[project.scripts]\nfoo = "mod:main"\n')
+            self.assertEqual(
+                ac._entry_points_findings(
+                    "wheel",
+                    "entry_points.txt",
+                    "[console_scripts]\nfoo = mod:main\n",
+                    ac._project_table(root),
+                ),
+                [],
+            )
+
+
+class Wave24HashTruthTests(unittest.TestCase):
+    """BH24-21: offline-bindable manifest fields are bound."""
+
+    def _doc(self) -> dict:
+        from tools.lock_hash_truth import EXPECTED_LOCK_FILES
+
+        return {
+            "schema": "lock-hash-truth-3",
+            "source": "https://pypi.org/pypi/<name>/<version>/json",
+            "releases": {
+                "name==1.0": {
+                    "files": [{"filename": "name-1.0-py3-none-any.whl", "sha256": "a" * 64}],
+                    "yanked_files": [],
+                    "requires_python": ">=3.11",
+                    "requires_dist": [],
+                    "license": {"value": "MIT", "source": "pypi:license_expression"},
+                }
+            },
+            "lock_pins": {
+                Path(relative).name: [
+                    {"name": "name", "version": "1.0", "extras": [], "marker": ""}
+                ]
+                for relative in EXPECTED_LOCK_FILES
+            },
+        }
+
+    def test_manifest_only_forgeries_refused_control_loads(self) -> None:
+        from tools.lock_hash_truth import load_manifest
+
+        def load(doc: dict) -> dict:
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "hash_truth.json"
+                path.write_text(json.dumps(doc), encoding="utf-8")
+                return load_manifest(path)
+
+        self.assertEqual(load(self._doc())["schema"], "lock-hash-truth-3")
+        mutations = (
+            lambda d: d["releases"]["name==1.0"]["files"][0].update(
+                filename="evil-9.9.9-py3-none-any.whl"
+            ),
+            lambda d: d["releases"]["name==1.0"].update(
+                license={"value": "Not-A-License", "source": "pypi:license"}
+            ),
+            lambda d: d["releases"]["name==1.0"].update(requires_python=">= 3.11"),
+            lambda d: d["releases"]["name==1.0"].update(
+                requires_dist=[
+                    {
+                        "name": "alpha",
+                        "extras": ["HF"],
+                        "specifier": ">= 1",
+                        "marker": 'python_version ==  "3.12"',
+                        "url": "",
+                    }
+                ]
+            ),
+            lambda d: next(iter(d["lock_pins"].values()))[0].update(
+                marker='python_version ==  "3.12"'
+            ),
+            lambda d: next(iter(d["lock_pins"].values()))[0].update(extras=["HF"]),
+        )
+        for mutate in mutations:
+            doc = self._doc()
+            mutate(doc)
+            with self.assertRaises(ValueError):
+                load(doc)
+
+    def test_parse_lock_extras_lowercased(self) -> None:
+        from tools.lock_hash_truth import parse_lock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "x.txt"
+            path.write_text(
+                f"ruff[HF_Extra]==0.17.8 \\\n    --hash=sha256:{'a' * 64}\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(parse_lock(path)[0]["extras"], ["hf_extra"])
+
+
 if __name__ == "__main__":
     unittest.main()

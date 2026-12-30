@@ -4027,14 +4027,28 @@ def _load_hf_tokenizer(model_dir: Path) -> Any:
     on disk."""
     from transformers import AutoTokenizer
 
+    from .doctor import _refuse_stochastic_tokenizer
+
+    # BH24-14: the vLLM arm's lab tokenizer must refuse BPE
+    # dropout like every other measurement load.
+    _refuse_stochastic_tokenizer(model_dir)
     # trust_remote_code=False is explicit: without it, a checkpoint
     # declaring auto_map/tokenizer_class makes transformers prompt
     # to run checkpoint code (BH18 lead) -- the lab never executes
     # checkpoint code, and the prompt is a hang surface in
     # automation. token=None keeps ambient credentials out.
-    return AutoTokenizer.from_pretrained(  # nosec B615 -- local only, no remote code
-        str(model_dir), local_files_only=True, trust_remote_code=False, token=None
-    )
+    try:
+        return AutoTokenizer.from_pretrained(  # nosec B615 -- local only, no remote code
+            str(model_dir), local_files_only=True, trust_remote_code=False, token=None
+        )
+    except BaseException as exc:  # noqa: BLE001 -- BH24-7 panic boundary
+        # Ordinary failures keep their type for the caller's
+        # fixed-vocabulary mapping; only the Rust loader's
+        # PanicException (a BaseException) is converted, and
+        # operator interrupts always pass through.
+        if isinstance(exc, (Exception, KeyboardInterrupt, SystemExit)):
+            raise
+        raise StackUnavailableError("tokenizer_load_failed") from None
 
 
 def _validate_stack_args(args: Any, parser: argparse.ArgumentParser) -> str:

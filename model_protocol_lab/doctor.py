@@ -386,6 +386,8 @@ _LOADER_FIXED_CODES = frozenset(
         "special_tokens_unplumbable",
         "chat_template_unreadable",
         "chat_template_too_large",
+        "tokenizer_load_failed",
+        "stochastic_tokenizer_not_supported",
     }
 )
 
@@ -1715,53 +1717,88 @@ def marker_isolation(
     return summarize_probes(probes, len(special_ids))
 
 
+def _refuse_stochastic_tokenizer(root: Path) -> None:
+    """Refuse BPE dropout before any measurement load (BH24-14).
+
+    Doctor's ``tokenizer_file`` check, the HF backend, and
+    template_contract already refused dropout in (0, 1); the bare
+    loader admitted it, so debug/diff-backends/exec-backends
+    measured stochastically with no flag. The guard lives in the
+    shared loader path now, so every consumer inherits it. An
+    absent or unreadable tokenizer.json is the load's own failure
+    to report, not this guard's.
+    """
+    try:
+        doc = _read_json(_member(root, "tokenizer.json"))
+    except Exception:  # noqa: BLE001 -- load path reports this failure
+        return
+    model = doc.get("model")
+    if type(model) is dict and model.get("dropout") not in (None, 0, 0.0):
+        raise StackUnavailableError("stochastic_tokenizer_not_supported")
+
+
 def _build_primary_tokenizer(root: Path) -> Any:
     """Load the checkpoint's tokenizer for measurement (never weights).
 
-    Raises ImportError when transformers is unavailable, anything else when
-    the tokenizer cannot be built. Callers decide the check status; the
-    128 MB pre-load cap from ``_tokenizer_file`` applies.
+    Raises ImportError when transformers is unavailable,
+    ``stochastic_tokenizer_not_supported`` for BPE dropout
+    (BH24-14), ``tokenizer_load_failed`` when the Rust loader
+    panics (BH24-7: ``PanicException`` is a ``BaseException`` and
+    escaped every caller's ``except Exception`` guard as a raw
+    traceback), and anything else when the tokenizer cannot be
+    built. Callers decide the check status; the 128 MB pre-load
+    cap from ``_tokenizer_file`` applies.
     """
     from transformers import PreTrainedTokenizerFast
 
     # Untyped transformers boundary: bind through a typed Callable so
     # strict mode stays clean with or without transformers installed.
     _factory: Callable[..., Any] = PreTrainedTokenizerFast
-    declared = _resolve_declared_specials(root)
-    result: Any = _factory(
-        tokenizer_file=str(_tokenizer_file(root)),
-        clean_up_tokenization_spaces=False,
-        **tokenizer_ctor_kwargs(declared),
-    )
-    # Serving-stack parity for the special-token roles (BH16-1,
-    # BH17-21/25/29): the bare tokenizer.json load leaves them
-    # unset, so templates rendered through this tokenizer diverge
-    # from the serving load -- loudly on concatenation, silently in
-    # conditional/default forms. Resolve every declared special
-    # from both declaration documents and plumb with the
-    # post-condition verified. A present-but-invalid declaration
-    # surface raises a fixed code (BH17-27) instead of degrading
-    # to an unplumbed tokenizer. Declared tokenizer attributes
-    # (split_special_tokens, map add_bos/add_eos, sides,
-    # model_max_length, add_prefix_space) are resolved and plumbed
-    # the same way (BH21-5, C21-4); a map tokenizer_file redirect
-    # (BH21-9) and any tokenizer_class outside the execute-verified
-    # allowlist (BH21-10) fail closed. Measurement encodes use
-    # add_special_tokens=False and match serving there, split
-    # specials included.
-    plumb_declared_specials(result, declared)
-    # Serving parity for the template itself: the serving load
-    # attaches the declared chat template (config string or
-    # standalone .jinja, BH17-31); a bare load leaves it unset, so
-    # apply_chat_template through this tokenizer would refuse
-    # where serving renders. An unreadable or oversized declared
-    # template fails closed.
-    template, detail = _resolve_chat_template(root)
-    if template is None and detail != "no_chat_template_declared":
-        raise StackUnavailableError(detail)
-    if template is not None:
-        result.chat_template = template
-    return result
+    try:
+        _refuse_stochastic_tokenizer(root)
+        declared = _resolve_declared_specials(root)
+        result: Any = _factory(
+            tokenizer_file=str(_tokenizer_file(root)),
+            clean_up_tokenization_spaces=False,
+            **tokenizer_ctor_kwargs(declared),
+        )
+        # Serving-stack parity for the special-token roles (BH16-1,
+        # BH17-21/25/29): the bare tokenizer.json load leaves them
+        # unset, so templates rendered through this tokenizer diverge
+        # from the serving load -- loudly on concatenation, silently in
+        # conditional/default forms. Resolve every declared special
+        # from both declaration documents and plumb with the
+        # post-condition verified. A present-but-invalid declaration
+        # surface raises a fixed code (BH17-27) instead of degrading
+        # to an unplumbed tokenizer. Declared tokenizer attributes
+        # (split_special_tokens, map add_bos/add_eos, sides,
+        # model_max_length, add_prefix_space) are resolved and plumbed
+        # the same way (BH21-5, C21-4); a map tokenizer_file redirect
+        # (BH21-9) and any tokenizer_class outside the execute-verified
+        # allowlist (BH21-10) fail closed. Measurement encodes use
+        # add_special_tokens=False and match serving there, split
+        # specials included.
+        plumb_declared_specials(result, declared)
+        # Serving parity for the template itself: the serving load
+        # attaches the declared chat template (config string or
+        # standalone .jinja, BH17-31); a bare load leaves it unset, so
+        # apply_chat_template through this tokenizer would refuse
+        # where serving renders. An unreadable or oversized declared
+        # template fails closed.
+        template, detail = _resolve_chat_template(root)
+        if template is None and detail != "no_chat_template_declared":
+            raise StackUnavailableError(detail)
+        if template is not None:
+            result.chat_template = template
+        return result
+    except BaseException as exc:  # noqa: BLE001 -- BH24-7 panic boundary
+        # Ordinary failures keep their type and text for the
+        # callers' fixed-vocabulary mapping; only a non-Exception
+        # BaseException (the Rust loader's PanicException) is
+        # converted, and operator interrupts always pass through.
+        if isinstance(exc, (Exception, KeyboardInterrupt, SystemExit)):
+            raise
+        raise StackUnavailableError("tokenizer_load_failed") from None
 
 
 _DEFAULT_NEW_TOKENS = 64

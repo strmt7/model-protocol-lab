@@ -23,8 +23,11 @@ import copy
 import hashlib
 import io
 import json
+import os
 import pathlib
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import token
@@ -85,6 +88,51 @@ _ALLOW_COE: list[Any] = [
     ["findings-guard.yml", "findings-guard", "Upload the CodeQL observation", True]
 ]
 _ALLOW_ENV: list[Any] = [
+    [
+        "ci.yml",
+        None,
+        None,
+        {
+            "HF_HUB_OFFLINE": "1",
+            "TRANSFORMERS_OFFLINE": "1",
+            "HF_HUB_DISABLE_TELEMETRY": "1",
+            "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",
+            "DO_NOT_TRACK": "1",
+            "LITELLM_LOCAL_MODEL_COST_MAP": "True",
+            "LITELLM_OFFLINE_MODE": "true",
+            "LITELLM_TELEMETRY": "False",
+        },
+    ],
+    [
+        "release-readiness.yml",
+        None,
+        None,
+        {
+            "HF_HUB_OFFLINE": "1",
+            "TRANSFORMERS_OFFLINE": "1",
+            "HF_HUB_DISABLE_TELEMETRY": "1",
+            "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",
+            "DO_NOT_TRACK": "1",
+            "LITELLM_LOCAL_MODEL_COST_MAP": "True",
+            "LITELLM_OFFLINE_MODE": "true",
+            "LITELLM_TELEMETRY": "False",
+        },
+    ],
+    [
+        "windows.yml",
+        None,
+        None,
+        {
+            "HF_HUB_OFFLINE": "1",
+            "TRANSFORMERS_OFFLINE": "1",
+            "HF_HUB_DISABLE_TELEMETRY": "1",
+            "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",
+            "DO_NOT_TRACK": "1",
+            "LITELLM_LOCAL_MODEL_COST_MAP": "True",
+            "LITELLM_OFFLINE_MODE": "true",
+            "LITELLM_TELEMETRY": "False",
+        },
+    ],
     [
         "ci.yml",
         "test",
@@ -1005,11 +1053,64 @@ _CONFIG_ALLOW = {
     ".github/dependabot.yml",  # the one reviewed .github config
     ".github/CODEOWNERS",
     ".env.example",
+    ".gitignore",  # BH24-12: root only; nested refused
+    "AGENTS.md",  # BH24-26: root only; nested refused
 }
 _MARKER_RE = re.compile(
     r"#\s*(?:(ruff|flake8):\s*)?(nosec|noqa|" + "skip" + r"cq)\b[:\s]*([A-Za-z0-9_,\s-]*)"
 )
-_SKIP_DIRS = {".venv", ".git", "__pycache__", ".mypy_cache", ".ruff_cache", "node_modules"}
+_SKIP_DIRS = {
+    ".venv",
+    ".git",
+    "__pycache__",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".pytest_cache",
+    "node_modules",
+}
+# BH24-26: .github/ and .clusterfuzzlite/ are live config locations
+# with a small reviewed file set; anything else there is refused
+# golden-independently, not left to the Layer B census alone.
+_GITHUB_ALLOW = {
+    ".github/CODEOWNERS",
+    ".github/ISSUE_TEMPLATE/bug_report.yml",
+    ".github/ISSUE_TEMPLATE/config.yml",
+    ".github/ISSUE_TEMPLATE/feature_request.yml",
+    ".github/PULL_REQUEST_TEMPLATE.md",
+    ".github/dependabot.yml",
+} | {
+    f".github/workflows/{name}"
+    for name in (
+        "ci.yml",
+        "codeql.yml",
+        "dependency-review.yml",
+        "docs.yml",
+        "findings-guard.yml",
+        "fuzz.yml",
+        "gitleaks.yml",
+        "release-readiness.yml",
+        "release.yml",
+        "scorecard.yml",
+        "smoke.yml",
+        "windows.yml",
+        "zizmor.yml",
+    )
+}
+_CLUSTERFUZZLITE_ALLOW = {
+    ".clusterfuzzlite/Dockerfile",
+    ".clusterfuzzlite/build.sh",
+    ".clusterfuzzlite/project.yaml",
+}
+
+
+def _is_config_name(name: str) -> bool:
+    """Case-insensitive config-name match (BH24-26).
+
+    Trailing dots/spaces are stripped first: a Windows checkout
+    materialises ``ruff.toml.``/``ruff.toml `` as ``ruff.toml``.
+    """
+    return name.rstrip(" .").lower() in _CONFIG_NAMES_LOWER
+
 
 _WF_NAMES = {
     "ci.yml": "CI",
@@ -1190,7 +1291,72 @@ _CONFIG_NAMES |= {
     ".pre-commit-config.yaml",
     "requirements.txt",  # dependabot pip would discover at root
     "constraints.txt",
+    # wave-24 (BH24-12/26): exclusion sources, residual live-location
+    # and inert-spelling names, agent-instruction surfaces. Matching
+    # is case-insensitive (case variants live on Windows checkouts).
+    ".gitignore",  # nested form blinds ruff/git (executed, BH24-12)
+    ".rgignore",
+    ".dockerignore",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
+    ".cursorrules",
+    "muse-instructions.md",
+    "release.yml",  # .github/release.yml (workflows/ excluded above)
+    "FUNDING.yml",
+    "FUNDING.yaml",
+    "action.yml",
+    "action.yaml",
+    "renovate.json",
+    ".renovaterc.json",
+    "mergify.yml",
+    ".mergify.yml",
+    "labeler.yml",
+    "stale.yml",
+    "devcontainer.json",
+    "settings.json",
+    "tasks.json",
+    "launch.json",
+    "extensions.json",
+    ".deepsource.toml",
+    ".yamllint.yml",
+    ".yamllint.yaml",
+    ".shellcheckrc",
+    "sonar-project.properties",
+    ".lgtm.yml",
+    ".codeclimate.yml",
+    ".coveralls.yml",
+    ".snyk",
+    ".trivyignore",
+    "package.json",
+    "docker-compose.yml",
+    "docker-compose.yaml",
+    "compose.yml",
+    "compose.yaml",
+    "mise.toml",
+    ".mise.toml",
+    "Taskfile.yml",
+    "Taskfile.yaml",
+    "justfile",
+    ".tool-versions",
+    ".mailmap",
+    ".git-blame-ignore-revs",
+    "Makefile",
+    "makefile",
+    "GNUmakefile",
+    "gitleaks.yml",
+    "gitleaks.yaml",
+    ".mkdocs.yaml",
+    "coverage.toml",
+    "bandit.toml",
+    "mypy.toml",
+    "ruff.yaml",
+    "zizmor.toml",
+    "codecov.toml",
+    ".pre-commit-config.toml",
+    "dependabot.toml",
 }
+_CONFIG_NAMES_LOWER = {name.lower() for name in _CONFIG_NAMES}
 _MARKER_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("type-ignore", re.compile(r"#\s*type:" + r"\s*ignore(?:\[([^\]]*)\])?")),
     ("pragma", re.compile(r"#\s*pragma:" + r"\s*(no cover|no branch)")),
@@ -1329,7 +1495,7 @@ def _resolved_key_id(key: Any) -> Any:
     return ("node", type(key).__name__)
 
 
-_IMPORTABLE_SUFFIXES = (".py", ".pyw", ".pyc", ".pyo", ".pyi", ".so", ".pyd")
+_IMPORTABLE_SUFFIXES = (".py", ".pyw", ".pyc", ".pyo", ".pyi", ".so", ".pyd", ".dll", ".dylib")
 # Script roots: a script run from inside one puts it on sys.path[0]
 # (fuzz/, examples/), and root/tools are the cwd/-m roots. .pth is
 # refused under these (site-packages shape); elsewhere *.pth is
@@ -1337,51 +1503,335 @@ _IMPORTABLE_SUFFIXES = (".py", ".pyw", ".pyc", ".pyo", ".pyi", ".so", ".pyd")
 _SCRIPT_ROOTS = ("", "tools", "fuzz", "examples", "tests", "docs")
 
 
+def _normalised_name(name: str) -> str:
+    # BH24-27: Windows checkout strips trailing dots/spaces, so
+    # ``yaml.py.`` and ``yaml.py `` materialise as ``yaml.py``.
+    return name.rstrip(" .")
+
+
 def _is_importable_name(name: str) -> bool:
-    return name.lower().endswith(_IMPORTABLE_SUFFIXES)
+    return _normalised_name(name).lower().endswith(_IMPORTABLE_SUFFIXES)
 
 
 def _importable_stem(name: str) -> str:
-    # yaml.cpython-312-x86_64-linux-gnu.so -> yaml; YAML.py -> yaml
-    return name.split(".", 1)[0].lower()
+    # yaml.cpython-312-x86_64-linux-gnu.so -> yaml; YAML.py -> yaml;
+    # .yaml.py -> yaml (hidden form, BH24-27)
+    return _normalised_name(name).lstrip(".").split(".", 1)[0].lower()
+
+
+def _normalise_dist(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name.lower())
+
+
+# BH24-8: shadow stems are IMPORT names, not distribution names
+# (beautifulsoup4 -> bs4, pillow -> PIL, mkdocs-material ->
+# material). Every pin in every lock -- tools/requirements/*.txt
+# AND requirements-docs.txt -- must appear here; an unmapped pin
+# is a raw-layer violation, so a lock bump cannot silently widen
+# the shadowable set past this table. Values are the distribution's
+# top-level import names (lowercased), namespace roots included.
+_DIST_IMPORT_STEMS: dict[str, tuple[str, ...]] = {
+    "aiofiles": ("aiofiles",),
+    "aiohappyeyeballs": ("aiohappyeyeballs",),
+    "aiohttp": ("aiohttp",),
+    "aiosignal": ("aiosignal",),
+    "aiosqlite": ("aiosqlite",),
+    "alphashape": ("alphashape",),
+    "annotated-doc": ("annotated_doc",),
+    "annotated-types": ("annotated_types",),
+    "anyio": ("anyio",),
+    "ast-serialize": ("ast_serialize",),
+    "atheris": ("atheris",),
+    "attrs": ("attr", "attrs"),
+    "babel": ("babel",),
+    "backports-tarfile": ("backports",),
+    "backrefs": ("backrefs",),
+    "bandit": ("bandit",),
+    "beautifulsoup4": ("beautifulsoup4", "bs4"),
+    "boolean-py": ("boolean",),
+    "boto3": ("boto3",),
+    "botocore": ("botocore",),
+    "brotli": ("brotli",),
+    "build": ("build",),
+    "cachecontrol": ("cachecontrol",),
+    "cachetools": ("cachetools",),
+    "certifi": ("certifi",),
+    "cffi": ("_cffi_backend", "cffi"),
+    "chardet": ("chardet",),
+    "charset-normalizer": ("charset_normalizer",),
+    "click": ("click",),
+    "click-log": ("click_log",),
+    "cloudpickle": ("cloudpickle",),
+    "cocoindex": ("cocoindex",),
+    "cocoindex-code": ("cocoindex_code",),
+    "colorama": ("colorama",),
+    "coverage": ("coverage",),
+    "crawl4ai": ("crawl4ai",),
+    "cryptography": ("cryptography",),
+    "cssselect": ("cssselect",),
+    "cuda-bindings": ("cuda",),
+    "cuda-pathfinder": ("cuda",),
+    "cuda-toolkit": ("cuda",),
+    "cyclonedx-python-lib": ("cyclonedx",),
+    "defusedxml": ("defusedxml",),
+    "docutils": ("docutils",),
+    "einops": ("einops",),
+    "fake-useragent": ("fake_useragent",),
+    "fastuuid": ("fastuuid",),
+    "filelock": ("filelock",),
+    "frozenlist": ("frozenlist",),
+    "fsspec": ("fsspec",),
+    "ghp-import": ("ghp_import",),
+    "greenlet": ("greenlet",),
+    "h11": ("h11",),
+    "h2": ("h2",),
+    "hf-xet": ("hf_xet",),
+    "hpack": ("hpack",),
+    "httpcore": ("httpcore",),
+    "httpcore2": ("httpcore2",),
+    "httpx": ("httpx",),
+    "httpx2": ("httpx2",),
+    "huggingface-hub": ("huggingface_hub",),
+    "humanize": ("humanize",),
+    "hyperframe": ("hyperframe",),
+    "hypothesis": ("_hypothesis_globals", "_hypothesis_pytestplugin", "hypothesis"),
+    "id": ("id",),
+    "idna": ("idna",),
+    "importlib-metadata": ("importlib_metadata",),
+    "iniconfig": ("iniconfig",),
+    "jaraco-classes": ("jaraco",),
+    "jaraco-context": ("jaraco",),
+    "jaraco-functools": ("jaraco",),
+    "jeepney": ("jeepney",),
+    "jinja2": ("jinja2",),
+    "jiter": ("jiter",),
+    "jmespath": ("jmespath",),
+    "joblib": ("joblib",),
+    "jsonschema": ("jsonschema",),
+    "jsonschema-specifications": ("jsonschema_specifications",),
+    "kernels": ("kernels",),
+    "keyring": ("keyring",),
+    "lark": ("lark",),
+    "librt": ("librt",),
+    "license-expression": ("license_expression",),
+    "litellm": ("litellm",),
+    "lxml": ("lxml",),
+    "markdown": ("markdown",),
+    "markdown-it-py": ("markdown_it",),
+    "markupsafe": ("markupsafe",),
+    "mcp": ("mcp",),
+    "mcp-types": ("mcp_types",),
+    "mdurl": ("mdurl",),
+    "mergedeep": ("mergedeep",),
+    "mkdocs": ("mkdocs",),
+    "mkdocs-get-deps": ("mkdocs_get_deps",),
+    "mkdocs-material": ("material", "materialx", "mkdocs_material"),
+    "mkdocs-material-extensions": ("materialx",),
+    "more-itertools": ("more_itertools",),
+    "mpmath": ("mpmath",),
+    "msgpack": ("msgpack",),
+    "msgspec": ("msgspec",),
+    "multidict": ("multidict",),
+    "mypy": ("mypy", "mypyc"),
+    "mypy-extensions": ("mypy_extensions",),
+    "narwhals": ("narwhals",),
+    "networkx": ("networkx",),
+    "nh3": ("nh3",),
+    "nltk": ("nltk",),
+    "numpy": ("numpy",),
+    "nvidia-cublas": ("nvidia",),
+    "nvidia-cuda-cccl": ("nvidia",),
+    "nvidia-cuda-cupti": ("nvidia",),
+    "nvidia-cuda-nvrtc": ("nvidia",),
+    "nvidia-cuda-runtime": ("nvidia",),
+    "nvidia-cudnn-cu13": ("nvidia",),
+    "nvidia-cufft": ("nvidia",),
+    "nvidia-cufile": ("nvidia",),
+    "nvidia-cusolver": ("nvidia",),
+    "nvidia-cusparse": ("nvidia",),
+    "nvidia-cusparselt-cu13": ("nvidia",),
+    "nvidia-nccl-cu13": ("nvidia",),
+    "nvidia-nvjitlink": ("nvidia",),
+    "nvidia-nvshmem-cu13": ("nvidia",),
+    "nvidia-nvtx": ("nvidia",),
+    "openai": ("openai",),
+    "opentelemetry-api": ("opentelemetry",),
+    "packageurl-python": ("packageurl",),
+    "packaging": ("packaging",),
+    "paginate": ("paginate",),
+    "patchright": ("patchright",),
+    "pathspec": ("pathspec",),
+    "pillow": ("pil",),
+    "pip": ("pip",),
+    "pip-api": ("pip_api",),
+    "pip-audit": ("pip_audit",),
+    "pip-requirements-parser": ("packaging_legacy_version", "pip_requirements_parser"),
+    "platformdirs": ("platformdirs",),
+    "playwright": ("playwright",),
+    "playwright-stealth": ("playwright_stealth",),
+    "pluggy": ("pluggy",),
+    "prompt-toolkit": ("prompt_toolkit",),
+    "propcache": ("propcache",),
+    "psutil": ("psutil",),
+    "py-serializable": ("py_serializable",),
+    "pycparser": ("pycparser",),
+    "pydantic": ("pydantic",),
+    "pydantic-core": ("pydantic_core",),
+    "pydantic-settings": ("pydantic_settings",),
+    "pyee": ("pyee",),
+    "pygments": ("pygments",),
+    "pyjwt": ("jwt",),
+    "pymdown-extensions": ("pymdownx",),
+    "pyopenssl": ("openssl",),
+    "pyparsing": ("pyparsing",),
+    "pyproject-hooks": ("pyproject_hooks",),
+    "pytest": ("_pytest", "py", "pytest"),
+    "python-dateutil": ("dateutil",),
+    "python-dotenv": ("dotenv",),
+    "python-multipart": ("multipart",),
+    "pywin32": (
+        "adodbapi",
+        "isapi",
+        "pythoncom",
+        "pywintypes",
+        "win32api",
+        "win32com",
+        "win32con",
+        "win32file",
+        "win32gui",
+        "win32process",
+        "win32security",
+        "win32service",
+        "win32timezone",
+        "win32trace",
+        "win32wnet",
+    ),
+    "pywin32-ctypes": ("win32ctypes",),
+    "pyyaml": ("_yaml", "yaml"),
+    "pyyaml-env-tag": ("pyyaml_env_tag",),
+    "questionary": ("questionary",),
+    "rank-bm25": ("rank_bm25",),
+    "readme-renderer": ("readme_renderer",),
+    "referencing": ("referencing",),
+    "regex": ("regex",),
+    "requests": ("requests",),
+    "requests-toolbelt": ("requests_toolbelt",),
+    "rfc3986": ("rfc3986",),
+    "rich": ("rich",),
+    "rpds-py": ("rpds",),
+    "rtree": ("rtree",),
+    "ruff": ("ruff",),
+    "s3transfer": ("s3transfer",),
+    "safetensors": ("safetensors",),
+    "scikit-learn": ("sklearn",),
+    "scipy": ("scipy",),
+    "secretstorage": ("secretstorage",),
+    "sentence-transformers": ("sentence_transformers",),
+    "setuptools": ("_distutils_hack", "pkg_resources", "setuptools"),
+    "shapely": ("shapely",),
+    "shellingham": ("shellingham",),
+    "six": ("six",),
+    "sniffio": ("sniffio",),
+    "snowballstemmer": ("snowballstemmer",),
+    "sortedcontainers": ("sortedcontainers",),
+    "soupsieve": ("soupsieve",),
+    "sqlite-vec": ("sqlite_vec",),
+    "sse-starlette": ("sse_starlette",),
+    "starlette": ("starlette",),
+    "stevedore": ("stevedore",),
+    "sympy": ("isympy", "sympy"),
+    "threadpoolctl": ("threadpoolctl",),
+    "tiktoken": ("tiktoken",),
+    "tokenizers": ("tokenizers",),
+    "tomli": ("tomli",),
+    "tomli-w": ("tomli_w",),
+    "tomlkit": ("tomlkit",),
+    "torch": ("functorch", "torch", "torchgen"),
+    "tqdm": ("tqdm",),
+    "transformers": ("transformers",),
+    "trimesh": ("trimesh",),
+    "triton": ("triton",),
+    "truststore": ("truststore",),
+    "twine": ("twine",),
+    "typer": ("typer",),
+    "typing-extensions": ("typing_extensions",),
+    "typing-inspection": ("typing_inspection",),
+    "tzdata": ("tzdata",),
+    "unclecode-litellm": ("litellm",),
+    "urllib3": ("urllib3",),
+    "uvicorn": ("uvicorn",),
+    "watchdog": ("watchdog",),
+    "wcwidth": ("wcwidth",),
+    "xxhash": ("xxhash",),
+    "yarl": ("yarl",),
+    "zipp": ("zipp",),
+    "zizmor": ("zizmor",),
+}
 
 
 def _shadow_stems(lock_names: set[str]) -> set[str]:
-    return (
-        set(sys.stdlib_module_names)
-        | lock_names
-        | {
-            "conftest",
-            "sitecustomize",
-            "usercustomize",
-            "yaml",
-            "coverage",
-            "pytest",
-            "ruff",
-            "mypy",
-            "bandit",
-            "pip",
-            "build",
-            "twine",
-            "mkdocs",
-            "zizmor",
-            "packaging",
-            "hypothesis",
-            "setup",
-            "credentials",
-            "atheris",
-            "codecov",
-            "gitleaks",
-            "actionlint",
-        }
-    )
+    stems = set(sys.stdlib_module_names) | {
+        "conftest",
+        "sitecustomize",
+        "usercustomize",
+        "yaml",
+        "coverage",
+        "pytest",
+        "ruff",
+        "mypy",
+        "bandit",
+        "pip",
+        "build",
+        "twine",
+        "mkdocs",
+        "zizmor",
+        "packaging",
+        "hypothesis",
+        "setup",
+        "credentials",
+        "atheris",
+        "codecov",
+        "gitleaks",
+        "actionlint",
+        "google",  # namespace root (protobuf-adjacent, BH24-8)
+        "material",
+        "materialx",
+    }
+    for name in lock_names:
+        stems.update(_DIST_IMPORT_STEMS.get(_normalise_dist(name), (name,)))
+    return stems
+
+
+def _walk_entries(root: pathlib.Path) -> list[tuple[pathlib.Path, bool]]:
+    """Every entry under root as (path, is_dir), name-based.
+
+    os.walk with followlinks=False: symlinked dirs are listed but
+    never descended (BH24-27), broken symlinks/FIFOs are listed by
+    name. ``.git`` is pruned (not committable content); other skip
+    dirs are walked so BH24-13 plants inside them stay visible --
+    callers decide which shapes inside them are residue.
+    """
+    entries: list[tuple[pathlib.Path, bool]] = []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        base = pathlib.Path(dirpath)
+        for name in sorted(dirnames):
+            entries.append((base / name, True))
+        # .git is not committable content; .venv contents are local
+        # residue checked shallowly + via the git index (BH24-13),
+        # not walked file by file.
+        dirnames[:] = sorted(
+            d for d in dirnames if d != ".git" and not (base == root and d == ".venv")
+        )
+        for name in sorted(filenames):
+            entries.append((base / name, False))
+    return entries
 
 
 def _config_files(root: pathlib.Path) -> list[str]:
     """Any-depth config census (relative POSIX paths, sorted)."""
     configs = []
-    for path in nonempty_rglob(root, "*"):
-        if not path.is_file():
+    for path, is_dir in _walk_entries(root):
+        if is_dir:
             continue
         rel = path.relative_to(root)
         if _SKIP_DIRS & set(rel.parts) or rel.parts[:2] == (".github", "workflows"):
@@ -1390,8 +1840,8 @@ def _config_files(root: pathlib.Path) -> list[str]:
         # codecov, dependabot); it is censused like everywhere else,
         # with the reviewed files named in _CONFIG_ALLOW.
         if (
-            path.name in _CONFIG_NAMES
-            or path.name == "pyproject.toml"
+            _is_config_name(path.name)
+            or _normalised_name(path.name).lower() == "pyproject.toml"
             or path.name.startswith(".env")
             or rel.as_posix().endswith(".config/mypy/config")
             or str(rel) in _CONFIG_ALLOW
@@ -1431,7 +1881,7 @@ def _entry_census(root: pathlib.Path, sub: str) -> list[str]:
             continue
         if any(fnmatch.fnmatch(path.name, pat) for pat in patterns) and not (
             _is_importable_name(path.name)
-            or path.name in _CONFIG_NAMES
+            or _is_config_name(path.name)
             or path.name.startswith(".env")
             or (path.is_dir() and path.name.lower() in _shadow_stems(set()))
         ):
@@ -1457,7 +1907,7 @@ def _config_content(root: pathlib.Path) -> dict[str, str]:
             and path.name.startswith(".")
             and (
                 not any(fnmatch.fnmatch(path.name, pat) for pat in patterns)
-                or path.name in _CONFIG_NAMES
+                or _is_config_name(path.name)
                 or path.name.startswith(".env")
             )
         ):
@@ -1502,7 +1952,55 @@ def _lock_pins(text: str) -> list[list[str]]:
     ]
 
 
+# Marker variables a usage cell cannot honestly bind: the host
+# kernel release/version of a future CI runner is not a property
+# of the (platform, python) cell. A lock marker naming one refuses
+# by name (BH24-9) instead of inheriting the evaluating host's
+# value through packaging's default-environment fill.
+_UNMODELLED_MARKER_VARS = frozenset({"platform_release", "platform_version"})
+
+
+def _lock_marker_problem(marker: str) -> str | None:
+    """Why a lock marker cannot be judged in usage cells, or None."""
+    if not marker:
+        return None
+    try:
+        from packaging.markers import InvalidMarker, Marker, Variable
+    except ImportError:
+        return None
+    try:
+        parsed = Marker(marker)
+    except InvalidMarker:
+        return f"unparsable marker {marker!r}"
+
+    def variables(node: object) -> set[str]:
+        found: set[str] = set()
+        if isinstance(node, Variable):
+            found.add(node.value)
+        elif isinstance(node, (list, tuple)):
+            for child in node:
+                found |= variables(child)
+        return found
+
+    unmodelled = sorted(variables(parsed._markers) & _UNMODELLED_MARKER_VARS)
+    if unmodelled:
+        return f"marker names unmodelled variable {unmodelled[0]}"
+    return None
+
+
 def _marker_env_cells() -> list[dict[str, str]]:
+    """Usage cells binding every PEP 508 marker variable (BH24-9).
+
+    packaging fills any variable a cell omits from the evaluating
+    host, so an unbound ``implementation_version`` read as the
+    host's 3.12 in every cell -- including the 3.11 install cell a
+    ``>= "3.12"`` gate would silently skip. Every variable is now
+    cell-derived; the two unmodelled host-shaped variables carry
+    the empty string and markers naming them refuse separately
+    via ``_lock_marker_problem``. ``python_full_version`` stays at
+    patch .0: the cell is the guarantee a required tool must meet
+    on any patch of the minor, not the patch CI happens to run.
+    """
     cells = []
     for version in ("3.11", "3.12", "3.13"):
         for platform, system in (("linux", "Linux"), ("win32", "Windows"), ("darwin", "Darwin")):
@@ -1510,11 +2008,16 @@ def _marker_env_cells() -> list[dict[str, str]]:
                 {
                     "python_version": version,
                     "python_full_version": version + ".0",
+                    "implementation_version": version + ".0",
+                    "implementation_name": "cpython",
+                    "python_implementation": "CPython",
+                    "platform_python_implementation": "CPython",
                     "sys_platform": platform,
                     "platform_system": system,
                     "platform_machine": "x86_64",
+                    "platform_release": "",
+                    "platform_version": "",
                     "os_name": "nt" if platform == "win32" else "posix",
-                    "implementation_name": "cpython",
                     "extra": "",
                 }
             )
@@ -1543,9 +2046,11 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
         text = path.read_text(encoding="utf-8")
         keys = _raw_top_keys(text)
         spellings = [k[0] for k in keys]
-        if (
-            sorted(spellings) != ["concurrency", "jobs", "name", "on", "permissions"]
-            or spellings[1] != "on"
+        expected_top = ["concurrency", "jobs", "name", "on", "permissions"]
+        # BH24-24: optional workflow-level egress opt-out env block
+        # (presence/content pinned semantically + golden).
+        if sorted(spellings) not in (expected_top, sorted([*expected_top, "env"])) or (
+            spellings[1] != "on"
         ):
             violations.append(f"{path.name}: raw top keys {spellings}")
         for key in keys:
@@ -1575,52 +2080,127 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
         if rel not in allowed_configs:
             violations.append(f"config shadow: {rel}")
     # sys.path shadows: root must carry no importable module at all;
-    # tools/ stems must not collide with stdlib or locked packages.
+    # elsewhere stems must not collide with stdlib or locked
+    # packages' IMPORT names (BH24-8), read from every lock incl.
+    # requirements-docs.txt. An unmapped pin fails closed.
     lock_names: set[str] = set()
-    for lock in nonempty_glob(root / "tools/requirements", "*.txt"):
+    stem_locks = list(nonempty_glob(root / "tools/requirements", "*.txt"))
+    if (root / "requirements-docs.txt").is_file():
+        stem_locks.append(root / "requirements-docs.txt")
+    for lock in stem_locks:
         for pin in _lock_pins(lock.read_text(encoding="utf-8")):
-            lock_names.add(pin[0].lower().replace("-", "_"))
+            lock_names.add(pin[0].lower())
+            if _normalise_dist(pin[0]) not in _DIST_IMPORT_STEMS:
+                violations.append(f"lock pin without import-name mapping: {pin[0]} ({lock.name})")
     shadowable = _shadow_stems(lock_names)
-    # BH23-2/9: shadow census walks the whole tree and never
-    # inherits .gitignore exclusions. Root carries no importable
-    # file at all (any stem, any importable form incl. .pyc/.pyi/
-    # .so); elsewhere a shadowable stem in any importable form is
-    # refused at any depth (fuzz/examples script roots, tests,
-    # package, tools subdirs), case-insensitively. Package dirs
-    # named for a shadowable stem are refused at script roots and
-    # wherever they carry __init__/__main__ importable forms.
-    for path in sorted(root.rglob("*")):
+    # BH23-2/9 + BH24-13/25/27: shadow census walks the whole tree
+    # by name (broken symlinks/FIFOs included) and never inherits
+    # .gitignore exclusions. Namespace-package dirs named for a
+    # shadowable stem are refused at ANY depth (BH24-25); .pth is
+    # refused at any depth outside skip dirs. Inside skip dirs only
+    # residue shapes are tolerated: __pycache__ bytecode (inert,
+    # executed proof BH24-13), cache-generated .gitignore files,
+    # and node_modules package.json -- config names, .pth, and
+    # shadow-stem sources there are refused. Symlinks and special
+    # files are refused anywhere outside .venv/.git: the tracked
+    # tree carries none, and a committed symlink's target is the
+    # payload. Tracked files under skip dirs (a force-added .venv
+    # .pth executes on every interpreter run) are refused via the
+    # git index, which distinguishes committed from local residue.
+    _cache_gitignore_dirs = {".ruff_cache", ".mypy_cache", ".pytest_cache", ".hypothesis"}
+    for path, is_dir in _walk_entries(root):
         rel_path = path.relative_to(root)
-        if _SKIP_DIRS & set(rel_path.parts) or ".hypothesis" in rel_path.parts:
+        parts = rel_path.parts
+        if path.is_symlink():
+            if parts != (".venv",):
+                violations.append(f"symlink plant: {rel_path.as_posix()}")
             continue
-        if any(part.endswith(".egg-info") for part in rel_path.parts):
-            continue
-        if path.is_dir():
-            if path.name.lower() in shadowable and (
-                len(rel_path.parts) == 1
-                or rel_path.parts[0] in _SCRIPT_ROOTS[1:]
-                and len(rel_path.parts) == 2
-                or any(
-                    (path / f"{stem}{suffix}").is_file()
-                    for stem in ("__init__", "__main__")
-                    for suffix in _IMPORTABLE_SUFFIXES
-                )
-            ):
+        in_skip = (
+            bool(_SKIP_DIRS & set(parts))
+            or ".hypothesis" in parts
+            or any(part.endswith(".egg-info") for part in parts)
+        )
+        if is_dir:
+            if path.name.lower() in shadowable:
                 violations.append(f"shadow package: {rel_path.as_posix()}/")
             continue
         if not path.is_file():
+            violations.append(f"special file plant: {rel_path.as_posix()}")
             continue
         name = path.name
-        if name.lower().endswith(".pth"):
-            if len(rel_path.parts) == 1 or rel_path.parts[0] in _SCRIPT_ROOTS[1:]:
-                violations.append(f"pth plant: {rel_path.as_posix()}")
+        normalised = _normalised_name(name)
+        if in_skip:
+            cache_residue = name == ".gitignore" and bool(_cache_gitignore_dirs & set(parts))
+            js_residue = name == "package.json" and "node_modules" in parts
+            bytecode_residue = "__pycache__" in parts and normalised.lower().endswith(
+                (".pyc", ".pyo")
+            )
+            if not (cache_residue or js_residue or bytecode_residue) and (
+                _is_config_name(name)
+                or normalised.lower().endswith(".pth")
+                or (_is_importable_name(name) and _importable_stem(name) in shadowable)
+            ):
+                violations.append(f"skip-dir plant: {rel_path.as_posix()}")
+            continue
+        if normalised.lower().endswith(".pth"):
+            violations.append(f"pth plant: {rel_path.as_posix()}")
             continue
         if not _is_importable_name(name):
             continue
-        if len(rel_path.parts) == 1:
+        if len(parts) == 1:
             violations.append(f"root module: {name}")
         elif _importable_stem(name) in shadowable:
             violations.append(f"shadow module: {rel_path.as_posix()}")
+    # .venv shallow shape: a real venv root carries pyvenv.cfg and
+    # bin/lib/include; config/.pth/shadow names there are plants.
+    # (.venv/.gitignore is uv's residue shape, tolerated.)
+    venv = root / ".venv"
+    if venv.is_dir() and not venv.is_symlink():
+        for child in sorted(venv.iterdir()):
+            if child.name == ".gitignore":
+                continue
+            if (
+                _is_config_name(child.name)
+                or _normalised_name(child.name).lower().endswith(".pth")
+                or (_is_importable_name(child.name) and _importable_stem(child.name) in shadowable)
+            ):
+                violations.append(f"skip-dir plant: .venv/{child.name}")
+    # BH24-26: .github/ and .clusterfuzzlite/ allowlists.
+    for sub, allow in ((".github", _GITHUB_ALLOW), (".clusterfuzzlite", _CLUSTERFUZZLITE_ALLOW)):
+        base = root / sub
+        if base.is_dir():
+            for path, is_dir in _walk_entries(base):
+                if is_dir:
+                    continue
+                rel = path.relative_to(root).as_posix()
+                if rel not in allow:
+                    violations.append(f"unexpected {sub} file: {rel}")
+    # BH24-13: tracked skip-dir files via the git index.
+    if (root / ".git").exists():
+        git = shutil.which("git") or "git"
+        try:
+            proc = subprocess.run(
+                [git, "-C", str(root), "ls-files", "-z", "--cached"],
+                capture_output=True,
+                timeout=60,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            violations.append(f"git index unavailable: {exc.__class__.__name__}")
+        else:
+            if proc.returncode != 0:
+                violations.append(f"git index unavailable: rc={proc.returncode}")
+            else:
+                for tracked in proc.stdout.decode("utf-8", "surrogateescape").split("\0"):
+                    if not tracked:
+                        continue
+                    tparts = pathlib.PurePosixPath(tracked).parts
+                    if (
+                        _SKIP_DIRS & set(tparts)
+                        or ".hypothesis" in tparts
+                        or any(part.endswith(".egg-info") for part in tparts)
+                    ):
+                        violations.append(f"tracked skip-dir file: {tracked}")
     # BH23-17: a marker must be satisfiable in a cell where that
     # lock is actually installed, not merely somewhere on the
     # matrix (sys_platform=="win32" on dev.txt's ruff was raw-clean
@@ -1680,7 +2260,10 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
             )
             pins = _lock_pins(text)
             for name, _extras, _version, marker in pins:
-                if marker and not any(Marker(marker).evaluate(cell) for cell in cells):
+                problem = _lock_marker_problem(marker)
+                if problem is not None:
+                    violations.append(f"{lock.name}: {name} {problem} ; {marker}")
+                elif marker and not any(Marker(marker).evaluate(cell) for cell in cells):
                     violations.append(f"{lock.name}: unsatisfiable marker {name} ; {marker}")
             # Conditional transitive pins legitimately miss every
             # usage cell (colorama/win32 in dev.txt, executed), so
@@ -1697,7 +2280,12 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
                         continue
                     for cell in lock_cells:
                         if not any(
-                            not pin[3] or Marker(pin[3]).evaluate(cell) for pin in tool_pins
+                            not pin[3]
+                            or (
+                                _lock_marker_problem(pin[3]) is None
+                                and Marker(pin[3]).evaluate(cell)
+                            )
+                            for pin in tool_pins
                         ):
                             violations.append(
                                 f"{lock.name}: required tool {tool} gated out of "
@@ -1819,49 +2407,103 @@ def _canonical_ast(node: ast.AST) -> str:
     ``ast.dump`` grows fields across CPython versions
     (``type_params`` in 3.12, Constant ``kind`` spellings), so a
     golden regenerated on 3.12 failed 3.11/3.13 CI. Render fields
-    recursively, skipping empty ``type_params``, ``kind=None``, and
-    PEP 696 ``default_value=None`` (3.13 type parameters, BH23-18)
-    so the census binds structure, not interpreter vintage. A
-    present ``default_value`` still renders.
+    skipping empty ``type_params``, ``kind=None``, and PEP 696
+    ``default_value=None`` (3.13 type parameters, BH23-18) so the
+    census binds structure, not interpreter vintage. A present
+    ``default_value`` still renders. Iterative (explicit stack,
+    BH24-17): a deeply nested expression renders instead of
+    dying with ``RecursionError``.
     """
-    parts = []
-    for field, value in ast.iter_fields(node):
-        if field == "type_params" and not value:
+    out: list[str] = []
+    # Stack items are literal strings or AST nodes to render.
+    stack: list[ast.AST | str] = [node]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            out.append(item)
             continue
-        if field == "kind" and value is None:
-            continue
-        if field == "default_value" and value is None:
-            continue
-        if isinstance(value, list):
-            rendered = (
-                "["
-                + ", ".join(
-                    _canonical_ast(item) if isinstance(item, ast.AST) else repr(item)
-                    for item in value
-                )
-                + "]"
-            )
-        elif isinstance(value, ast.AST):
-            rendered = _canonical_ast(value)
-        else:
-            rendered = repr(value)
-        parts.append(f"{field}={rendered}")
-    return f"{type(node).__name__}({', '.join(parts)})"
+        fields: list[tuple[str, Any]] = []
+        for field, value in ast.iter_fields(item):
+            if field == "type_params" and not value:
+                continue
+            if field == "kind" and value is None:
+                continue
+            if field == "default_value" and value is None:
+                continue
+            fields.append((field, value))
+        # Push in reverse: Name( field=value, ... )
+        stack.append(")")
+        for index in range(len(fields) - 1, -1, -1):
+            field, value = fields[index]
+            if index < len(fields) - 1:
+                stack.append(", ")
+            if isinstance(value, list):
+                stack.append("]")
+                for elt_index in range(len(value) - 1, -1, -1):
+                    elt = value[elt_index]
+                    if elt_index < len(value) - 1:
+                        stack.append(", ")
+                    stack.append(elt if isinstance(elt, ast.AST) else repr(elt))
+                stack.append(f"{field}=[")
+            elif isinstance(value, ast.AST):
+                stack.append(value)
+                stack.append(f"{field}=")
+            else:
+                stack.append(f"{field}={value!r}")
+        stack.append(f"{type(item).__name__}(")
+    return "".join(out)
 
 
-def _argv_census(source: str) -> dict[str, Any]:
+def _unparse_bounded(node: ast.AST) -> str:
+    """ast.unparse with a deterministic depth bound (BH24-17).
+
+    RecursionError depends on the ambient recursion limit, which
+    earlier tests may raise; refuse by measured depth instead so
+    the verdict is identical in isolation and in the full suite.
+    """
+    stack: list[tuple[ast.AST, int]] = [(node, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if depth > 200:
+            raise ValueError("source nested too deeply to census")
+        stack.extend((child, depth + 1) for child in ast.iter_child_nodes(current))
+    return ast.unparse(node)
+
+
+def _argv_census_impl(source: str) -> dict[str, Any]:
     # type_comments=True binds ``# type: ...`` annotation comments
     # into the AST hash (BH23-22); the comment census below binds
     # every comment in local_ci.py -- plain comments, shebang, and
     # encoding cookie included -- which the AST alone cannot see.
-    tree = ast.parse(source, type_comments=True)
+    try:
+        tree = ast.parse(source, type_comments=True)
+    except RecursionError as error:
+        # BH24-17: explicit refusal, never a truncated census.
+        raise ValueError("source nested too deeply to census") from error
+    # BH24-16: bind line endings (CRLF shebang/encoding cookie
+    # included), comment column, and comment line, so CRLF
+    # conversion, comment re-indent, and comment relocation
+    # between identical-code lines all change the census. The
+    # snapshot reads local_ci.py as bytes so CRLF reaches here.
+    lines = source.splitlines()
     comments = [
-        [tok.string, " ".join(source.splitlines()[tok.start[0] - 1][: tok.start[1]].split())]
+        [
+            tok.string,
+            " ".join(lines[tok.start[0] - 1][: tok.start[1]].split()),
+            tok.start[0],
+            tok.start[1],
+        ]
         for tok in tokenize.generate_tokens(io.StringIO(source).readline)
         if tok.type == token.COMMENT
     ]
+    line_endings = {
+        "crlf": source.count("\r\n"),
+        "cr": source.count("\r") - source.count("\r\n"),
+        "lf": source.count("\n") - source.count("\r\n"),
+        "final_newline": source.endswith(("\n", "\r")),
+    }
     seqs: list[list[str]] = []
-    for node in ast.walk(tree):
+    for node in ast.walk(tree):  # ast.walk is iterative
         if isinstance(node, (ast.List, ast.Tuple)):
             vals: list[str] = []
             ok = True
@@ -1899,17 +2541,18 @@ def _argv_census(source: str) -> dict[str, Any]:
                 if isinstance(arg, ast.Constant) and isinstance(arg.value, str)
             ]
             if consts:
-                calls.append([ast.unparse(node.func), *consts])
+                calls.append([_unparse_bounded(node.func), *consts])
         elif isinstance(node, ast.IfExp):
             ifexps.append(_canonical_ast(node))
         elif isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             for target in targets:
                 if isinstance(target, (ast.Subscript, ast.Attribute)):
-                    mutations.append(ast.unparse(target))
+                    mutations.append(_unparse_bounded(target))
         elif isinstance(node, ast.Delete):
-            mutations.extend(ast.unparse(t) for t in node.targets)
+            mutations.extend(_unparse_bounded(t) for t in node.targets)
     return {
+        "line_endings": line_endings,
         "seqs": [
             [list(seq), count]
             for seq, count in sorted(collections.Counter(map(tuple, seqs)).items())
@@ -1923,6 +2566,20 @@ def _argv_census(source: str) -> dict[str, Any]:
             json.dumps(comments, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         ).hexdigest(),
     }
+
+
+def _argv_census(source: str) -> dict[str, Any]:
+    """Census with explicit refusal on unrenderable depth (BH24-17).
+
+    The canonical renderer is iterative, but ``ast.unparse`` in the
+    call/mutation census still recurses; convert its
+    ``RecursionError`` into a named ``ValueError`` so callers fail
+    closed with a reason instead of a raw traceback.
+    """
+    try:
+        return _argv_census_impl(source)
+    except RecursionError as error:
+        raise ValueError("source nested too deeply to census") from error
 
 
 def snapshot(root: pathlib.Path) -> dict[str, Any]:
@@ -1954,7 +2611,9 @@ def snapshot(root: pathlib.Path) -> dict[str, Any]:
         }
     )
     snap["gitignore"] = hashlib.sha256((root / ".gitignore").read_bytes()).hexdigest()
-    snap["local_ci_argv"] = _argv_census((root / "tools/local_ci.py").read_text(encoding="utf-8"))
+    # Bytes, not read_text: universal newlines would erase CRLF
+    # before the census could bind it (BH24-16).
+    snap["local_ci_argv"] = _argv_census((root / "tools/local_ci.py").read_bytes().decode("utf-8"))
     markers: dict[str, list[list[Any]]] = {}
     for tree_name in ("model_protocol_lab", "tools", "tests", "examples", "fuzz"):
         for path in nonempty_rglob(root / tree_name, "*.py"):
@@ -2024,7 +2683,7 @@ def layer_a_violations(docs: dict[str, Any]) -> list[str]:
             continue
         if "defaults" in doc:
             violations.append(f"{name}: defaults forbidden")
-        if set(doc) - {"name", True, "concurrency", "permissions", "jobs"}:
+        if set(doc) - {"name", True, "concurrency", "permissions", "jobs", "env"}:
             violations.append(f"{name}: top keys {sorted(map(str, set(doc)))}")
         if doc.get("name") != _WF_NAMES.get(name):
             violations.append(f"{name}: workflow name")
@@ -2035,7 +2694,9 @@ def layer_a_violations(docs: dict[str, Any]) -> list[str]:
         if _canon(doc.get("permissions")) != _PERMS.get(name, {}).get("top"):
             violations.append(f"{name}: top permissions")
         env_entry = [name, None, None, _canon(doc.get("env"))]
-        if doc.get("env") is not None and env_entry not in _ALLOW_ENV:
+        if (
+            doc.get("env") is not None or name in {"ci.yml", "release-readiness.yml", "windows.yml"}
+        ) and env_entry not in _ALLOW_ENV:
             violations.append(f"{name}: workflow env")
         jobs = doc.get("jobs")
         if not isinstance(jobs, dict):
@@ -2333,7 +2994,7 @@ class Wave22WiringTests(unittest.TestCase):
             (root / ".gitignore").write_text("", encoding="utf-8")
             (root / "tools/.coveragerc.toml").write_text("[run]\n", encoding="utf-8")
             (root / "yaml.py").write_text("x = 1\n", encoding="utf-8")
-            self.assertEqual(_config_files(root), ["tools/.coveragerc.toml"])
+            self.assertEqual(_config_files(root), [".gitignore", "tools/.coveragerc.toml"])
             self.assertIn("yaml.py", _entry_census(root, ""))
 
     def test_marker_identity_kinds_and_relocation(self) -> None:

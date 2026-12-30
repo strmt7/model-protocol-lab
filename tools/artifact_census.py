@@ -308,25 +308,41 @@ def _project_table(source: Path) -> dict[str, object]:
     return project if isinstance(project, dict) else {}
 
 
-def _string_list(value: object) -> list[str]:
-    """The value as a list of strings, or [] when it is not one."""
+def _string_list(value: object) -> list[str] | None:
+    """The value as a list of strings, [] absent, None malformed.
+
+    BH24-20: a present-but-malformed declaration (a bare string, a
+    list carrying an int) must refuse, never collapse to the empty
+    declaration an artifact missing the field would census clean
+    against.
+    """
+    if value is None:
+        return []
     if isinstance(value, list) and all(isinstance(item, str) for item in value):
         return list(value)
-    return []
+    return None
 
 
 def _expected_requires(project: dict[str, object]) -> list[tuple[object, ...]] | None:
     """Canonical Requires-Dist multiset the project declares."""
     expected: list[tuple[object, ...]] = []
-    for requirement in _string_list(project.get("dependencies")):
+    dependencies = _string_list(project.get("dependencies"))
+    if dependencies is None:
+        return None
+    for requirement in dependencies:
         canonical = _canonical_requirement(requirement)
         if canonical is None:
             return None
         expected.append(canonical)
     optional = project.get("optional-dependencies")
+    if optional is not None and not isinstance(optional, dict):
+        return None
     if isinstance(optional, dict):
         for extra, requirements in optional.items():
-            for requirement in _string_list(requirements):
+            declared = _string_list(requirements)
+            if declared is None:
+                return None
+            for requirement in declared:
                 canonical = _canonical_requirement(requirement, str(extra))
                 if canonical is None:
                     return None
@@ -334,23 +350,46 @@ def _expected_requires(project: dict[str, object]) -> list[tuple[object, ...]] |
     return sorted(expected, key=repr)
 
 
-def _expected_entry_points(project: dict[str, object]) -> dict[str, dict[str, str]]:
+def _expected_entry_points(
+    project: dict[str, object],
+) -> dict[str, dict[str, str]] | None:
     """Entry-point sections the project declares, empty ones kept.
 
     A declared-but-empty group is expected exactly as declared; an
     undeclared empty section (``[evil]``) is a divergence, not
-    dropped before comparison (B22-5).
+    dropped before comparison (B22-5). BH24-20: a malformed table
+    or non-string target is None (refuse), never ``str()``-bound
+    into the expected entry points.
     """
     sections: dict[str, dict[str, str]] = {}
+
+    def table_values(table: object) -> dict[str, str] | None:
+        if not isinstance(table, dict):
+            return None
+        values: dict[str, str] = {}
+        for name, target in table.items():
+            if not isinstance(target, str):
+                return None
+            values[str(name)] = _entry_value(target)
+        return values
+
     for key, section in (("scripts", "console_scripts"), ("gui-scripts", "gui_scripts")):
         table = project.get(key)
-        if isinstance(table, dict):
-            sections[section] = {str(k): _entry_value(str(v)) for k, v in table.items()}
+        if table is None:
+            continue
+        values = table_values(table)
+        if values is None:
+            return None
+        sections[section] = values
     groups = project.get("entry-points")
+    if groups is not None and not isinstance(groups, dict):
+        return None
     if isinstance(groups, dict):
         for group, table in groups.items():
-            if isinstance(table, dict):
-                sections[str(group)] = {str(k): _entry_value(str(v)) for k, v in table.items()}
+            values = table_values(table)
+            if values is None:
+                return None
+            sections[str(group)] = values
     return sections
 
 
@@ -549,7 +588,10 @@ def _metadata_findings(
             bind(plain, people[0])
             bind(email_key, people[1])
     description = project.get("description")
-    bind("summary", [description] if isinstance(description, str) else [])
+    bind(
+        "summary",
+        [description] if isinstance(description, str) else [] if description is None else None,
+    )
     license_declared = project.get("license")
     if isinstance(license_declared, str):
         bind("license-expression", [license_declared])
@@ -568,10 +610,17 @@ def _metadata_findings(
     urls = project.get("urls")
     bind(
         "project-url",
-        [f"{key}, {value}" for key, value in urls.items()] if isinstance(urls, dict) else [],
+        [f"{key}, {value}" for key, value in urls.items()]
+        if isinstance(urls, dict) and all(isinstance(v, str) for v in urls.values())
+        else []
+        if urls is None
+        else None,
     )
     keywords = _string_list(project.get("keywords"))
-    bind("keywords", [",".join(keywords)] if keywords else [])
+    bind(
+        "keywords",
+        [",".join(keywords)] if keywords else [] if keywords is not None else None,
+    )
     bind("classifier", _string_list(project.get("classifiers")))
     requires_python = project.get("requires-python")
     actual_python = _field_values(fields, "requires-python")
@@ -581,27 +630,46 @@ def _metadata_findings(
             actual_python[0]
         ) != _canonical_specifiers(requires_python):
             refuse("requires-python")
-    elif actual_python:
+    elif requires_python is not None or actual_python:
+        # BH24-20: a non-string declaration refuses even when the
+        # artifact carries no Requires-Python to diverge from it.
         refuse("requires-python")
     readme = project.get("readme")
     readme_name = readme if isinstance(readme, str) else None
     readme_text: str | None = None
     content_type: str | None = None
+    # BH24-20: the readme declaration is a string path or a table
+    # with exactly one of file/text, an optional content-type, and
+    # no other keys; anything else refuses instead of collapsing
+    # to no-readme.
+    readme_malformed = readme is not None and not isinstance(readme, (str, dict))
     if isinstance(readme, dict):
-        if isinstance(readme.get("file"), str):
-            readme_name = str(readme["file"])
-        if isinstance(readme.get("text"), str):
-            readme_text = str(readme["text"])
-        if isinstance(readme.get("content-type"), str):
-            content_type = str(readme["content-type"])
+        if (
+            not set(readme) <= {"file", "text", "content-type"}
+            or ("file" in readme) == ("text" in readme)
+            or not all(isinstance(value, str) for value in readme.values())
+        ):
+            readme_malformed = True
+        else:
+            file_value = readme.get("file")
+            text_value = readme.get("text")
+            type_value = readme.get("content-type")
+            readme_name = file_value if isinstance(file_value, str) else None
+            readme_text = text_value if isinstance(text_value, str) else None
+            content_type = type_value if isinstance(type_value, str) else None
     if readme_name and content_type is None:
         content_type = _README_CONTENT_TYPES.get(Path(readme_name).suffix.lower())
-    bind("description-content-type", [content_type] if content_type else [])
+    bind(
+        "description-content-type",
+        None if readme_malformed else [content_type] if content_type else [],
+    )
     optional = project.get("optional-dependencies")
     expected_extras = (
         sorted(_normalize_name(str(extra)) for extra in optional)
         if isinstance(optional, dict)
         else []
+        if optional is None
+        else None
     )
     bind("provides-extra", expected_extras)
     expected_requires = _expected_requires(project)
@@ -655,7 +723,8 @@ def _entry_points_findings(
         if name.strip() in sections[current]:
             return [f"{label}:generated: {member} repeats {name.strip()}"]
         sections[current][name.strip()] = _entry_value(value)
-    if sections != _expected_entry_points(project):
+    expected_sections = _expected_entry_points(project)
+    if expected_sections is None or sections != expected_sections:
         return [f"{label}:generated: {member} diverges from pyproject.toml scripts"]
     return []
 
@@ -669,7 +738,7 @@ def _expected_generator(source: Path) -> str | None:
         return None
     build_system = data.get("build-system")
     requires = build_system.get("requires") if isinstance(build_system, dict) else None
-    for requirement in _string_list(requires):
+    for requirement in _string_list(requires) or []:
         match = re.fullmatch(r"setuptools==([0-9][0-9A-Za-z.!+*-]*)", requirement.strip())
         if match:
             return f"setuptools ({match.group(1)})"
@@ -761,14 +830,22 @@ def _requires_txt_findings(member: str, text: str, project: dict[str, object]) -
             return [f"sdist:generated: {member} carries an unparsable requirement"]
         sections.setdefault(current, []).append(canonical)
     expected: dict[str, list[tuple[object, ...]]] = {}
-    base = [_canonical_requirement(r) for r in _string_list(project.get("dependencies"))]
+    declared = _string_list(project.get("dependencies"))
+    if declared is None:
+        return [f"sdist:generated: {member} diverges from pyproject.toml dependencies"]
+    base = [_canonical_requirement(r) for r in declared]
     if base:
         expected[""] = sorted((c for c in base if c is not None), key=repr)
     optional = project.get("optional-dependencies")
+    if optional is not None and not isinstance(optional, dict):
+        return [f"sdist:generated: {member} diverges from pyproject.toml dependencies"]
     if isinstance(optional, dict):
         for extra, requirements in optional.items():
             # requires.txt lines carry no extra marker; the section is it.
-            canonicals = [_canonical_requirement(r) for r in _string_list(requirements)]
+            extra_declared = _string_list(requirements)
+            if extra_declared is None:
+                return [f"sdist:generated: {member} diverges from pyproject.toml dependencies"]
+            canonicals = [_canonical_requirement(r) for r in extra_declared]
             expected[_normalize_name(str(extra))] = sorted(
                 (c for c in canonicals if c is not None), key=repr
             )
@@ -1005,6 +1082,20 @@ def _content_finding(
     return None
 
 
+def _deflate_is_canonical(payload: bytes, plain: bytes) -> bool:
+    """True when payload is zlib's own encoding of plain (BH24-18).
+
+    Any compression level the producer could have chosen counts;
+    a hand-padded stream (empty stored blocks, split blocks)
+    matches none of them.
+    """
+    for level in (6, 9, 1, 0, 2, 3, 4, 5, 7, 8):
+        compressor = zlib.compressobj(level, zlib.DEFLATED, -15)
+        if compressor.compress(plain) + compressor.flush() == payload:
+            return True
+    return False
+
+
 def _wheel_container_findings(wheel: Path) -> list[str]:
     """Refuse zip polyglots and reconcile local headers with the CD.
 
@@ -1142,6 +1233,7 @@ def _wheel_container_findings(wheel: Path) -> list[str]:
         refuse("central entries share a local-header offset")
     offset = 0
     seen_offsets: set[int] = set()
+    local_order: list[int] = []
     while offset < cd_offset:
         if offset + 30 > cd_offset or data[offset : offset + 4] != b"PK\x03\x04":
             refuse("local-header region does not tile to the central directory")
@@ -1167,6 +1259,7 @@ def _wheel_container_findings(wheel: Path) -> list[str]:
             refuse(f"local file {name!r} at {offset} is not in the central directory")
             return findings
         seen_offsets.add(offset)
+        local_order.append(offset)
         if _zip_extra_has_zip64(extra):
             refuse("carries zip64 extra fields")
         if extra_len:
@@ -1206,8 +1299,18 @@ def _wheel_container_findings(wheel: Path) -> list[str]:
                         f"member {name!r} deflate stream carries trailing "
                         "garbage or diverges from its central entry"
                     )
+                elif not _deflate_is_canonical(payload, plain):
+                    # BH24-18: the encoding itself is bound -- empty
+                    # stored blocks padding the stream are a payload
+                    # channel no producer writes.
+                    refuse(f"member {name!r} deflate encoding is not canonical")
         elif method == 0:
             payload = data[header_end : header_end + int(entry["comp"])]
+            # BH24-18: a stored member's compressed size IS its
+            # uncompressed size; a central uncomp lie is refused
+            # even when the CRC matches the stored bytes.
+            if int(entry["comp"]) != entry_uncomp:
+                refuse(f"member {name!r} stored size diverges from its central entry")
             if binascii.crc32(payload) & 0xFFFFFFFF != int(entry["crc"]):
                 refuse(f"member {name!r} stored data diverges from its central CRC")
         entry_comp = int(entry["comp"])
@@ -1241,17 +1344,30 @@ def _wheel_container_findings(wheel: Path) -> list[str]:
             return findings
     if offset != cd_offset or seen_offsets != set(by_offset):
         refuse("local headers do not reconcile with the central directory")
+    # BH24-18: the producer writes the central directory in local
+    # order; a permuted directory is an unbound encoding choice.
+    if local_order != [int(entry["local_offset"]) for entry in central]:
+        refuse("central directory order diverges from local header order")
     return findings
 
 
 def _dos_datetime_valid(dos_time: int, dos_date: int) -> bool:
-    """True for a real DOS date/time (1980-2107, BH23-25)."""
+    """True for a real DOS date/time (1980-2107, BH23-25).
+
+    BH24-18: the day must exist in its month/year -- Feb-31 and
+    Apr-31 are payload spellings, not dates.
+    """
     seconds = (dos_time & 0x1F) * 2
     minutes = (dos_time >> 5) & 0x3F
     hours = (dos_time >> 11) & 0x1F
     day = dos_date & 0x1F
     month = (dos_date >> 5) & 0x0F
-    return seconds < 60 and minutes < 60 and hours < 24 and 1 <= day <= 31 and 1 <= month <= 12
+    year = 1980 + ((dos_date >> 9) & 0x7F)
+    if not (seconds < 60 and minutes < 60 and hours < 24 and 1 <= month <= 12):
+        return False
+    leap = year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+    days = (31, 29 if leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+    return 1 <= day <= days[month - 1]
 
 
 def _zip_extra_has_zip64(extra: bytes) -> bool:
@@ -1311,50 +1427,118 @@ def _tar_numeric(field: bytes) -> int | None:
     return int(text, 8)
 
 
-def _pax_problem(data: bytes) -> str | None:
-    """Refuse pax records outside the producer's key set (BH23-25).
+def _pax_records(data: bytes) -> tuple[dict[str, str] | None, str | None]:
+    """(records, problem) for one pax header's data (BH23-25/24-18).
 
     A pax global/per-member header is a payload channel up to the
     member ceiling (comment, SCHILY.xattr, GNU.sparse.*); only the
     keys tarfile's pax writer emits for a regular sdist member
-    are admitted, each once, numerics numeric.
+    are admitted, each once -- and BH24-18 binds the VALUES too:
+    a 4,000-byte uname, a digit-payload atime, a nan mtime or a
+    non-BINARY hdrcharset are payload, not producer metadata.
     """
     offset = 0
     seen: set[str] = set()
+    records: dict[str, str] = {}
     while offset < len(data):
         space = data.find(b" ", offset)
         if space < 0:
-            return "tar pax header record is malformed"
+            return None, "tar pax header record is malformed"
         try:
             length = int(data[offset:space])
         except ValueError:
-            return "tar pax header record is malformed"
+            return None, "tar pax header record is malformed"
         record = data[offset : offset + length]
         if length < space - offset + 2 or len(record) != length or not record.endswith(b"\n"):
-            return "tar pax header record is malformed"
+            return None, "tar pax header record is malformed"
         key, separator, value = record[space - offset + 1 : -1].partition(b"=")
         if not separator:
-            return "tar pax header record is malformed"
+            return None, "tar pax header record is malformed"
         try:
             key_text = key.decode("ascii")
             value_text = value.decode("utf-8")
         except UnicodeDecodeError:
-            return "tar pax header record is not utf-8"
+            return None, "tar pax header record is not utf-8"
         if key_text not in _PAX_ALLOWED_KEYS:
-            return f"tar pax header carries non-producer key {key_text!r}"
+            return None, f"tar pax header carries non-producer key {key_text!r}"
         if key_text in seen:
-            return f"tar pax header repeats key {key_text!r}"
+            return None, f"tar pax header repeats key {key_text!r}"
         seen.add(key_text)
-        if key_text in ("size", "uid", "gid") and not value_text.isdigit():
-            return f"tar pax header {key_text} is not numeric"
-        if key_text in ("mtime", "atime", "ctime"):
-            try:
-                float(value_text)
-            except ValueError:
-                return f"tar pax header {key_text} is not numeric"
-        if key_text in ("path", "linkpath") and ("\n" in value_text or "\0" in value_text):
-            return f"tar pax header {key_text} is malformed"
+        problem = _pax_value_problem(key_text, value_text)
+        if problem is not None:
+            return None, problem
+        records[key_text] = value_text
         offset += length
+    return records, None
+
+
+def _pax_value_problem(key: str, value: str) -> str | None:
+    """Value-shape bound for one admitted pax key (BH24-18)."""
+    if key in ("uname", "gname"):
+        # tarfile only pax-encodes names that overflow the 32-byte
+        # ustar field or are non-ASCII; 64 chars bounds the channel
+        # to a plausible account name.
+        if not value or len(value) > 64 or any(ord(c) < 0x20 or ord(c) == 0x7F for c in value):
+            return f"tar pax header {key} value is not producer-shaped"
+    elif key == "hdrcharset":
+        if value != "BINARY":
+            return "tar pax header hdrcharset is not BINARY"
+    elif key in ("size", "uid", "gid"):
+        if re.fullmatch(r"0|[1-9][0-9]{0,9}", value) is None:
+            return f"tar pax header {key} is not numeric"
+        ceiling = _MAX_MEMBER_BYTES if key == "size" else 2**31 - 1
+        if int(value) > ceiling:
+            return f"tar pax header {key} exceeds its ceiling"
+    elif key in ("mtime", "atime", "ctime"):
+        # Canonical decimal epoch, finite and in range: nan/inf/
+        # 1e999 and digit-payload fractions refuse.
+        if re.fullmatch(r"[0-9]{1,11}(\.[0-9]{1,9})?", value) is None or float(value) > 4102444800:
+            return f"tar pax header {key} is not numeric"
+    elif key in ("path", "linkpath") and (
+        not value or len(value) > 1024 or any(ord(c) < 0x20 or ord(c) == 0x7F for c in value)
+    ):
+        return f"tar pax header {key} is malformed"
+    return None
+
+
+def _pax_problem(data: bytes) -> str | None:
+    """The pax refusal for one header's data, or None."""
+    return _pax_records(data)[1]
+
+
+def _pax_member_problem(
+    records: dict[str, str],
+    block: bytes,
+    numerics: dict[str, int | None],
+    typeflag: bytes,
+) -> str | None:
+    """Cross-bind pax records to the following member (BH24-18).
+
+    tarfile truncates the ustar fields it pax-encodes (name and
+    linkname to 100 bytes, uname/gname to 32), so the header must
+    carry exactly that truncation of the pax value -- neither
+    field is a free payload channel beside the other.
+    """
+    if "path" in records:
+        encoded = records["path"].encode("utf-8")
+        if block[0:100].split(b"\0", 1)[0] != encoded[:100]:
+            return "tar pax path diverges from the member header name"
+        if any(block[345:500].split(b"\0", 1)[0]):
+            return "tar pax path member carries a header prefix"
+    if "linkpath" in records:
+        if typeflag not in (b"1", b"2"):
+            return "tar pax linkpath on a non-link member"
+        encoded = records["linkpath"].encode("utf-8")
+        if block[157:257].split(b"\0", 1)[0] != encoded[:100]:
+            return "tar pax linkpath diverges from the member header linkname"
+    for key in ("size", "uid", "gid"):
+        if key in records and int(records[key]) != numerics[key]:
+            return f"tar pax {key} diverges from the member header"
+    for key, field in (("uname", block[265:297]), ("gname", block[297:329])):
+        if key in records and field.split(b"\0", 1)[0] != records[key].encode("utf-8")[:32]:
+            return f"tar pax {key} diverges from the member header"
+    if "mtime" in records and int(float(records["mtime"])) != numerics["mtime"]:
+        return "tar pax mtime diverges from the member header"
     return None
 
 
@@ -1386,10 +1570,13 @@ def _tar_trailing_findings(sdist: Path, decompressor: Any) -> list[str]:
     data_remaining = 0
     member_remaining = 0
     pax_capture: bytearray | None = None
+    pax_header_name: bytes = b""
+    pending_pax: dict[str, str] | None = None
     zero_blocks = 0
 
     def feed(chunk: bytes) -> str | None:
         nonlocal total, state, data_remaining, member_remaining, pax_capture, zero_blocks
+        nonlocal pax_header_name, pending_pax
         total += len(chunk)
         if total > ceiling:
             return "decompressed tar exceeds the container ceiling"
@@ -1408,12 +1595,22 @@ def _tar_trailing_findings(sdist: Path, decompressor: Any) -> list[str]:
                 if data_remaining <= 0:
                     state = "header"
                     if pax_capture is not None:
-                        problem = _pax_problem(bytes(pax_capture))
+                        records, problem = _pax_records(bytes(pax_capture))
                         pax_capture = None
                         if problem is not None:
                             return problem
+                        # BH24-18: the pax header's own name is the
+                        # producer's fixed spelling, and exactly one
+                        # pax header precedes a member.
+                        if pax_header_name != b"././@PaxHeader":
+                            return "tar pax header name is not the producer spelling"
+                        if pending_pax is not None:
+                            return "tar member carries two pax headers"
+                        pending_pax = records
                 continue
             if not any(block):
+                if pending_pax is not None:
+                    return "tar pax header has no following member"
                 state = "eof"
                 zero_blocks += 1
                 continue
@@ -1474,15 +1671,30 @@ def _tar_trailing_findings(sdist: Path, decompressor: Any) -> list[str]:
             member_size = numerics["size"] or 0
             if member_size > _MAX_MEMBER_BYTES:
                 return "tar member exceeds the member ceiling"
+            if typeflag != b"x" and pending_pax is not None:
+                # BH24-18: pax records bind to the member they
+                # precede -- a genuine pax path no longer frees the
+                # ustar header name, and linkpath on a regular
+                # member is payload.
+                problem = _pax_member_problem(pending_pax, block, numerics, typeflag)
+                pending_pax = None
+                if problem is not None:
+                    return problem
             if typeflag == b"x":
+                pax_header_name = block[0:100].split(b"\0", 1)[0]
                 if member_size > 1024 * 1024:
                     return "tar pax header exceeds the pax ceiling"
                 pax_capture = bytearray()
                 if member_size == 0:
-                    problem = _pax_problem(b"")
+                    records, problem = _pax_records(b"")
                     pax_capture = None
                     if problem is not None:
                         return problem
+                    if pax_header_name != b"././@PaxHeader":
+                        return "tar pax header name is not the producer spelling"
+                    if pending_pax is not None:
+                        return "tar member carries two pax headers"
+                    pending_pax = records
             member_remaining = member_size
             data_remaining = ((member_size + 511) // 512) * 512
             state = "data" if data_remaining else "header"

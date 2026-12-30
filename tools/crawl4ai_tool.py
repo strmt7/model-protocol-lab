@@ -110,15 +110,25 @@ def tool_environment(home: Path) -> dict[str, str]:
     ``LITELLM_TELEMETRY="False"`` alone does not stop its import-time
     model-cost-map fetch, while ``LITELLM_LOCAL_MODEL_COST_MAP="True"``
     (exact ``true``; ``"1"`` does not work) and
-    ``LITELLM_OFFLINE_MODE="true"`` do; this closure's
-    ``unclecode-litellm`` fork was not probed, so the variables are set
-    on the chance it honours them and are inert if it does not.
-    Ambient Hugging Face tokens are dropped rather than inherited
-    (BH23-4 lead): nothing in this closure needs one.
+    ``LITELLM_OFFLINE_MODE="true"`` do. Wave 24 probed this closure's
+    ``unclecode-litellm`` fork (D24-3): it honours ONLY
+    ``LITELLM_LOCAL_MODEL_COST_MAP="True"`` -- ``LITELLM_OFFLINE_MODE``
+    alone and ``=1`` both still fetch -- so that variable must never
+    be removed in reliance on offline mode. Ambient credentials
+    (Hugging Face, GitHub, DeepSource, OpenAI) are dropped rather
+    than inherited: nothing in this closure needs one, and the hub
+    is forced offline since no model download is legitimate here.
     """
     env = dict(os.environ)
-    env.pop("HF_TOKEN", None)
-    env.pop("HUGGING_FACE_HUB_TOKEN", None)
+    for name in (
+        "HF_TOKEN",
+        "HUGGING_FACE_HUB_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "DEEPSOURCE_TOKEN",
+        "OPENAI_API_KEY",
+    ):
+        env.pop(name, None)
     env.update(
         PLAYWRIGHT_BROWSERS_PATH=str(home / "browsers"),
         CRAWL4_AI_BASE_DIRECTORY=str(home / "data"),
@@ -130,6 +140,8 @@ def tool_environment(home: Path) -> dict[str, str]:
         LITELLM_TELEMETRY="False",
         HF_HUB_DISABLE_IMPLICIT_TOKEN="1",  # noqa: S106 -- env flag, not a credential  # nosec B106 -- env flag name, not a credential
         HF_HUB_DISABLE_TELEMETRY="1",
+        HF_HUB_OFFLINE="1",
+        TRANSFORMERS_OFFLINE="1",
         TOKENIZERS_PARALLELISM="false",
     )
     return env
@@ -208,7 +220,7 @@ def _chromium_revision(browsers_json: str, name: str = "chromium") -> str:
     raise RuntimeError(f"browsers.json does not pin a {name} revision")
 
 
-def _pinned_chromium_revisions(python: Path, env: dict[str, str]) -> tuple[str, str]:
+def _pinned_chromium_revisions(python: Path, env: dict[str, str]) -> tuple[str, str, str]:
     """Read full Chromium and headless shell revisions from ``python``'s Playwright.
 
     The bounded child probe uses ``env`` and reads the manifest shipped in
@@ -236,15 +248,21 @@ def _pinned_chromium_revisions(python: Path, env: dict[str, str]) -> tuple[str, 
     return (
         _chromium_revision(completed.stdout),
         _chromium_revision(completed.stdout, "chromium-headless-shell"),
+        # Playwright installs ffmpeg beside Chromium for video capture;
+        # the reuse check must cover it or a cache missing ffmpeg is
+        # silently reused (wave-24 ffmpeg lead).
+        _chromium_revision(completed.stdout, "ffmpeg"),
     )
 
 
-def _browser_revisions_present(env: dict[str, str], chromium: str, shell: str) -> bool:
-    """Check the ``chromium`` and ``shell`` revisions in the browser cache from ``env``."""
+def _browser_revisions_present(env: dict[str, str], chromium: str, shell: str, ffmpeg: str) -> bool:
+    """Check chromium, shell and ffmpeg revisions in the browser cache from ``env``."""
     browsers = Path(env["PLAYWRIGHT_BROWSERS_PATH"])
-    return (browsers / f"chromium-{chromium}").is_dir() and (
-        browsers / f"chromium_headless_shell-{shell}"
-    ).is_dir()
+    return (
+        (browsers / f"chromium-{chromium}").is_dir()
+        and (browsers / f"chromium_headless_shell-{shell}").is_dir()
+        and (browsers / f"ffmpeg-{ffmpeg}").is_dir()
+    )
 
 
 def _can_reuse_install(receipt: Path, python: Path, identity: str, env: dict[str, str]) -> bool:
@@ -278,17 +296,20 @@ def _can_reuse_install(receipt: Path, python: Path, identity: str, env: dict[str
         ):
             return False
         verify_versions(python, env)
-        chromium, shell = _pinned_chromium_revisions(python, env)
+        chromium, shell, ffmpeg = _pinned_chromium_revisions(python, env)
     except (FileNotFoundError, ValueError, RuntimeError, subprocess.SubprocessError):
         return False
     return (
         recorded.get("chromium_revision") == chromium
         and recorded.get("chromium_headless_shell_revision", shell) == shell
-        and _browser_revisions_present(env, chromium, shell)
+        and recorded.get("ffmpeg_revision", ffmpeg) == ffmpeg
+        and _browser_revisions_present(env, chromium, shell, ffmpeg)
     )
 
 
-def _write_install_receipt(receipt: Path, identity: str, chromium: str, shell: str) -> None:
+def _write_install_receipt(
+    receipt: Path, identity: str, chromium: str, shell: str, ffmpeg: str
+) -> None:
     """Publish the verified crawler identity in one file replacement.
 
     Bind ``receipt`` to lock digest ``identity`` and the pinned ``chromium``
@@ -301,6 +322,7 @@ def _write_install_receipt(receipt: Path, identity: str, chromium: str, shell: s
         "platform": platform.system(),
         "chromium_revision": chromium,
         "chromium_headless_shell_revision": shell,
+        "ffmpeg_revision": ffmpeg,
     }
     temporary = None
     try:
@@ -367,12 +389,13 @@ def install(home: Path) -> Path:
     _run([str(python), "-m", "pip", "check"], env, timeout=120)
     verify_versions(python, env)
     _run([str(python), "-m", "playwright", "install", "chromium"], env, timeout=1800)
-    chromium, shell = _pinned_chromium_revisions(python, env)
-    if not _browser_revisions_present(env, chromium, shell):
+    chromium, shell, ffmpeg = _pinned_chromium_revisions(python, env)
+    if not _browser_revisions_present(env, chromium, shell, ffmpeg):
         raise RuntimeError(
-            f"Playwright browser cache is missing pinned Chromium {chromium} or shell {shell}"
+            f"Playwright browser cache is missing pinned Chromium {chromium}, "
+            f"shell {shell} or ffmpeg {ffmpeg}"
         )
-    _write_install_receipt(receipt, identity, chromium, shell)
+    _write_install_receipt(receipt, identity, chromium, shell, ffmpeg)
     return python
 
 

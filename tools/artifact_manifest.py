@@ -645,8 +645,9 @@ def _resolve_license(info: dict[str, Any]) -> tuple[str | None, str]:
             return _LICENSE_TEXT[candidate], "pypi:license"
         if _is_spdx_expression(candidate):
             return candidate, "pypi:license"
-    for classifier in info.get("classifiers") or []:
-        if classifier in _CLASSIFIER_LICENSES:
+    classifiers = info.get("classifiers")
+    for classifier in classifiers if isinstance(classifiers, list) else []:
+        if isinstance(classifier, str) and classifier in _CLASSIFIER_LICENSES:
             return _CLASSIFIER_LICENSES[classifier], "pypi:classifier"
     return None, "unresolved"
 
@@ -783,13 +784,34 @@ def _marker_eval(marker: str, extras: frozenset[str]) -> bool:
             found = value in actual if flipped else actual in value
             return found if operator == "in" else not found
         if var in ("python_version", "python_full_version"):
+            # BH24-19: packaging semantics, not digit-filtering. A
+            # flipped prefix/compatible literal never matches; a
+            # non-digit version literal matches nothing (== False,
+            # != True, ordering False); ~= needs a two-segment
+            # version on the value side or it is undefined.
+            if flipped and value.endswith(".*"):
+                return False
+            if flipped and operator == "~=" and len(value.split(".")) < 2:
+                return False
+            if operator == "~=" and (
+                len(value.split(".")) < 2 or not all(part.isdigit() for part in value.split("."))
+            ):
+                raise ManifestFailure(f"undefined marker comparison: {var} ~= {value!r}")
             left_raw = tuple(int(p) for p in actual.split("."))
-            right_raw = tuple(int(p) for p in value.removesuffix(".*").split(".") if p.isdigit())
-            if operator in ("==", "!=") and value.endswith(".*"):
+            if value.endswith(".*"):
+                if operator not in ("==", "!="):
+                    return False
+                parts = value.removesuffix(".*").split(".")
+                if not parts or not all(part.isdigit() for part in parts):
+                    return operator == "!="
+                right_raw = tuple(int(p) for p in parts)
                 # BH23-19: prefix on the unpadded tuples, so
                 # python_version == "3.*" matches 3.12.
                 matched = left_raw[: len(right_raw)] == right_raw
                 return matched if operator == "==" else not matched
+            if not all(part.isdigit() for part in value.split(".")):
+                return operator == "!="
+            right_raw = tuple(int(p) for p in value.split("."))
             width = max(len(left_raw), len(right_raw))
             left = left_raw + (0,) * (width - len(left_raw))
             right = right_raw + (0,) * (width - len(right_raw))
@@ -806,6 +828,8 @@ def _marker_eval(marker: str, extras: frozenset[str]) -> bool:
             if operator not in ops:
                 raise ManifestFailure(f"unsupported marker operator: {operator}")
             return ops[operator]
+        if operator == "~=":
+            raise ManifestFailure(f"undefined marker comparison: {var} ~= {value!r}")
         ops = {
             "==": actual == value,
             "!=": actual != value,
@@ -818,11 +842,15 @@ def _marker_eval(marker: str, extras: frozenset[str]) -> bool:
             raise ManifestFailure(f"unsupported marker operator: {operator}")
         return ops[operator]
 
-    def parse_atom() -> bool:
+    def parse_atom(depth: int = 0) -> bool:
         symbol = peek()
         if symbol == "(":
+            # BH24-19: hostile nesting refuses by name, never a
+            # raw RecursionError out of the derivation.
+            if depth >= 128:
+                raise ManifestFailure(f"marker nesting too deep: {marker[:60]!r}")
             take()
-            value = parse_or()
+            value = parse_or(depth + 1)
             if peek() != ")":
                 raise ManifestFailure(f"unbalanced marker: {marker!r}")
             take()
@@ -843,18 +871,18 @@ def _marker_eval(marker: str, extras: frozenset[str]) -> bool:
             return compare(right, flipped_op, left[1:-1], flipped=True)
         return compare(left, operator, right[1:-1])
 
-    def parse_and() -> bool:
-        value = parse_atom()
+    def parse_and(depth: int = 0) -> bool:
+        value = parse_atom(depth)
         while peek() == "and":
             take()
-            value = parse_atom() and value
+            value = parse_atom(depth) and value
         return value
 
-    def parse_or() -> bool:
-        value = parse_and()
+    def parse_or(depth: int = 0) -> bool:
+        value = parse_and(depth)
         while peek() == "or":
             take()
-            value = parse_and() or value
+            value = parse_and(depth) or value
         return value
 
     try:
@@ -1278,7 +1306,11 @@ def _version_key(version: str) -> tuple[Any, ...] | None:
         return None
     epoch = int(match.group(1) or 0)
     release = tuple(int(part) for part in match.group(2).split("."))
-    release += (0,) * (8 - len(release)) if len(release) < 8 else ()
+    # BH24-19: trailing zeros carry no ordering content at any
+    # segment count (1.0.0.0.0.0.0.0.0 == 1.0); a fixed pad width
+    # made nine-segment releases compare greater than 1.0.
+    while len(release) > 1 and release[-1] == 0:
+        release = release[:-1]
     pre_label = {"alpha": "a", "beta": "b", "c": "rc", "pre": "rc", "preview": "rc"}.get(
         match.group(3) or "", match.group(3)
     )
@@ -1317,12 +1349,20 @@ def _version_satisfies(version: str, specifiers: tuple[tuple[str, str], ...]) ->
         if wanted_key is None:
             return False
         if operator in ("==", "!=") and wanted.endswith(".*"):
-            prefix = tuple(
-                int(part) for part in wanted.removesuffix(".*").split(".") if part.isdigit()
-            )
-            if not prefix:
+            # BH24-19: prefix matching binds the epoch too
+            # (1!1.0 does not satisfy ==1.0.*) and compares the
+            # candidate's own release segments, zero-padded to the
+            # prefix width, never digit-filtered spellings.
+            wanted_match = _VERSION_PARTS.fullmatch(wanted.removesuffix(".*").lower())
+            candidate_match = _VERSION_PARTS.fullmatch(version.lower())
+            if wanted_match is None or candidate_match is None:
                 return False
-            matched = key[1][: len(prefix)] == prefix
+            if any(wanted_match.group(group) for group in (3, 5, 6, 7)):
+                return False
+            prefix = tuple(int(part) for part in wanted_match.group(2).split("."))
+            candidate = tuple(int(part) for part in candidate_match.group(2).split("."))
+            candidate += (0,) * max(0, len(prefix) - len(candidate))
+            matched = key[0] == wanted_key[0] and candidate[: len(prefix)] == prefix
             ok = matched if operator == "==" else not matched
         elif operator in ("==", "!="):
             matched = key == wanted_key if wanted_key[5] else key[:5] == wanted_key[:5]
@@ -1332,9 +1372,25 @@ def _version_satisfies(version: str, specifiers: tuple[tuple[str, str], ...]) ->
         elif operator == "<=":
             ok = key <= wanted_key
         elif operator == ">":
-            ok = key > wanted_key
+            # BH24-19: exclusive bounds exclude the boundary's own
+            # post/local forms (1.0.post1 and 1.0+abc are not >1.0).
+            ok = key > wanted_key and not (
+                wanted_key[2] == (3, 0)
+                and wanted_key[3] == -1
+                and key[0] == wanted_key[0]
+                and key[1] == wanted_key[1]
+                and (key[3] >= 0 or key[5])
+            )
         elif operator == "<":
-            ok = key < wanted_key
+            # BH24-19: exclusive bounds exclude the boundary's own
+            # pre/dev forms (2.0a1 is not <2.0).
+            ok = key < wanted_key and not (
+                wanted_key[2] == (3, 0)
+                and wanted_key[3] == -1
+                and key[0] == wanted_key[0]
+                and key[1] == wanted_key[1]
+                and key[2][0] < 3
+            )
         elif operator == "~=":
             wanted_match = _VERSION_PARTS.fullmatch(wanted.lower())
             if wanted_match is None:

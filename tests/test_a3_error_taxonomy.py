@@ -1210,6 +1210,12 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "StackUnavailableError",
         ),
         (
+            "_load_hf_tokenizer",
+            "literal",
+            "tokenizer_load_failed",
+            "StackUnavailableError",
+        ),
+        (
             "fidelity_section_data",
             "literal",
             "invalid_observations",
@@ -1949,9 +1955,21 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "InvalidInputError",
         ),
         (
+            "_refuse_stochastic_tokenizer",
+            "literal",
+            "stochastic_tokenizer_not_supported",
+            "StackUnavailableError",
+        ),
+        (
             "_build_primary_tokenizer",
             "name",
             "detail",
+            "StackUnavailableError",
+        ),
+        (
+            "_build_primary_tokenizer",
+            "literal",
+            "tokenizer_load_failed",
             "StackUnavailableError",
         ),
     ),
@@ -8346,6 +8364,11 @@ def _evasive_raises_in_source(
     getattr_names: set[str] = {"getattr"}
     attrgetter_names: set[str] = {"attrgetter"}
     setattr_names: set[str] = {"setattr"}
+    # BH24-11: stored selectors bound to a tracked member name,
+    # and methodcaller/partial-getattr selection routes.
+    selector_names: set[str] = set()
+    methodcaller_names: set[str] = {"methodcaller"}
+    itemgetter_names: set[str] = {"itemgetter"}
     evasive: list[tuple[int, str]] = []
     nodes = list(ast.walk(tree))
     # Constant string env: names bound exactly once to a constant.
@@ -8413,16 +8436,49 @@ def _evasive_raises_in_source(
                 )
             ):
                 return True
-            # attrgetter('InvalidInputError')(core) (BH21-21).
+            # attrgetter('InvalidInputError')(core) (BH21-21);
+            # BH24-11: itemgetter and partial(getattr, base) too.
             if isinstance(node.func, ast.Call):
                 inner = node.func
                 if (
                     isinstance(inner.func, ast.Name)
-                    and inner.func.id in attrgetter_names
+                    and inner.func.id in attrgetter_names | itemgetter_names
                     and inner.args
                     and _const_str(inner.args[0], string_env) in tracked | reparented
                 ):
                     return True
+                if (
+                    isinstance(inner.func, ast.Name)
+                    and inner.func.id == "partial"
+                    and len(inner.args) == 2
+                    and isinstance(inner.args[0], ast.Name)
+                    and inner.args[0].id in getattr_names
+                    and node.args
+                    and _const_str(node.args[0], string_env) in tracked | reparented
+                ):
+                    return True
+            # BH24-11: stored selector a(core) where
+            # a = attrgetter('InvalidInputError').
+            if isinstance(node.func, ast.Name) and node.func.id in selector_names:
+                return True
+            # BH24-11: dict .get selection -- globals().get(k),
+            # vars(core).get(k), core.__dict__.get(k) -- where k
+            # names a tracked/tainted class. A plain dict .get of
+            # an untracked key stays clean.
+            if isinstance(node.func, ast.Attribute) and node.func.attr == "get" and node.args:
+                key = _const_str(node.args[0], string_env)
+                if key in tracked | reparented or key in tainted:
+                    base = node.func.value
+                    if (
+                        (
+                            isinstance(base, ast.Call)
+                            and isinstance(base.func, ast.Name)
+                            and base.func.id in ("vars", "globals")
+                        )
+                        or (isinstance(base, ast.Attribute) and base.attr == "__dict__")
+                        or (isinstance(base, ast.Name) and base.id == "__builtins__")
+                    ):
+                        return True
             return (
                 isinstance(node.func, ast.Name)
                 and node.func.id in getattr_names
@@ -8528,7 +8584,7 @@ def _evasive_raises_in_source(
 
     # Callback map: (callee, param) -> passed function name, for
     # apply(raiser) where apply calls fn(InvalidInputError).
-    callback_map: dict[tuple[str, str], str] = {}
+    callback_map: dict[tuple[str, str], set[str | ast.Lambda]] = {}
     # Mutating params: function -> param names it fills with a
     # tracked value (fill(box) appends the family).
     mutating_params: dict[str, set[str]] = {}
@@ -8636,7 +8692,13 @@ def _evasive_raises_in_source(
                             if isinstance(target, ast.Name) and target.id not in exec_names:
                                 exec_names.add(target.id)
                                 changed = True
-                    for _names in (getattr_names, attrgetter_names, setattr_names):
+                    for _names in (
+                        getattr_names,
+                        attrgetter_names,
+                        setattr_names,
+                        methodcaller_names,
+                        itemgetter_names,
+                    ):
                         if isinstance(node.value, ast.Name) and node.value.id in _names:
                             for target in targets:
                                 if isinstance(target, ast.Name) and target.id not in _names:
@@ -8662,6 +8724,19 @@ def _evasive_raises_in_source(
                         for target in targets:
                             if isinstance(target, ast.Name) and target.id not in _set:
                                 _set.add(target.id)
+                                changed = True
+                    # BH24-11: a = attrgetter('InvalidInputError')
+                    # binds a selector for a tracked class.
+                    if (
+                        isinstance(node.value, ast.Call)
+                        and isinstance(node.value.func, ast.Name)
+                        and node.value.func.id in attrgetter_names | itemgetter_names
+                        and node.value.args
+                        and _const_str(node.value.args[0], string_env) in tracked | reparented
+                    ):
+                        for target in targets:
+                            if isinstance(target, ast.Name) and target.id not in selector_names:
+                                selector_names.add(target.id)
                                 changed = True
                     # getattr(module, nonconst) / vars(module)[nonconst]
                     # bound to a name: the member could be tracked.
@@ -8768,7 +8843,8 @@ def _evasive_raises_in_source(
                         )
                         or changed
                     )
-                    # Callback registration: apply(raiser).
+                    # Callback registration: apply(raiser), and
+                    # BH24-11 apply(lambda e: ...throw(e(...))).
                     for definition in function_defs[func.id]:
                         positional = [
                             arg.arg
@@ -8778,12 +8854,21 @@ def _evasive_raises_in_source(
                             )
                         ]
                         for index, argument in enumerate(node.args):
-                            if (
-                                index < len(positional)
-                                and isinstance(argument, ast.Name)
+                            if index < len(positional) and (
+                                isinstance(argument, ast.Name)
                                 and argument.id in function_defs
+                                or isinstance(argument, ast.Lambda)
                             ):
-                                callback_map[(func.id, positional[index])] = argument.id
+                                passed = argument.id if isinstance(argument, ast.Name) else argument
+                                # Set-valued: conflicting registrations
+                                # accumulate, never flip (fixpoint
+                                # termination is monotonic growth).
+                                bucket = callback_map.setdefault(
+                                    (func.id, positional[index]), set()
+                                )
+                                if passed not in bucket:
+                                    bucket.add(passed)
+                                    changed = True
                     # Fill helper: fill(box) taints box.
                     for definition in function_defs[func.id]:
                         positional = [
@@ -8873,16 +8958,32 @@ def _evasive_raises_in_source(
                 # Callback invocation: fn(InvalidInputError) inside
                 # the callee taints the passed function's parameter.
                 if isinstance(func, ast.Name):
-                    for (_callee, param), passed in list(callback_map.items()):
-                        if param == func.id:
-                            changed = (
-                                map_call_params(
-                                    function_defs.get(passed, []),
-                                    list(node.args),
-                                    list(node.keywords),
+                    for (_callee, param), passed_set in list(callback_map.items()):
+                        for passed in list(passed_set):
+                            if param != func.id:
+                                continue
+                            if isinstance(passed, ast.Lambda):
+                                # BH24-11: fn(ValueError) taints the
+                                # lambda parameter it flows into.
+                                lambda_params = [
+                                    arg.arg
+                                    for arg in (
+                                        *passed.args.posonlyargs,
+                                        *passed.args.args,
+                                    )
+                                ]
+                                for index, argument in enumerate(node.args):
+                                    if index < len(lambda_params) and contains_ref(argument):
+                                        changed = taint_name(lambda_params[index]) or changed
+                            else:
+                                changed = (
+                                    map_call_params(
+                                        function_defs.get(passed, []),
+                                        list(node.args),
+                                        list(node.keywords),
+                                    )
+                                    or changed
                                 )
-                                or changed
-                            )
                 # Storage writes (BH21-21): setattr(C, 'E', tracked),
                 # globals().update(E=tracked), vars().update({...}).
                 if (
@@ -9041,6 +9142,40 @@ def _evasive_raises_in_source(
         elif isinstance(node, ast.Assert) and node.msg is not None and contains_ref(node.msg):
             # assert False, ValueError(...) raises the tracked type.
             evasive.append((node.lineno, "assert with a tracked exception message"))
+        elif isinstance(node, ast.Call) and (
+            (
+                # BH24-11: methodcaller('exec', code)(builtins)
+                isinstance(node.func, ast.Call)
+                and isinstance(node.func.func, ast.Name)
+                and node.func.func.id in methodcaller_names
+                and len(node.func.args) >= 2
+                and _const_str(node.func.args[0], string_env) in ("exec", "eval")
+            )
+            or (
+                # BH24-11: next(iter([exec]))(code) and kin --
+                # extraction of exec/eval from a container.
+                isinstance(node.func, ast.Call)
+                and isinstance(node.func.func, ast.Name)
+                and node.func.func.id in ("next", "min", "max")
+                and any(
+                    isinstance(child, ast.Name) and child.id in exec_names
+                    for child in ast.walk(node.func)
+                )
+            )
+        ):
+            construction = node.func
+            assert isinstance(construction, ast.Call)
+            code_node = (
+                construction.args[1]
+                if isinstance(construction.func, ast.Name)
+                and construction.func.id in methodcaller_names
+                else node.args[0]
+                if node.args
+                else None
+            )
+            text = _const_str(code_node, string_env) if code_node is not None else None
+            if text is None or any(name in text for name in tracked | reparented):
+                evasive.append((node.lineno, "exec/eval may raise a tracked type"))
         elif (
             isinstance(node, ast.Call)
             and node.args

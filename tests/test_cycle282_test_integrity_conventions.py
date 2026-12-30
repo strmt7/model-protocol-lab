@@ -99,6 +99,18 @@ _DIRECT_COLLECTION_EXCEPTIONS = {
     ): "shadow census; raw layer plants pin the denominator (BH23-2)",
     (
         "test_wave21_wiring_pins.py",
+        "os.walk",
+        "_walk_entries",
+        None,
+    ): "shadow census walk; raw layer plants pin the denominator (BH24-13)",
+    (
+        "test_wave21_wiring_pins.py",
+        "iterdir",
+        "layer_a_raw_violations",
+        None,
+    ): "shadow census; raw layer plants pin the denominator (BH24-27)",
+    (
+        "test_wave21_wiring_pins.py",
         "iterdir",
         "_load_docs",
         None,
@@ -606,6 +618,85 @@ def _import_events(tree: ast.Module) -> list[tuple[str, str]]:
     return events
 
 
+def _named_module(name: str | None) -> str | None:
+    """Module origin for a constant module name, or None."""
+    if name in ("hypothesis", "hypothesis._settings"):
+        return "module.hypothesis"
+    if name in ("builtins", "operator", "types", "importlib", "functools"):
+        return f"module.{name}"
+    if name in ("tests._test_conventions", "_test_conventions"):
+        return "module.conventions"
+    if name == "tests":
+        return "module.tests"
+    if name is None:
+        return "module.unknown"
+    return None
+
+
+def _extraction_elements(node: ast.expr) -> list[ast.expr] | None:
+    """Elements a container/extraction expression may yield (BH24-6).
+
+    ``[exec]``, ``{'e': exec}.values()``, ``list(reversed([exec]))``,
+    ``[e for e in [exec]]`` and conditional branches all carry
+    their element expressions; selection through any of them is
+    the same identity as the element itself.
+    """
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        return list(node.elts)
+    if isinstance(node, ast.Dict):
+        return list(node.values)
+    if isinstance(node, (ast.IfExp, ast.BoolOp)):
+        branches = [node.body, node.orelse] if isinstance(node, ast.IfExp) else list(node.values)
+        elements: list[ast.expr] = []
+        for branch in branches:
+            found = _extraction_elements(branch)
+            elements.extend(found if found is not None else [branch])
+        return elements
+    if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
+        if len(node.generators) == 1 and isinstance(node.generators[0].target, ast.Name):
+            target = node.generators[0].target.id
+            if isinstance(node.elt, ast.Name) and node.elt.id == target:
+                return _extraction_elements(node.generators[0].iter)
+        return [node.elt]
+    if isinstance(node, ast.Call):
+        func = node.func
+        if (
+            isinstance(func, ast.Name)
+            and func.id
+            in (
+                "list",
+                "tuple",
+                "set",
+                "frozenset",
+                "sorted",
+                "reversed",
+                "iter",
+            )
+            and node.args
+        ):
+            return _extraction_elements(node.args[0])
+        if isinstance(func, ast.Attribute) and func.attr in ("values", "keys", "items"):
+            base = func.value
+            if isinstance(base, ast.Dict):
+                if func.attr == "values":
+                    return list(base.values)
+                if func.attr == "keys":
+                    return [key for key in base.keys if key is not None]
+                return list(base.values)
+            return _extraction_elements(base)
+        if isinstance(func, ast.Name) and func.id in ("next", "min", "max") and node.args:
+            return _extraction_elements(node.args[0])
+    if isinstance(node, ast.Subscript):
+        elements = _extraction_elements(node.value)
+        if elements is not None:
+            if isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, int):
+                index = node.slice.value
+                if -len(elements) <= index < len(elements):
+                    return [elements[index]]
+            return elements
+    return None
+
+
 def _module_origin(
     node: ast.expr, bindings: dict[str, str], env: dict[str, str] | None = None
 ) -> str | None:
@@ -627,17 +718,7 @@ def _module_origin(
         # sys.modules['hypothesis'] / sys.modules[name]
         base = node.value
         if isinstance(base, ast.Attribute) and base.attr == "modules":
-            name = _const_str(node.slice, env)
-            if name in ("hypothesis", "hypothesis._settings"):
-                return "module.hypothesis"
-            if name in ("builtins", "operator", "types", "importlib", "functools"):
-                return f"module.{name}"
-            if name in ("tests._test_conventions", "_test_conventions"):
-                return "module.conventions"
-            if name == "tests":
-                return "module.tests"
-            if name is None:
-                return "module.unknown"
+            return _named_module(_const_str(node.slice, env))
         # BH23-8: globals()['__builtins__'] / vars()['__builtins__']
         if (
             isinstance(base, ast.Call)
@@ -647,6 +728,13 @@ def _module_origin(
             and _const_str(node.slice, env) == "__builtins__"
         ):
             return "module.builtins"
+        # BH24-6: [__builtins__][0] / {'b': __builtins__}['b']
+        elements = _extraction_elements(node)
+        if elements:
+            origins = {_module_origin(element, bindings, env) for element in elements}
+            origins.discard(None)
+            if len(origins) == 1:
+                return origins.pop()
         return None
     if isinstance(node, ast.Call) and node.args:
         func_origin = _resolve(node.func, bindings, env)
@@ -659,17 +747,42 @@ def _module_origin(
             )
             or (isinstance(node.func, ast.Name) and node.func.id == "__import__")
         ):
-            name = _const_str(node.args[0], env)
-            if name in ("hypothesis", "hypothesis._settings"):
-                return "module.hypothesis"
-            if name in ("builtins", "operator", "types", "importlib", "functools"):
-                return f"module.{name}"
-            if name in ("tests._test_conventions", "_test_conventions"):
-                return "module.conventions"
-            if name == "tests":
-                return "module.tests"
-            if name is None:
-                return "module.unknown"
+            return _named_module(_const_str(node.args[0], env))
+    if isinstance(node, ast.Call):
+        # BH24-6: sys.modules.get('builtins'), globals().get(
+        # '__builtins__'), importlib.reload(builtins), and
+        # extraction of a module from a container.
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "get" and node.args:
+            base = node.func.value
+            if isinstance(base, ast.Attribute) and base.attr == "modules":
+                return _named_module(_const_str(node.args[0], env))
+            if (
+                isinstance(base, ast.Call)
+                and isinstance(base.func, ast.Name)
+                and base.func.id in ("globals", "vars")
+                and not base.args
+                and _const_str(node.args[0], env) == "__builtins__"
+            ):
+                return "module.builtins"
+        if (
+            isinstance(node.func, ast.Attribute)
+            and node.func.attr == "reload"
+            and node.args
+            and _module_origin(node.func.value, bindings, env) == "module.importlib"
+        ):
+            return _module_origin(node.args[0], bindings, env)
+        elements = _extraction_elements(node)
+        if elements:
+            origins = {_module_origin(element, bindings, env) for element in elements}
+            origins.discard(None)
+            if len(origins) == 1:
+                return origins.pop()
+    if isinstance(node, (ast.IfExp, ast.BoolOp)):
+        elements = _extraction_elements(node) or []
+        origins = {_module_origin(element, bindings, env) for element in elements}
+        origins.discard(None)
+        if len(origins) == 1:
+            return origins.pop()
     return None
 
 
@@ -779,6 +892,62 @@ def _selection_origin(
     return None
 
 
+def _selection_origin_by_origin(base_origin: str | None, name: str | None) -> str | None:
+    """Selection origin when only the base's origin is known."""
+    if name is not None:
+        origin = _member_origin(
+            base_origin if base_origin and base_origin.startswith("module.") else None, name
+        )
+        if origin is not None:
+            return origin
+        if name in _PROFILE_REGISTRY and base_origin in (
+            "hypothesis.settings",
+            "subclass:hypothesis.settings",
+            "module.hypothesis",
+        ):
+            return f"hypothesis.{name}"
+        if name in _TRACKED or name in _PROFILE_REGISTRY:
+            return f"unbound:{name}"
+        return None
+    if base_origin in ("hypothesis.settings", "subclass:hypothesis.settings"):
+        return "hypothesis.register_profile"
+    if base_origin in ("module.hypothesis", "module.conventions", "module.unknown"):
+        return "unbound:given"
+    if base_origin == "module.builtins":
+        return "builtin.exec"
+    return None
+
+
+def _selector_origin(
+    node: ast.expr, bindings: dict[str, str], env: dict[str, str] | None
+) -> str | None:
+    """Encoded origin of a stored selector construction (BH24-6).
+
+    ``a = attrgetter('exec')``, ``p = partial(getattr, builtins)``
+    and ``m = methodcaller('exec', code)`` are selectors whose
+    later application selects the same member as the direct form;
+    the encoding carries the selected name (and, for
+    partial-getattr, the base origin) to the application site.
+    """
+    if not isinstance(node, ast.Call) or not node.args:
+        return None
+    for kind in ("attrgetter", "itemgetter", "methodcaller"):
+        if _callable_is(node.func, bindings, env, f"operator.{kind}"):
+            name = _const_str(node.args[0], env)
+            return f"selector:{kind}:{name}" if name is not None else f"selector:{kind}:*"
+    if (
+        _resolve(node.func, bindings, env) == "functools.partial"
+        and len(node.args) == 2
+        and _callable_is(node.args[0], bindings, env, "builtin.getattr")
+    ):
+        base_origin = _module_origin(node.args[1], bindings, env) or _resolve(
+            node.args[1], bindings, env
+        )
+        if base_origin is not None:
+            return f"selector:partial-getattr:{base_origin}"
+    return None
+
+
 def _resolve(
     node: ast.expr,
     bindings: dict[str, str],
@@ -794,8 +963,139 @@ def _resolve(
     off the settings class/subclass. Unresolvable selection on a
     tracked base fails closed.
     """
+    if isinstance(node, (ast.IfExp, ast.BoolOp)):
+        branches = [node.body, node.orelse] if isinstance(node, ast.IfExp) else list(node.values)
+        origins = {_resolve(branch, bindings, env, scope) for branch in branches}
+        origins.discard(None)
+        if len(origins) == 1:
+            return origins.pop()
+        # Mixed branches: the dangerous origin is the may-origin.
+        for origin in sorted(origins):
+            if origin.startswith(("builtin.", "hypothesis.", "applied:", "selector:", "unbound:")):
+                return origin
+        return sorted(origins)[0] if origins else None
     if isinstance(node, ast.Call):
         func = node.func
+        # BH24-6: dict .get selection -- globals().get(k),
+        # vars(mod).get(k), mod.__dict__.get(k), sys.modules.get(k),
+        # {'g': given}.get('g'), slot-dict .get.
+        if isinstance(func, ast.Attribute) and func.attr == "get" and node.args:
+            base = func.value
+            key = _const_str(node.args[0], env)
+            module_origin = _module_origin(node, bindings, env)
+            if module_origin is not None:
+                return module_origin
+            if (
+                isinstance(base, ast.Call)
+                and _callable_is(base.func, bindings, env, "builtin.globals")
+                and not base.args
+            ) or (
+                isinstance(base, ast.Call)
+                and _callable_is(base.func, bindings, env, "builtin.vars")
+                and not base.args
+            ):
+                if key is None:
+                    return "dynamic.unknown"
+                if key == "__builtins__":
+                    return "module.builtins"
+                return bindings.get(key) or (
+                    f"unbound:{key}" if key in _TRACKED | _PROFILE_REGISTRY else None
+                )
+            dict_base: ast.expr | None = None
+            if (
+                isinstance(base, ast.Call)
+                and _callable_is(base.func, bindings, env, "builtin.vars")
+                and base.args
+            ):
+                dict_base = base.args[0]
+            elif isinstance(base, ast.Attribute) and base.attr == "__dict__":
+                dict_base = base.value
+            if dict_base is not None:
+                return _selection_origin(dict_base, key, bindings, env)
+            if isinstance(base, ast.Dict):
+                if key is not None:
+                    for dict_key, value in zip(base.keys, base.values, strict=True):
+                        if dict_key is not None and _const_str(dict_key, env) == key:
+                            return _resolve(value, bindings, env, scope)
+                    return None
+                elements = list(base.values)
+                origins = {_resolve(element, bindings, env, scope) for element in elements}
+                origins.discard(None)
+                return origins.pop() if len(origins) == 1 else None
+            path = _slot_path(base, env)
+            if path is not None and key is not None and f"{path}.{key}" in bindings:
+                return bindings[f"{path}.{key}"]
+            base_origin = _resolve(base, bindings, env, scope)
+            if base_origin is not None and base_origin.startswith("alias:") and key is not None:
+                target = f"{base_origin.removeprefix('alias:')}.{key}"
+                return bindings.get(target)
+            if base_origin is not None and base_origin.startswith("module."):
+                return _selection_origin_by_origin(base_origin, key)
+        # BH24-6: extraction calls -- next(iter([exec])),
+        # next(e for e in [exec]), max([exec], key=id).
+        if (
+            isinstance(func, ast.Name)
+            and func.id in ("next", "min", "max")
+            and node.args
+            and bindings.get(func.id) in (None, f"builtin.{func.id}")
+        ):
+            elements = _extraction_elements(node.args[0])
+            if elements:
+                origins = {_resolve(element, bindings, env, scope) for element in elements}
+                origins.discard(None)
+                if len(origins) == 1:
+                    return origins.pop()
+                for origin in sorted(origins):
+                    if origin.startswith(("builtin.", "hypothesis.", "applied:")):
+                        return origin
+        # BH24-6: stored selector application -- a(builtins) where
+        # a = attrgetter('exec'), p('exec') where
+        # p = partial(getattr, builtins).
+        func_origin = _resolve(func, bindings, env, scope)
+        if func_origin is not None and func_origin.startswith("selector:"):
+            _tag, kind, payload = func_origin.split(":", 2)
+            if kind in ("attrgetter", "itemgetter") and node.args:
+                return _selection_origin(
+                    node.args[0], None if payload == "*" else payload, bindings, env
+                )
+            if kind == "methodcaller" and node.args:
+                return _selection_origin(
+                    node.args[0], None if payload == "*" else payload, bindings, env
+                )
+            if kind == "partial-getattr" and node.args:
+                return _selection_origin_by_origin(payload, _const_str(node.args[0], env))
+        # BH24-6: immediate lambda -- (lambda b: b.exec)(__builtins__).
+        if isinstance(func, ast.Lambda):
+            local = dict(bindings)
+            positional = [*func.args.posonlyargs, *func.args.args]
+            defaults: list[ast.expr | None] = [None] * (
+                len(positional) - len(func.args.defaults)
+            ) + list(func.args.defaults)
+            for index, argument in enumerate(positional):
+                value = node.args[index] if index < len(node.args) else defaults[index]
+                if value is not None:
+                    origin = _module_origin(value, bindings, env) or _resolve(
+                        value, bindings, env, scope
+                    )
+                    if origin is not None:
+                        local[argument.arg] = origin
+            for argument, default in zip(func.args.kwonlyargs, func.args.kw_defaults, strict=True):
+                if default is not None:
+                    origin = _module_origin(default, bindings, env) or _resolve(
+                        default, bindings, env, scope
+                    )
+                    if origin is not None:
+                        local[argument.arg] = origin
+            return _resolve(func.body, local, env, scope)
+        # BH24-6: dataclass field(default=exec) carries exec.
+        if (isinstance(func, ast.Name) and func.id == "field") or (
+            isinstance(func, ast.Attribute) and func.attr == "field"
+        ):
+            for keyword in node.keywords:
+                if keyword.arg == "default":
+                    return _resolve(keyword.value, bindings, env, scope)
+                if keyword.arg == "default_factory" and isinstance(keyword.value, ast.Lambda):
+                    return _resolve(keyword.value.body, bindings, env, scope)
         if _callable_is(func, bindings, env, "builtin.getattr") and len(node.args) >= 2:
             return _selection_origin(node.args[0], _const_str(node.args[1], env), bindings, env)
         # BH23-8/15: __getattribute__ selection, both spellings:
@@ -815,7 +1115,9 @@ def _resolve(
                 "subclass:hypothesis.settings",
             ):
                 return _selection_origin(func.value, _const_str(node.args[0], env), bindings, env)
-        # BH23-8: partial(getattr, base, 'name')() is the selection.
+        # BH23-8: partial(getattr, base, 'name')() is the selection;
+        # BH24-6: partial(getattr, base)('name') is the same one
+        # step further out.
         if (
             isinstance(func, ast.Call)
             and _resolve(func.func, bindings, env, scope) == "functools.partial"
@@ -823,6 +1125,14 @@ def _resolve(
             and _callable_is(func.args[0], bindings, env, "builtin.getattr")
         ):
             return _selection_origin(func.args[1], _const_str(func.args[2], env), bindings, env)
+        if (
+            isinstance(func, ast.Call)
+            and _resolve(func.func, bindings, env, scope) == "functools.partial"
+            and len(func.args) == 2
+            and _callable_is(func.args[0], bindings, env, "builtin.getattr")
+            and node.args
+        ):
+            return _selection_origin(func.args[1], _const_str(node.args[0], env), bindings, env)
         # BH23-8: (lambda: None).__class__(code, {}) constructs a
         # function from a code object without naming FunctionType.
         if (
@@ -834,7 +1144,7 @@ def _resolve(
         if isinstance(func, ast.Call) and func.args and node.args:
             # attrgetter('given')(hypothesis) /
             # methodcaller('register_profile', ...)(settings)
-            for kind in ("attrgetter", "methodcaller"):
+            for kind in ("attrgetter", "methodcaller", "itemgetter"):
                 if _callable_is(func.func, bindings, env, f"operator.{kind}"):
                     return _selection_origin(
                         node.args[0], _const_str(func.args[0], env), bindings, env
@@ -858,6 +1168,8 @@ def _resolve(
             return bindings[node.id]
         if node.id in _BUILTINS:
             return f"builtin.{node.id}"
+        if node.id == "__builtins__":
+            return "module.builtins"
         return f"unbound:{node.id}" if node.id in _TRACKED else None
     if isinstance(node, ast.Attribute):
         if node.attr == "__call__":
@@ -909,6 +1221,20 @@ def _resolve(
         module_node: ast.expr | None = None
         if (
             isinstance(base, ast.Call)
+            and _callable_is(base.func, bindings, env, "builtin.getattr")
+            and len(base.args) >= 2
+            and _const_str(base.args[1], env) == "__dict__"
+        ):
+            # BH24-6: getattr(__builtins__, '__dict__')['exec']
+            module_node = base.args[0]
+        elif (
+            isinstance(base, ast.Call)
+            and isinstance(base.func, ast.Attribute)
+            and base.func.attr == "__getattribute__"
+            and len(base.args) >= 2
+            and _const_str(base.args[1], env) == "__dict__"
+        ) or (
+            isinstance(base, ast.Call)
             and _callable_is(base.func, bindings, env, "builtin.vars")
             and base.args
         ):
@@ -938,6 +1264,18 @@ def _resolve(
             for key, value in zip(base.keys, base.values, strict=True):
                 if key is not None and _const_str(key, env) == name:
                     return _resolve(value, bindings, env, scope)
+        # BH24-6: extraction subscript -- list({'e': exec}.values())[0],
+        # [e for e in [exec]][0], list(reversed([exec]))[0].
+        elements = _extraction_elements(base)
+        if elements:
+            if isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, int):
+                index = node.slice.value
+                if -len(elements) <= index < len(elements):
+                    return _resolve(elements[index], bindings, env, scope)
+            origins = {_resolve(element, bindings, env, scope) for element in elements}
+            origins.discard(None)
+            if len(origins) == 1:
+                return origins.pop()
         return None
     return None
 
@@ -1303,6 +1641,10 @@ def _value_origin(
     """
     if value is None:
         return None
+    # BH24-6: a stored selector keeps its encoded selection.
+    selector = _selector_origin(value, bindings, env)
+    if selector is not None:
+        return selector
     # BH23-8: a module alias keeps its module origin
     # (b = importlib.import_module('builtins'); b.exec).
     module_origin = _module_origin(value, bindings, env)
@@ -1323,6 +1665,10 @@ def _value_origin(
             # The result of eval/exec/getattr-selection is not the
             # builtin itself (g = e('given') binds given, judged
             # by the dynamic-code scan, not as an eval alias).
+            # BH24-6: extraction calls are the exception -- the
+            # result of next(iter([exec])) IS exec.
+            if isinstance(value.func, ast.Name) and value.func.id in ("next", "min", "max"):
+                return origin
             return None
         return origin
     if isinstance(value, (ast.IfExp, ast.BoolOp)):
@@ -1354,6 +1700,14 @@ def _value_origin(
 
 def _container_slots(name: str, value: ast.expr, env: dict[str, str]) -> list[tuple[str, ast.expr]]:
     """(slot path, element) for nested dict/list/tuple literals."""
+    # BH24-6: D = list([exec]) slots like D = [exec].
+    if (
+        isinstance(value, ast.Call)
+        and isinstance(value.func, ast.Name)
+        and value.func.id in ("list", "tuple", "set", "frozenset", "sorted", "reversed")
+        and value.args
+    ):
+        return _container_slots(name, value.args[0], env)
     slots: list[tuple[str, ast.expr]] = []
     if isinstance(value, ast.Dict):
         for key, element in zip(value.keys, value.values, strict=True):
@@ -1454,6 +1808,18 @@ def _census_bindings(
                     # is the load-bearing origin for a subclass.
                     origins[_node.name] = {"subclass:hypothesis.settings"}
                     changed = True
+            # BH24-6: subclass attributes inherit the base class's
+            # slots (class D(C): D.e is C.e).
+            for _node in ast.walk(tree):
+                if isinstance(_node, ast.ClassDef):
+                    for _base in _node.bases:
+                        if isinstance(_base, ast.Name):
+                            for _key, _found in list(origins.items()):
+                                if _key.startswith(f"{_base.id}."):
+                                    inherited = f"{_node.name}.{_key[len(_base.id) + 1 :]}"
+                                    if not _found <= origins.setdefault(inherited, set()):
+                                        origins[inherited] |= _found
+                                        changed = True
             for name, value, _plain, kind in events:
                 origin = _value_origin(value, bindings, kind, str_env)
                 if origin is not None and origin not in origins.setdefault(name, set()):
@@ -1614,9 +1980,40 @@ def _dynamic_code_mentions(
     """
     bindings = bindings or {}
     mentions: list[str] = []
+    # BH24-6: stored methodcaller constructions, by bound name.
+    methodcaller_defs: dict[str, ast.Call] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    methodcaller_defs[target.id] = node.value
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
+        # BH24-6: methodcaller('exec', code)(builtins) executes
+        # the code itself -- there is no outer call to resolve.
+        construction: ast.Call | None = None
+        if isinstance(node.func, ast.Call) and _callable_is(
+            node.func.func, bindings, str_env, "operator.methodcaller"
+        ):
+            construction = node.func
+        elif (
+            isinstance(node.func, ast.Name)
+            and _resolve(node.func, bindings, str_env) not in (None,)
+            and str(_resolve(node.func, bindings, str_env)).startswith("selector:methodcaller:")
+        ):
+            construction = methodcaller_defs.get(node.func.id)
+        if construction is not None and len(construction.args) >= 2:
+            selected = _const_str(construction.args[0], str_env)
+            if selected in ("exec", "eval"):
+                text = _const_str(construction.args[1], str_env)
+                if text is None:
+                    mentions.append(f"{selected}: dynamic code with a non-constant string")
+                else:
+                    for name in sorted(_TRACKED | _PROFILE_REGISTRY):
+                        if name in text:
+                            mentions.append(f"{name}: {selected} may rebind it")
+                continue
         origin = _resolve(node.func, bindings, str_env)
         if origin in ("builtin.exec", "builtin.eval"):
             kind = origin.rsplit(".", 1)[-1]
@@ -1858,6 +2255,11 @@ def _identity_bindings(tree: ast.Module, bindings: dict[str, str]) -> dict[str, 
                 for element, value in zip(node.target.elts, node.iter.elts, strict=False):
                     if isinstance(element, ast.Name):
                         pairs.append((element.id, value))
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Lambda):
+            # BH24-6: (lambda b: b.exec)(__builtins__) binds b.
+            positional = [*node.func.args.posonlyargs, *node.func.args.args]
+            for argument, value in zip(positional, node.args, strict=False):
+                pairs.append((argument.arg, value))
         elif isinstance(node, ast.Match):
             for case in node.cases:
                 pairs.extend((name, node.subject) for name in _capture_names(case.pattern))
@@ -1867,51 +2269,102 @@ def _identity_bindings(tree: ast.Module, bindings: dict[str, str]) -> dict[str, 
                     pairs.append((item.optional_vars.id, item.context_expr))
         return pairs
 
+    # Precompute once: re-walking the tree per fixpoint round is
+    # quadratic on the suite's largest modules.
+    _all_nodes = list(ast.walk(tree))
+    _pairs = [pair for node in _all_nodes for pair in pairs_of(node)]
+    _class_defs = [node for node in _all_nodes if isinstance(node, ast.ClassDef)]
+    _returns: list[tuple[str, ast.expr]] = []
+    for node in _all_nodes:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for child in ast.walk(node):
+                if isinstance(child, ast.Return) and child.value is not None:
+                    _returns.append((node.name, child.value))
     for _ in range(6):
         changed = False
-        for node in ast.walk(tree):
-            for name, value in pairs_of(node):
-                origin = _module_origin(value, merged) or _resolve(value, merged)
-                if origin is None and isinstance(value, (ast.IfExp, ast.BoolOp)):
-                    # BH23-15: ga = b['getattr'] if cond else b.getattr
-                    branches = (
-                        [value.body, value.orelse]
-                        if isinstance(value, ast.IfExp)
-                        else list(value.values)
-                    )
-                    found = {
-                        _module_origin(branch, merged) or _resolve(branch, merged)
-                        for branch in branches
-                    }
-                    found.discard(None)
-                    if len(found) == 1:
-                        origin = found.pop()
-                if isinstance(value, ast.Call) and origin in (
-                    "hypothesis.given",
-                    "unbound:given",
-                ):
-                    origin = f"applied:{origin}"
-                if (
-                    origin is not None
-                    and (
-                        origin.startswith(
-                            (
-                                "builtin.",
-                                "operator.",
-                                "types.FunctionType",
-                                "module.",
-                                "hypothesis.",
-                                "conventions.",
-                                "applied:",
-                            )
+        for name, value in _pairs:
+            origin = _module_origin(value, merged) or _resolve(value, merged)
+            if origin is None and isinstance(value, (ast.IfExp, ast.BoolOp)):
+                # BH23-15: ga = b['getattr'] if cond else b.getattr
+                branches = (
+                    [value.body, value.orelse]
+                    if isinstance(value, ast.IfExp)
+                    else list(value.values)
+                )
+                found = {
+                    _module_origin(branch, merged) or _resolve(branch, merged)
+                    for branch in branches
+                }
+                found.discard(None)
+                if len(found) == 1:
+                    origin = found.pop()
+            if isinstance(value, ast.Call) and origin in (
+                "hypothesis.given",
+                "unbound:given",
+            ):
+                origin = f"applied:{origin}"
+            if (
+                origin is not None
+                and (
+                    origin.startswith(
+                        (
+                            "builtin.",
+                            "operator.",
+                            "types.FunctionType",
+                            "module.",
+                            "hypothesis.",
+                            "conventions.",
+                            "applied:",
+                            "selector:",
+                            "importlib.",
                         )
-                        or origin == "sanctioned.fuzz"
                     )
-                    and merged.get(name) != origin
-                    and name not in bindings
-                ):
-                    merged[name] = origin
-                    changed = True
+                    or origin == "sanctioned.fuzz"
+                )
+                and merged.get(name) != origin
+                and name not in bindings
+            ):
+                merged[name] = origin
+                changed = True
+        # BH24-6: class-body slots, subclass inheritance, and
+        # helper returns carry identity like plain assignments:
+        # class C: e = field(default=exec) / class D(C): D.e /
+        # def make(e=exec): return e; make() is exec.
+        for node in _class_defs:
+            for statement in node.body:
+                targets: list[ast.expr] = []
+                value: ast.expr | None = None
+                if isinstance(statement, ast.Assign):
+                    targets, value = list(statement.targets), statement.value
+                elif isinstance(statement, ast.AnnAssign) and statement.value is not None:
+                    targets, value = [statement.target], statement.value
+                for target in targets:
+                    if isinstance(target, ast.Name) and value is not None:
+                        origin = _module_origin(value, merged) or _resolve(value, merged)
+                        slot = f"{node.name}.{target.id}"
+                        if origin is not None and merged.get(slot) != origin:
+                            merged[slot] = origin
+                            changed = True
+            for base in node.bases:
+                if isinstance(base, ast.Name):
+                    for key, origin in list(merged.items()):
+                        if key.startswith(f"{base.id}."):
+                            slot = f"{node.name}.{key[len(base.id) + 1 :]}"
+                            if merged.get(slot) != origin:
+                                merged[slot] = origin
+                                changed = True
+        for _func_name, _return_value in _returns:
+            origin = _module_origin(_return_value, merged) or _resolve(_return_value, merged)
+            if (
+                origin is not None
+                and origin.startswith(
+                    ("builtin.", "operator.", "module.", "hypothesis.", "selector:")
+                )
+                and merged.get(_func_name) != origin
+                and _func_name not in bindings
+            ):
+                merged[_func_name] = origin
+                changed = True
         if not changed:
             break
     return merged
@@ -2015,6 +2468,19 @@ def _hypothesis_census(
                     isinstance(inner, ast.Call)
                     and _callable_is(inner.func, identity, str_env, "builtin.vars")
                     and inner.args
+                ) or (
+                    # BH24-6: getattr(FUZZ, '__dict__')['_derandomize']
+                    # and object.__getattribute__(FUZZ, '__dict__')[...]
+                    isinstance(inner, ast.Call)
+                    and len(inner.args) >= 2
+                    and _const_str(inner.args[1], str_env) == "__dict__"
+                    and (
+                        _callable_is(inner.func, identity, str_env, "builtin.getattr")
+                        or (
+                            isinstance(inner.func, ast.Attribute)
+                            and inner.func.attr == "__getattribute__"
+                        )
+                    )
                 ):
                     base = inner.args[0]
             if base is not None and slot in _settings_slots and _is_profile_base(base):
@@ -2036,9 +2502,20 @@ def _hypothesis_census(
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
             and node.func.attr == "update"
-            and isinstance(node.func.value, ast.Attribute)
-            and node.func.value.attr == "__dict__"
-            and _is_profile_base(node.func.value.value)
+            and (
+                (
+                    isinstance(node.func.value, ast.Attribute)
+                    and node.func.value.attr == "__dict__"
+                    and _is_profile_base(node.func.value.value)
+                )
+                or (
+                    # BH24-6: getattr(FUZZ, '__dict__').update(...)
+                    isinstance(node.func.value, ast.Call)
+                    and len(node.func.value.args) >= 2
+                    and _const_str(node.func.value.args[1], str_env) == "__dict__"
+                    and _is_profile_base(node.func.value.args[0])
+                )
+            )
         ):
             violations.append("__dict__.update: profile settings object mutated after construction")
     # Profile-call floor/suppression at every resolved call site,
@@ -2123,9 +2600,10 @@ def _hypothesis_census(
                 continue
         given += 1
         profiled = "sanctioned.fuzz" in origins or any(
-            isinstance(decorator, ast.Call)
-            and _resolve(decorator, bindings, str_env, scope) == "conventions.property_settings"
+            isinstance(candidate, ast.Call)
+            and _resolve(candidate, bindings, str_env, scope) == "conventions.property_settings"
             for decorator in node.decorator_list
+            for candidate in [decorator, *(_extraction_elements(decorator) or [])]
         )
         if not profiled:
             for origin in origins:
@@ -2145,12 +2623,16 @@ def _hypothesis_census(
             continue
         # BH23-8: two-step applied given (g = given(x=1); g(f) and
         # p = partial(given, x=1); p(f)) counts like given(...)(f).
+        # BH24-6: applied given through a container/conditional --
+        # [given(x=1)][0](f), {'g': given(x=1)}['g'](f).
+        candidates = [node.func, *(_extraction_elements(node.func) or [])]
         applied = _resolve(node.func, identity, str_env) in (
             "applied:hypothesis.given",
             "applied:unbound:given",
-        ) or (
-            isinstance(node.func, ast.Call)
-            and _resolve(node.func, bindings, str_env) in ("hypothesis.given", "unbound:given")
+        ) or any(
+            isinstance(candidate, ast.Call)
+            and _resolve(candidate.func, bindings, str_env) in ("hypothesis.given", "unbound:given")
+            for candidate in candidates
         )
         if not applied:
             continue
@@ -2238,6 +2720,30 @@ def _direct_collections(source: str) -> list[tuple[str, str, str | None]]:
                     if alias.name in ("nonempty_glob", "nonempty_rglob"):
                         sanctioned.add(alias.asname or alias.name)
 
+    # BH24-6: stored selectors and importlib alias identity.
+    _identity = _identity_bindings(tree, _module_bindings(tree))
+    _selector_defs: dict[str, tuple[str, ast.expr | None]] = {}
+    for _node in ast.walk(tree):
+        if isinstance(_node, ast.Assign) and isinstance(_node.value, ast.Call):
+            _value = _node.value
+            for _target in _node.targets:
+                if not isinstance(_target, ast.Name):
+                    continue
+                if (
+                    isinstance(_value.func, ast.Name)
+                    and _value.func.id in ("attrgetter", "itemgetter", "methodcaller")
+                    and _value.args
+                ):
+                    _selector_defs[_target.id] = ("name", _value.args[0])
+                elif (
+                    isinstance(_value.func, ast.Name)
+                    and _value.func.id == "partial"
+                    and len(_value.args) == 2
+                    and isinstance(_value.args[0], ast.Name)
+                    and _value.args[0].id in _alias_names["getattr"]
+                ):
+                    _selector_defs[_target.id] = ("partial-getattr", _value.args[1])
+
     def module_of(node: ast.expr) -> str | None:
         if isinstance(node, ast.Name):
             return module_aliases.get(node.id)
@@ -2250,11 +2756,27 @@ def _direct_collections(source: str) -> list[tuple[str, str, str | None]]:
             return name if name in ("os", "glob") else "unknown"
         if isinstance(node, ast.Call) and node.args:
             func = node.func
-            if (isinstance(func, ast.Name) and func.id in ("import_module", "__import__")) or (
-                isinstance(func, ast.Attribute) and func.attr == "import_module"
-            ):
+            if (
+                isinstance(func, ast.Name)
+                and (
+                    func.id in ("import_module", "__import__")
+                    or _identity.get(func.id) == "importlib.import_module"
+                )
+            ) or (isinstance(func, ast.Attribute) and func.attr == "import_module"):
                 name = _const_str(node.args[0])
                 return name if name in ("os", "glob") else "unknown"
+            # BH24-6: sys.modules.get('os') / extraction of a module.
+            if isinstance(func, ast.Attribute) and func.attr == "get":
+                base = func.value
+                if isinstance(base, ast.Attribute) and base.attr == "modules":
+                    name = _const_str(node.args[0])
+                    return name if name in ("os", "glob") else "unknown"
+        elements = _extraction_elements(node)
+        if elements:
+            modules = {module_of(element) for element in elements}
+            modules.discard(None)
+            if len(modules) == 1:
+                return modules.pop()
         return None
 
     def is_builtin_expr(node: ast.expr, name: str) -> bool:
@@ -2268,23 +2790,67 @@ def _direct_collections(source: str) -> list[tuple[str, str, str | None]]:
                 and node.value.id == "__builtins__"
             )
         if isinstance(node, ast.Subscript):
-            return (
+            if (
                 isinstance(node.value, ast.Name)
                 and node.value.id == "__builtins__"
                 and _const_str(node.slice) == name
-            )
-        if isinstance(node, ast.Call) and len(node.args) >= 2:
+            ):
+                return True
+            # BH24-6: globals()['getattr'] / vars()['getattr']
             return (
-                is_builtin_expr(node.func, "getattr")
-                and isinstance(node.args[0], ast.Name)
-                and node.args[0].id == "__builtins__"
-                and _const_str(node.args[1]) == name
+                isinstance(node.value, ast.Call)
+                and isinstance(node.value.func, ast.Name)
+                and node.value.func.id in ("globals", "vars")
+                and _const_str(node.slice) == name
             )
+        if (
+            isinstance(node, ast.Call)
+            and len(node.args) >= 2
+            and is_builtin_expr(node.func, "getattr")
+            and isinstance(node.args[0], ast.Name)
+            and node.args[0].id == "__builtins__"
+            and _const_str(node.args[1]) == name
+        ):
+            return True
+        # BH24-6: globals().get('getattr'), extraction of a builtin.
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "get"
+            and node.args
+            and _const_str(node.args[0]) == name
+            and isinstance(node.func.value, ast.Call)
+            and isinstance(node.func.value.func, ast.Name)
+            and node.func.value.func.id in ("globals", "vars")
+        ):
+            return True
+        elements = _extraction_elements(node)
+        if elements:
+            return any(is_builtin_expr(element, name) for element in elements)
         return False
 
     def kind_of(node: ast.expr) -> str | None:
         if isinstance(node, ast.Name):
             return function_kinds.get(node.id)
+        # BH24-6: extraction -- next(iter([ROOT.glob])), [ROOT.glob][0]
+        # is handled by the subscript arm; a bare extraction call
+        # yields its element's kind.
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id
+            in (
+                "next",
+                "min",
+                "max",
+            )
+        ):
+            elements = _extraction_elements(node)
+            if elements:
+                kinds = {kind_of(element) for element in elements}
+                kinds.discard(None)
+                if len(kinds) == 1:
+                    return kinds.pop()
         if isinstance(node, ast.Attribute):
             if isinstance(node.value, ast.Name):
                 stored = function_kinds.get(f"{node.value.id}.{node.attr}")
@@ -2330,6 +2896,61 @@ def _direct_collections(source: str) -> list[tuple[str, str, str | None]]:
                 return name if name in ("glob", "rglob", "iterdir") else None
             if isinstance(func, ast.Name) and func.id == "partial" and node.args:
                 return kind_of(node.args[0])
+            # BH24-6: partial(getattr, ROOT)('glob') and stored
+            # selectors a = attrgetter('glob'); a(ROOT) /
+            # p = partial(getattr, ROOT); p('glob').
+            if isinstance(func, ast.Call) and node.args:
+                inner = func
+                if (
+                    isinstance(inner.func, ast.Name)
+                    and inner.func.id == "partial"
+                    and len(inner.args) == 2
+                    and isinstance(inner.args[0], ast.Name)
+                    and inner.args[0].id in _alias_names["getattr"]
+                ):
+                    selected = _const_str(node.args[0])
+                    if selected in ("glob", "rglob", "iterdir"):
+                        return selected
+                    if selected in ("listdir", "scandir", "walk"):
+                        return f"os.{selected}"
+                    return "dynamic-getattr" if selected is None else None
+            if isinstance(func, ast.Name) and func.id in _selector_defs and node.args:
+                selector_kind, payload = _selector_defs[func.id]
+                if selector_kind == "name" and payload is not None:
+                    selected = _const_str(payload)
+                    if selected in ("glob", "rglob", "iterdir"):
+                        return selected
+                    if selected in ("listdir", "scandir", "walk"):
+                        return f"os.{selected}"
+                    return "dynamic-getattr" if selected is None else None
+                if selector_kind == "partial-getattr":
+                    selected = _const_str(node.args[0])
+                    if selected in ("glob", "rglob", "iterdir"):
+                        return selected
+                    if selected in ("listdir", "scandir", "walk"):
+                        return f"os.{selected}"
+                    return "dynamic-getattr" if selected is None else None
+            # BH24-6: dict .get selection -- vars(os).get('listdir'),
+            # {'g': ROOT.glob}.get('g').
+            if isinstance(func, ast.Attribute) and func.attr == "get" and node.args:
+                selected = _const_str(node.args[0])
+                base = func.value
+                if isinstance(base, ast.Dict) and selected is not None:
+                    for dict_key, value in zip(base.keys, base.values, strict=True):
+                        if dict_key is not None and _const_str(dict_key) == selected:
+                            return kind_of(value)
+                dict_base: ast.expr | None = None
+                if (
+                    isinstance(base, ast.Call)
+                    and isinstance(base.func, ast.Name)
+                    and base.func.id == "vars"
+                    and base.args
+                ):
+                    dict_base = base.args[0]
+                elif isinstance(base, ast.Attribute) and base.attr == "__dict__":
+                    dict_base = base.value
+                if dict_base is not None and selected is not None:
+                    return kind_of(ast.Attribute(value=dict_base, attr=selected, ctx=ast.Load()))
             if isinstance(func, ast.Name) and func.id == "methodcaller" and node.args:
                 name = _const_str(node.args[0])
                 if name in ("glob", "rglob", "iterdir"):
@@ -2389,6 +3010,16 @@ def _direct_collections(source: str) -> list[tuple[str, str, str | None]]:
                 for key, value in zip(base.keys, base.values, strict=True):
                     if key is not None and _const_str(key) == name:
                         return kind_of(value)
+            elements = _extraction_elements(base)
+            if elements:
+                if isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, int):
+                    index = node.slice.value
+                    if -len(elements) <= index < len(elements):
+                        return kind_of(elements[index])
+                kinds = {kind_of(element) for element in elements}
+                kinds.discard(None)
+                if len(kinds) == 1:
+                    return kinds.pop()
             return None
         return None
 
@@ -2853,8 +3484,9 @@ class GlobConventionTests(unittest.TestCase):
         self.assertEqual(set(found), set(_DIRECT_COLLECTION_EXCEPTIONS))
         # Denominator re-derived for widened scope: 25 suite +
         # _mutation_gate glob + the two sanctioned-helper impls +
-        # 5 wiring-pin census collections (cycles 308/315).
-        self.assertEqual(sum(found.values()), 34)
+        # 7 wiring-pin census collections (cycles 308/315/322;
+        # one key counted twice).
+        self.assertEqual(sum(found.values()), 35)
 
     def test_census_detects_direct_collection_plants(self) -> None:
         plants = {
