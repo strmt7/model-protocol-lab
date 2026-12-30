@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 326, wave-24 CI repair-forward — 2026-12-30)
+
+- The wiring config census now treats `.hypothesis/` and
+  `*.egg-info/` as cache/build residue like the skip-dir plant
+  check already did: hypothesis writes `.hypothesis/.gitignore`
+  mid-suite in CI, which the census refused as a config shadow
+  on all three Python legs. Config names inside those trees
+  remain refused by the skip-dir plant check, and tracked
+  residue by the git-index check.
+
 ### Fixed (cycle 325, wave-24 registration + coverage — 2026-12-30)
 
 - Registration pins re-derived for the wave-24 test modules

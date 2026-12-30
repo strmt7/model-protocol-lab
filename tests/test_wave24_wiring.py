@@ -349,3 +349,19 @@ class Wave24WiringTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HypothesisCacheResidueTests(unittest.TestCase):
+    """CI repair: hypothesis writes .hypothesis/.gitignore mid-suite."""
+
+    def test_hypothesis_gitignore_tolerated_config_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _minimal_root(pathlib.Path(tmp))
+            self.assertEqual(layer_a_raw_violations(root), [], "green control")
+            cache = root / ".hypothesis"
+            cache.mkdir()
+            (cache / ".gitignore").write_text("*\n", encoding="utf-8")
+            self.assertEqual(layer_a_raw_violations(root), [])
+            (cache / "ruff.toml").write_text("x=1\n", encoding="utf-8")
+            violations = layer_a_raw_violations(root)
+            self.assertTrue(any("ruff.toml" in v for v in violations), violations)

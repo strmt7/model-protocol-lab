@@ -1834,7 +1834,16 @@ def _config_files(root: pathlib.Path) -> list[str]:
         if is_dir:
             continue
         rel = path.relative_to(root)
-        if _SKIP_DIRS & set(rel.parts) or rel.parts[:2] == (".github", "workflows"):
+        if (
+            _SKIP_DIRS & set(rel.parts)
+            or ".hypothesis" in rel.parts
+            or any(part.endswith(".egg-info") for part in rel.parts)
+            or rel.parts[:2] == (".github", "workflows")
+        ):
+            # Cache/build residue (hypothesis writes .hypothesis/.gitignore
+            # mid-suite in CI; editable installs write *.egg-info): config
+            # names there are refused by the skip-dir plant check, and
+            # tracked residue by the git-index check (BH24-13 repair).
             continue  # workflows are censused by name, separately
         # BH23-11: .github/ is a live config location (zizmor,
         # codecov, dependabot); it is censused like everywhere else,
