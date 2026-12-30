@@ -23092,8 +23092,8 @@
     }
    ],
    "license": {
-    "source": "unresolved",
-    "value": null
+    "source": "pypi:license_expression",
+    "value": "LicenseRef-NVIDIA-Proprietary"
    },
    "requires_dist": [
     {
@@ -23127,8 +23127,8 @@
     }
    ],
    "license": {
-    "source": "unresolved",
-    "value": null
+    "source": "pypi:license_expression",
+    "value": "LicenseRef-NVIDIA-Proprietary"
    },
    "requires_dist": [],
    "requires_python": ">=3",
@@ -23426,8 +23426,8 @@
     }
    ],
    "license": {
-    "source": "unresolved",
-    "value": null
+    "source": "pypi:license_expression",
+    "value": "LicenseRef-NVIDIA-Proprietary"
    },
    "requires_dist": [],
    "requires_python": "",

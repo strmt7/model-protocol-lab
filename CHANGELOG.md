@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 319, wave-23 CI repair-forward — 2026-12-29)
+
+- Python 3.11 CI: cycle317 PEP 695 syntax plants are gated to
+  3.12+ (the syntax does not parse on 3.11); the canonical
+  PEP 696 half still runs everywhere.
+- Lock hash-truth manifest refreshed against PyPI (231
+  releases) after recorded-manifest drift failed CI's
+  networked security leg; no lock pins changed.
+
 ### Fixed (cycle 318, wave-23 repairs 5: fence/discrimination — 2026-12-29)
 
 - BH23-8/15: discrimination identity and hypothesis floor/

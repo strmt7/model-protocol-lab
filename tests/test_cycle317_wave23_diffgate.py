@@ -16,6 +16,7 @@ import ast
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -382,8 +383,9 @@ class Wave23PlantTests(unittest.TestCase):
 
     def test_false_refusals(self) -> None:
         """BH23-23: call-free lazy type syntax and while-true-else evidence."""
-        self._check(
-            [
+        cases = []
+        if sys.version_info >= (3, 12):
+            cases += [
                 ("23-typealias", "X=1\n", "type X = int\n", ([1], [], [], []), (True, 1, 1)),
                 (
                     "23-generic-bound",
@@ -406,16 +408,18 @@ class Wave23PlantTests(unittest.TestCase):
                     ([1, 2], [], [], []),
                     (False, 2, 3),
                 ),
-                (
-                    "23-while-true-else",
-                    "X=1\n",
-                    "while True:\n    break\nelse:\n    Y = 2\n"
-                    + "".join(f"C{i} = {i}\n" for i in range(18)),
-                    ([1, 2] + list(range(5, 23)), [4], [[1, 2]], []),
-                    (True, 21, 23),
-                ),
             ]
-        )
+        cases += [
+            (
+                "23-while-true-else",
+                "X=1\n",
+                "while True:\n    break\nelse:\n    Y = 2\n"
+                + "".join(f"C{i} = {i}\n" for i in range(18)),
+                ([1, 2] + list(range(5, 23)), [4], [[1, 2]], []),
+                (True, 21, 23),
+            ),
+        ]
+        self._check(cases)
 
     def test_entry_semi_packing(self) -> None:
         """BH23-24: semicolon packing pays candidate rate; call-free passes."""
@@ -471,6 +475,8 @@ class Wave23PlantTests(unittest.TestCase):
         present = statement.value
         self.assertIn("default_value=Call", _canonical_ast(FakeTypeVar(present)))
 
+        if sys.version_info < (3, 12):
+            return  # PEP 695 syntax does not parse on 3.11; canonical half above ran
         real_parse = ast.parse
 
         def parse_with_default(text, *args, **kwargs):
