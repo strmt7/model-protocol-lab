@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 327, wave-24 CI repair-forward 2 — 2026-12-31)
+
+- Ship the BH24-23 cold-daemon disclosure text in
+  `.agents/skills/cocoindex-code-search/SKILL.md`, which the
+  cycle 320–325 push omitted from its file list while the
+  egress regression test (correctly) required it in CI.
+
 ### Fixed (cycle 326, wave-24 CI repair-forward — 2026-12-30)
 
 - The wiring config census now treats `.hypothesis/` and

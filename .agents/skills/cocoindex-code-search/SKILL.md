@@ -36,7 +36,14 @@ part of the lab's measurement runtime or training data.
    `LITELLM_LOCAL_MODEL_COST_MAP=True`/`LITELLM_OFFLINE_MODE=true`, and the
    Hugging Face agent-registry fetch via `HF_HUB_DISABLE_TELEMETRY=1`), drops
    ambient `HF_TOKEN`/`HUGGING_FACE_HUB_TOKEN` instead of inheriting them, and
-   uses CPU embeddings. A first index still downloads the embedding model.
+   uses CPU embeddings. Until a complete embedding-model snapshot is
+   cached, every cold daemon load (the daemon idle-times-out after
+   1 minute, so most invocations are cold) contacts huggingface.co
+   with HEAD freshness checks per model file, and the first index
+   also downloads the model; no token or telemetry payload is sent.
+   Once the snapshot is cached, the wrapper forces `HF_HUB_OFFLINE=1`
+   in every child, so steady-state index/search make no network
+   calls. Deleting the cached snapshot re-enables the download path.
 3. Confirm each relevant candidate with `rg -n` and an exact source
    read. The first-five ranking is a hint, not evidence of completeness
    or correctness. If semantic results miss the target, use bounded
