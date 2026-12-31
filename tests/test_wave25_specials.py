@@ -486,6 +486,58 @@ class AdmissionBranchTests(unittest.TestCase):
         self.assertIn("invalid_safetensors_header", result["detail"])
         self.assertEqual(os_result["status"], "failed")
 
+    def test_backends_pin_hub_offline_env_strips(self) -> None:
+        from unittest.mock import patch
+
+        from model_protocol_lab.backends import _pin_hub_offline_env
+
+        with patch.dict(os.environ, {"HF_TOKEN": "x", "HF_ENDPOINT": "y"}, clear=False):
+            _pin_hub_offline_env()
+            self.assertNotIn("HF_TOKEN", os.environ)
+            self.assertNotIn("HF_ENDPOINT", os.environ)
+            self.assertEqual(os.environ["HF_HUB_OFFLINE"], "1")
+
+    def test_scrubbed_child_env_offline_and_online_arms(self) -> None:
+        from unittest.mock import patch
+
+        from model_protocol_lab.render_worker import _scrubbed_child_env
+
+        ambient = {"MY_SECRET_KEY": "x", "HF_TOKEN": "y", "KEEP": "z"}
+        with patch.dict(os.environ, ambient, clear=False):
+            offline = _scrubbed_child_env()
+            online = _scrubbed_child_env(offline=False)
+        self.assertNotIn("MY_SECRET_KEY", offline)
+        self.assertNotIn("HF_TOKEN", offline)
+        self.assertEqual(offline["KEEP"], "z")
+        self.assertEqual(offline["HF_HUB_OFFLINE"], "1")
+        self.assertNotIn("HF_HUB_OFFLINE", online)
+        self.assertNotIn("TRANSFORMERS_OFFLINE", online)
+        self.assertEqual(online["HF_HUB_DISABLE_TELEMETRY"], "1")
+
+    def test_validate_tokenizer_class_gpt2_padding_direct(self) -> None:
+        tok = copy.deepcopy(CBPE)
+        tok["padding"] = copy.deepcopy(PAD)
+        declared = declared_specials_from_docs(
+            {**BASE, "tokenizer_class": "GPT2TokenizerFast"}, None, tokenizer_doc=tok
+        )
+        with self.assertRaises(StackUnavailableError):
+            validate_tokenizer_class(
+                {"tokenizer_class": "GPT2TokenizerFast"}, declared, None, tokenizer_doc=tok
+            )
+
+    def test_admission_document_fdopen_failure_closes_fd(self) -> None:
+        from unittest.mock import patch
+
+        from model_protocol_lab import doctor
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _write(
+                Path(tmp) / "ckpt",
+                raw='{"added_tokens": [], "added_tokens": []}',
+            )
+            with patch.object(doctor.os, "fdopen", side_effect=OSError("denied")):
+                self.assertIsNone(doctor._tokenizer_document_for_admission(root))
+
     def test_admission_document_unreadable_shapes(self) -> None:
         from model_protocol_lab.doctor import _tokenizer_document_for_admission
 

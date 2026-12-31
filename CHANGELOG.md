@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 329, wave-25 diff-coverage repair-forward — 2026-12-31)
+
+- The diff-coverage gate refused cycle 328's own diff at
+  284/319 units (89.0%, threshold 90%); branch tests now cover
+  the backends hub-env pin, the scrubbed child-environment
+  offline/online arms, the GPT2 padding refusal in
+  `validate_tokenizer_class` directly, and the admission
+  document reader's fd-close path. Gate not weakened.
+
 ### Fixed (cycle 328, wave-25 repairs — 2026-12-31)
 
 - Specials (BH25-4/7/17/18/19/21): duplicate-key tokenizer
