@@ -2408,7 +2408,10 @@ _SERVING_VLLM_ENV = {
     "VLLM_NO_USAGE_STATS": "1",
     "VLLM_DO_NOT_TRACK": "1",
     "HF_HUB_OFFLINE": "1",
+    "TRANSFORMERS_OFFLINE": "1",
     "HF_HUB_DISABLE_TELEMETRY": "1",
+    "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",  # nosec B105 -- env flag, not a credential
+    "DO_NOT_TRACK": "1",
     "VLLM_ENABLE_V1_MULTIPROCESSING": "0",
 }
 
@@ -2972,7 +2975,7 @@ def _serving_valid_vllm_config(
 ) -> bool:
     """The vLLM identity config: the closed key set fixed in
     advance for the adapter (digest/scalar-only), with the probed
-    values the mirror pins independently — the six environment
+    values the mirror pins independently — the nine environment
     pins, the singleton eager engine shape, the Tier-A tuple at
     the probe seed, and the generate-family abort cell."""
     if set(config) != _SERVING_VLLM_CONFIG_KEYS:

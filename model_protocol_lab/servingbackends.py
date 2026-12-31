@@ -59,6 +59,7 @@ import json
 import math
 import os
 import struct
+import sys
 import threading
 import time
 import urllib.error
@@ -1629,7 +1630,7 @@ class LlamacppHttpBackend:
 # pins — every value a digest or a small scalar, because the
 # identity config passes verbatim into the default export (the
 # closed key set is ruled in docs/SERVING_BACKENDS_DESIGN.md).
-# Construction order is part of the contract: the six environment
+# Construction order is part of the contract: the nine environment
 # pins are set into ``os.environ`` before ``vllm`` is imported (the
 # library reads them at import/init time), the checkpoint is
 # validated locally, and the A8(iii) one-configuration-per-process
@@ -1648,9 +1649,58 @@ _VLLM_ENV_PINS = {
     "VLLM_NO_USAGE_STATS": "1",
     "VLLM_DO_NOT_TRACK": "1",
     "HF_HUB_OFFLINE": "1",
+    "TRANSFORMERS_OFFLINE": "1",
     "HF_HUB_DISABLE_TELEMETRY": "1",
+    "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",  # nosec B105 -- env flag, not a credential
+    "DO_NOT_TRACK": "1",
     "VLLM_ENABLE_V1_MULTIPROCESSING": "0",
 }
+
+#: Ambient names stripped before any hub/transformers/vLLM import in
+#: this process (BH25-15): hub credentials (incl. the OIDC exchange
+#: pair) and redirects that would move the endpoint/cache/token file.
+_HUB_AMBIENT_STRIPPED = (
+    "HF_TOKEN",
+    "HUGGING_FACE_HUB_TOKEN",
+    "HF_HUB_TOKEN",
+    "HUGGINGFACE_HUB_TOKEN",
+    "HF_OIDC_RESOURCE",
+    "HF_OIDC_ID_TOKEN",
+    "HF_TOKEN_PATH",
+    "HF_ENDPOINT",
+    "HUGGINGFACE_CO_STAGING",
+    "HF_HUB_CACHE",
+    "HUGGINGFACE_HUB_CACHE",
+    "HF_ASSETS_CACHE",
+    "TRANSFORMERS_CACHE",
+)
+
+
+def _pin_vllm_environment() -> None:
+    """Strip hub credentials/redirects and set the Tier-A pins.
+
+    BH25-15: this must run before transformers/huggingface_hub is
+    imported -- hub constants freeze from the ambient env at import,
+    so pins set afterwards cannot make an already-imported hub
+    offline. If hub constants are already loaded and do not prove
+    offline + telemetry-off + implicit-token-off + default endpoint,
+    fail closed: the engine's hub behaviour in that state is
+    unproven and the pin contract cannot be honoured retroactively.
+    """
+    for name in list(os.environ):
+        if name.upper() in _HUB_AMBIENT_STRIPPED:
+            del os.environ[name]
+    for key, value in _VLLM_ENV_PINS.items():
+        os.environ[key] = value
+    constants = sys.modules.get("huggingface_hub.constants")
+    if constants is not None and not (
+        getattr(constants, "HF_HUB_OFFLINE", None) is True
+        and getattr(constants, "HF_HUB_DISABLE_TELEMETRY", None) is True
+        and getattr(constants, "HF_HUB_DISABLE_IMPLICIT_TOKEN", None) is True
+        and getattr(constants, "ENDPOINT", None) == "https://huggingface.co"
+    ):
+        raise StackUnavailableError("stack_config_unpinned")
+
 
 #: The admitted vLLM release (the from-source CPU window the R3
 #: cycle-2 probes admitted). Compared on the release segment: the
@@ -1687,7 +1737,7 @@ _VLLM_ENV_DIGEST: str | None = None
 
 
 def _vllm_env_digest() -> str:
-    """Digest of the effective vLLM environment: the six pins as
+    """Digest of the effective vLLM environment: the nine pins as
     read back from ``os.environ``, plus the presence of the legacy
     ``VLLM_CPU_KVCACHE_SPACE`` variable (never a Tier-A input — the
     sizing kwarg is — but its presence changes engine behaviour, so
@@ -1820,8 +1870,7 @@ class VllmOfflineBackend:
         resolved_max_model_len = _resolve_max_model_len(model_dir, max_model_len)
         # Pin the environment before anything can import vllm, then
         # apply the A8(iii) guard on the read-back digest.
-        for key, value in _VLLM_ENV_PINS.items():
-            os.environ[key] = value
+        _pin_vllm_environment()
         digest = _vllm_env_digest()
         if _VLLM_ENV_DIGEST is not None and digest != _VLLM_ENV_DIGEST:
             raise StackUnavailableError("stack_config_unpinned")
@@ -2028,8 +2077,18 @@ class VllmOfflineBackend:
     def _encode_sentinel(self) -> tuple[int, ...]:
         try:
             ids = tuple(int(token) for token in self._tokenizer.encode(SENTINEL_TEXT))
-        except Exception as exc:
-            raise StackUnavailableError("stack_identity_unavailable") from exc
+        except BaseException as exc:  # noqa: BLE001 -- BH25-18 panic boundary
+            # A TemplateProcessing post-processor naming a special
+            # token absent from its map loads fine but panics on
+            # every default encode; PanicException is a
+            # BaseException and escaped ``except Exception`` raw,
+            # after the engine had started. Operator interrupts
+            # pass through.
+            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                raise
+            raise StackUnavailableError("stack_identity_unavailable") from (
+                exc if isinstance(exc, Exception) else None
+            )
         if len(ids) < 2:
             raise StackUnavailableError("stack_identity_unavailable")
         return ids
@@ -2068,8 +2127,12 @@ class VllmOfflineBackend:
             engine_ids = tuple(int(token) for token in engine_tokenizer.encode(SENTINEL_TEXT))
             engine_text = engine_tokenizer.decode(list(sentinel_ids))
             local_text = self._tokenizer.decode(list(sentinel_ids))
-        except Exception as exc:
-            raise StackUnavailableError("stack_identity_unavailable") from exc
+        except BaseException as exc:  # noqa: BLE001 -- BH25-18 panic boundary
+            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                raise
+            raise StackUnavailableError("stack_identity_unavailable") from (
+                exc if isinstance(exc, Exception) else None
+            )
         if (
             engine_ids != sentinel_ids
             or engine_text != SENTINEL_TEXT
@@ -4024,14 +4087,18 @@ def _load_hf_tokenizer(model_dir: Path) -> Any:
     lab tokenizer). Lazy: transformers arrives with the hf/serve
     extras, never with the base install. Local files only — the lab
     never reaches the network for a checkpoint the operator named
-    on disk."""
+    on disk. BH25-15: pin/strip first -- this import pulls in
+    huggingface_hub, whose constants freeze from ambient env."""
+    _pin_vllm_environment()
     from transformers import AutoTokenizer
 
-    from .doctor import _refuse_stochastic_tokenizer
+    from .doctor import _refuse_stochastic_tokenizer, _refuse_unservable_tokenizer_document
 
     # BH24-14: the vLLM arm's lab tokenizer must refuse BPE
-    # dropout like every other measurement load.
+    # dropout like every other measurement load. BH25-19/21: the
+    # same for document shapes serving cannot reproduce.
     _refuse_stochastic_tokenizer(model_dir)
+    _refuse_unservable_tokenizer_document(model_dir)
     # trust_remote_code=False is explicit: without it, a checkpoint
     # declaring auto_map/tokenizer_class makes transformers prompt
     # to run checkpoint code (BH18 lead) -- the lab never executes

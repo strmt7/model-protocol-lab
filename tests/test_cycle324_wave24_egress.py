@@ -77,11 +77,17 @@ def _seed_snapshot(base: Path, *, complete: bool = True) -> None:
         / "deadbeef"
     )
     snapshot.mkdir(parents=True)
-    names = ["config.json", "modules.json", "tokenizer.json"]
-    if complete:
-        names.append("model.safetensors")
-    for name in names:
-        (snapshot / name).write_text("{}", encoding="utf-8")
+    # BH25-29: completeness is the full 11-file set resolved via
+    # refs/main; a partial snapshot counts as absent.
+    refs = snapshot.parent.parent / "refs"
+    refs.mkdir(parents=True)
+    (refs / "main").write_text("deadbeef\n", encoding="utf-8")
+    for name in cocoindex._MODEL_SNAPSHOT_FILES:
+        if not complete and name == "model.safetensors":
+            continue
+        target = snapshot / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("{}", encoding="utf-8")
 
 
 class CocoindexOfflineTests(unittest.TestCase):
@@ -184,9 +190,12 @@ class LeadDispositionTests(unittest.TestCase):
             browsers = Path(temp)
             for name in ("chromium-1200", "chromium_headless_shell-1201"):
                 (browsers / name).mkdir()
+                # BH25-31: an empty revision dir is not presence.
+                (browsers / name / "payload").write_text("x", encoding="utf-8")
             env = {"PLAYWRIGHT_BROWSERS_PATH": str(browsers)}
             self.assertFalse(crawl4ai._browser_revisions_present(env, "1200", "1201", "1011"))
             (browsers / "ffmpeg-1011").mkdir()
+            (browsers / "ffmpeg-1011" / "payload").write_text("x", encoding="utf-8")
             self.assertTrue(crawl4ai._browser_revisions_present(env, "1200", "1201", "1011"))
 
 

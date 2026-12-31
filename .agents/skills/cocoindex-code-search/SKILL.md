@@ -35,8 +35,10 @@ part of the lab's measurement runtime or training data.
    environment (CocoIndex usage tracking, litellm's model-cost-map fetch via
    `LITELLM_LOCAL_MODEL_COST_MAP=True`/`LITELLM_OFFLINE_MODE=true`, and the
    Hugging Face agent-registry fetch via `HF_HUB_DISABLE_TELEMETRY=1`), drops
-   ambient `HF_TOKEN`/`HUGGING_FACE_HUB_TOKEN` instead of inheriting them, and
-   uses CPU embeddings. Until a complete embedding-model snapshot is
+   ambient credentials and endpoint/cache redirect variables instead of
+   inheriting them, binds any reused daemon to an environment
+   fingerprint, and uses CPU embeddings. Until a complete
+   embedding-model snapshot (all 11 files, resolved via `refs/main`) is
    cached, every cold daemon load (the daemon idle-times-out after
    1 minute, so most invocations are cold) contacts huggingface.co
    with HEAD freshness checks per model file, and the first index

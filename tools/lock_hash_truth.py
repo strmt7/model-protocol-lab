@@ -396,12 +396,19 @@ def _specifier_canonical(text: str) -> bool:
 
 
 def _marker_canonical(text: str) -> bool:
-    """Recorded markers are ``str(Marker)`` canonical (BH24-21)."""
+    """Recorded markers are ``str(Marker)`` canonical (BH24-21).
+
+    BH25-27: a deeply parenthesised marker exhausts packaging's
+    recursive parser; refuse by shape, never leak RecursionError
+    out of ``load_manifest``'s fixed ValueError vocabulary.
+    """
     if not text:
         return True
+    if text.count("(") > 100:
+        return False
     try:
         return str(Marker(text)) == text
-    except InvalidMarker:
+    except (InvalidMarker, RecursionError):
         return False
 
 
@@ -434,6 +441,14 @@ def _filename_belongs(name: str, version: str, filename: str) -> bool:
         if len(parts) < 2:
             return False
         file_name, file_version = "-".join(parts[:-1]), parts[-1]
+    # BH25-27: the filename's own spelling binds, not only its
+    # semantic identity -- a respelled version (``01.0``) or a
+    # case-respelled distribution is a manifest-only edit the
+    # recorder never writes (genuine recorded filenames are
+    # lower-case with the exact version string; measured over the
+    # full manifest). A build tag's shape stays PEP 427's.
+    if file_version != version or file_name != file_name.lower():
+        return False
     try:
         return canonicalize_name(file_name) == canonicalize_name(name) and Version(
             file_version.replace("_", ".")
@@ -475,6 +490,11 @@ def load_manifest(path: Path) -> dict[str, Any]:
     releases = manifest["releases"]
     if type(releases) is not dict or not releases:
         raise ValueError("hash truth manifest: releases must be a non-empty object")
+    # BH25-27: semantic duplicate releases (``name==1.0`` beside
+    # ``name==1.0.0``/``name==0!1.0``) coexist under exact-string
+    # lookups with divergent recorded fields; the recorder writes
+    # one canonical version spelling per release.
+    seen_releases: set[tuple[str, Version]] = set()
     for key, record in releases.items():
         name, separator, version = key.partition("==")
         if (
@@ -486,9 +506,12 @@ def load_manifest(path: Path) -> dict[str, Any]:
         ):
             raise ValueError(f"hash truth manifest: malformed release key {key!r}")
         try:
-            Version(version)
+            canonical_version = str(Version(version))
         except InvalidVersion as exc:
             raise ValueError(f"hash truth manifest: malformed release key {key!r}") from exc
+        if canonical_version != version or (name, Version(version)) in seen_releases:
+            raise ValueError(f"hash truth manifest: malformed release key {key!r}")
+        seen_releases.add((name, Version(version)))
         if type(record) is not dict or set(record) != {
             "files",
             "yanked_files",
@@ -574,6 +597,12 @@ def load_manifest(path: Path) -> dict[str, Any]:
             # absence to "" so --check flags any real direct
             # reference as drift instead of silently dropping it.
             dep.setdefault("url", "")
+            # BH25-27: a direct reference carrying a specifier too
+            # is not a shape Requirement can represent (the
+            # construction below would silently drop one side),
+            # and a non-https url is not a PyPI-recorded shape.
+            if dep["url"] and (dep["specifier"] or not dep["url"].startswith("https://")):
+                raise ValueError(f"hash truth manifest: {key} requires_dist entry malformed")
             try:
                 Requirement(
                     dep["name"]
@@ -617,11 +646,20 @@ def load_manifest(path: Path) -> dict[str, Any]:
                 raise ValueError(f"hash truth manifest: {filename} duplicate lock pin")
             seen.add(identity)
             try:
-                Version(pin["version"])
+                canonical_pin = str(Version(pin["version"]))
                 if pin["marker"]:
                     Marker(pin["marker"])
             except Exception as exc:
                 raise ValueError(f"hash truth manifest: {filename} lock pin malformed") from exc
+            # BH25-27: pin versions are canonical spellings and
+            # every recorded pin names a recorded release -- a
+            # ghost pin is inert offline only because nothing
+            # joined the two maps.
+            if (
+                canonical_pin != pin["version"]
+                or f"{pin['name']}=={pin['version']}" not in releases
+            ):
+                raise ValueError(f"hash truth manifest: {filename} lock pin malformed")
     return manifest
 
 

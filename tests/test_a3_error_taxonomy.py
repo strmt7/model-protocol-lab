@@ -886,6 +886,12 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "StackUnavailableError",
         ),
         (
+            "_pin_vllm_environment",
+            "literal",
+            "stack_config_unpinned",
+            "StackUnavailableError",
+        ),
+        (
             "_resolve_max_model_len",
             "literal",
             "stack_checkpoint_unavailable",
@@ -1545,6 +1551,12 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
         (
             "__init__",
             "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "__init__",
+            "literal",
             "checkpoint_loading_mismatch",
             "StackUnavailableError",
         ),
@@ -1756,6 +1768,18 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
         ),
         (
             "_declared_tokenizer_attrs",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "validate_tokenizer_document",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "validate_tokenizer_document",
             "literal",
             "special_tokens_unplumbable",
             "StackUnavailableError",
@@ -8416,7 +8440,9 @@ def _evasive_raises_in_source(
                         and isinstance(base.func, ast.Name)
                         and base.func.id in ("vars", "globals")
                     )
-                    or (isinstance(base, ast.Attribute) and base.attr == "__dict__")
+                    or (
+                        isinstance(base, ast.Attribute) and base.attr in ("__dict__", "__globals__")
+                    )
                     or (isinstance(base, ast.Name) and base.id == "__builtins__")
                 ):
                     return True
@@ -8479,6 +8505,58 @@ def _evasive_raises_in_source(
                         or (isinstance(base, ast.Name) and base.id == "__builtins__")
                     ):
                         return True
+            # BH25-10: dict-access verbs and selector carriage
+            # one step further out -- globals().__getitem__(k),
+            # operator.getitem(d, k), dict.get(vars(m), k),
+            # [attrgetter(k)][0](m), partial(attrgetter, k)()(m).
+            func = node.func
+            verb = (
+                func.attr
+                if isinstance(func, ast.Attribute)
+                else func.id
+                if isinstance(func, ast.Name)
+                else None
+            )
+            if (
+                verb == "__getitem__"
+                and node.args
+                and (_const_str(node.args[0], string_env) in tracked | reparented)
+            ):
+                return True
+            if (
+                verb in ("getitem",)
+                and len(node.args) >= 2
+                and (_const_str(node.args[1], string_env) in tracked | reparented)
+            ):
+                return True
+            if (
+                verb == "get"
+                and isinstance(func, ast.Attribute)
+                and isinstance(func.value, ast.Name)
+                and func.value.id == "dict"
+                and len(node.args) >= 2
+                and _const_str(node.args[1], string_env) in tracked | reparented
+            ):
+                return True
+            for sub in ast.walk(func):
+                if isinstance(sub, ast.Call) and sub.args:
+                    sub_verb = (
+                        sub.func.attr
+                        if isinstance(sub.func, ast.Attribute)
+                        else sub.func.id
+                        if isinstance(sub.func, ast.Name)
+                        else None
+                    )
+                    if sub_verb in attrgetter_names | itemgetter_names | methodcaller_names and (
+                        _const_str(sub.args[0], string_env) in tracked | reparented
+                    ):
+                        return True
+                    if (
+                        sub_verb == "partial"
+                        and len(sub.args) >= 2
+                        and (_const_str(sub.args[1], string_env) in tracked | reparented)
+                    ):
+                        return True
             return (
                 isinstance(node.func, ast.Name)
                 and node.func.id in getattr_names
@@ -8525,6 +8603,14 @@ def _evasive_raises_in_source(
     for node in nodes:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             function_defs.setdefault(node.name, []).append(node)
+    # BH25-10: stored lambdas carry their body's identity
+    # (g = lambda: exec / lambda: ValueError).
+    lambda_defs: dict[str, ast.Lambda] = {}
+    for node in nodes:
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Lambda):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    lambda_defs[target.id] = node.value
 
     def taint_name(name: str) -> bool:
         if name not in tracked and name not in tainted:
@@ -8622,6 +8708,17 @@ def _evasive_raises_in_source(
     changed = True
     while changed:
         changed = False
+        for _lambda_name, _lambda in lambda_defs.items():
+            if contains_ref(_lambda.body) and _lambda_name not in tainted:
+                tainted.add(_lambda_name)
+                changed = True
+            if (
+                isinstance(_lambda.body, ast.Name)
+                and _lambda.body.id in exec_names
+                and _lambda_name not in exec_names
+            ):
+                exec_names.add(_lambda_name)
+                changed = True
         for node in nodes:
             if isinstance(node, ast.ImportFrom):
                 for alias in node.names:
@@ -8984,6 +9081,58 @@ def _evasive_raises_in_source(
                                     )
                                     or changed
                                 )
+                # BH25-10: callback registration through an
+                # extracted/partial callee and a stored/container
+                # lambda argument -- next(map(id, [apply]))(cb),
+                # partial(apply)(cb), apply(cb), apply([cb][0]).
+                _callees: list[str] = []
+                if isinstance(func, ast.Name) and func.id in function_defs:
+                    _callees = [func.id]
+                elif (
+                    isinstance(func, ast.Call)
+                    and isinstance(func.func, ast.Name)
+                    and func.func.id == "partial"
+                    and func.args
+                    and isinstance(func.args[0], ast.Name)
+                    and func.args[0].id in function_defs
+                ):
+                    _callees = [func.args[0].id]
+                elif not isinstance(func, (ast.Name, ast.Attribute)):
+                    _callees = [
+                        child.id
+                        for child in ast.walk(func)
+                        if isinstance(child, ast.Name) and child.id in function_defs
+                    ]
+                for _callee in _callees:
+                    for _definition in function_defs[_callee]:
+                        _positional = [
+                            arg.arg
+                            for arg in (
+                                *_definition.args.posonlyargs,
+                                *_definition.args.args,
+                            )
+                        ]
+                        for _index, _argument in enumerate(node.args):
+                            if _index >= len(_positional):
+                                continue
+                            _passed: list[str | ast.Lambda] = []
+                            if isinstance(_argument, ast.Name) and (_argument.id in function_defs):
+                                _passed = [_argument.id]
+                            elif isinstance(_argument, ast.Name) and (_argument.id in lambda_defs):
+                                _passed = [lambda_defs[_argument.id]]
+                            else:
+                                _passed = [
+                                    child
+                                    for child in ast.walk(_argument)
+                                    if isinstance(child, ast.Lambda)
+                                ]
+                            for _item in _passed:
+                                _bucket = callback_map.setdefault(
+                                    (_callee, _positional[_index]), set()
+                                )
+                                if _item not in _bucket:
+                                    _bucket.add(_item)
+                                    changed = True
                 # Storage writes (BH21-21): setattr(C, 'E', tracked),
                 # globals().update(E=tracked), vars().update({...}).
                 if (
@@ -9197,6 +9346,33 @@ def _evasive_raises_in_source(
                     and node.func.attr in ("exec", "eval")
                     and isinstance(node.func.value, ast.Name)
                     and node.func.value.id == "builtins"
+                )
+                # BH25-10: extraction of exec/eval through any
+                # callee spelling, operator.call(exec, code),
+                # and methodcaller('get', 'exec')(globals()).
+                or (
+                    not isinstance(node.func, (ast.Name, ast.Attribute))
+                    and any(
+                        isinstance(child, ast.Name) and child.id in exec_names
+                        for child in ast.walk(node.func)
+                    )
+                )
+                or (
+                    (
+                        (isinstance(node.func, ast.Name) and node.func.id == "call")
+                        or (isinstance(node.func, ast.Attribute) and node.func.attr == "call")
+                    )
+                    and isinstance(node.args[0], ast.Name)
+                    and node.args[0].id in exec_names
+                )
+                or (
+                    isinstance(node.func, ast.Call)
+                    and isinstance(node.func.func, ast.Name)
+                    and node.func.func.id in methodcaller_names
+                    and any(
+                        _const_str(argument, string_env) in ("exec", "eval")
+                        for argument in node.func.args
+                    )
                 )
             )
         ):

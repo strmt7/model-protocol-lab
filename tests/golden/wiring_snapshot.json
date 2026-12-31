@@ -521,6 +521,9 @@
   }
  },
  "config_content": {
+  ".agents/skills/caveman/SKILL.md": "9ac1d0093db1a37796490e8843b095abc872a954a79f8b29cb81d5e9dcd0bee0",
+  ".agents/skills/cocoindex-code-search/SKILL.md": "b10d032c2323402b71a1249f1ab2a04bdc5f72ce6e17ad383c3de13daebac566",
+  ".agents/skills/mpl-security/SKILL.md": "0ba30fd759de9a8e5aeaa49426a00e8343a12459864ed90436dd92c0ce9291a6",
   ".clusterfuzzlite/Dockerfile": "25fb197f3d9c50f01c3add6b16ad8958c9c21494b67e059baba7856032165e2c",
   ".clusterfuzzlite/build.sh": "91238596a73d143f88ff7a40cb5e17e46097ff9b9108b439b9c9294d329add29",
   ".clusterfuzzlite/project.yaml": "c1f351570cf9fd8861ed58fc566a74c7d64bc735d35ef0d4b0367fa177721d91",
@@ -538,10 +541,15 @@
   "requirements-docs.txt": "f120d2a8968244bfa631aa032a9592f0f71faaa1139e5e638dcfb4c8a5ad4e97"
  },
  "configs": [
+  ".agents/skills/caveman/SKILL.md",
+  ".agents/skills/cocoindex-code-search/SKILL.md",
+  ".agents/skills/mpl-security/SKILL.md",
+  ".clusterfuzzlite/Dockerfile",
   ".codecov.yml",
   ".editorconfig",
   ".gitattributes",
   ".github/CODEOWNERS",
+  ".github/ISSUE_TEMPLATE/config.yml",
   ".github/dependabot.yml",
   ".gitignore",
   ".gitleaks.toml",
@@ -587,7 +595,11 @@
    "STATUS_ORDER": 1,
    "TEST_SCRIPTS": 1,
    "TOOL_VERSION": 1,
+   "_CREDENTIAL_NAMES": 1,
+   "_CREDENTIAL_SUFFIXES": 1,
+   "_EGRESS_OPT_OUTS": 1,
    "_ENV_PROBE": 1,
+   "_REDIRECT_NAMES": 1,
    "_SUITE_PROBE": 1,
    "args": 1,
    "audit": 1,
@@ -657,7 +669,7 @@
    "record": 1,
    "relative": 1,
    "report": 1,
-   "result": 9,
+   "result": 10,
    "results": 1,
    "returncode": 1,
    "run": 4,
@@ -679,13 +691,14 @@
    "totals": 1,
    "tree": 1,
    "unittest": 1,
+   "upper": 1,
    "valid": 2,
    "valid_scope": 1,
    "version": 1,
    "work": 1,
    "workflow": 1
   },
-  "ast_sha256": "3e4173bb8d65d759a1ae57eb6c4af4055b51a503aa63225516ad887f73978dfa",
+  "ast_sha256": "0e74c4318ef60872b578d6c396fd9700323948230b743ed07a652d810dce0392",
   "calls": [
    [
     "Path",
@@ -1254,6 +1267,14 @@
     "fuzz.yml"
    ],
    [
+    "result.pop",
+    "HF_HUB_OFFLINE"
+   ],
+   [
+    "result.pop",
+    "TRANSFORMERS_OFFLINE"
+   ],
+   [
     "run.get",
     "conclusion"
    ],
@@ -1387,7 +1408,7 @@
     "missing"
    ]
   ],
-  "comments_sha256": "4aa8c85af04a256df26dc0461ccf1902bb86c9078c969d2475c044e0771afced",
+  "comments_sha256": "8ed5b8cab6ddd87e39242cf70cc7120f622d9d96a09dc414c13753a8a9d57142",
   "ifexps": [
    "IfExp(test=Attribute(value=Name(id='diff', ctx=Load()), attr='passes', ctx=Load()), body=Constant(value='pass'), orelse=Constant(value='fail'))",
    "IfExp(test=Attribute(value=Name(id='diff', ctx=Load()), attr='total', ctx=Load()), body=BinOp(left=BinOp(left=Constant(value=100), op=Mult(), right=Attribute(value=Name(id='diff', ctx=Load()), attr='covered', ctx=Load())), op=Div(), right=Attribute(value=Name(id='diff', ctx=Load()), attr='total', ctx=Load())), orelse=Constant(value=None))",
@@ -1415,7 +1436,7 @@
    "cr": 0,
    "crlf": 0,
    "final_newline": true,
-   "lf": 1378
+   "lf": 1462
   },
   "mutations": [
    "display[display.index('-c') + 1]",
@@ -1541,7 +1562,7 @@
      "$key",
      "$value"
     ],
-    2
+    3
    ],
    [
     [
@@ -1656,7 +1677,7 @@
      "$str",
      "$str"
     ],
-    4
+    5
    ],
    [
     [
@@ -1698,6 +1719,16 @@
     [
      "--version",
      "--self-test"
+    ],
+    1
+   ],
+   [
+    [
+     "_TOKEN",
+     "_API_KEY",
+     "_SECRET",
+     "_PASSWORD",
+     "_PRIVATE_KEY"
     ],
     1
    ],
@@ -4726,6 +4757,13 @@
    [
     ":nosec",
     [
+     "B105"
+    ],
+    "046b398dd6fdfc77"
+   ],
+   [
+    ":nosec",
+    [
      "B615"
     ],
     "248f4df4c83c4d58"
@@ -5350,6 +5388,13 @@
     [
      "B105"
     ],
+    "046b398dd6fdfc77"
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ],
     "2c1205c93bad248b"
    ],
    [
@@ -5580,6 +5625,13 @@
      "BLE001"
     ],
     "e9dc52bf3963abec"
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ],
+    "046b398dd6fdfc77"
    ],
    [
     ":nosec",
@@ -6556,7 +6608,21 @@
     [
      "BLE001"
     ],
-    "e9dc52bf3963abec"
+    "f0ea563bcce3ecc4"
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ],
+    "f0ea563bcce3ecc4"
+   ],
+   [
+    ":noqa",
+    [
+     "PTH123"
+    ],
+    "71f5beccc7824ff5"
    ],
    [
     ":noqa",
@@ -6643,6 +6709,22 @@
    [
     ":noqa",
     [
+     "BH25",
+     "BLE001"
+    ],
+    "f0ea563bcce3ecc4"
+   ],
+   [
+    ":noqa",
+    [
+     "BH25",
+     "BLE001"
+    ],
+    "f0ea563bcce3ecc4"
+   ],
+   [
+    ":noqa",
+    [
      "BLE001"
     ],
     "762a0332b304f1dd"
@@ -6709,6 +6791,13 @@
      "S310"
     ],
     "8fc39ec0ea6eb037"
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ],
+    "046b398dd6fdfc77"
    ],
    [
     ":nosec",
@@ -13542,7 +13631,179 @@
     "d3bcf04678ccd8ac"
    ]
   ],
+  "tests/test_wave25_egress.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "5be23da540295390"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "5c6a8c32386223ca"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "83865ad3f572e586"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "a32ce6a5096e3a86"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "b37fb61791ef5f54"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "de9b71c161f9b83b"
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ],
+    "046b398dd6fdfc77"
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ],
+    "08f4f609a9befe2d"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "080cff4702d5093e"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "48c608662f1aad3d"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "c9ab6f86e5ddf886"
+   ],
+   [
+    "type-ignore",
+    [
+     "assignment"
+    ],
+    "6075b0b73761f1cc"
+   ],
+   [
+    "type-ignore",
+    [
+     "attr-defined"
+    ],
+    "25fcb2b4567e4ad9"
+   ],
+   [
+    "type-ignore",
+    [
+     "attr-defined"
+    ],
+    "4f2770335590a3be"
+   ],
+   [
+    "type-ignore",
+    [
+     "attr-defined"
+    ],
+    "a7ce192cb1a278f4"
+   ],
+   [
+    "type-ignore",
+    [
+     "attr-defined"
+    ],
+    "d7324b9cb49c0a18"
+   ],
+   [
+    "type-ignore",
+    [
+     "attr-defined"
+    ],
+    "d7bfc2df7d8c5e87"
+   ]
+  ],
+  "tests/test_wave25_fence.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "276b8780144485c7"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "2a490ced44aed2f1"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "4247a341f688482d"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "6bfb51e95d254a03"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "a65b6803e5cb9676"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "b6ae5441f897b630"
+   ]
+  ],
   "tools/artifact_manifest.py": [
+   [
+    ":nosec",
+    [
+     "B105"
+    ],
+    "046b398dd6fdfc77"
+   ],
    [
     ":nosec",
     [
@@ -13566,6 +13827,13 @@
    ]
   ],
   "tools/artifact_smoke.py": [
+   [
+    ":nosec",
+    [
+     "B105"
+    ],
+    "046b398dd6fdfc77"
+   ],
    [
     ":nosec",
     [
@@ -13629,6 +13897,13 @@
    [
     ":nosec",
     [
+     "B105"
+    ],
+    "046b398dd6fdfc77"
+   ],
+   [
+    ":nosec",
+    [
      "B404"
     ],
     "7d8752c4c7ea34c2"
@@ -13671,18 +13946,11 @@
   ],
   "tools/crawl4ai_tool.py": [
    [
-    ":noqa",
-    [
-     "S106"
-    ],
-    "fb8719c44e88a825"
-   ],
-   [
     ":nosec",
     [
-     "B106"
+     "B105"
     ],
-    "193a6b7af892651d"
+    "046b398dd6fdfc77"
    ],
    [
     ":nosec",
@@ -13730,6 +13998,13 @@
    ]
   ],
   "tools/local_ci.py": [
+   [
+    ":nosec",
+    [
+     "B105"
+    ],
+    "046b398dd6fdfc77"
+   ],
    [
     ":nosec",
     [
@@ -13817,6 +14092,13 @@
    [
     ":nosec",
     [
+     "B105"
+    ],
+    "046b398dd6fdfc77"
+   ],
+   [
+    ":nosec",
+    [
      "B404"
     ],
     "7d8752c4c7ea34c2"
@@ -13859,6 +14141,13 @@
      "S314"
     ],
     "db040cd4644cb1f5"
+   ],
+   [
+    ":nosec",
+    [
+     "B105"
+    ],
+    "046b398dd6fdfc77"
    ],
    [
     ":nosec",

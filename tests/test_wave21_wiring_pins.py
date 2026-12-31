@@ -1055,6 +1055,12 @@ _CONFIG_ALLOW = {
     ".env.example",
     ".gitignore",  # BH24-12: root only; nested refused
     "AGENTS.md",  # BH24-26: root only; nested refused
+    # BH25-12: the reviewed agent skills; any other SKILL.md refused.
+    ".agents/skills/caveman/SKILL.md",
+    ".agents/skills/cocoindex-code-search/SKILL.md",
+    ".agents/skills/mpl-security/SKILL.md",
+    ".clusterfuzzlite/Dockerfile",  # BH25-32: the one reviewed Dockerfile
+    ".github/ISSUE_TEMPLATE/config.yml",  # reviewed issue-template config
 }
 _MARKER_RE = re.compile(
     r"#\s*(?:(ruff|flake8):\s*)?(nosec|noqa|" + "skip" + r"cq)\b[:\s]*([A-Za-z0-9_,\s-]*)"
@@ -1103,13 +1109,23 @@ _CLUSTERFUZZLITE_ALLOW = {
 }
 
 
+def _is_env_name(name: str) -> bool:
+    """BH25-32: ``.env`` coverage is case-insensitive like every
+    other config name (``.ENV``/``.Env.local`` materialise as
+    ``.env`` on case-insensitive checkouts)."""
+    return name.rstrip(" .").lower().startswith(".env")
+
+
 def _is_config_name(name: str) -> bool:
     """Case-insensitive config-name match (BH24-26).
 
     Trailing dots/spaces are stripped first: a Windows checkout
     materialises ``ruff.toml.``/``ruff.toml `` as ``ruff.toml``.
+    BH25-12/32: ``.env*`` and Cursor rule files (``*.mdc``) are
+    config shapes by pattern, not only by exact name.
     """
-    return name.rstrip(" .").lower() in _CONFIG_NAMES_LOWER
+    lowered = name.rstrip(" .").lower()
+    return lowered in _CONFIG_NAMES_LOWER or _is_env_name(name) or lowered.endswith(".mdc")
 
 
 _WF_NAMES = {
@@ -1355,6 +1371,50 @@ _CONFIG_NAMES |= {
     "codecov.toml",
     ".pre-commit-config.toml",
     "dependabot.toml",
+    # wave-25 (BH25-12/32): agent-instruction surfaces this repo's
+    # tooling actually discovers, plus live-location config names
+    # for adjacent toolchains, censused fail-closed any-depth.
+    "SKILL.md",
+    "AGENT.md",
+    "CLAUDE.local.md",
+    ".aider.conf.yml",
+    ".aider.conf.yaml",
+    ".flaskenv",
+    ".fdignore",
+    ".eslintignore",
+    ".npmignore",
+    ".lfsconfig",
+    ".gitconfig",
+    "Dockerfile",
+    "Containerfile",
+    "Jenkinsfile",
+    ".gitlab-ci.yml",
+    "azure-pipelines.yml",
+    ".travis.yml",
+    "Procfile",
+    ".nvmrc",
+    ".node-version",
+    "Cargo.toml",
+    "go.mod",
+    "tsconfig.json",
+    "biome.json",
+    ".prettierrc",
+    "eslint.config.js",
+    "lefthook.yml",
+    ".npmrc",
+    "pnpm-workspace.yaml",
+    ".hadolint.yaml",
+    ".markdownlint.json",
+    "deno.json",
+    "vercel.json",
+    "netlify.toml",
+    "fly.toml",
+    "Pipfile",
+    "Pipfile.lock",
+    "poetry.lock",
+    "pdm.lock",
+    "config.yml",
+    "config.yaml",
 }
 _CONFIG_NAMES_LOWER = {name.lower() for name in _CONFIG_NAMES}
 _MARKER_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -1565,7 +1625,7 @@ _DIST_IMPORT_STEMS: dict[str, tuple[str, ...]] = {
     "cocoindex": ("cocoindex",),
     "cocoindex-code": ("cocoindex_code",),
     "colorama": ("colorama",),
-    "coverage": ("coverage",),
+    "coverage": ("a1_coverage", "coverage"),  # BH25-11: .pth helper stem
     "crawl4ai": ("crawl4ai",),
     "cryptography": ("cryptography",),
     "cssselect": ("cssselect",),
@@ -1594,7 +1654,12 @@ _DIST_IMPORT_STEMS: dict[str, tuple[str, ...]] = {
     "huggingface-hub": ("huggingface_hub",),
     "humanize": ("humanize",),
     "hyperframe": ("hyperframe",),
-    "hypothesis": ("_hypothesis_globals", "_hypothesis_pytestplugin", "hypothesis"),
+    "hypothesis": (
+        "_hypothesis_ftz_detector",  # BH25-11: helper stem
+        "_hypothesis_globals",
+        "_hypothesis_pytestplugin",
+        "hypothesis",
+    ),
     "id": ("id",),
     "idna": ("idna",),
     "importlib-metadata": ("importlib_metadata",),
@@ -1704,6 +1769,8 @@ _DIST_IMPORT_STEMS: dict[str, tuple[str, ...]] = {
         "win32service",
         "win32timezone",
         "win32trace",
+        "win32",  # BH25-11: wheel ships win32/ + win32comext/ trees
+        "win32comext",
         "win32wnet",
     ),
     "pywin32-ctypes": ("win32ctypes",),
@@ -1727,7 +1794,7 @@ _DIST_IMPORT_STEMS: dict[str, tuple[str, ...]] = {
     "scipy": ("scipy",),
     "secretstorage": ("secretstorage",),
     "sentence-transformers": ("sentence_transformers",),
-    "setuptools": ("_distutils_hack", "pkg_resources", "setuptools"),
+    "setuptools": ("_distutils_hack", "distutils", "pkg_resources", "setuptools"),
     "shapely": ("shapely",),
     "shellingham": ("shellingham",),
     "six": ("six",),
@@ -1746,7 +1813,7 @@ _DIST_IMPORT_STEMS: dict[str, tuple[str, ...]] = {
     "tomli": ("tomli",),
     "tomli-w": ("tomli_w",),
     "tomlkit": ("tomlkit",),
-    "torch": ("functorch", "torch", "torchgen"),
+    "torch": ("caffe2", "functorch", "torch", "torchgen"),  # BH25-11: legacy namespace
     "tqdm": ("tqdm",),
     "transformers": ("transformers",),
     "trimesh": ("trimesh",),
@@ -1766,11 +1833,48 @@ _DIST_IMPORT_STEMS: dict[str, tuple[str, ...]] = {
     "yarl": ("yarl",),
     "zipp": ("zipp",),
     "zizmor": ("zizmor",),
+    # BH25-11: declared in pyproject extras but in no lock (serve),
+    # and distributions the gate interpreter's venv carries outside
+    # every lock (pre-commit/uv/virtualenv tooling closures). Their
+    # import stems are shadowable whether or not a lock pins them;
+    # _shadow_stems unions the whole table, not only locked names.
+    "vllm": ("vllm",),
+    "anybadge": ("anybadge", "anybadge_server"),
+    "cfgv": ("cfgv",),
+    "cosmic-ray": ("cosmic_ray",),
+    "decorator": ("decorator",),
+    "distlib": ("distlib",),
+    "exit-codes": ("exit_codes",),
+    "gitdb": ("gitdb",),
+    "gitpython": ("git",),
+    "identify": ("identify",),
+    "libcst": ("libcst",),
+    "linkify-it-py": ("linkify_it",),
+    "mdit-py-plugins": ("mdit_py_plugins",),
+    "nodeenv": ("nodeenv",),
+    "parso": ("parso",),
+    "pre-commit": ("pre_commit",),
+    "python-discovery": ("python_discovery",),
+    "setproctitle": ("setproctitle",),
+    "smmap": ("smmap",),
+    "sqlalchemy": ("sqlalchemy",),
+    "textual": ("textual",),
+    "toml": ("toml",),
+    "uv": ("uv",),
+    "virtualenv": ("virtualenv",),
+    "yattag": ("yattag",),
 }
 
 
 def _shadow_stems(lock_names: set[str]) -> set[str]:
-    stems = set(sys.stdlib_module_names) | {
+    # BH25-11: stems compare lowercased on both sides -- the one
+    # mixed-case stdlib name (cProfile) evaded because file stems
+    # were lowercased but this set was not. Future-stdlib stems are
+    # named so a 3.12 gate refuses what a 3.13/3.14 leg resolves.
+    stems = {name.lower() for name in sys.stdlib_module_names} | {
+        "annotationlib",
+        "compression",
+        "_zstd",
         "conftest",
         "sitecustomize",
         "usercustomize",
@@ -1797,9 +1901,83 @@ def _shadow_stems(lock_names: set[str]) -> set[str]:
         "material",
         "materialx",
     }
+    # BH25-11: the whole mapping table is shadowable, not only the
+    # names a lock currently pins -- extra-only (vllm) and venv-only
+    # distributions resolve in the gate interpreter all the same.
+    for mapped in _DIST_IMPORT_STEMS.values():
+        stems.update(stem.lower() for stem in mapped)
     for name in lock_names:
-        stems.update(_DIST_IMPORT_STEMS.get(_normalise_dist(name), (name,)))
+        stems.update(_DIST_IMPORT_STEMS.get(_normalise_dist(name), (name.lower(),)))
     return stems
+
+
+# BH25-12/13/33: executable and script shapes. The tracked tree
+# carries exactly one shell script (the ClusterFuzzLite builder)
+# and one sample HTML report; everything else with these shapes is
+# a plant or residue that no census layer named before.
+_EXEC_SUFFIXES = (
+    ".sh",
+    ".bash",
+    ".zsh",
+    ".bat",
+    ".cmd",
+    ".ps1",
+    ".exe",
+    ".com",
+    ".scr",
+    ".vbs",
+    ".jse",
+    ".wsf",
+    ".msi",
+)
+_SCRIPT_SUFFIXES = (".js", ".mjs", ".cjs", ".ipynb", ".html", ".htm")
+_SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
+_EXEC_ALLOW = {".clusterfuzzlite/build.sh", "examples/sample-report/report.html"}
+# Generated-output dirs whose .html/.js is the product, not a plant
+# (mkdocs site/, coverage htmlcov/); .sh/exec shapes there are
+# still refused, and tracked forms by the git-index check.
+_GENERATED_SCRIPT_DIRS = {"site", "htmlcov"}
+_GENERATED_HTML_DIRS = {"out", "reports", "results"}
+# Importable files under these gitignored dirs are never generated
+# output (weights/reports only); build/ is exempt (build/lib copy).
+_NO_IMPORTABLE_DIRS = {
+    "models",
+    "checkpoints",
+    "reports",
+    "results",
+    "out",
+    "site",
+    "htmlcov",
+    "dist",
+}
+
+
+def _name_suffix(name: str) -> str:
+    lowered = _normalised_name(name).lower()
+    return "." + lowered.rsplit(".", 1)[1] if "." in lowered[1:] else ""
+
+
+def _is_exec_shape(path: pathlib.Path) -> bool:
+    """Exec suffix, exec bit, or extensionless shebang script."""
+    if _name_suffix(path.name) in _EXEC_SUFFIXES:
+        return True
+    try:
+        if path.stat().st_mode & 0o111:
+            return True
+    except OSError:
+        return False
+    if "." not in _normalised_name(path.name)[1:]:
+        try:
+            with path.open("rb") as handle:
+                return handle.read(2) == b"#!"
+        except OSError:
+            return False
+    return False
+
+
+def _is_secret_shape(name: str) -> bool:
+    lowered = _normalised_name(name).lower()
+    return _name_suffix(name) in _SECRET_SUFFIXES or lowered.startswith(("secrets", "credentials"))
 
 
 def _walk_entries(root: pathlib.Path) -> list[tuple[pathlib.Path, bool]]:
@@ -1851,7 +2029,7 @@ def _config_files(root: pathlib.Path) -> list[str]:
         if (
             _is_config_name(path.name)
             or _normalised_name(path.name).lower() == "pyproject.toml"
-            or path.name.startswith(".env")
+            or _is_env_name(path.name)
             or rel.as_posix().endswith(".config/mypy/config")
             or str(rel) in _CONFIG_ALLOW
         ):
@@ -1886,13 +2064,19 @@ def _entry_census(root: pathlib.Path, sub: str) -> list[str]:
     base = root / sub if sub else root
     names = []
     for path in sorted(base.iterdir()):
-        if path.name in _SKIP_DIRS or path.name in (".git", ".hypothesis"):
+        # BH25-33: a skip NAME only skips a directory; a regular
+        # file called .venv/node_modules/__pycache__ is an entry.
+        if path.is_dir() and (path.name in _SKIP_DIRS or path.name in (".git", ".hypothesis")):
             continue
         if any(fnmatch.fnmatch(path.name, pat) for pat in patterns) and not (
             _is_importable_name(path.name)
             or _is_config_name(path.name)
-            or path.name.startswith(".env")
-            or (path.is_dir() and path.name.lower() in _shadow_stems(set()))
+            or _is_env_name(path.name)
+            or _name_suffix(path.name) in _EXEC_SUFFIXES + _SCRIPT_SUFFIXES
+            or _is_secret_shape(path.name)
+            or (
+                path.is_dir() and path.name.rstrip(" .").lstrip(".").lower() in _shadow_stems(set())
+            )
         ):
             continue
         names.append(path.name + ("/" if path.is_dir() else ""))
@@ -1917,14 +2101,16 @@ def _config_content(root: pathlib.Path) -> dict[str, str]:
             and (
                 not any(fnmatch.fnmatch(path.name, pat) for pat in patterns)
                 or _is_config_name(path.name)
-                or path.name.startswith(".env")
+                or _is_env_name(path.name)
             )
         ):
             targets.add(path)
     for name in ("MANIFEST.in", "mkdocs.yml", "pylock.toml", "requirements-docs.txt"):
         if (root / name).is_file():
             targets.add(root / name)
-    for sub, skip_yaml in ((".clusterfuzzlite", False), (".github", True)):
+    # BH25-12: agent skill files are instructions agents execute;
+    # bind their content like every other wiring config.
+    for sub, skip_yaml in ((".clusterfuzzlite", False), (".github", True), (".agents", False)):
         base = root / sub
         if base.is_dir():
             for path in base.rglob("*"):
@@ -1977,10 +2163,17 @@ def _lock_marker_problem(marker: str) -> str | None:
         from packaging.markers import InvalidMarker, Marker, Variable
     except ImportError:
         return None
+    # BH25-23: a deeply parenthesised marker exhausts packaging's
+    # recursive parser; that is a named refusal, never a raw
+    # RecursionError crashing Layer A.
+    if marker.count("(") > 100:
+        return f"marker nesting too deep {marker[:60]!r}"
     try:
         parsed = Marker(marker)
     except InvalidMarker:
         return f"unparsable marker {marker!r}"
+    except RecursionError:
+        return f"marker nesting too deep {marker[:60]!r}"
 
     def variables(node: object) -> set[str]:
         found: set[str] = set()
@@ -2012,7 +2205,15 @@ def _marker_env_cells() -> list[dict[str, str]]:
     """
     cells = []
     for version in ("3.11", "3.12", "3.13"):
-        for platform, system in (("linux", "Linux"), ("win32", "Windows"), ("darwin", "Darwin")):
+        # BH25-23: platform_machine is platform-derived, not the
+        # evaluating host's x86_64 in every cell: the Windows
+        # runner reports AMD64 and the macOS runner arm64, so an
+        # x86_64-gated required tool silently skips there.
+        for platform, system, machine in (
+            ("linux", "Linux", "x86_64"),
+            ("win32", "Windows", "AMD64"),
+            ("darwin", "Darwin", "arm64"),
+        ):
             cells.append(
                 {
                     "python_version": version,
@@ -2023,7 +2224,7 @@ def _marker_env_cells() -> list[dict[str, str]]:
                     "platform_python_implementation": "CPython",
                     "sys_platform": platform,
                     "platform_system": system,
-                    "platform_machine": "x86_64",
+                    "platform_machine": machine,
                     "platform_release": "",
                     "platform_version": "",
                     "os_name": "nt" if platform == "win32" else "posix",
@@ -2031,6 +2232,32 @@ def _marker_env_cells() -> list[dict[str, str]]:
                 }
             )
     return cells
+
+
+def _entry_points_match(root: pathlib.Path, path: pathlib.Path) -> bool:
+    """BH25-13: egg-info entry_points.txt is editable-install
+    residue only while its console_scripts are exactly the ones
+    pyproject declares; anything else is a planted entry point."""
+    try:
+        with (root / "pyproject.toml").open("rb") as handle:
+            declared = tomllib.load(handle).get("project", {}).get("scripts", {})
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except (OSError, tomllib.TOMLDecodeError):
+        return False
+    if not isinstance(declared, dict):
+        return False
+    found: dict[str, str] = {}
+    section = ""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            section = stripped[1:-1].strip()
+        elif section == "console_scripts" and "=" in stripped:
+            key, _, value = stripped.partition("=")
+            found[key.strip()] = value.strip()
+        elif stripped and not stripped.startswith(("#", ";")):
+            return False
+    return found == {str(k): str(v) for k, v in declared.items()}
 
 
 def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
@@ -2101,6 +2328,54 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
             lock_names.add(pin[0].lower())
             if _normalise_dist(pin[0]) not in _DIST_IMPORT_STEMS:
                 violations.append(f"lock pin without import-name mapping: {pin[0]} ({lock.name})")
+    # BH25-35: declared dependencies outside the locks are held to
+    # the same fail-closed mapping rule -- pyproject dependencies,
+    # every extra (serve's vllm was in no lock), build-system
+    # requires, and pylock.toml packages. A range/URL/editable
+    # spelling still names a distribution whose stems must map.
+    declared: list[tuple[str, str]] = []
+    pyproject_path = root / "pyproject.toml"
+    if pyproject_path.is_file():
+        try:
+            with pyproject_path.open("rb") as handle:
+                pyproject = tomllib.load(handle)
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            violations.append(f"pyproject.toml: unparsable:{exc.__class__.__name__}")
+            pyproject = {}
+        project = pyproject.get("project", {})
+        if not isinstance(project, dict):
+            project = {}
+        extras = project.get("optional-dependencies", {})
+        build_system = pyproject.get("build-system", {})
+        dep_groups = [project.get("dependencies", [])]
+        dep_groups += list(extras.values()) if isinstance(extras, dict) else []
+        dep_groups.append(
+            build_system.get("requires", []) if isinstance(build_system, dict) else []
+        )
+        for group in dep_groups:
+            for dep in group if isinstance(group, list) else []:
+                match = re.match(r"\s*([A-Za-z0-9_.-]+)", str(dep))
+                if match:
+                    declared.append((match.group(1), "pyproject.toml"))
+                else:
+                    violations.append(f"pyproject.toml: unparsable dependency {dep!r}")
+    pylock_path = root / "pylock.toml"
+    if pylock_path.is_file():
+        try:
+            with pylock_path.open("rb") as handle:
+                pylock = tomllib.load(handle)
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            violations.append(f"pylock.toml: unparsable:{exc.__class__.__name__}")
+            pylock = {}
+        for package in pylock.get("packages", []):
+            if isinstance(package, dict) and package.get("name"):
+                declared.append((str(package["name"]), "pylock.toml"))
+    for dep_name, source in declared:
+        lock_names.add(dep_name.lower())
+        if _normalise_dist(dep_name) not in _DIST_IMPORT_STEMS:
+            violations.append(
+                f"declared dependency without import-name mapping: {dep_name} ({source})"
+            )
     shadowable = _shadow_stems(lock_names)
     # BH23-2/9 + BH24-13/25/27: shadow census walks the whole tree
     # by name (broken symlinks/FIFOs included) and never inherits
@@ -2117,12 +2392,15 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
     # .pth executes on every interpreter run) are refused via the
     # git index, which distinguishes committed from local residue.
     _cache_gitignore_dirs = {".ruff_cache", ".mypy_cache", ".pytest_cache", ".hypothesis"}
+    _known_locks = {lock.relative_to(root).as_posix() for lock in stem_locks}
     for path, is_dir in _walk_entries(root):
         rel_path = path.relative_to(root)
         parts = rel_path.parts
+        rel_posix = rel_path.as_posix()
         if path.is_symlink():
-            if parts != (".venv",):
-                violations.append(f"symlink plant: {rel_path.as_posix()}")
+            # BH25-13: no .venv exemption -- a symlinked venv puts
+            # the whole interpreter environment outside the census.
+            violations.append(f"symlink plant: {rel_posix}")
             continue
         in_skip = (
             bool(_SKIP_DIRS & set(parts))
@@ -2130,38 +2408,126 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
             or any(part.endswith(".egg-info") for part in parts)
         )
         if is_dir:
-            if path.name.lower() in shadowable:
-                violations.append(f"shadow package: {rel_path.as_posix()}/")
+            # BH25-34: directory spellings normalise like files --
+            # trailing dots/spaces (Windows materialisation) and a
+            # leading dot (hidden shadow spelling) do not evade.
+            dir_stem = path.name.rstrip(" .").lstrip(".").lower()
+            residue_dir = (
+                path.name in _SKIP_DIRS
+                or path.name in (".git", ".hypothesis")
+                or path.name.endswith(".egg-info")
+                # Generated-output root dirs (mkdocs site/ is also a
+                # stdlib stem) are residue only with their product
+                # marker; importables inside stay refused below.
+                or (
+                    len(parts) == 1
+                    and path.name in _GENERATED_SCRIPT_DIRS
+                    and (path / "index.html").is_file()
+                )
+            )
+            if not residue_dir and dir_stem in shadowable:
+                violations.append(f"shadow package: {rel_posix}/")
+            elif not residue_dir and (
+                _is_config_name(path.name)
+                or _is_importable_name(path.name)
+                or _name_suffix(path.name) in _EXEC_SUFFIXES
+                or path.name.rstrip(" .").lower().endswith(".pth")
+            ):
+                violations.append(f"config/importable directory: {rel_posix}/")
             continue
         if not path.is_file():
-            violations.append(f"special file plant: {rel_path.as_posix()}")
+            violations.append(f"special file plant: {rel_posix}")
             continue
         name = path.name
         normalised = _normalised_name(name)
+        # BH25-33: a regular file carrying a skip/residue dir name
+        # is a plant at any depth, not residue.
+        if name in _SKIP_DIRS or name in (".git", ".hypothesis") or name.endswith(".egg-info"):
+            violations.append(f"skip-name file: {rel_posix}")
+            continue
         if in_skip:
             cache_residue = name == ".gitignore" and bool(_cache_gitignore_dirs & set(parts))
-            js_residue = name == "package.json" and "node_modules" in parts
+            # A real npm package carries package.json at its root;
+            # a bare .js under node_modules is a plant, not residue.
+            js_residue = False
+            if "node_modules" in parts:
+                idx = parts.index("node_modules")
+                pkg_parts = parts[idx + 1 : idx + 2]
+                if pkg_parts and pkg_parts[0].startswith("@"):
+                    pkg_parts = parts[idx + 1 : idx + 3]
+                js_residue = name == "package.json" or (
+                    _name_suffix(name) in (".js", ".mjs", ".cjs")
+                    and bool(pkg_parts)
+                    and (root.joinpath(*parts[: idx + 1], *pkg_parts) / "package.json").is_file()
+                )
             bytecode_residue = "__pycache__" in parts and normalised.lower().endswith(
                 (".pyc", ".pyo")
             )
-            if not (cache_residue or js_residue or bytecode_residue) and (
+            # BH25-13: egg-info entry_points.txt is generated by an
+            # editable install; it is residue only while it names
+            # exactly the console scripts pyproject declares.
+            entry_points_residue = name == "entry_points.txt" and any(
+                part.endswith(".egg-info") for part in parts
+            )
+            if entry_points_residue and not _entry_points_match(root, path):
+                violations.append(f"skip-dir plant: {rel_posix}")
+                continue
+            if not (cache_residue or js_residue or bytecode_residue or entry_points_residue) and (
                 _is_config_name(name)
                 or normalised.lower().endswith(".pth")
                 or (_is_importable_name(name) and _importable_stem(name) in shadowable)
+                or _is_exec_shape(path)
+                or _name_suffix(name) in _SCRIPT_SUFFIXES
+                or _is_secret_shape(name)
+                or parts[-2:-1] == (".bin",)
             ):
-                violations.append(f"skip-dir plant: {rel_path.as_posix()}")
+                violations.append(f"skip-dir plant: {rel_posix}")
             continue
         if normalised.lower().endswith(".pth"):
-            violations.append(f"pth plant: {rel_path.as_posix()}")
+            violations.append(f"pth plant: {rel_posix}")
+            continue
+        # BH25-35: a requirements/constraints file outside the
+        # known lock locations is a pin source this layer cannot
+        # census; refuse the location, not just unmapped pins.
+        lowered_name = normalised.lower()
+        if (
+            (
+                lowered_name.startswith(("requirements", "constraints"))
+                or lowered_name.endswith(("requirements.txt", "constraints.txt"))
+            )
+            and lowered_name.endswith(".txt")
+            and rel_posix not in _known_locks
+        ):
+            violations.append(f"requirements file outside lock locations: {rel_posix}")
+            continue
+        # BH25-12/33: executable/script/secret shapes at any depth,
+        # gitignored or not (secrets_evil.sh hid behind secrets*).
+        if rel_posix not in _EXEC_ALLOW and _is_exec_shape(path):
+            violations.append(f"executable plant: {rel_posix}")
+            continue
+        if _name_suffix(name) in _SCRIPT_SUFFIXES and rel_posix not in _EXEC_ALLOW:
+            generated = (
+                parts[0] in _GENERATED_SCRIPT_DIRS and (root / parts[0] / "index.html").is_file()
+            ) or (parts[0] in _GENERATED_HTML_DIRS and _name_suffix(name) in (".html", ".htm"))
+            if not generated:
+                violations.append(f"script plant: {rel_posix}")
+                continue
+        if _is_secret_shape(name):
+            violations.append(f"secret-shape plant: {rel_posix}")
             continue
         if not _is_importable_name(name):
             continue
         if len(parts) == 1:
             violations.append(f"root module: {name}")
+        elif parts[0] in _NO_IMPORTABLE_DIRS:
+            violations.append(f"importable in generated-output dir: {rel_posix}")
         elif _importable_stem(name) in shadowable:
-            violations.append(f"shadow module: {rel_path.as_posix()}")
-    # .venv shallow shape: a real venv root carries pyvenv.cfg and
-    # bin/lib/include; config/.pth/shadow names there are plants.
+            violations.append(f"shadow module: {rel_posix}")
+    # .venv shape (BH25-13): shallow children plus the shapes
+    # inside site-packages that execute at interpreter startup.
+    # Installed package content itself (yaml.py, bin/ruff shims)
+    # is indistinguishable from a plant and stays trusted local
+    # residue; tracked forms are refused by the git-index check.
     # (.venv/.gitignore is uv's residue shape, tolerated.)
     venv = root / ".venv"
     if venv.is_dir() and not venv.is_symlink():
@@ -2174,6 +2540,83 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
                 or (_is_importable_name(child.name) and _importable_stem(child.name) in shadowable)
             ):
                 violations.append(f"skip-dir plant: .venv/{child.name}")
+        # Startup-executing site-packages shapes: sitecustomize /
+        # usercustomize are never installed by the locks, and .pth
+        # files are only the known coverage/setuptools helpers and
+        # the editable-install finder for this project.
+        _known_pth = {"a1_coverage.pth", "distutils-precedence.pth"}
+        for site_packages in sorted(venv.glob("lib/python*/site-packages")) + sorted(
+            venv.glob("Lib/site-packages")
+        ):
+            for child in sorted(site_packages.iterdir()):
+                if child.name.lower() in ("sitecustomize.py", "usercustomize.py"):
+                    violations.append(f"venv startup plant: {child.relative_to(root).as_posix()}")
+                elif child.name.lower().endswith(".pth") and not (
+                    child.name in _known_pth
+                    or child.name.startswith("__editable__.model_protocol_lab")
+                    or child.name.startswith("__editable___model_protocol_lab")
+                ):
+                    violations.append(f"venv pth plant: {child.relative_to(root).as_posix()}")
+    # BH25-13: .git interior dangerous content. .git/config,
+    # hooks/*.sample and a comment-only info/exclude are every
+    # checkout's defaults and stay clean; execution-bearing config
+    # keys, non-sample hooks (except the pre-commit-generated
+    # template this repo documents installing), and active exclude
+    # patterns -- which blind `git status` -- are refused.
+    git_dir = root / ".git"
+    if git_dir.is_dir():
+        config_path = git_dir / "config"
+        if config_path.is_file():
+            section = ""
+            for line in config_path.read_text(encoding="utf-8", errors="replace").splitlines():
+                stripped = line.strip()
+                if stripped.startswith("["):
+                    section = stripped.strip("[]").split()[0].lower() if stripped[1:-1] else ""
+                    continue
+                if "=" not in stripped or stripped.startswith(("#", ";")):
+                    continue
+                key, _, value = stripped.partition("=")
+                key = key.strip().lower()
+                value = value.strip()
+                dangerous = (
+                    key
+                    in {
+                        "fsmonitor",
+                        "hookspath",
+                        "sshcommand",
+                        "gitproxy",
+                        "pager",
+                        "editor",
+                        "askpass",
+                        "packobjectshook",
+                        "clean",
+                        "smudge",
+                        "process",
+                        "textconv",
+                        "command",
+                        "driver",
+                        "helper",
+                    }
+                    or section in {"filter", "diff", "merge", "credential", "include", "includeif"}
+                    or (section == "alias" and value.startswith("!"))
+                    or (key == "update" and value.startswith("!"))
+                )
+                if dangerous:
+                    violations.append(f"git config execution key: {section}.{key}")
+        hooks_dir = git_dir / "hooks"
+        if hooks_dir.is_dir():
+            for hook in sorted(hooks_dir.iterdir()):
+                if not hook.is_file() or hook.name.endswith(".sample"):
+                    continue
+                text = hook.read_text(encoding="utf-8", errors="replace")
+                if hook.name == "pre-commit" and "File generated by pre-commit" in text:
+                    continue
+                violations.append(f"git hook plant: .git/hooks/{hook.name}")
+        exclude_path = git_dir / "info/exclude"
+        if exclude_path.is_file():
+            for line in exclude_path.read_text(encoding="utf-8", errors="replace").splitlines():
+                if line.strip() and not line.lstrip().startswith("#"):
+                    violations.append(f"git info/exclude active pattern: {line.strip()}")
     # BH24-26: .github/ and .clusterfuzzlite/ allowlists.
     for sub, allow in ((".github", _GITHUB_ALLOW), (".clusterfuzzlite", _CLUSTERFUZZLITE_ALLOW)):
         base = root / sub
@@ -2300,21 +2743,25 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
                                 f"{lock.name}: required tool {tool} gated out of "
                                 f"{cell['sys_platform']}/py{cell['python_version']}"
                             )
-            # Any non-comment, non-hash line the pin census cannot
-            # parse is a pip-visible shape this layer cannot see
-            # (options, URL/direct references, editable installs):
-            # refuse it rather than census around it.
-            pin_spans = [m.span() for m in _LOCK_PIN_RE.finditer(text)]
-            offset = 0
-            for line in text.splitlines(keepends=True):
-                stripped = line.strip()
-                start = offset
-                offset += len(line)
-                if not stripped or stripped.startswith("#") or stripped.startswith("--hash"):
-                    continue
-                if any(a <= start < b for a, b in pin_spans):
-                    continue
-                violations.append(f"{lock.name}: unparsed lock line {stripped[:60]!r}")
+    # BH25-35: the unparsed-line refusal is unconditional -- it
+    # must not depend on packaging being importable.
+    for lock in stem_locks:
+        text = lock.read_text(encoding="utf-8")
+        # Any non-comment, non-hash line the pin census cannot
+        # parse is a pip-visible shape this layer cannot see
+        # (options, URL/direct references, editable installs):
+        # refuse it rather than census around it.
+        pin_spans = [m.span() for m in _LOCK_PIN_RE.finditer(text)]
+        offset = 0
+        for line in text.splitlines(keepends=True):
+            stripped = line.strip()
+            start = offset
+            offset += len(line)
+            if not stripped or stripped.startswith("#") or stripped.startswith("--hash"):
+                continue
+            if any(a <= start < b for a, b in pin_spans):
+                continue
+            violations.append(f"{lock.name}: unparsed lock line {stripped[:60]!r}")
     return violations
 
 

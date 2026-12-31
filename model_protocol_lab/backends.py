@@ -945,6 +945,41 @@ def emulate_eos_stop(
     return StopOutcome(True, False, ids, "no_stop_within_cap")
 
 
+def _pin_hub_offline_env() -> None:
+    """Force hub opt-outs and strip hub credentials before import.
+
+    BH25-15 (HF arm): loads are local + ``token=False``, but hub
+    constants freeze at import; pinning first means a future hub-id
+    regression cannot egress with an ambient credential/endpoint.
+    """
+    for name in list(os.environ):
+        if name.upper() in {
+            "HF_TOKEN",
+            "HUGGING_FACE_HUB_TOKEN",
+            "HF_HUB_TOKEN",
+            "HUGGINGFACE_HUB_TOKEN",
+            "HF_OIDC_RESOURCE",
+            "HF_OIDC_ID_TOKEN",
+            "HF_TOKEN_PATH",
+            "HF_ENDPOINT",
+            "HUGGINGFACE_CO_STAGING",
+            "HF_HUB_CACHE",
+            "HUGGINGFACE_HUB_CACHE",
+            "HF_ASSETS_CACHE",
+            "TRANSFORMERS_CACHE",
+        }:
+            del os.environ[name]
+    os.environ.update(
+        {
+            "HF_HUB_OFFLINE": "1",
+            "TRANSFORMERS_OFFLINE": "1",
+            "HF_HUB_DISABLE_TELEMETRY": "1",
+            "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",  # nosec B105 -- env flag
+            "DO_NOT_TRACK": "1",
+        }
+    )
+
+
 class TruncatedPromptBackend:
     """Drop trailing UTF-8 bytes from a rendered prompt before tokenization.
 
@@ -1574,6 +1609,7 @@ class LocalHFBackend:
             if token_model.get("dropout") not in (None, 0, 0.0):
                 raise StackUnavailableError("stochastic_tokenizer_not_supported")
 
+            _pin_hub_offline_env()
             try:
                 import torch
                 from transformers import (  # noqa: E402 -- deferred optional import
@@ -1635,6 +1671,17 @@ class LocalHFBackend:
             declared = declared_specials_from_docs(
                 _config_doc, _map_doc, _added_doc, tokenizer_doc=_tokenizer_doc
             )
+            # BH25-17: this backend's model_type gate admits gpt2
+            # without validate_tokenizer_class, so the GPT2 padding
+            # refusal is mirrored here -- a non-null padding section
+            # with no declared pad_token would make the bare load
+            # invent a pad role serving GPT2 does not have.
+            if (
+                raw_config.get("model_type") == "gpt2"
+                and _tokenizer_doc.get("padding") is not None
+                and declared.roles.get("pad_token") is None
+            ):
+                raise StackUnavailableError("special_tokens_unplumbable")
             declared_roles = declared.roles
             from .render_worker import tokenizer_ctor_kwargs
 

@@ -291,6 +291,7 @@ def tracked_files(repo: Path) -> list[tuple[str, Path]]:
         timeout=30,
         check=True,
         stdout=subprocess.PIPE,
+        env=_scrubbed_child_env(),
     ).stdout
     result = []
     deleted: set[str] | None = None
@@ -310,6 +311,7 @@ def tracked_files(repo: Path) -> list[tuple[str, Path]]:
                     timeout=30,
                     check=True,
                     stdout=subprocess.PIPE,
+                    env=_scrubbed_child_env(),
                 ).stdout
                 deleted = {
                     part.decode("utf-8", "surrogateescape") for part in removed.split(b"\0") if part
@@ -377,14 +379,97 @@ def prepare_mirror(mirror: Path, entries: list[tuple[str, Path]]) -> None:
             stale.unlink()
 
 
-_MODEL_SNAPSHOT_FILES = ("config.json", "modules.json", "model.safetensors", "tokenizer.json")
-_STRIPPED_CREDENTIALS = (
-    "HF_TOKEN",
-    "HUGGING_FACE_HUB_TOKEN",
-    "GITHUB_TOKEN",
-    "GH_TOKEN",
-    "DEEPSOURCE_TOKEN",
-    "OPENAI_API_KEY",
+# Wave-25 egress discipline (BH25-30): one credential/opt-out rule for
+# every child-env builder. Ambient credentials -- exact names, case
+# variants, and generic *_TOKEN/*_API_KEY/*_SECRET shapes -- and
+# ambient redirect variables (hub endpoint/cache/token-path,
+# Playwright download host, daemon supervision) never reach a child;
+# the eight proven opt-outs are forced, never inherited.
+_EGRESS_OPT_OUTS = {
+    "HF_HUB_OFFLINE": "1",
+    "TRANSFORMERS_OFFLINE": "1",
+    "HF_HUB_DISABLE_TELEMETRY": "1",
+    "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",  # nosec B105 -- env flag, not a credential
+    "DO_NOT_TRACK": "1",
+    "LITELLM_LOCAL_MODEL_COST_MAP": "True",
+    "LITELLM_OFFLINE_MODE": "true",
+    "LITELLM_TELEMETRY": "False",
+}
+_CREDENTIAL_NAMES = frozenset(
+    {
+        "ACTIONS_ID_TOKEN_REQUEST_URL",
+        "AWS_ACCESS_KEY_ID",
+        "HF_HUB_TOKEN",
+        "HF_OIDC_ID_TOKEN",
+        "HF_OIDC_RESOURCE",
+        "HUGGINGFACE_HUB_TOKEN",
+    }
+)
+_CREDENTIAL_SUFFIXES = ("_TOKEN", "_API_KEY", "_SECRET", "_PASSWORD", "_PRIVATE_KEY")
+_REDIRECT_NAMES = frozenset(
+    {
+        "COCOINDEX_CODE_DAEMON_SUPERVISED",
+        "COCOINDEX_CODE_DIR",
+        "COCOINDEX_CODE_RUNTIME_DIR",
+        "HF_ASSETS_CACHE",
+        "HF_ENDPOINT",
+        "HF_HOME",
+        "HF_HUB_CACHE",
+        "HF_TOKEN_PATH",
+        "HUGGINGFACE_CO_STAGING",
+        "HUGGINGFACE_HUB_CACHE",
+        "PLAYWRIGHT_BROWSERS_PATH",
+        "PLAYWRIGHT_DOWNLOAD_HOST",
+        "SENTENCE_TRANSFORMERS_HOME",
+        "TRANSFORMERS_CACHE",
+    }
+)
+
+
+def _is_credential_or_redirect(name: str) -> bool:
+    upper = name.upper()
+    return (
+        upper in _CREDENTIAL_NAMES
+        or upper in _REDIRECT_NAMES
+        or upper in _EGRESS_OPT_OUTS
+        or upper.endswith(_CREDENTIAL_SUFFIXES)
+        or "SECRET" in upper
+        or "PASSWORD" in upper
+        or "CREDENTIAL" in upper
+    )
+
+
+def _scrubbed_child_env(*, offline: bool = True) -> dict[str, str]:
+    """Ambient env minus credentials/redirects, opt-outs forced.
+
+    ``offline=False`` is only for the ccc first-download arm: both
+    offline spellings are absent (never ambient-decided) while the
+    other six opt-outs stay forced.
+    """
+    result = {
+        key: value for key, value in os.environ.items() if not _is_credential_or_redirect(key)
+    }
+    result.update(_EGRESS_OPT_OUTS)
+    if not offline:
+        result.pop("HF_HUB_OFFLINE", None)
+        result.pop("TRANSFORMERS_OFFLINE", None)
+    return result
+
+
+# BH25-29: the complete pinned-model snapshot file set (the real
+# snapshot carries 11 files, not the 4 previously checked).
+_MODEL_SNAPSHOT_FILES = (
+    "config.json",
+    "modules.json",
+    "model.safetensors",
+    "tokenizer.json",
+    "config_sentence_transformers.json",
+    "sentence_bert_config.json",
+    "tokenizer_config.json",
+    "vocab.txt",
+    "special_tokens_map.json",
+    "README.md",
+    "1_Pooling/config.json",
 )
 
 
@@ -397,15 +482,28 @@ def _model_snapshot_cached(base: Path) -> bool:
     snapshot is complete, or the first index could never download it;
     a partial snapshot therefore counts as absent.
     """
-    snapshots = base / "hf-cache" / "hub" / f"models--{MODEL.replace('/', '--')}" / "snapshots"
+    hub = base / "hf-cache" / "hub" / f"models--{MODEL.replace('/', '--')}"
+    # BH25-29: hub resolves refs/main, not "any" snapshot; an empty
+    # or partial referenced snapshot is not cached, so offline is
+    # never forced onto a load that cannot succeed (and the
+    # re-download self-heal stays available).
     try:
-        candidates = [entry for entry in snapshots.iterdir() if entry.is_dir()]
+        ref = (hub / "refs" / "main").read_text(encoding="utf-8").strip()
     except OSError:
         return False
-    return any(
-        all((candidate / name).is_file() for name in _MODEL_SNAPSHOT_FILES)
-        for candidate in candidates
-    )
+    if not ref or "/" in ref or "\\" in ref or ref in (".", ".."):
+        return False
+    candidate = hub / "snapshots" / ref
+    if candidate.is_symlink() or not candidate.is_dir():
+        return False
+    for name in _MODEL_SNAPSHOT_FILES:
+        target = candidate / name
+        try:
+            if not target.is_file() or target.stat().st_size <= 0:
+                return False
+        except OSError:
+            return False
+    return True
 
 
 def _environment(base: Path, config: Path, runtime: Path) -> dict[str, str]:
@@ -431,26 +529,19 @@ def _environment(base: Path, config: Path, runtime: Path) -> dict[str, str]:
     index/search egress nothing. Unrelated ambient credentials
     (GitHub/DeepSource/OpenAI) are stripped too (D24-3 lead).
     """
-    result = dict(os.environ)
-    for name in _STRIPPED_CREDENTIALS:
-        result.pop(name, None)
-    # Ambient offline values never decide: unset until cached (first
-    # download stays possible), forced once cached (BH24-23).
-    result.pop("HF_HUB_OFFLINE", None)
-    if _model_snapshot_cached(base):
-        result["HF_HUB_OFFLINE"] = "1"
+    # BH25-20/30: scrub credentials and every ambient redirect
+    # (HF_ENDPOINT/cache overrides/staging/token-path, daemon
+    # supervision) so the snapshot check and the child always agree
+    # on cache and endpoint. Ambient offline values never decide:
+    # both spellings absent until cached (first download stays
+    # possible), both forced once cached (BH24-23).
+    result = _scrubbed_child_env(offline=_model_snapshot_cached(base))
     result.update(
         {
             "COCOINDEX_CODE_DIR": str(config),
             "COCOINDEX_CODE_RUNTIME_DIR": str(runtime),
             "COCOINDEX_DISABLE_USAGE_TRACKING": "1",
-            "DO_NOT_TRACK": "1",
             "HF_HOME": str(base / "hf-cache"),
-            "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",  # nosec B105 -- env flag, not a credential
-            "HF_HUB_DISABLE_TELEMETRY": "1",
-            "LITELLM_LOCAL_MODEL_COST_MAP": "True",
-            "LITELLM_OFFLINE_MODE": "true",
-            "LITELLM_TELEMETRY": "False",
         }
     )
     return result
@@ -471,6 +562,78 @@ def _pinned_settings_text(path: Path, refusal: str) -> str | None:
         return path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise RuntimeError(refusal) from exc
+
+
+def _daemon_env_fingerprint(env: dict[str, str]) -> str:
+    """Digest of the egress-relevant child env a daemon must be born under."""
+    keys = (
+        *_EGRESS_OPT_OUTS,
+        "COCOINDEX_CODE_DIR",
+        "COCOINDEX_CODE_RUNTIME_DIR",
+        "COCOINDEX_DISABLE_USAGE_TRACKING",
+        "HF_HOME",
+    )
+    payload = {key: env.get(key) for key in keys}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def _daemon_socket_identity(runtime: Path) -> list[int] | None:
+    try:
+        stat = (runtime / "daemon.sock").stat()
+    except OSError:
+        return None
+    return [stat.st_ino, stat.st_mtime_ns]
+
+
+def _guard_daemon_env(runtime: Path, env: dict[str, str]) -> None:
+    """Refuse reuse of a daemon not provably born under ``env`` (BH25-28).
+
+    The ccc handshake binds version + settings mtime only, never the
+    environment, so a daemon born outside the wrapper (ambient token,
+    telemetry on, offline unset) would silently serve wrapper calls.
+    The wrapper therefore fingerprints its child env in the runtime
+    dir before a daemon exists and binds the daemon socket's identity
+    after the call that births it. A pre-existing socket with no
+    matching fingerprint/identity refuses (fail closed); the remedy
+    is to let the daemon idle out (1 minute) or remove the stale
+    socket once no daemon is running.
+    """
+    runtime.mkdir(parents=True, exist_ok=True)
+    fingerprint = _daemon_env_fingerprint(env)
+    identity = _daemon_socket_identity(runtime)
+    record_path = runtime / "mpl-env-fingerprint.json"
+    if identity is None:
+        _atomic_json(record_path, {"schema": 1, "env_sha256": fingerprint, "socket": None})
+        return
+    try:
+        recorded = json.loads(record_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        recorded = None
+    if (
+        not isinstance(recorded, dict)
+        or recorded.get("schema") != 1
+        or recorded.get("env_sha256") != fingerprint
+        or recorded.get("socket") != identity
+    ):
+        raise RuntimeError(
+            "existing CocoIndex daemon was not started by this wrapper "
+            "under the hardened environment; refusing to reuse it -- "
+            "wait for its idle timeout or stop it, then retry"
+        )
+
+
+def _record_daemon_env(runtime: Path, env: dict[str, str]) -> None:
+    """Bind the (possibly just-born) daemon socket to ``env``."""
+    identity = _daemon_socket_identity(runtime)
+    if identity is not None:
+        _atomic_json(
+            runtime / "mpl-env-fingerprint.json",
+            {
+                "schema": 1,
+                "env_sha256": _daemon_env_fingerprint(env),
+                "socket": identity,
+            },
+        )
 
 
 def index(base: Path, repo: Path = ROOT) -> None:
@@ -505,9 +668,10 @@ def index(base: Path, repo: Path = ROOT) -> None:
         raise RuntimeError("CocoIndex project settings changed; inspect before indexing")
     project.write_text(PROJECT_SETTINGS, encoding="utf-8")
     runtime.mkdir(parents=True, exist_ok=True)
-    output = _run(
-        [str(command), "index"], cwd=mirror, timeout=3600, env=_environment(base, config, runtime)
-    ).stdout
+    env = _environment(base, config, runtime)
+    _guard_daemon_env(runtime, env)
+    output = _run([str(command), "index"], cwd=mirror, timeout=3600, env=env).stdout
+    _record_daemon_env(runtime, env)
     # Indexed-count binding (BH19-11), grammar pinned to captured
     # real ccc output (0.2.42; see tests/test_cycle291_wave19_fence.py):
     #   Indexing: N files listed | A added, D deleted, R reprocessed,
@@ -748,9 +912,10 @@ def search(base: Path, query: str, limit: int, repo: Path = ROOT, path: str | No
     args = [str(command), "search", "--limit", str(fetch), "--json"]
     if path:
         args += ["--path", path]
-    output = _run(
-        args + [query], cwd=mirror, timeout=180, env=_environment(base, config, runtime)
-    ).stdout
+    env = _environment(base, config, runtime)
+    _guard_daemon_env(runtime, env)
+    output = _run(args + [query], cwd=mirror, timeout=180, env=env).stdout
+    _record_daemon_env(runtime, env)
     hits = _validated_hits(output, allowed, fetch, limit)
     if source_digest(tracked_files(repo)) != current:
         raise RuntimeError(

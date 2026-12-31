@@ -211,9 +211,10 @@ class TestWrapperHashEnforcement(unittest.TestCase):
         calls: list[list[str]] = []
         with tempfile.TemporaryDirectory() as temp:
             home = Path(temp)
-            (home / "browsers" / "chromium-1234").mkdir(parents=True)
-            (home / "browsers" / "chromium_headless_shell-1235").mkdir()
-            (home / "browsers" / "ffmpeg-1011").mkdir()
+            for name in ("chromium-1234", "chromium_headless_shell-1235", "ffmpeg-1011"):
+                (home / "browsers" / name).mkdir(parents=True)
+                # BH25-31: empty revision dirs are not presence.
+                (home / "browsers" / name / "payload").write_text("x", encoding="utf-8")
             directory, expected_python, _identity = crawl_tool.environment_paths(home)
             with (
                 patch.object(crawl_tool.venv, "EnvBuilder") as builder,

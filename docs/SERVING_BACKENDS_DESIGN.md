@@ -454,11 +454,13 @@ Three facts recorded before the build, still load-bearing:
    `VLLM_TARGET_DEVICE=cpu`. Before constructing the engine, it
    requires the requested hardware class and the reported device
    type to be `cpu`, with vLLM reporting `CpuPlatform`.
-2. The adapter pins, before importing vLLM, a six-variable
-   environment block — the five recorded variables
-   (`VLLM_TARGET_DEVICE=cpu`, `VLLM_NO_USAGE_STATS=1`,
+2. The adapter pins, before importing vLLM (and before any
+   transformers/huggingface_hub import, whose constants freeze at
+   import), a nine-variable environment block — the eight recorded
+   variables (`VLLM_TARGET_DEVICE=cpu`, `VLLM_NO_USAGE_STATS=1`,
    `VLLM_DO_NOT_TRACK=1`, `HF_HUB_OFFLINE=1`,
-   `HF_HUB_DISABLE_TELEMETRY=1`) plus
+   `TRANSFORMERS_OFFLINE=1`, `HF_HUB_DISABLE_TELEMETRY=1`,
+   `HF_HUB_DISABLE_IMPLICIT_TOKEN=1`, `DO_NOT_TRACK=1`) plus
    `VLLM_ENABLE_V1_MULTIPROCESSING=0`, which keeps the engine in
    this process so the probe's read-backs describe the engine
    that executes. The pins are set into the process environment,
@@ -494,7 +496,7 @@ engine, which the adapter and the stop predictor now carry:
 
 The identity's config is a closed key set, fixed before the
 build: version strings for the three distributions, a digest of
-the installed `vllm` module path, the platform pair, the six
+the installed `vllm` module path, the platform pair, the nine
 environment pins, the engine read-backs (checkpoint digest,
 seed, eager/singleton/prefix-caching pins, resolved dtype, KV
 sizing and its input, block size, block count), a digest of the

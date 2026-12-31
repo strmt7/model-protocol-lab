@@ -416,7 +416,7 @@ class PortabilityMatrixTests(unittest.TestCase):
             root = Path(tmp) / "second"
             root.mkdir()
             (root / "tokenizer.json").write_text(
-                json.dumps({"model": {"type": "BPE"}}), encoding="utf-8"
+                json.dumps({"added_tokens": [], "model": {"type": "BPE"}}), encoding="utf-8"
             )
             section = portability_matrix(root)
             self.assertEqual(section["status"], "unavailable")

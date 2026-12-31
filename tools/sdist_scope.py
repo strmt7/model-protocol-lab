@@ -147,6 +147,83 @@ def _storage_reason(error: OSError) -> str:
     return "insufficient disk space" if error.errno == errno.ENOSPC else "storage unavailable"
 
 
+# Wave-25 egress discipline (BH25-30): one credential/opt-out rule for
+# every child-env builder. Ambient credentials -- exact names, case
+# variants, and generic *_TOKEN/*_API_KEY/*_SECRET shapes -- and
+# ambient redirect variables (hub endpoint/cache/token-path,
+# Playwright download host, daemon supervision) never reach a child;
+# the eight proven opt-outs are forced, never inherited.
+_EGRESS_OPT_OUTS = {
+    "HF_HUB_OFFLINE": "1",
+    "TRANSFORMERS_OFFLINE": "1",
+    "HF_HUB_DISABLE_TELEMETRY": "1",
+    "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",  # nosec B105 -- env flag, not a credential
+    "DO_NOT_TRACK": "1",
+    "LITELLM_LOCAL_MODEL_COST_MAP": "True",
+    "LITELLM_OFFLINE_MODE": "true",
+    "LITELLM_TELEMETRY": "False",
+}
+_CREDENTIAL_NAMES = frozenset(
+    {
+        "ACTIONS_ID_TOKEN_REQUEST_URL",
+        "AWS_ACCESS_KEY_ID",
+        "HF_HUB_TOKEN",
+        "HF_OIDC_ID_TOKEN",
+        "HF_OIDC_RESOURCE",
+        "HUGGINGFACE_HUB_TOKEN",
+    }
+)
+_CREDENTIAL_SUFFIXES = ("_TOKEN", "_API_KEY", "_SECRET", "_PASSWORD", "_PRIVATE_KEY")
+_REDIRECT_NAMES = frozenset(
+    {
+        "COCOINDEX_CODE_DAEMON_SUPERVISED",
+        "COCOINDEX_CODE_DIR",
+        "COCOINDEX_CODE_RUNTIME_DIR",
+        "HF_ASSETS_CACHE",
+        "HF_ENDPOINT",
+        "HF_HOME",
+        "HF_HUB_CACHE",
+        "HF_TOKEN_PATH",
+        "HUGGINGFACE_CO_STAGING",
+        "HUGGINGFACE_HUB_CACHE",
+        "PLAYWRIGHT_BROWSERS_PATH",
+        "PLAYWRIGHT_DOWNLOAD_HOST",
+        "SENTENCE_TRANSFORMERS_HOME",
+        "TRANSFORMERS_CACHE",
+    }
+)
+
+
+def _is_credential_or_redirect(name: str) -> bool:
+    upper = name.upper()
+    return (
+        upper in _CREDENTIAL_NAMES
+        or upper in _REDIRECT_NAMES
+        or upper in _EGRESS_OPT_OUTS
+        or upper.endswith(_CREDENTIAL_SUFFIXES)
+        or "SECRET" in upper
+        or "PASSWORD" in upper
+        or "CREDENTIAL" in upper
+    )
+
+
+def _scrubbed_child_env(*, offline: bool = True) -> dict[str, str]:
+    """Ambient env minus credentials/redirects, opt-outs forced.
+
+    ``offline=False`` is only for the ccc first-download arm: both
+    offline spellings are absent (never ambient-decided) while the
+    other six opt-outs stay forced.
+    """
+    result = {
+        key: value for key, value in os.environ.items() if not _is_credential_or_redirect(key)
+    }
+    result.update(_EGRESS_OPT_OUTS)
+    if not offline:
+        result.pop("HF_HUB_OFFLINE", None)
+        result.pop("TRANSFORMERS_OFFLINE", None)
+    return result
+
+
 def _clean_env(tmp: Path) -> dict[str, str]:
     """The only environment the sdist-scope subprocesses may see.
 
@@ -160,8 +237,6 @@ def _clean_env(tmp: Path) -> dict[str, str]:
     env: dict[str, str] = {}
     passthrough = (
         "PATH",
-        "HOME",
-        "USERPROFILE",
         "SystemRoot",
         "windir",
         "http_proxy",
@@ -182,6 +257,16 @@ def _clean_env(tmp: Path) -> dict[str, str]:
     env["TMPDIR"] = str(tmp)
     env["TEMP"] = str(tmp)
     env["TMP"] = str(tmp)
+    # BH25-14: HOME is isolated inside the work dir so shipped test
+    # code cannot read an operator token file (~/.cache/huggingface/
+    # token), and the eight opt-outs are forced -- the dev-hf closure
+    # installed and run under this env must not egress or telemeter.
+    home = tmp / "home"
+    with suppress(OSError):
+        home.mkdir(parents=True, exist_ok=True)
+    env["HOME"] = str(home)
+    env["USERPROFILE"] = str(home)
+    env.update(_EGRESS_OPT_OUTS)
     env["PYTHONNOUSERSITE"] = "1"
     env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
     return env

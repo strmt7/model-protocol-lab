@@ -483,7 +483,7 @@ class DoctorCancelTests(unittest.TestCase):
             (root / "tokenizer_config.json").write_text(
                 json.dumps({"chat_template": "{{ messages }}"}), encoding="utf-8"
             )
-            (root / "tokenizer.json").write_text("{}", encoding="utf-8")
+            (root / "tokenizer.json").write_text('{"added_tokens": []}', encoding="utf-8")
             with mock.patch.object(doctor, "RenderSession", FakeSession):
                 out = doctor.template_conformance(root, _formats(), _cases(), cancel=cancel)
         self.assertEqual(out, {"status": "unavailable", "detail": "cancelled", "diffs": []})

@@ -101,6 +101,83 @@ def environment_paths(home: Path) -> tuple[Path, Path, str]:
     return directory, python, identity
 
 
+# Wave-25 egress discipline (BH25-30): one credential/opt-out rule for
+# every child-env builder. Ambient credentials -- exact names, case
+# variants, and generic *_TOKEN/*_API_KEY/*_SECRET shapes -- and
+# ambient redirect variables (hub endpoint/cache/token-path,
+# Playwright download host, daemon supervision) never reach a child;
+# the eight proven opt-outs are forced, never inherited.
+_EGRESS_OPT_OUTS = {
+    "HF_HUB_OFFLINE": "1",
+    "TRANSFORMERS_OFFLINE": "1",
+    "HF_HUB_DISABLE_TELEMETRY": "1",
+    "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",  # nosec B105 -- env flag, not a credential
+    "DO_NOT_TRACK": "1",
+    "LITELLM_LOCAL_MODEL_COST_MAP": "True",
+    "LITELLM_OFFLINE_MODE": "true",
+    "LITELLM_TELEMETRY": "False",
+}
+_CREDENTIAL_NAMES = frozenset(
+    {
+        "ACTIONS_ID_TOKEN_REQUEST_URL",
+        "AWS_ACCESS_KEY_ID",
+        "HF_HUB_TOKEN",
+        "HF_OIDC_ID_TOKEN",
+        "HF_OIDC_RESOURCE",
+        "HUGGINGFACE_HUB_TOKEN",
+    }
+)
+_CREDENTIAL_SUFFIXES = ("_TOKEN", "_API_KEY", "_SECRET", "_PASSWORD", "_PRIVATE_KEY")
+_REDIRECT_NAMES = frozenset(
+    {
+        "COCOINDEX_CODE_DAEMON_SUPERVISED",
+        "COCOINDEX_CODE_DIR",
+        "COCOINDEX_CODE_RUNTIME_DIR",
+        "HF_ASSETS_CACHE",
+        "HF_ENDPOINT",
+        "HF_HOME",
+        "HF_HUB_CACHE",
+        "HF_TOKEN_PATH",
+        "HUGGINGFACE_CO_STAGING",
+        "HUGGINGFACE_HUB_CACHE",
+        "PLAYWRIGHT_BROWSERS_PATH",
+        "PLAYWRIGHT_DOWNLOAD_HOST",
+        "SENTENCE_TRANSFORMERS_HOME",
+        "TRANSFORMERS_CACHE",
+    }
+)
+
+
+def _is_credential_or_redirect(name: str) -> bool:
+    upper = name.upper()
+    return (
+        upper in _CREDENTIAL_NAMES
+        or upper in _REDIRECT_NAMES
+        or upper in _EGRESS_OPT_OUTS
+        or upper.endswith(_CREDENTIAL_SUFFIXES)
+        or "SECRET" in upper
+        or "PASSWORD" in upper
+        or "CREDENTIAL" in upper
+    )
+
+
+def _scrubbed_child_env(*, offline: bool = True) -> dict[str, str]:
+    """Ambient env minus credentials/redirects, opt-outs forced.
+
+    ``offline=False`` is only for the ccc first-download arm: both
+    offline spellings are absent (never ambient-decided) while the
+    other six opt-outs stay forced.
+    """
+    result = {
+        key: value for key, value in os.environ.items() if not _is_credential_or_redirect(key)
+    }
+    result.update(_EGRESS_OPT_OUTS)
+    if not offline:
+        result.pop("HF_HUB_OFFLINE", None)
+        result.pop("TRANSFORMERS_OFFLINE", None)
+    return result
+
+
 def tool_environment(home: Path) -> dict[str, str]:
     """Return the child process environment for crawler cache root ``home``.
 
@@ -119,29 +196,15 @@ def tool_environment(home: Path) -> dict[str, str]:
     than inherited: nothing in this closure needs one, and the hub
     is forced offline since no model download is legitimate here.
     """
-    env = dict(os.environ)
-    for name in (
-        "HF_TOKEN",
-        "HUGGING_FACE_HUB_TOKEN",
-        "GITHUB_TOKEN",
-        "GH_TOKEN",
-        "DEEPSOURCE_TOKEN",
-        "OPENAI_API_KEY",
-    ):
-        env.pop(name, None)
+    # BH25-20/30: scrub credentials and redirects (including
+    # PLAYWRIGHT_DOWNLOAD_HOST, so browser archives cannot come from
+    # an ambient host) and force the eight opt-outs.
+    env = _scrubbed_child_env()
     env.update(
         PLAYWRIGHT_BROWSERS_PATH=str(home / "browsers"),
         CRAWL4_AI_BASE_DIRECTORY=str(home / "data"),
         PYTHONUTF8="1",
         PYTHONNOUSERSITE="1",
-        DO_NOT_TRACK="1",
-        LITELLM_LOCAL_MODEL_COST_MAP="True",
-        LITELLM_OFFLINE_MODE="true",
-        LITELLM_TELEMETRY="False",
-        HF_HUB_DISABLE_IMPLICIT_TOKEN="1",  # noqa: S106 -- env flag, not a credential  # nosec B106 -- env flag name, not a credential
-        HF_HUB_DISABLE_TELEMETRY="1",
-        HF_HUB_OFFLINE="1",
-        TRANSFORMERS_OFFLINE="1",
         TOKENIZERS_PARALLELISM="false",
     )
     return env
@@ -203,21 +266,56 @@ def verify_versions(python: Path, env: dict[str, str]) -> None:
         )
 
 
-def _chromium_revision(browsers_json: str, name: str = "chromium") -> str:
+def _playwright_platform_key() -> str:
+    """The browsers.json revisionOverrides key for this host, if known."""
+    if sys.platform == "darwin":
+        major = platform.mac_ver()[0].split(".")[0]
+        if major.isdigit():
+            suffix = "-arm64" if platform.machine() == "arm64" else ""
+            return f"mac{major}{suffix}"
+    return sys.platform
+
+
+def _chromium_revision(
+    browsers_json: str, name: str = "chromium", *, platform_key: str | None = None
+) -> str:
     """Read the numeric revision for ``name`` from ``browsers_json``.
 
-    Raise RuntimeError when the requested browser has no usable revision.
+    Raise RuntimeError when the requested browser has no usable
+    revision. BH25-31: duplicate entries, leading-zero/oversized
+    revisions and non-JSON input refuse instead of silently picking
+    the first entry; a ``revisionOverrides`` entry for this platform
+    wins over the base revision (that is the directory Playwright
+    actually installs, e.g. ffmpeg-1010 on mac12).
     """
-    document = json.loads(browsers_json)
+    try:
+        document = json.loads(browsers_json)
+    except ValueError as exc:
+        raise RuntimeError("browsers.json is not valid JSON") from exc
     browsers = document.get("browsers") if isinstance(document, dict) else None
     if not isinstance(browsers, list):
         raise RuntimeError("browsers.json does not contain a browser list")
-    for browser in browsers:
-        if isinstance(browser, dict) and browser.get("name") == name:
-            revision = str(browser.get("revision", ""))
-            if revision.isascii() and revision.isdigit():
-                return revision
-    raise RuntimeError(f"browsers.json does not pin a {name} revision")
+    matches = [
+        browser for browser in browsers if isinstance(browser, dict) and browser.get("name") == name
+    ]
+    if len(matches) != 1:
+        raise RuntimeError(f"browsers.json does not pin exactly one {name} revision")
+    browser = matches[0]
+    overrides = browser.get("revisionOverrides")
+    revision = browser.get("revision", "")
+    if isinstance(overrides, dict):
+        key = _playwright_platform_key() if platform_key is None else platform_key
+        if key in overrides:
+            revision = overrides[key]
+    revision = str(revision)
+    if (
+        not revision.isascii()
+        or not revision.isdigit()
+        or len(revision) > 10
+        or (len(revision) > 1 and revision.startswith("0"))
+    ):
+        raise RuntimeError(f"browsers.json does not pin a usable {name} revision")
+    return revision
 
 
 def _pinned_chromium_revisions(python: Path, env: dict[str, str]) -> tuple[str, str, str]:
@@ -258,10 +356,18 @@ def _pinned_chromium_revisions(python: Path, env: dict[str, str]) -> tuple[str, 
 def _browser_revisions_present(env: dict[str, str], chromium: str, shell: str, ffmpeg: str) -> bool:
     """Check chromium, shell and ffmpeg revisions in the browser cache from ``env``."""
     browsers = Path(env["PLAYWRIGHT_BROWSERS_PATH"])
+
+    def _populated(directory: Path) -> bool:
+        # BH25-31: an empty directory is not an installed browser.
+        try:
+            return directory.is_dir() and any(entry.is_file() for entry in directory.rglob("*"))
+        except OSError:
+            return False
+
     return (
-        (browsers / f"chromium-{chromium}").is_dir()
-        and (browsers / f"chromium_headless_shell-{shell}").is_dir()
-        and (browsers / f"ffmpeg-{ffmpeg}").is_dir()
+        _populated(browsers / f"chromium-{chromium}")
+        and _populated(browsers / f"chromium_headless_shell-{shell}")
+        and _populated(browsers / f"ffmpeg-{ffmpeg}")
     )
 
 
@@ -293,16 +399,21 @@ def _can_reuse_install(receipt: Path, python: Path, identity: str, env: dict[str
             recorded.get("schema") != 1
             or recorded.get("version") != VERSION
             or recorded.get("lock_sha256") != identity
+            # BH25-31: the recorded platform must match this host;
+            # a receipt from another platform proves nothing here.
+            or recorded.get("platform") != platform.system()
         ):
             return False
         verify_versions(python, env)
         chromium, shell, ffmpeg = _pinned_chromium_revisions(python, env)
     except (FileNotFoundError, ValueError, RuntimeError, subprocess.SubprocessError):
         return False
+    # BH25-31: all three revisions must be recorded and match; an
+    # old receipt missing shell/ffmpeg is not reusable.
     return (
         recorded.get("chromium_revision") == chromium
-        and recorded.get("chromium_headless_shell_revision", shell) == shell
-        and recorded.get("ffmpeg_revision", ffmpeg) == ffmpeg
+        and recorded.get("chromium_headless_shell_revision") == shell
+        and recorded.get("ffmpeg_revision") == ffmpeg
         and _browser_revisions_present(env, chromium, shell, ffmpeg)
     )
 

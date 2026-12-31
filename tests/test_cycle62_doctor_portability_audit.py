@@ -475,6 +475,10 @@ def _oracle_matrix(
     raw_encode: Callable[[str], Any],
 ) -> dict[str, Any]:
     """Independent re-statement of ``doctor.portability_matrix``'s ok-path."""
+    # BH25-21: an absent added_tokens key is unservable, refused
+    # before construction with the fixed detail.
+    if "added_tokens" not in doc:
+        return _oracle_unavailable(second_checkpoint, "special_tokens_unplumbable")
     registered = _oracle_secondary_registered(doc, attrs, convert)
 
     def encode(text: str) -> tuple[int, ...]:
@@ -645,7 +649,7 @@ class DoctorPortabilityAuditTests(unittest.TestCase):
         sys.modules["transformers"] = module
         # check_dirs fixture
         base = self.tmp_path / "check"
-        good = _write_ckpt(base / "ref_ok", {})
+        good = _write_ckpt(base / "ref_ok", {"added_tokens": []})
         nofile = base / "ref_nofile"
         nofile.mkdir(parents=True)
         bad = _write_ckpt(base / "ref_bad", {})
@@ -968,7 +972,7 @@ class DoctorPortabilityAuditTests(unittest.TestCase):
     def test_matrix_construct_raises(self):
         """Test matrix construct raises."""
         target = self.tmp_path / "matrix" / "boom"
-        _write_ckpt(target, {})
+        _write_ckpt(target, {"added_tokens": []})
         _register(self.fake_transformers, target, FakeSpec(construct_error=RuntimeError("boom")))
         report = portability_matrix(target)
         _assert_unavailable_shape(report, "tokenizer_load_failed")
@@ -976,7 +980,7 @@ class DoctorPortabilityAuditTests(unittest.TestCase):
     def test_matrix_construct_raises_allowlisted_code(self):
         """Test matrix construct raises allowlisted code."""
         target = self.tmp_path / "matrix" / "boom2"
-        _write_ckpt(target, {})
+        _write_ckpt(target, {"added_tokens": []})
         _register(
             self.fake_transformers,
             target,
@@ -1178,7 +1182,7 @@ class DoctorPortabilityAuditTests(unittest.TestCase):
         report = _run_matrix(
             self.fake_transformers,
             target,
-            {},
+            {"added_tokens": []},
             FakeSpec(encode=lambda text: (), attrs={}),
         )
         assert report["status"] == "ok"

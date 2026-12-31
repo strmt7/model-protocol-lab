@@ -338,6 +338,12 @@ def _expected_requires(project: dict[str, object]) -> list[tuple[object, ...]] |
     if optional is not None and not isinstance(optional, dict):
         return None
     if isinstance(optional, dict):
+        # BH25-26: extras differing only by case/separator
+        # normalize to one Provides-Extra; the duplicate
+        # declaration is refused, not double-bound.
+        normalized = [_normalize_name(str(extra)) for extra in optional]
+        if len(normalized) != len(set(normalized)):
+            return None
         for extra, requirements in optional.items():
             declared = _string_list(requirements)
             if declared is None:
@@ -347,6 +353,10 @@ def _expected_requires(project: dict[str, object]) -> list[tuple[object, ...]] |
                 if canonical is None:
                     return None
                 expected.append(canonical)
+    # BH25-26: a duplicated dependency declaration binds to a
+    # duplicated Requires-Dist; refuse the declaration shape.
+    if len({repr(item) for item in expected}) != len(expected):
+        return None
     return sorted(expected, key=repr)
 
 
@@ -368,7 +378,9 @@ def _expected_entry_points(
             return None
         values: dict[str, str] = {}
         for name, target in table.items():
-            if not isinstance(target, str):
+            # BH25-26: an empty name/target binds literally to an
+            # empty entry point no backend emits; refuse.
+            if not isinstance(target, str) or not str(name).strip() or not target.strip():
                 return None
             values[str(name)] = _entry_value(target)
         return values
@@ -378,7 +390,7 @@ def _expected_entry_points(
         if table is None:
             continue
         values = table_values(table)
-        if values is None:
+        if values is None or section in sections:
             return None
         sections[section] = values
     groups = project.get("entry-points")
@@ -387,7 +399,11 @@ def _expected_entry_points(
     if isinstance(groups, dict):
         for group, table in groups.items():
             values = table_values(table)
-            if values is None:
+            # BH25-26: a [project.entry-points] group colliding
+            # with scripts/gui-scripts (or a repeated group)
+            # overwrote the earlier section, silently dropping
+            # the declared scripts from the census.
+            if values is None or str(group) in sections or not str(group).strip():
                 return None
             sections[str(group)] = values
     return sections
@@ -476,6 +492,12 @@ def _people_values(project: dict[str, object], key: str) -> tuple[list[str], lis
         if name is not None and not isinstance(name, str):
             return None
         if email is not None and not isinstance(email, str):
+            return None
+        # BH25-26: a comma/angle bracket in a name or email makes
+        # the joined header parse as a different people list.
+        if name is not None and any(char in name for char in ",<>\n\r"):
+            return None
+        if email is not None and any(char in email for char in ",<> \t\n\r"):
             return None
         if email:
             emails.append(formataddr((name or "", email)))
@@ -590,12 +612,33 @@ def _metadata_findings(
     description = project.get("description")
     bind(
         "summary",
-        [description] if isinstance(description, str) else [] if description is None else None,
+        # BH25-26: an empty description binds to an empty
+        # Summary header; refuse the declaration shape.
+        [description]
+        if isinstance(description, str) and description.strip()
+        else []
+        if description is None
+        else None,
     )
     license_declared = project.get("license")
     if isinstance(license_declared, str):
-        bind("license-expression", [license_declared])
-        bind("license", [])
+        # BH25-26: a string license is an SPDX expression
+        # (PEP 639); a non-SPDX string bound literally to
+        # License-Expression. The identifier table lives with
+        # the SBOM derivation; import it lazily (this module is
+        # also runnable standalone from tools/).
+        _spdx_check = None
+        for _module_name in ("tools.artifact_manifest", "artifact_manifest"):
+            try:
+                import importlib
+
+                _spdx_check = importlib.import_module(_module_name)._is_spdx_expression
+                break
+            except ImportError:
+                continue
+        spdx = _spdx_check is not None and _spdx_check(license_declared)
+        bind("license-expression", [license_declared] if spdx else None)
+        bind("license", [] if spdx else None)
     elif license_declared is None:
         bind("license-expression", [])
         bind("license", [])
@@ -610,18 +653,33 @@ def _metadata_findings(
     urls = project.get("urls")
     bind(
         "project-url",
+        # BH25-26: a comma-bearing or empty url label makes the
+        # Project-URL header parse at the wrong comma.
         [f"{key}, {value}" for key, value in urls.items()]
-        if isinstance(urls, dict) and all(isinstance(v, str) for v in urls.values())
+        if isinstance(urls, dict)
+        and all(isinstance(v, str) and v.strip() for v in urls.values())
+        and all(str(key).strip() and "," not in str(key) for key in urls)
         else []
         if urls is None
         else None,
     )
     keywords = _string_list(project.get("keywords"))
+    if keywords is not None and (
+        any(not keyword.strip() or "," in keyword for keyword in keywords)
+        or len(set(keywords)) != len(keywords)
+    ):
+        keywords = None  # BH25-26: empty/duplicate/comma keyword
     bind(
         "keywords",
         [",".join(keywords)] if keywords else [] if keywords is not None else None,
     )
-    bind("classifier", _string_list(project.get("classifiers")))
+    classifiers = _string_list(project.get("classifiers"))
+    if classifiers is not None and (
+        any(not classifier.strip() for classifier in classifiers)
+        or len(set(classifiers)) != len(classifiers)
+    ):
+        classifiers = None  # BH25-26: empty/duplicate classifier
+    bind("classifier", classifiers)
     requires_python = project.get("requires-python")
     actual_python = _field_values(fields, "requires-python")
     expected["requires-python"] = actual_python  # value-bound just below
@@ -657,6 +715,17 @@ def _metadata_findings(
             readme_name = file_value if isinstance(file_value, str) else None
             readme_text = text_value if isinstance(text_value, str) else None
             content_type = type_value if isinstance(type_value, str) else None
+    # BH25-26: the readme path must stay inside the source tree;
+    # an absolute or traversing path made the census read (and
+    # bind the artifact body to) a file outside the source.
+    if readme_name is not None and (
+        not readme_name.strip()
+        or Path(readme_name).is_absolute()
+        or ".." in Path(readme_name).parts
+        or "\\" in readme_name
+    ):
+        readme_malformed = True
+        readme_name = None
     if readme_name and content_type is None:
         content_type = _README_CONTENT_TYPES.get(Path(readme_name).suffix.lower())
     bind(
@@ -671,6 +740,8 @@ def _metadata_findings(
         if optional is None
         else None
     )
+    if expected_extras is not None and len(set(expected_extras)) != len(expected_extras):
+        expected_extras = None  # BH25-26: duplicate normalized extra
     bind("provides-extra", expected_extras)
     expected_requires = _expected_requires(project)
     actual_requires = [_canonical_requirement(v) for v in _field_values(fields, "requires-dist")]
@@ -688,7 +759,10 @@ def _metadata_findings(
         )
     if readme_name:
         try:
-            expected_body = (source / readme_name).read_text(encoding="utf-8")
+            resolved = (source / readme_name).resolve()
+            if not resolved.is_relative_to(source.resolve()):
+                raise OSError("readme escapes the source tree")
+            expected_body = resolved.read_text(encoding="utf-8")
         except (OSError, UnicodeError):
             expected_body = None
         if expected_body is None or body != expected_body:
@@ -1416,15 +1490,15 @@ def _tar_numeric(field: bytes) -> int | None:
     """
     if not field or field[0] & 0x80:
         return None
-    text = field.rstrip(b"\0 ")
-    if not text:
+    # BH25-24: the producer spelling is exact -- zero-padded
+    # octal filling the field, one NUL terminator, or the
+    # all-NUL device field. Space spellings (including the
+    # all-spaces uid that read as 0) are a free spelling channel.
+    if not any(field):
         return 0  # producer writes all-NUL device fields
-    if any(byte not in b"01234567" for byte in text):
+    if not field.endswith(b"\0") or any(byte not in b"01234567" for byte in field[:-1]):
         return None
-    # Everything after the digits must be terminator padding.
-    if field[len(text) :].strip(b"\0 "):
-        return None
-    return int(text, 8)
+    return int(field[:-1], 8)
 
 
 def _pax_records(data: bytes) -> tuple[dict[str, str] | None, str | None]:
@@ -1448,6 +1522,11 @@ def _pax_records(data: bytes) -> tuple[dict[str, str] | None, str | None]:
             length = int(data[offset:space])
         except ValueError:
             return None, "tar pax header record is malformed"
+        # BH25-24: the record-length spelling is canonical
+        # decimal; ``015``/``+15`` parse through int() but are
+        # not producer bytes.
+        if data[offset:space] != str(length).encode():
+            return None, "tar pax header record length is not canonical"
         record = data[offset : offset + length]
         if length < space - offset + 2 or len(record) != length or not record.endswith(b"\n"):
             return None, "tar pax header record is malformed"
@@ -1518,7 +1597,33 @@ def _pax_member_problem(
     linkname to 100 bytes, uname/gname to 32), so the header must
     carry exactly that truncation of the pax value -- neither
     field is a free payload channel beside the other.
+
+    BH25-24: a pax header the producer would not emit is refused
+    outright -- empty, hdrcharset with no non-ASCII value to
+    describe, or a record whose value fits the ustar field it
+    shadows (short path/uname, in-range size/uid/gid, integral
+    mtime). Redundancy is judged here, against the member, not
+    in ``_pax_problem`` where no member is known.
     """
+    if not records:
+        return "tar pax header is empty"
+    if "hdrcharset" in records and all(
+        value.isascii() for key, value in records.items() if key != "hdrcharset"
+    ):
+        return "tar pax hdrcharset describes no non-ascii value"
+    for key in ("path", "linkpath"):
+        if key in records:
+            encoded = records[key].encode("utf-8")
+            if len(encoded) <= 100 and records[key].isascii():
+                return f"tar pax {key} fits the header field it shadows"
+    for key in ("uname", "gname"):
+        if key in records and len(records[key].encode("utf-8")) <= 32 and records[key].isascii():
+            return f"tar pax {key} fits the header field it shadows"
+    for key, ceiling in (("size", 8**11), ("uid", 8**7), ("gid", 8**7)):
+        if key in records and int(records[key]) < ceiling:
+            return f"tar pax {key} fits the header field it shadows"
+    if "mtime" in records and "." not in records["mtime"] and int(records["mtime"]) < 8**11:
+        return "tar pax mtime fits the header field it shadows"
     if "path" in records:
         encoded = records["path"].encode("utf-8")
         if block[0:100].split(b"\0", 1)[0] != encoded[:100]:
@@ -1571,12 +1676,13 @@ def _tar_trailing_findings(sdist: Path, decompressor: Any) -> list[str]:
     member_remaining = 0
     pax_capture: bytearray | None = None
     pax_header_name: bytes = b""
+    pax_own_problem: str | None = None
     pending_pax: dict[str, str] | None = None
     zero_blocks = 0
 
     def feed(chunk: bytes) -> str | None:
         nonlocal total, state, data_remaining, member_remaining, pax_capture, zero_blocks
-        nonlocal pax_header_name, pending_pax
+        nonlocal pax_header_name, pax_own_problem, pending_pax
         total += len(chunk)
         if total > ceiling:
             return "decompressed tar exceeds the container ceiling"
@@ -1606,6 +1712,8 @@ def _tar_trailing_findings(sdist: Path, decompressor: Any) -> list[str]:
                             return "tar pax header name is not the producer spelling"
                         if pending_pax is not None:
                             return "tar member carries two pax headers"
+                        if pax_own_problem is not None:
+                            return pax_own_problem
                         pending_pax = records
                 continue
             if not any(block):
@@ -1616,18 +1724,11 @@ def _tar_trailing_findings(sdist: Path, decompressor: Any) -> list[str]:
                 continue
             if state == "eof":
                 return "carries a second tar archive or garbage after the tar EOF blocks"
-            stored = block[148:156].split(b"\0", 1)[0].strip()
-            try:
-                checksum = int(stored, 8) if stored else -1
-            except ValueError:
-                checksum = -1
             computed = sum(block[:148]) + 8 * 0x20 + sum(block[156:])
-            signed = (
-                sum(b if b < 128 else b - 256 for b in block[:148])
-                + 8 * 0x20
-                + sum(b if b < 128 else b - 256 for b in block[156:])
-            )
-            if checksum not in (computed, signed):
+            # BH25-24: the checksum field spelling is the
+            # producer's exact ``%06o\0 `` -- a payload byte after
+            # the NUL or a leading space verified before.
+            if block[148:156] != b"%06o\0 " % computed:
                 return "tar header checksum does not verify"
             if block[257:265] != b"ustar\0" + b"00":
                 return "tar header magic is not the producer ustar magic"
@@ -1681,6 +1782,21 @@ def _tar_trailing_findings(sdist: Path, decompressor: Any) -> list[str]:
                 if problem is not None:
                     return problem
             if typeflag == b"x":
+                # BH25-24: the pax header's own header fields are
+                # the producer's fixed zeros/empties (measured
+                # from tarfile's PAX_FORMAT writer); mode/uname
+                # payload on the @PaxHeader member itself was
+                # unbound while the following member was judged.
+                if (
+                    numerics["mode"]
+                    or numerics["uid"]
+                    or numerics["gid"]
+                    or numerics["mtime"]
+                    or any(block[265:297].split(b"\0", 1)[0])
+                    or any(block[297:329].split(b"\0", 1)[0])
+                    or any(block[345:500].split(b"\0", 1)[0])
+                ):
+                    pax_own_problem = "tar pax header own fields are not the producer zeros"
                 pax_header_name = block[0:100].split(b"\0", 1)[0]
                 if member_size > 1024 * 1024:
                     return "tar pax header exceeds the pax ceiling"
@@ -1694,6 +1810,8 @@ def _tar_trailing_findings(sdist: Path, decompressor: Any) -> list[str]:
                         return "tar pax header name is not the producer spelling"
                     if pending_pax is not None:
                         return "tar member carries two pax headers"
+                    if pax_own_problem is not None:
+                        return pax_own_problem
                     pending_pax = records
             member_remaining = member_size
             data_remaining = ((member_size + 511) // 512) * 512

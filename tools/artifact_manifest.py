@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import hashlib
 import json
 import os
@@ -784,59 +785,75 @@ def _marker_eval(marker: str, extras: frozenset[str]) -> bool:
             found = value in actual if flipped else actual in value
             return found if operator == "in" else not found
         if var in ("python_version", "python_full_version"):
-            # BH24-19: packaging semantics, not digit-filtering. A
-            # flipped prefix/compatible literal never matches; a
-            # non-digit version literal matches nothing (== False,
-            # != True, ordering False); ~= needs a two-segment
-            # version on the value side or it is undefined.
-            if flipped and value.endswith(".*"):
-                return False
-            if flipped and operator == "~=" and len(value.split(".")) < 2:
-                return False
-            if operator == "~=" and (
-                len(value.split(".")) < 2 or not all(part.isdigit() for part in value.split("."))
-            ):
-                raise ManifestFailure(f"undefined marker comparison: {var} ~= {value!r}")
-            left_raw = tuple(int(p) for p in actual.split("."))
+            # BH24-19/BH25-25: packaging semantics, measured
+            # differentially. The comparison is a specifier test
+            # whose candidate/specifier sides follow the written
+            # operand order: a flipped ``==``/``~=`` swaps them
+            # (``"3.12+local" == python_version`` matches, the
+            # normal order does not; ``"3.11" ~= python_version``
+            # does not), epoch/pre/local literals parse as
+            # versions, and ``python_full_version ~= "3.11"``
+            # keeps the compatible-release prefix at the
+            # specifier's width. A flipped prefix literal never
+            # matches; an unparsable literal matches nothing
+            # (normal ``!=`` True, flipped ``!=`` False, ordering
+            # False); ``~=`` needs a two-segment specifier or it
+            # is undefined. Ordering operators arrive already
+            # direction-normalised by the flipped-operand swap.
+            if operator == "===":
+                return actual == value
+            if any(len(part) > 18 for part in re.findall(r"[0-9]+", value)):
+                raise ManifestFailure(f"marker version literal too wide: {value[:40]!r}")
             if value.endswith(".*"):
-                if operator not in ("==", "!="):
+                if flipped or operator not in ("==", "!="):
                     return False
-                parts = value.removesuffix(".*").split(".")
-                if not parts or not all(part.isdigit() for part in parts):
+                if _version_key(value.removesuffix(".*")) is None:
                     return operator == "!="
-                right_raw = tuple(int(p) for p in parts)
-                # BH23-19: prefix on the unpadded tuples, so
-                # python_version == "3.*" matches 3.12.
-                matched = left_raw[: len(right_raw)] == right_raw
+                return _version_satisfies(actual, ((operator, value),))
+            if _version_key(value) is None:
+                if operator == "~=" and not flipped:
+                    raise ManifestFailure(f"undefined marker comparison: {var} ~= {value!r}")
+                return operator == "!=" and not flipped
+            if operator == "~=":
+                candidate, specifier = (value, actual) if flipped else (actual, value)
+                segments = specifier.split("!")[-1].split("+")[0]
+                release = re.split(r"(?:a|b|c|rc|alpha|beta|pre|preview|\.post|\.dev)", segments)[0]
+                if len(release.split(".")) < 2:
+                    if flipped:
+                        return False
+                    raise ManifestFailure(f"undefined marker comparison: {var} ~= {value!r}")
+                return _version_satisfies(candidate, (("~=", specifier),))
+            if operator in ("==", "!=") and flipped:
+                matched = _version_satisfies(value, (("==", actual),))
                 return matched if operator == "==" else not matched
-            if not all(part.isdigit() for part in value.split(".")):
-                return operator == "!="
-            right_raw = tuple(int(p) for p in value.split("."))
-            width = max(len(left_raw), len(right_raw))
-            left = left_raw + (0,) * (width - len(left_raw))
-            right = right_raw + (0,) * (width - len(right_raw))
-            ops = {
-                "==": left == right,
-                "!=": left != right,
-                "<": left < right,
-                "<=": left <= right,
-                ">": left > right,
-                ">=": left >= right,
-                "~=": left >= right
-                and left[: max(1, len(right) - 1)] == right[: max(1, len(right) - 1)],
-            }
-            if operator not in ops:
+            if operator not in ("==", "!=", "<", "<=", ">", ">="):
                 raise ManifestFailure(f"unsupported marker operator: {operator}")
-            return ops[operator]
-        if operator == "~=":
-            raise ManifestFailure(f"undefined marker comparison: {var} ~= {value!r}")
+            if operator in ("<", "<=", ">", ">="):
+                # Ordering is a specifier test in written operand
+                # order (BH25-25): ``"3.12a1" < python_version``
+                # is the prerelease-boundary exclusion, and a
+                # local segment on the specifier side never
+                # matches an ordering comparison.
+                written = (
+                    {"<": ">", "<=": ">=", ">": "<", ">=": "<="}[operator] if flipped else operator
+                )
+                candidate, specifier = (value, actual) if flipped else (actual, value)
+                if "+" in specifier:
+                    return False
+                return _version_satisfies(candidate, ((written, specifier),))
+            return _version_satisfies(actual, ((operator, value),))
+        # BH25-25: string variables have no ordering in packaging
+        # -- an ordering comparison is False except the equality
+        # arm of <=/>=, never lexicographic (over-inclusion).
+        if operator in ("~=", "==="):
+            raise ManifestFailure(f"undefined marker comparison: {var} {operator} {value!r}")
         ops = {
             "==": actual == value,
             "!=": actual != value,
-            "<": actual < value,
-            "<=": actual <= value,
-            ">": actual > value,
-            ">=": actual >= value,
+            "<": False,
+            "<=": actual == value,
+            ">": False,
+            ">=": actual == value,
         }
         if operator not in ops:
             raise ManifestFailure(f"unsupported marker operator: {operator}")
@@ -1304,6 +1321,12 @@ def _version_key(version: str) -> tuple[Any, ...] | None:
     match = _VERSION_PARTS.fullmatch(version.lower())
     if match is None:
         return None
+    # BH25-25: a hostile 5,000-digit segment must fail closed as
+    # unparsable, never raise the int-conversion limit as a raw
+    # ValueError. Segments past 18 digits are refused rather than
+    # compared (no recorded version approaches that width).
+    if any(len(part) > 18 for part in re.findall(r"[0-9]+", version)):
+        return None
     epoch = int(match.group(1) or 0)
     release = tuple(int(part) for part in match.group(2).split("."))
     # BH24-19: trailing zeros carry no ordering content at any
@@ -1323,8 +1346,10 @@ def _version_key(version: str) -> tuple[Any, ...] | None:
     else:
         pre = (3, 0)
     local = match.group(7)
+    # BH25-25: PEP 440 local ordering puts alphanumeric segments
+    # before numeric ones (1.0+abc < 1.0+1); the tags were inverted.
     local_key: tuple[tuple[int, Any], ...] = (
-        tuple((0, int(part)) if part.isdigit() else (1, part) for part in local.split("."))
+        tuple((1, int(part)) if part.isdigit() else (0, part) for part in local.split("."))
         if local
         else ()
     )
@@ -1348,6 +1373,10 @@ def _version_satisfies(version: str, specifiers: tuple[tuple[str, str], ...]) ->
         wanted_key = _version_key(wanted.removesuffix(".*"))
         if wanted_key is None:
             return False
+        # BH25-25: a local segment in an ordering specifier is
+        # not a packaging specifier shape; fail closed.
+        if operator in ("<", "<=", ">", ">=", "~=") and wanted_key[5]:
+            return False
         if operator in ("==", "!=") and wanted.endswith(".*"):
             # BH24-19: prefix matching binds the epoch too
             # (1!1.0 does not satisfy ==1.0.*) and compares the
@@ -1367,10 +1396,13 @@ def _version_satisfies(version: str, specifiers: tuple[tuple[str, str], ...]) ->
         elif operator in ("==", "!="):
             matched = key == wanted_key if wanted_key[5] else key[:5] == wanted_key[:5]
             ok = matched if operator == "==" else not matched
-        elif operator == ">=":
-            ok = key >= wanted_key
-        elif operator == "<=":
-            ok = key <= wanted_key
+        elif operator in (">=", "<="):
+            # BH25-25: an inclusive bound without a local segment
+            # ignores the candidate's local segment (1.0+abc
+            # satisfies <=1.0, as packaging judges it).
+            left = key if wanted_key[5] else key[:5]
+            right = wanted_key if wanted_key[5] else wanted_key[:5]
+            ok = left >= right if operator == ">=" else left <= right
         elif operator == ">":
             # BH24-19: exclusive bounds exclude the boundary's own
             # post/local forms (1.0.post1 and 1.0+abc are not >1.0).
@@ -1401,7 +1433,16 @@ def _version_satisfies(version: str, specifiers: tuple[tuple[str, str], ...]) ->
             upper_segments = [*segments[:-2], segments[-2] + 1]
             epoch_prefix = f"{wanted_match.group(1)}!" if wanted_match.group(1) else ""
             upper_key = _version_key(epoch_prefix + ".".join(str(part) for part in upper_segments))
-            ok = upper_key is not None and wanted_key <= key < upper_key
+            # BH25-25: the compatible-release upper bound excludes
+            # its own pre/dev forms like ``<`` does (2.0a1 does
+            # not satisfy ~=1.0); a candidate below the wanted
+            # version's own pre forms is likewise excluded by the
+            # lower comparison through the ordering key.
+            ok = (
+                upper_key is not None
+                and wanted_key <= key < upper_key
+                and not (key[0] == upper_key[0] and key[1] == upper_key[1] and key[2][0] < 3)
+            )
         else:
             return False
         if not ok:
@@ -1442,6 +1483,83 @@ def _expected_subcommands(source: Path) -> int | None:
     return count or None
 
 
+# Wave-25 egress discipline (BH25-30): one credential/opt-out rule for
+# every child-env builder. Ambient credentials -- exact names, case
+# variants, and generic *_TOKEN/*_API_KEY/*_SECRET shapes -- and
+# ambient redirect variables (hub endpoint/cache/token-path,
+# Playwright download host, daemon supervision) never reach a child;
+# the eight proven opt-outs are forced, never inherited.
+_EGRESS_OPT_OUTS = {
+    "HF_HUB_OFFLINE": "1",
+    "TRANSFORMERS_OFFLINE": "1",
+    "HF_HUB_DISABLE_TELEMETRY": "1",
+    "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",  # nosec B105 -- env flag, not a credential
+    "DO_NOT_TRACK": "1",
+    "LITELLM_LOCAL_MODEL_COST_MAP": "True",
+    "LITELLM_OFFLINE_MODE": "true",
+    "LITELLM_TELEMETRY": "False",
+}
+_CREDENTIAL_NAMES = frozenset(
+    {
+        "ACTIONS_ID_TOKEN_REQUEST_URL",
+        "AWS_ACCESS_KEY_ID",
+        "HF_HUB_TOKEN",
+        "HF_OIDC_ID_TOKEN",
+        "HF_OIDC_RESOURCE",
+        "HUGGINGFACE_HUB_TOKEN",
+    }
+)
+_CREDENTIAL_SUFFIXES = ("_TOKEN", "_API_KEY", "_SECRET", "_PASSWORD", "_PRIVATE_KEY")
+_REDIRECT_NAMES = frozenset(
+    {
+        "COCOINDEX_CODE_DAEMON_SUPERVISED",
+        "COCOINDEX_CODE_DIR",
+        "COCOINDEX_CODE_RUNTIME_DIR",
+        "HF_ASSETS_CACHE",
+        "HF_ENDPOINT",
+        "HF_HOME",
+        "HF_HUB_CACHE",
+        "HF_TOKEN_PATH",
+        "HUGGINGFACE_CO_STAGING",
+        "HUGGINGFACE_HUB_CACHE",
+        "PLAYWRIGHT_BROWSERS_PATH",
+        "PLAYWRIGHT_DOWNLOAD_HOST",
+        "SENTENCE_TRANSFORMERS_HOME",
+        "TRANSFORMERS_CACHE",
+    }
+)
+
+
+def _is_credential_or_redirect(name: str) -> bool:
+    upper = name.upper()
+    return (
+        upper in _CREDENTIAL_NAMES
+        or upper in _REDIRECT_NAMES
+        or upper in _EGRESS_OPT_OUTS
+        or upper.endswith(_CREDENTIAL_SUFFIXES)
+        or "SECRET" in upper
+        or "PASSWORD" in upper
+        or "CREDENTIAL" in upper
+    )
+
+
+def _scrubbed_child_env(*, offline: bool = True) -> dict[str, str]:
+    """Ambient env minus credentials/redirects, opt-outs forced.
+
+    ``offline=False`` is only for the ccc first-download arm: both
+    offline spellings are absent (never ambient-decided) while the
+    other six opt-outs stay forced.
+    """
+    result = {
+        key: value for key, value in os.environ.items() if not _is_credential_or_redirect(key)
+    }
+    result.update(_EGRESS_OPT_OUTS)
+    if not offline:
+        result.pop("HF_HUB_OFFLINE", None)
+        result.pop("TRANSFORMERS_OFFLINE", None)
+    return result
+
+
 def _expected_catalog_bytes(source: Path) -> int | None:
     """Catalog stdout length recomputed from the source tree.
 
@@ -1456,9 +1574,14 @@ def _expected_catalog_bytes(source: Path) -> int | None:
     """
     env = {
         key: os.environ[key]
-        for key in ("PATH", "HOME", "SystemRoot", "windir", "TEMP", "TMP")
+        for key in ("PATH", "SystemRoot", "windir", "TEMP", "TMP")
         if key in os.environ
     }
+    # BH25-14 sibling: source-tree code runs with an isolated HOME
+    # and forced opt-outs, never the operator's token file.
+    env["HOME"] = tempfile.mkdtemp(prefix="mpl-catalog-home-")
+    env["USERPROFILE"] = env["HOME"]
+    env.update(_EGRESS_OPT_OUTS)
     env["PYTHONNOUSERSITE"] = "1"
     env["PYTHONPATH"] = str(source)
     try:
@@ -2502,8 +2625,24 @@ def verify_manifest(
 
 
 def _build_wheel(package_dir: Path, out_dir: Path, epoch: int) -> Path:
-    """Build the wheel from an extracted sdist tree (the pinned invocation)."""
-    env = dict(os.environ)
+    """Build the wheel from an extracted sdist tree (the pinned invocation).
+
+    BH25-16: the extracted tree is foreign code (a shipped setup.py
+    executes under the backend), so the child gets an allowlisted
+    env with an isolated HOME -- never ambient credentials.
+    """
+    env = {
+        key: os.environ[key]
+        for key in ("PATH", "SystemRoot", "windir", "TEMP", "TMP", "LANG", "LC_ALL", "TZ")
+        if key in os.environ
+    }
+    home = out_dir / ".mpl-build-home"
+    with contextlib.suppress(OSError):
+        home.mkdir(parents=True, exist_ok=True)
+    env["HOME"] = str(home)
+    env["USERPROFILE"] = str(home)
+    env.update(_EGRESS_OPT_OUTS)
+    env["PYTHONNOUSERSITE"] = "1"
     env["SOURCE_DATE_EPOCH"] = str(epoch)
     # sys.executable -m build; paths from validated dist/source args.
     subprocess.run(  # nosec B603 -- fixed argv, shell disabled

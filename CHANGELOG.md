@@ -6,6 +6,40 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 328, wave-25 repairs — 2026-12-31)
+
+- Specials (BH25-4/7/17/18/19/21): duplicate-key tokenizer
+  documents can no longer hide dropout, duplicate vocab ids, or
+  absent `added_tokens` from admission; the render worker and
+  template conformance refuse stochastic tokenizers; GPT2
+  admission refuses undeclared padding; encode-time panics fail
+  closed at the serving sentinel gates.
+- Diff-coverage gate (BH25-1/2/3/5/8/9/22): outer fingerprint
+  masking, dominating nested terminators, packed fragmentation,
+  TYPE_CHECKING taint aliases, generator conversion, and
+  literal-fold forms charge honestly; false charges pruned
+  without opening an evasion. The wave-24 M2 mutant is now
+  killed by a named plant.
+- Wiring census (BH25-11/12/13/32/33/34/35): shadow stems cover
+  case/helper/extra-only/venv-only shapes, SKILL.md and
+  executable shapes are censused at any depth, untracked residue
+  (venv interior, symlinks, cache scripts, git hooks/config) is
+  bounded, env/config names match case-insensitively, and
+  unmapped dependency pins fail closed in every declaration.
+- Egress (BH25-14/15/16/20/28/29/30/31/36): one credential/
+  redirect/opt-out discipline across every child-environment
+  builder; vLLM pins (now nine) set before any hub import;
+  build children get allowlisted environments; the ccc daemon
+  is bound to an environment fingerprint; snapshot completeness
+  is the full 11 files via `refs/main`; the Playwright receipt
+  binds platform and all three non-empty revisions.
+- Fence/discrimination (BH25-6/10/23/24/25/26/27): third-order
+  extraction routes censused, lock cells bind `platform_machine`
+  per platform, container pax/checksum spellings are canonical,
+  SBOM marker semantics match packaging on the recorded domain
+  (residuals fail closed), malformed project metadata and
+  forged hash-truth shapes refuse.
+
 ### Fixed (cycle 327, wave-24 CI repair-forward 2 — 2026-12-31)
 
 - Ship the BH24-23 cold-daemon disclosure text in

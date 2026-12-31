@@ -49,6 +49,7 @@ from .render_worker import (
     plumb_declared_specials,
     tokenizer_ctor_kwargs,
     validate_tokenizer_class,
+    validate_tokenizer_document,
 )
 
 _SUPPORTED_TYPES = ("gpt2", "llama")
@@ -1234,6 +1235,19 @@ def template_conformance(
                 "findings": [{"rule": f.rule, "detail": f.detail} for f in firewall_findings],
                 "diffs": [],
             }
+        # BH25-7: conformance encodes through the render worker, so
+        # it inherits the measurement-load guards -- stochastic
+        # dropout made identical runs diverge, and unservable
+        # document shapes (BH25-19/21) must not be certified.
+        try:
+            _refuse_stochastic_tokenizer(root)
+            _refuse_unservable_tokenizer_document(root)
+        except ValueError as exc:
+            return {
+                "status": "unavailable",
+                "detail": _loader_failure_code(exc),
+                "diffs": [],
+            }
         # The template may reference any declared special token; all
         # seven roles plus the additional specials are plumbed from
         # both declaration documents (BH17-21/25). Rendering happens
@@ -1412,6 +1426,15 @@ def template_probe_section(
             section["detail"] = "tokenizer_load_failed"
             return section
         declared = _resolve_declared_specials(root)
+        # BH25-7: the worker refuses stochastic/unservable
+        # tokenizers at init; surface the same fixed detail here
+        # instead of a generic worker failure.
+        try:
+            _refuse_stochastic_tokenizer(root)
+            _refuse_unservable_tokenizer_document(root)
+        except ValueError as exc:
+            section["detail"] = _loader_failure_code(exc)
+            return section
         roles, extra = declared.roles, declared.extra
         section["template_sha256"] = hashlib.sha256(template.encode("utf-8")).hexdigest()
         section["sentinel_in_template_source"] = any(
@@ -1717,6 +1740,39 @@ def marker_isolation(
     return summarize_probes(probes, len(special_ids))
 
 
+def _tokenizer_document_for_admission(root: Path) -> dict[str, Any] | None:
+    """tokenizer.json as the Rust loader reads it, or None.
+
+    The strict reader rejects duplicate keys; the Rust loader
+    accepts them last-wins (BH25-4), so a guard that only consulted
+    the strict reading could be bypassed by duplicating any key.
+    Admission guards therefore fall back to a tolerant plain-JSON
+    reading (bounded by the same 128 MB cap, member discipline
+    unchanged) when the strict read fails. A document neither
+    reading can parse is the load's own failure to report.
+    """
+    strict: dict[str, Any] | None = None
+    with contextlib.suppress(Exception):  # tolerant re-read below
+        strict = _read_json(_member(root, "tokenizer.json"))
+    if strict is not None:
+        return strict
+    try:
+        fd = _open_regular_read(_member(root, "tokenizer.json"))
+        try:
+            with os.fdopen(fd, "rb") as handle:
+                fd = -1  # ownership moved to the file object
+                content = handle.read(_TOKENIZER_JSON_CAP + 1)
+        finally:
+            if fd != -1:
+                os.close(fd)
+        if len(content) > _TOKENIZER_JSON_CAP:
+            return None
+        doc = json.loads(content.decode("utf-8"))
+    except Exception:  # noqa: BLE001 -- load path reports this failure
+        return None
+    return doc if type(doc) is dict else None
+
+
 def _refuse_stochastic_tokenizer(root: Path) -> None:
     """Refuse BPE dropout before any measurement load (BH24-14).
 
@@ -1726,15 +1782,67 @@ def _refuse_stochastic_tokenizer(root: Path) -> None:
     measured stochastically with no flag. The guard lives in the
     shared loader path now, so every consumer inherits it. An
     absent or unreadable tokenizer.json is the load's own failure
-    to report, not this guard's.
+    to report, not this guard's. BH25-4: the document is read the
+    way the Rust loader reads it, so duplicate keys cannot hide a
+    dropout declaration from the guard.
     """
-    try:
-        doc = _read_json(_member(root, "tokenizer.json"))
-    except Exception:  # noqa: BLE001 -- load path reports this failure
+    doc = _tokenizer_document_for_admission(root)
+    if doc is None:
         return
     model = doc.get("model")
     if type(model) is dict and model.get("dropout") not in (None, 0, 0.0):
         raise StackUnavailableError("stochastic_tokenizer_not_supported")
+
+
+def _refuse_unservable_tokenizer_document(root: Path) -> None:
+    """Refuse tokenizer.json shapes serving cannot reproduce.
+
+    BH25-19/21 (duplicate vocab ids, absent ``added_tokens``),
+    checked against the loader's own reading so duplicate keys
+    cannot hide the shape from admission either. Consumers that
+    resolve declarations against a strict-readable document get
+    the same check from ``declared_specials_from_docs``; this
+    guard covers the tolerant-reading case and the serving loader,
+    which resolves no declarations.
+    """
+    doc = _tokenizer_document_for_admission(root)
+    if doc is not None:
+        validate_tokenizer_document(doc)
+
+
+def _pin_hub_offline_env() -> None:
+    """Force hub opt-outs and strip hub credentials before import.
+
+    BH25-15 (HF arm): loads are local + ``token=False``, but hub
+    constants freeze at import; pinning first means a future hub-id
+    regression cannot egress with an ambient credential/endpoint.
+    """
+    for name in list(os.environ):
+        if name.upper() in {
+            "HF_TOKEN",
+            "HUGGING_FACE_HUB_TOKEN",
+            "HF_HUB_TOKEN",
+            "HUGGINGFACE_HUB_TOKEN",
+            "HF_OIDC_RESOURCE",
+            "HF_OIDC_ID_TOKEN",
+            "HF_TOKEN_PATH",
+            "HF_ENDPOINT",
+            "HUGGINGFACE_CO_STAGING",
+            "HF_HUB_CACHE",
+            "HUGGINGFACE_HUB_CACHE",
+            "HF_ASSETS_CACHE",
+            "TRANSFORMERS_CACHE",
+        }:
+            del os.environ[name]
+    os.environ.update(
+        {
+            "HF_HUB_OFFLINE": "1",
+            "TRANSFORMERS_OFFLINE": "1",
+            "HF_HUB_DISABLE_TELEMETRY": "1",
+            "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",  # nosec B105 -- env flag
+            "DO_NOT_TRACK": "1",
+        }
+    )
 
 
 def _build_primary_tokenizer(root: Path) -> Any:
@@ -1749,6 +1857,7 @@ def _build_primary_tokenizer(root: Path) -> Any:
     built. Callers decide the check status; the 128 MB pre-load
     cap from ``_tokenizer_file`` applies.
     """
+    _pin_hub_offline_env()
     from transformers import PreTrainedTokenizerFast
 
     # Untyped transformers boundary: bind through a typed Callable so
@@ -1756,6 +1865,7 @@ def _build_primary_tokenizer(root: Path) -> Any:
     _factory: Callable[..., Any] = PreTrainedTokenizerFast
     try:
         _refuse_stochastic_tokenizer(root)
+        _refuse_unservable_tokenizer_document(root)
         declared = _resolve_declared_specials(root)
         result: Any = _factory(
             tokenizer_file=str(_tokenizer_file(root)),

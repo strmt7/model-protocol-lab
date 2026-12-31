@@ -9,6 +9,7 @@ import contextlib
 import io
 import json
 import os
+import platform
 import subprocess
 import tempfile
 import unittest
@@ -140,7 +141,7 @@ class CrawlerContracts(unittest.TestCase):
                 directory, python, other = tool.environment_paths(path)
                 self.assertEqual(python, directory / "bin/python")
             self.assertEqual(identity, other)
-            for platform, expected in (
+            for platform_name, expected in (
                 ("linux", "model-protocol-lab/crawl4ai"),
                 ("darwin", "Library/Caches/model-protocol-lab/crawl4ai"),
             ):
@@ -151,7 +152,7 @@ class CrawlerContracts(unittest.TestCase):
                 # the host (RR-18 follow-up).
                 home = path / "home"
                 with (
-                    patch.object(tool.sys, "platform", platform),
+                    patch.object(tool.sys, "platform", platform_name),
                     patch.dict(
                         os.environ,
                         {"HOME": str(home), "USERPROFILE": str(home)},
@@ -208,14 +209,18 @@ class CrawlerContracts(unittest.TestCase):
                         "schema": 1,
                         "version": tool.VERSION,
                         "lock_sha256": identity,
+                        "platform": platform.system(),
                         "chromium_revision": "1200",
+                        "chromium_headless_shell_revision": "1201",
+                        "ffmpeg_revision": "1011",
                     }
                 ),
                 encoding="utf-8",
             )
-            (home / "browsers/chromium-1200").mkdir(parents=True)
-            (home / "browsers/chromium_headless_shell-1201").mkdir()
-            (home / "browsers/ffmpeg-1011").mkdir()
+            for name in ("chromium-1200", "chromium_headless_shell-1201", "ffmpeg-1011"):
+                (home / "browsers" / name).mkdir(parents=True)
+                # BH25-31: empty revision dirs are not presence.
+                (home / "browsers" / name / "payload").write_text("x", encoding="utf-8")
             with (
                 patch.object(tool, "verify_versions") as version,
                 patch.object(
@@ -241,19 +246,24 @@ class CrawlerContracts(unittest.TestCase):
                         "schema": 1,
                         "version": tool.VERSION,
                         "lock_sha256": identity,
+                        "platform": platform.system(),
                         "chromium_revision": "1200",
+                        "chromium_headless_shell_revision": "1201",
+                        "ffmpeg_revision": "1011",
                     }
                 ),
                 encoding="utf-8",
             )
             browsers = home / "browsers"
             (browsers / "chromium-1200").mkdir(parents=True)
+            (browsers / "chromium-1200" / "payload").write_text("x", encoding="utf-8")
 
             def provision(args, env, timeout):
                 """Supply the missing browser component during Playwright setup."""
                 if args[2:] == ["playwright", "install", "chromium"]:
-                    (browsers / "chromium_headless_shell-1201").mkdir()
-                    (browsers / "ffmpeg-1011").mkdir()
+                    for name in ("chromium_headless_shell-1201", "ffmpeg-1011"):
+                        (browsers / name).mkdir()
+                        (browsers / name / "payload").write_text("x", encoding="utf-8")
 
             with (
                 patch.object(tool, "verify_versions"),

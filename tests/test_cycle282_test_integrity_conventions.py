@@ -105,6 +105,18 @@ _DIRECT_COLLECTION_EXCEPTIONS = {
     ): "shadow census walk; raw layer plants pin the denominator (BH24-13)",
     (
         "test_wave21_wiring_pins.py",
+        "glob",
+        "layer_a_raw_violations",
+        "lib/python*/site-packages",
+    ): "venv interior census; legitimately empty without a venv (BH25-13)",
+    (
+        "test_wave21_wiring_pins.py",
+        "glob",
+        "layer_a_raw_violations",
+        "Lib/site-packages",
+    ): "venv interior census; legitimately empty without a venv (BH25-13)",
+    (
+        "test_wave21_wiring_pins.py",
         "iterdir",
         "layer_a_raw_violations",
         None,
@@ -2370,6 +2382,438 @@ def _identity_bindings(tree: ast.Module, bindings: dict[str, str]) -> dict[str, 
     return merged
 
 
+def _third_order_violations(
+    tree: ast.Module,
+    bindings: dict[str, str],
+    identity: dict[str, str],
+    str_env: dict[str, str],
+) -> tuple[list[str], int]:
+    """BH25-6: third-order extraction/selector/return carriage.
+
+    The BH24-6 closure bound the named extraction verbs; their
+    sibling verbs one step further out (``[exec].pop()``,
+    ``itemgetter(0)([exec])``, ``next(map(id, [exec]))``,
+    selector-in-container, ``operator.call``, dict-access verbs,
+    lambda/helper/property return carriage, dict-alias settings
+    mutation) remained census-clean while running unprofiled.
+    This layer is a closure rule, not a verb list: any callee
+    expression that is not a plain name/attribute and whose
+    subtree mentions a tracked origin -- by identity resolution,
+    selector construction, tracked-name string selection through
+    a dict-access verb, or a local callable whose return carries
+    one -- is refused, because no extraction spelling can launder
+    the identity it carries. Direct sanctioned forms (plain
+    ``given(...)``, ``property_settings(...)`` and its partial)
+    are judged by the main census and skipped here.
+    """
+    violations: list[str] = []
+    applied_extra = 0
+    tracked_strings = _TRACKED | _PROFILE_REGISTRY | _BUILTINS | {"__builtins__"}
+
+    def origin_of(node: ast.expr) -> str | None:
+        return _resolve(node, identity, str_env) or _resolve(node, bindings, str_env)
+
+    def dangerous_origin(origin: str | None) -> bool:
+        if origin is None:
+            return False
+        if origin.startswith("selector:"):
+            payload = origin.split(":", 2)[2]
+            return (
+                payload in tracked_strings
+                or payload == "*"
+                or payload.startswith(
+                    ("module.builtins", "module.hypothesis", "module.conventions")
+                )
+            )
+        return (
+            origin
+            in (
+                "hypothesis.given",
+                "hypothesis.settings",
+                "conventions.property_settings",
+                "conventions.nonempty_glob",
+                "conventions.nonempty_rglob",
+            )
+            or origin in ("builtin.exec", "builtin.eval", "builtin.compile")
+            or origin.startswith(("applied:", "unbound:", "hypothesis.register", "hypothesis.load"))
+        )
+
+    # Local callable return carriage: defs, assigned lambdas,
+    # properties, descriptors, metaclass __getattr__.
+    func_returns: dict[str, list[ast.expr]] = {}
+    func_params: dict[str, list[str]] = {}
+    property_names: set[str] = set()
+    descriptor_classes: set[str] = set()
+    descriptor_attrs: set[str] = set()
+    metaclass_classes: set[str] = set()
+
+    def own_returns(definition: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.expr]:
+        found: list[ast.expr] = []
+
+        def visit(node: ast.AST) -> None:
+            for child in ast.iter_child_nodes(node):
+                if isinstance(
+                    child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+                ):
+                    continue
+                if isinstance(child, ast.Return) and child.value is not None:
+                    found.append(child.value)
+                visit(child)
+
+        visit(definition)
+        return found
+
+    def params_of(args: ast.arguments) -> list[str]:
+        return [arg.arg for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs)]
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            func_returns.setdefault(node.name, []).extend(own_returns(node))
+            func_params.setdefault(node.name, params_of(node.args))
+        elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Lambda):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    func_returns.setdefault(target.id, []).append(node.value.body)
+                    func_params.setdefault(target.id, params_of(node.value.args))
+    # Second pass: class-shaped carriage needs mention checks,
+    # defined below; collect candidates first.
+    class_defs = [node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)]
+
+    def mention(expr: ast.expr, depth: int = 0) -> str | None:
+        """Tracked origin mentioned anywhere in an expression."""
+        if depth > 6:
+            return None
+        for sub in ast.walk(expr):
+            if isinstance(sub, ast.expr):
+                origin = origin_of(sub)
+                if dangerous_origin(origin):
+                    return origin
+                selector = _selector_origin(sub, identity, str_env) or _selector_origin(
+                    sub, bindings, str_env
+                )
+                # itemgetter(0) is a plain extraction verb; it is
+                # dangerous only through what it extracts, which
+                # the walk sees separately.
+                int_selector = (
+                    isinstance(sub, ast.Call)
+                    and bool(sub.args)
+                    and isinstance(sub.args[0], ast.Constant)
+                    and isinstance(sub.args[0].value, int)
+                )
+                if dangerous_origin(selector) and not int_selector:
+                    return selector
+            if isinstance(sub, ast.Attribute):
+                if sub.attr in property_names or sub.attr in descriptor_attrs:
+                    return f"attribute:{sub.attr}"
+                if isinstance(sub.value, ast.Name) and sub.value.id in metaclass_classes:
+                    return f"metaclass:{sub.value.id}.{sub.attr}"
+                if (
+                    sub.attr == "__get__"
+                    and isinstance(sub.value, ast.Call)
+                    and isinstance(sub.value.func, ast.Name)
+                    and sub.value.func.id in descriptor_classes
+                ):
+                    return f"descriptor:{sub.value.func.id}"
+            if isinstance(sub, ast.Subscript):
+                key = _const_str(sub.slice, str_env)
+                base = sub.value
+                if key in tracked_strings and (
+                    (isinstance(base, ast.Attribute) and base.attr in ("__globals__", "__dict__"))
+                    or (
+                        isinstance(base, ast.Call)
+                        and isinstance(base.func, ast.Name)
+                        and base.func.id in ("globals", "vars")
+                    )
+                    or (isinstance(base, ast.Name) and base.id == "__builtins__")
+                    or any(
+                        (
+                            isinstance(inner, ast.Name)
+                            and inner.id in ("globals", "vars", "__builtins__")
+                        )
+                        or (isinstance(inner, ast.Attribute) and inner.attr == "__globals__")
+                        for inner in ast.walk(base)
+                    )
+                ):
+                    return f"selection:{key}"
+            if isinstance(sub, ast.Call):
+                func = sub.func
+                verb = None
+                if isinstance(func, ast.Attribute):
+                    verb = func.attr
+                elif isinstance(func, ast.Name):
+                    verb = func.id
+                if verb in ("get", "__getitem__", "pop", "popitem", "getitem", "setitem", "call"):
+                    for argument in sub.args:
+                        key = _const_str(argument, str_env)
+                        if key in tracked_strings:
+                            return f"selection:{key}"
+                    # dict.get(globals(), k) / getattr(globals(),
+                    # 'get')(k): the dict-access verb itself is
+                    # selected off a globals/vars dict.
+                    if verb == "get" and isinstance(func, ast.Attribute):
+                        base = func.value
+                        if isinstance(base, ast.Name) and base.id == "dict":
+                            for argument in sub.args:
+                                key = _const_str(argument, str_env)
+                                if key in tracked_strings:
+                                    return f"selection:{key}"
+                if verb in ("values", "items", "keys") and isinstance(func, ast.Attribute):
+                    base = func.value
+                    if isinstance(base, ast.Attribute) and base.attr == "modules":
+                        return "selection:sys.modules"
+                # Return carriage through a local callable.
+                if isinstance(func, ast.Name) and func.id in func_returns:
+                    params = func_params.get(func.id, [])
+                    for returned in func_returns[func.id]:
+                        if isinstance(returned, ast.Name) and returned.id in params:
+                            index = params.index(returned.id)
+                            if index < len(sub.args):
+                                carried = mention(sub.args[index], depth + 1)
+                                if carried is not None:
+                                    return carried
+                        else:
+                            carried = mention(returned, depth + 1)
+                            if carried is not None:
+                                return carried
+        return None
+
+    for class_def in class_defs:
+        for item in class_def.body:
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                decorators = {
+                    decorator.id
+                    for decorator in item.decorator_list
+                    if isinstance(decorator, ast.Name)
+                }
+                returns = own_returns(item)
+                if "property" in decorators and any(mention(ret) for ret in returns):
+                    property_names.add(item.name)
+                if item.name == "__get__" and any(mention(ret) for ret in returns):
+                    descriptor_classes.add(class_def.name)
+                if item.name == "__getattr__":
+                    metaclass_candidate = any(mention(ret) for ret in returns)
+                    if metaclass_candidate:
+                        for other in class_defs:
+                            for keyword in other.keywords:
+                                if (
+                                    keyword.arg == "metaclass"
+                                    and isinstance(keyword.value, ast.Name)
+                                    and keyword.value.id == class_def.name
+                                ):
+                                    metaclass_classes.add(other.name)
+            elif (
+                isinstance(item, ast.Assign)
+                and isinstance(item.value, ast.Call)
+                and isinstance(item.value.func, ast.Name)
+                and item.value.func.id in descriptor_classes
+            ):
+                for target in item.targets:
+                    if isinstance(target, ast.Name):
+                        descriptor_attrs.add(target.id)
+
+    def applied_given_mention(expr: ast.expr) -> bool:
+        for sub in ast.walk(expr):
+            if isinstance(sub, ast.Call) and origin_of(sub.func) in (
+                "hypothesis.given",
+                "unbound:given",
+            ):
+                return True
+            if (
+                isinstance(sub, ast.Call)
+                and origin_of(sub.func) == "functools.partial"
+                and sub.args
+                and origin_of(sub.args[0]) in ("hypothesis.given", "unbound:given")
+            ):
+                return True
+            if isinstance(sub, ast.expr) and (origin_of(sub) or "").startswith("applied:"):
+                return True
+        return False
+
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        # operator.call(tracked, ...) / call(applied_given, f):
+        # the tracked callable rides in the argument, not the
+        # callee spelling.
+        verb = (
+            func.attr
+            if isinstance(func, ast.Attribute)
+            else func.id
+            if isinstance(func, ast.Name)
+            else None
+        )
+        if verb == "call" and node.args:
+            carried = mention(node.args[0])
+            if carried is not None:
+                if applied_given_mention(node.args[0]):
+                    applied_extra += 1
+                    violations.append(
+                        f"line {node.lineno}: applied given(...) without the shared profile"
+                    )
+                else:
+                    violations.append(
+                        f"line {node.lineno}: extraction of {carried} may rebind a tracked name"
+                    )
+                continue
+        if isinstance(func, (ast.Name, ast.Attribute)):
+            # Plain callee: judged by the main census, except
+            # property/descriptor/metaclass attribute carriage.
+            if isinstance(func, ast.Attribute) and (
+                func.attr in property_names
+                or func.attr in descriptor_attrs
+                or (isinstance(func.value, ast.Name) and func.value.id in metaclass_classes)
+            ):
+                violations.append(
+                    f"line {node.lineno}: extraction of attribute:{func.attr} "
+                    "may rebind a tracked name"
+                )
+            elif isinstance(func, ast.Attribute) and (
+                func.attr in ("__call__", "__get__") or func.attr in tracked_strings
+            ):
+                # given(x=1).__call__(f); extraction(...).exec(...)
+                carried = mention(func.value)
+                if carried is not None or applied_given_mention(func):
+                    if applied_given_mention(func):
+                        applied_extra += 1
+                        violations.append(
+                            f"line {node.lineno}: applied given(...) without the shared profile"
+                        )
+                    else:
+                        violations.append(
+                            f"line {node.lineno}: extraction of {carried} may rebind a tracked name"
+                        )
+            continue
+        # Sanctioned profile construction/application, and the
+        # direct applied-given form the main census counts and
+        # profile-judges itself.
+        if origin_of(func) == "conventions.property_settings":
+            continue
+        if isinstance(func, ast.Call) and origin_of(func.func) in (
+            "hypothesis.given",
+            "unbound:given",
+        ):
+            continue
+        if any(
+            isinstance(candidate, ast.Call)
+            and origin_of(candidate.func) in ("hypothesis.given", "unbound:given")
+            for candidate in (_extraction_elements(func) or [])
+        ):
+            continue
+        if (
+            isinstance(func, ast.Call)
+            and origin_of(func.func) == "functools.partial"
+            and func.args
+            and origin_of(func.args[0]) == "conventions.property_settings"
+        ):
+            continue
+        carried = mention(func)
+        if carried is None:
+            continue
+        if applied_given_mention(func):
+            applied_extra += 1
+            violations.append(f"line {node.lineno}: applied given(...) without the shared profile")
+        else:
+            violations.append(
+                f"line {node.lineno}: extraction of {carried} may rebind a tracked name"
+            )
+
+    # Settings mutation through a dict alias / operator verbs.
+    def is_profile_expr(expr: ast.expr) -> bool:
+        if isinstance(expr, ast.Name) and expr.id in ("FUZZ", "FILE_FUZZ"):
+            return True
+        return origin_of(expr) in (
+            "sanctioned.fuzz",
+            "conventions.property_settings",
+            "hypothesis.settings",
+            "subclass:hypothesis.settings",
+        )
+
+    def is_profile_dict(expr: ast.expr) -> bool:
+        if isinstance(expr, ast.Call) and expr.args:
+            return _callable_is(expr.func, identity, str_env, "builtin.vars") and is_profile_expr(
+                expr.args[0]
+            )
+        if isinstance(expr, ast.Attribute) and expr.attr == "__dict__":
+            return is_profile_expr(expr.value)
+        if isinstance(expr, ast.Call) and len(expr.args) >= 2:
+            return _const_str(expr.args[1], str_env) == "__dict__" and is_profile_expr(expr.args[0])
+        return False
+
+    dict_aliases: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and is_profile_dict(node.value):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    dict_aliases.add(target.id)
+    for node in ast.walk(tree):
+        targets: list[ast.expr] = []
+        if isinstance(node, ast.Assign):
+            targets = list(node.targets)
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.Delete)):
+            targets = [node.target] if not isinstance(node, ast.Delete) else list(node.targets)
+        for target in targets:
+            if (
+                isinstance(target, ast.Subscript)
+                and isinstance(target.value, ast.Name)
+                and (target.value.id in dict_aliases)
+            ):
+                violations.append(
+                    "profile settings object mutated after construction through a dict alias"
+                )
+            if (
+                isinstance(node, ast.AugAssign)
+                and isinstance(target, ast.Name)
+                and (target.id in dict_aliases)
+            ):
+                violations.append(
+                    "profile settings object mutated after construction through a dict alias"
+                )
+        if isinstance(node, ast.Call):
+            func = node.func
+            verb = (
+                func.attr
+                if isinstance(func, ast.Attribute)
+                else func.id
+                if isinstance(func, ast.Name)
+                else None
+            )
+            if (
+                verb == "setitem"
+                and node.args
+                and (
+                    is_profile_dict(node.args[0])
+                    or (isinstance(node.args[0], ast.Name) and node.args[0].id in dict_aliases)
+                )
+            ):
+                violations.append("setitem: profile settings object mutated after construction")
+            if (
+                verb == "update"
+                and isinstance(func, ast.Attribute)
+                and isinstance(func.value, ast.Name)
+                and func.value.id in dict_aliases
+            ):
+                violations.append(
+                    "profile settings object mutated after construction through a dict alias"
+                )
+            # methodcaller('update', {...})(vars(FUZZ))
+            if (
+                isinstance(func, ast.Call)
+                and _callable_is(func.func, identity, str_env, "operator.methodcaller")
+                and func.args
+                and _const_str(func.args[0], str_env) == "update"
+                and node.args
+                and (
+                    is_profile_dict(node.args[0])
+                    or (isinstance(node.args[0], ast.Name) and node.args[0].id in dict_aliases)
+                )
+            ):
+                violations.append(
+                    "methodcaller update: profile settings object mutated after construction"
+                )
+    return violations, applied_extra
+
+
 def _hypothesis_census(
     tree: ast.Module,
     sanctioned_fuzz: frozenset[tuple[str, str]] = frozenset(),
@@ -2389,6 +2833,8 @@ def _hypothesis_census(
         ):
             violations.append(f"{node.name}: shadow definition")
     identity = _identity_bindings(tree, bindings)
+    _third, _applied_extra = _third_order_violations(tree, bindings, identity, str_env)
+    violations.extend(_third)
     violations.extend(_dynamic_code_mentions(tree, identity, str_env))
     violations.extend(_helper_import_violations(tree))
     violations.extend(_registry_references(tree, identity, str_env))
@@ -2647,7 +3093,7 @@ def _hypothesis_census(
         )
         if not profiled:
             violations.append(f"line {node.lineno}: applied given(...) without the shared profile")
-    return violations, given
+    return violations, given + _applied_extra
 
 
 def _hypothesis_violations(
@@ -3110,6 +3556,31 @@ def _direct_collections(source: str) -> list[tuple[str, str, str | None]]:
                 if is_builtin_expr(child.func, "exec") or is_builtin_expr(child.func, "eval"):
                     found.append(("dynamic-exec", ".".join(child_qualname) or "<module>", None))
                 kind = kind_of(child.func)
+                if kind is None:
+                    # BH25-6: extraction of a bound collection
+                    # method (itemgetter/map/pop/deque) and
+                    # operator.call(ROOT.glob, ...) carry the
+                    # same kind as the plain attribute call.
+                    func = child.func
+                    verb = (
+                        func.attr
+                        if isinstance(func, ast.Attribute)
+                        else func.id
+                        if isinstance(func, ast.Name)
+                        else None
+                    )
+                    search = func
+                    if verb == "call" and child.args:
+                        search = child.args[0]
+                    if not isinstance(func, ast.Attribute) or verb == "call":
+                        for sub in ast.walk(search):
+                            if isinstance(sub, ast.Attribute) and sub.attr in (
+                                "glob",
+                                "rglob",
+                                "iterdir",
+                            ):
+                                kind = sub.attr
+                                break
                 if (
                     kind is None
                     and isinstance(child.func, ast.Name)
@@ -3484,9 +3955,9 @@ class GlobConventionTests(unittest.TestCase):
         self.assertEqual(set(found), set(_DIRECT_COLLECTION_EXCEPTIONS))
         # Denominator re-derived for widened scope: 25 suite +
         # _mutation_gate glob + the two sanctioned-helper impls +
-        # 7 wiring-pin census collections (cycles 308/315/322;
-        # one key counted twice).
-        self.assertEqual(sum(found.values()), 35)
+        # 11 wiring-pin census collections (cycles 308/315/322/328;
+        # keys counted with multiplicity).
+        self.assertEqual(sum(found.values()), 39)
 
     def test_census_detects_direct_collection_plants(self) -> None:
         plants = {

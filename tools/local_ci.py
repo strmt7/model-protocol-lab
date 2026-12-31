@@ -152,9 +152,93 @@ class Lane:
         return {"id": self.id, "sha": self.sha, "status": status, "evidence": self.evidence}
 
 
+# Wave-25 egress discipline (BH25-30): one credential/opt-out rule for
+# every child-env builder. Ambient credentials -- exact names, case
+# variants, and generic *_TOKEN/*_API_KEY/*_SECRET shapes -- and
+# ambient redirect variables (hub endpoint/cache/token-path,
+# Playwright download host, daemon supervision) never reach a child;
+# the eight proven opt-outs are forced, never inherited.
+_EGRESS_OPT_OUTS = {
+    "HF_HUB_OFFLINE": "1",
+    "TRANSFORMERS_OFFLINE": "1",
+    "HF_HUB_DISABLE_TELEMETRY": "1",
+    "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",  # nosec B105 -- env flag, not a credential
+    "DO_NOT_TRACK": "1",
+    "LITELLM_LOCAL_MODEL_COST_MAP": "True",
+    "LITELLM_OFFLINE_MODE": "true",
+    "LITELLM_TELEMETRY": "False",
+}
+_CREDENTIAL_NAMES = frozenset(
+    {
+        "ACTIONS_ID_TOKEN_REQUEST_URL",
+        "AWS_ACCESS_KEY_ID",
+        "HF_HUB_TOKEN",
+        "HF_OIDC_ID_TOKEN",
+        "HF_OIDC_RESOURCE",
+        "HUGGINGFACE_HUB_TOKEN",
+    }
+)
+_CREDENTIAL_SUFFIXES = ("_TOKEN", "_API_KEY", "_SECRET", "_PASSWORD", "_PRIVATE_KEY")
+_REDIRECT_NAMES = frozenset(
+    {
+        "COCOINDEX_CODE_DAEMON_SUPERVISED",
+        "COCOINDEX_CODE_DIR",
+        "COCOINDEX_CODE_RUNTIME_DIR",
+        "HF_ASSETS_CACHE",
+        "HF_ENDPOINT",
+        "HF_HOME",
+        "HF_HUB_CACHE",
+        "HF_TOKEN_PATH",
+        "HUGGINGFACE_CO_STAGING",
+        "HUGGINGFACE_HUB_CACHE",
+        "PLAYWRIGHT_BROWSERS_PATH",
+        "PLAYWRIGHT_DOWNLOAD_HOST",
+        "SENTENCE_TRANSFORMERS_HOME",
+        "TRANSFORMERS_CACHE",
+    }
+)
+
+
+def _is_credential_or_redirect(name: str) -> bool:
+    upper = name.upper()
+    return (
+        upper in _CREDENTIAL_NAMES
+        or upper in _REDIRECT_NAMES
+        or upper in _EGRESS_OPT_OUTS
+        or upper.endswith(_CREDENTIAL_SUFFIXES)
+        or "SECRET" in upper
+        or "PASSWORD" in upper
+        or "CREDENTIAL" in upper
+    )
+
+
+def _scrubbed_child_env(*, offline: bool = True) -> dict[str, str]:
+    """Ambient env minus credentials/redirects, opt-outs forced.
+
+    ``offline=False`` is only for the ccc first-download arm: both
+    offline spellings are absent (never ambient-decided) while the
+    other six opt-outs stay forced.
+    """
+    result = {
+        key: value for key, value in os.environ.items() if not _is_credential_or_redirect(key)
+    }
+    result.update(_EGRESS_OPT_OUTS)
+    if not offline:
+        result.pop("HF_HUB_OFFLINE", None)
+        result.pop("TRANSFORMERS_OFFLINE", None)
+    return result
+
+
 def _git_environment() -> dict[str, str]:
+    # BH25-30/36: git children (and, via _environment, every lane
+    # child) get the scrubbed discipline -- no ambient credential or
+    # redirect, opt-outs forced.
     return {
-        **{key: value for key, value in os.environ.items() if key not in GIT_LOCAL_OVERRIDES},
+        **{
+            key: value
+            for key, value in _scrubbed_child_env().items()
+            if key not in GIT_LOCAL_OVERRIDES
+        },
         "GIT_NO_REPLACE_OBJECTS": "1",
     }
 

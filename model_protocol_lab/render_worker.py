@@ -613,6 +613,32 @@ def _gpt2_pipeline_canonical(tokenizer_doc: dict[str, Any] | None, model: dict[s
     )
 
 
+def validate_tokenizer_document(tokenizer_doc: dict[str, Any] | None) -> None:
+    """Fail closed on tokenizer.json shapes serving cannot reproduce.
+
+    BH25-21: a document without an ``added_tokens`` key loads in the
+    lab's bare load while serving ``KeyError``s on it -- the lab
+    would measure a checkpoint serving cannot load at all. BH25-19:
+    a vocab assigning one id to two tokens decodes to different
+    winners lab vs serving (execute-verified, wave 25 lane C), so
+    duplicate vocab ids are refused rather than decoded by loader
+    position. Both refusals carry the admission fixed code.
+    """
+    if type(tokenizer_doc) is not dict:
+        return
+    if "added_tokens" not in tokenizer_doc:
+        raise StackUnavailableError("special_tokens_unplumbable")
+    model = tokenizer_doc.get("model")
+    vocab = model.get("vocab") if type(model) is dict else None
+    if type(vocab) is dict:
+        seen: set[int] = set()
+        for token_id in vocab.values():
+            if type(token_id) is int:
+                if token_id in seen:
+                    raise StackUnavailableError("special_tokens_unplumbable")
+                seen.add(token_id)
+
+
 def _auto_map_shape_ok(value: Any) -> bool:
     """Whether an ``auto_map`` AutoTokenizer value survives serving (BH23-20).
 
@@ -723,6 +749,18 @@ def validate_tokenizer_class(
             if not _BYTE_LEVEL_ALPHABET.issubset(vocab):
                 refuse()
             if not _gpt2_pipeline_canonical(tokenizer_doc, model):
+                refuse()
+            # BH25-17: a non-null padding section with no declared
+            # pad_token makes the lab's bare load invent the pad
+            # role from the section while serving GPT2 has none
+            # (execute-verified, wave 25 lane C); a declared pad --
+            # same token or not -- measured MATCH and stays
+            # admitted.
+            if (
+                type(tokenizer_doc) is dict
+                and tokenizer_doc.get("padding") is not None
+                and declared.roles.get("pad_token") is None
+            ):
                 refuse()
             return
         refuse()
@@ -1064,6 +1102,10 @@ def declared_specials_from_docs(
     names colliding with tokenizer API/internals are likewise
     refused (see :data:`_MODEL_SPECIFIC_DENYLIST`).
     """
+    # BH25-19/21: document shapes serving cannot reproduce refuse
+    # here so every consumer that resolves declarations against a
+    # readable tokenizer.json inherits the admission check.
+    validate_tokenizer_document(tokenizer_doc)
     roles: dict[str, str | None] = dict.fromkeys(SPECIAL_ROLE_ORDER)
     named_specs: dict[str, AddedTokenSpec] = {}
     config: dict[str, Any] = {}
@@ -1763,6 +1805,83 @@ def _exchange_frame(
     return reply
 
 
+# Wave-25 egress discipline (BH25-30): one credential/opt-out rule for
+# every child-env builder. Ambient credentials -- exact names, case
+# variants, and generic *_TOKEN/*_API_KEY/*_SECRET shapes -- and
+# ambient redirect variables (hub endpoint/cache/token-path,
+# Playwright download host, daemon supervision) never reach a child;
+# the eight proven opt-outs are forced, never inherited.
+_EGRESS_OPT_OUTS = {
+    "HF_HUB_OFFLINE": "1",
+    "TRANSFORMERS_OFFLINE": "1",
+    "HF_HUB_DISABLE_TELEMETRY": "1",
+    "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",  # nosec B105 -- env flag, not a credential
+    "DO_NOT_TRACK": "1",
+    "LITELLM_LOCAL_MODEL_COST_MAP": "True",
+    "LITELLM_OFFLINE_MODE": "true",
+    "LITELLM_TELEMETRY": "False",
+}
+_CREDENTIAL_NAMES = frozenset(
+    {
+        "ACTIONS_ID_TOKEN_REQUEST_URL",
+        "AWS_ACCESS_KEY_ID",
+        "HF_HUB_TOKEN",
+        "HF_OIDC_ID_TOKEN",
+        "HF_OIDC_RESOURCE",
+        "HUGGINGFACE_HUB_TOKEN",
+    }
+)
+_CREDENTIAL_SUFFIXES = ("_TOKEN", "_API_KEY", "_SECRET", "_PASSWORD", "_PRIVATE_KEY")
+_REDIRECT_NAMES = frozenset(
+    {
+        "COCOINDEX_CODE_DAEMON_SUPERVISED",
+        "COCOINDEX_CODE_DIR",
+        "COCOINDEX_CODE_RUNTIME_DIR",
+        "HF_ASSETS_CACHE",
+        "HF_ENDPOINT",
+        "HF_HOME",
+        "HF_HUB_CACHE",
+        "HF_TOKEN_PATH",
+        "HUGGINGFACE_CO_STAGING",
+        "HUGGINGFACE_HUB_CACHE",
+        "PLAYWRIGHT_BROWSERS_PATH",
+        "PLAYWRIGHT_DOWNLOAD_HOST",
+        "SENTENCE_TRANSFORMERS_HOME",
+        "TRANSFORMERS_CACHE",
+    }
+)
+
+
+def _is_credential_or_redirect(name: str) -> bool:
+    upper = name.upper()
+    return (
+        upper in _CREDENTIAL_NAMES
+        or upper in _REDIRECT_NAMES
+        or upper in _EGRESS_OPT_OUTS
+        or upper.endswith(_CREDENTIAL_SUFFIXES)
+        or "SECRET" in upper
+        or "PASSWORD" in upper
+        or "CREDENTIAL" in upper
+    )
+
+
+def _scrubbed_child_env(*, offline: bool = True) -> dict[str, str]:
+    """Ambient env minus credentials/redirects, opt-outs forced.
+
+    ``offline=False`` is only for the ccc first-download arm: both
+    offline spellings are absent (never ambient-decided) while the
+    other six opt-outs stay forced.
+    """
+    result = {
+        key: value for key, value in os.environ.items() if not _is_credential_or_redirect(key)
+    }
+    result.update(_EGRESS_OPT_OUTS)
+    if not offline:
+        result.pop("HF_HUB_OFFLINE", None)
+        result.pop("TRANSFORMERS_OFFLINE", None)
+    return result
+
+
 def _worker_environment() -> dict[str, str]:
     """Child env for the render worker: ambient minus HF egress surface.
 
@@ -1772,19 +1891,10 @@ def _worker_environment() -> dict[str, str]:
     cannot egress with an ambient credential. Unrelated ambient
     settings pass through untouched.
     """
-    env = dict(os.environ)
-    env.pop("HF_TOKEN", None)
-    env.pop("HUGGING_FACE_HUB_TOKEN", None)
-    env.update(
-        {
-            "HF_HUB_OFFLINE": "1",
-            "TRANSFORMERS_OFFLINE": "1",
-            "HF_HUB_DISABLE_TELEMETRY": "1",
-            "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",  # nosec B105 -- env flag
-            "DO_NOT_TRACK": "1",
-        }
-    )
-    return env
+    # BH25-30/36: full scrub (GitHub/DeepSource/OpenAI and generic
+    # credential shapes included) and all eight opt-outs forced,
+    # litellm trio included -- same discipline as every builder.
+    return _scrubbed_child_env()
 
 
 class RenderSession:
@@ -2037,7 +2147,12 @@ class RenderSession:
             self._kill()
             raise WorkerUnavailable(
                 code
-                if code in ("transformers_not_installed", "tokenizer_load_failed")
+                if code
+                in (
+                    "transformers_not_installed",
+                    "tokenizer_load_failed",
+                    "stochastic_tokenizer_not_supported",
+                )
                 else "tokenizer_load_failed"
             )
         if status != "ok":
@@ -2164,12 +2279,38 @@ def _render_once(tokenizer: Any, conversation: list[dict[str, str]]) -> str:
         return rendered
 
 
+def _worker_dropout_refused(path_value: Any) -> bool:
+    """Whether the worker's tokenizer.json declares BPE dropout (BH25-7).
+
+    The worker is a loader surface of its own: template_conformance
+    encodes through it, so it must refuse stochastic dropout like
+    every other measurement load (BH24-14). The document is read
+    tolerantly (plain ``json.loads``, last duplicate key wins --
+    the Rust loader's own reading, BH25-4) and bounded by the same
+    128 MB cap the parent enforces; an unreadable document is not
+    refused here, the load below reports it as
+    ``tokenizer_load_failed``.
+    """
+    try:
+        with open(str(path_value), "rb") as handle:  # noqa: PTH123 -- worker-local read
+            content = handle.read(128 * 1024 * 1024 + 1)
+        if len(content) > 128 * 1024 * 1024:
+            return False
+        doc = json.loads(content.decode("utf-8"))
+    except Exception:  # noqa: BLE001 -- the load below reports unreadable files
+        return False
+    model = doc.get("model") if type(doc) is dict else None
+    return type(model) is dict and model.get("dropout") not in (None, 0, 0.0)
+
+
 def _init_worker(frame: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
     """Init worker."""
     try:
         from transformers import PreTrainedTokenizerFast
     except ImportError:
         return None, {"status": "init_error", "code": "transformers_not_installed"}
+    if _worker_dropout_refused(frame.get("tokenizer_file")):
+        return None, {"status": "init_error", "code": "stochastic_tokenizer_not_supported"}
     try:
         # Untyped transformers boundary: bind through a typed Callable
         # so strict mode stays clean with or without transformers
@@ -2334,7 +2475,12 @@ def _render_reply(tokenizer: Any, frame: dict[str, Any]) -> dict[str, Any]:
         return {"status": "error", "code": "render_failed"}
     try:
         text = _render_once(tokenizer, conversation)
-    except Exception:  # noqa: BLE001 -- fixed vocabulary only, never exception text
+    except BaseException as exc:  # noqa: BLE001 -- fixed vocabulary only
+        # A Rust PanicException is a BaseException (BH24-7/BH25-18);
+        # it earns the fixed code instead of killing the worker.
+        # Operator interrupts pass through.
+        if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+            raise
         return {"status": "error", "code": "render_failed"}
     if len(text) > MAX_RENDERED_CHARS:
         # The cap is enforced here so the payload never crosses the wire.
@@ -2349,7 +2495,9 @@ def _encode_reply(tokenizer: Any, frame: dict[str, Any]) -> dict[str, Any]:
         return {"status": "error", "code": "encode_failed"}
     try:
         ids = tokenizer.encode(text, add_special_tokens=False)
-    except Exception:  # noqa: BLE001 -- fixed vocabulary only
+    except BaseException as exc:  # noqa: BLE001 -- fixed vocabulary only
+        if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+            raise
         return {"status": "error", "code": "encode_failed"}
     return {"status": "ok", "ids": [int(i) for i in ids]}
 

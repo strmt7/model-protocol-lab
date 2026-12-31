@@ -48,8 +48,10 @@ needed for ordinary use. The installer creates a dedicated environment in the
 user's OS cache and installs Chromium and its headless shell through the
 [official Playwright setup path](https://docs.crawl4ai.com/core/installation/).
 The lock hash-pins the Playwright wheel, whose `browsers.json` names both
-browser revisions. Provisioning checks both revision directories before
-writing the installation receipt. The browser archives use Playwright's
+browser revisions. Provisioning checks all three revision directories
+(Chromium, headless shell, ffmpeg) are present and non-empty before
+writing the installation receipt, which also binds the platform and
+all three revisions; reuse requires the same. The browser archives use Playwright's
 HTTPS download and the pinned revisions for download identity.
 No optional Torch, cosine-model or transformer extra is requested. A cache
 override is available through `MPL_CRAWL4AI_HOME` or `--home <absolute-path>`;
@@ -96,9 +98,10 @@ environment: `DO_NOT_TRACK=1`, `HF_HUB_DISABLE_TELEMETRY=1` and
 `HF_HUB_DISABLE_IMPLICIT_TOKEN=1`, plus the litellm opt-outs
 `LITELLM_LOCAL_MODEL_COST_MAP=True` and `LITELLM_OFFLINE_MODE=true` (the
 spellings proven to suppress litellm's import-time model-cost-map fetch;
-`LITELLM_TELEMETRY=False` alone does not). Ambient `HF_TOKEN` /
-`HUGGING_FACE_HUB_TOKEN` values are removed from the child environment
-rather than inherited. Crawling itself still contacts the pages it is
+`LITELLM_TELEMETRY=False` alone does not). Ambient credentials (HF/GitHub/DeepSource/OpenAI tokens and generic
+`*_TOKEN`/`*_API_KEY`/`*_SECRET` shapes) and redirect variables
+(`HF_ENDPOINT`, cache overrides, `PLAYWRIGHT_DOWNLOAD_HOST`) are
+removed from the child environment rather than inherited. Crawling itself still contacts the pages it is
 asked to read; these settings cover dependency phone-home, not the crawl.
 
 ## Qualification And Reuse
