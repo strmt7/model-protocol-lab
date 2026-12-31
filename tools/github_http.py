@@ -19,4 +19,6 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
         return None
 
 
-OPENER = urllib.request.build_opener(_NoRedirects)
+# BH26-27: empty ProxyHandler -- ambient proxies must never see or
+# reroute authenticated evidence requests (serving-arm parity).
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirects)

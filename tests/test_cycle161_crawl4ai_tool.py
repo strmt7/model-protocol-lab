@@ -220,7 +220,7 @@ class CrawlerContracts(unittest.TestCase):
             for name in ("chromium-1200", "chromium_headless_shell-1201", "ffmpeg-1011"):
                 (home / "browsers" / name).mkdir(parents=True)
                 # BH25-31: empty revision dirs are not presence.
-                (home / "browsers" / name / "payload").write_text("x", encoding="utf-8")
+                (home / "browsers" / name / "payload").write_bytes(b"\0" * (600 * 1024))  # BH26-28
             with (
                 patch.object(tool, "verify_versions") as version,
                 patch.object(
@@ -256,14 +256,14 @@ class CrawlerContracts(unittest.TestCase):
             )
             browsers = home / "browsers"
             (browsers / "chromium-1200").mkdir(parents=True)
-            (browsers / "chromium-1200" / "payload").write_text("x", encoding="utf-8")
+            (browsers / "chromium-1200" / "payload").write_bytes(b"\0" * (600 * 1024))
 
             def provision(args, env, timeout):
                 """Supply the missing browser component during Playwright setup."""
                 if args[2:] == ["playwright", "install", "chromium"]:
                     for name in ("chromium_headless_shell-1201", "ffmpeg-1011"):
                         (browsers / name).mkdir()
-                        (browsers / name / "payload").write_text("x", encoding="utf-8")
+                        (browsers / name / "payload").write_bytes(b"\0" * (600 * 1024))
 
             with (
                 patch.object(tool, "verify_versions"),

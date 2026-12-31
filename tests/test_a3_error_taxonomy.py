@@ -892,6 +892,24 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "StackUnavailableError",
         ),
         (
+            "_read_declared_document",
+            "literal",
+            "stack_checkpoint_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "_read_declared_document",
+            "literal",
+            "stack_checkpoint_unavailable",
+            "StackUnavailableError",
+        ),
+        (
+            "_read_declared_document",
+            "literal",
+            "stack_checkpoint_unavailable",
+            "StackUnavailableError",
+        ),
+        (
             "_resolve_max_model_len",
             "literal",
             "stack_checkpoint_unavailable",
@@ -1416,6 +1434,12 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "InvalidInputError",
         ),
         (
+            "_pin_hub_offline_env",
+            "literal",
+            "stack_config_unpinned",
+            "StackUnavailableError",
+        ),
+        (
             "__init__",
             "literal",
             "drop_bytes must be a positive integer",
@@ -1785,6 +1809,12 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "StackUnavailableError",
         ),
         (
+            "_pin_hub_offline_env",
+            "literal",
+            "stack_config_unpinned",
+            "StackUnavailableError",
+        ),
+        (
             "refuse",
             "literal",
             "special_tokens_unplumbable",
@@ -1982,6 +2012,12 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "_refuse_stochastic_tokenizer",
             "literal",
             "stochastic_tokenizer_not_supported",
+            "StackUnavailableError",
+        ),
+        (
+            "_pin_hub_offline_env",
+            "literal",
+            "stack_config_unpinned",
             "StackUnavailableError",
         ),
         (

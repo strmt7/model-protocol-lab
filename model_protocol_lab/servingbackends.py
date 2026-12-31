@@ -1676,7 +1676,7 @@ _HUB_AMBIENT_STRIPPED = (
 )
 
 
-def _pin_vllm_environment() -> None:
+def _pin_vllm_environment() -> bool:
     """Strip hub credentials/redirects and set the Tier-A pins.
 
     BH25-15: this must run before transformers/huggingface_hub is
@@ -1687,8 +1687,25 @@ def _pin_vllm_environment() -> None:
     fail closed: the engine's hub behaviour in that state is
     unproven and the pin contract cannot be honoured retroactively.
     """
+    # BH26-24 (vLLM lead): ambient VLLM_* (usage-stats server, API
+    # key, disabling spellings) and provider namespaces never reach
+    # the engine; only the Tier-A pins below are set, after the
+    # strip. HF_HOME/HF_HUB_ENABLE_HF_TRANSFER ride the HF_ prefix.
+    kvcache_present = "VLLM_CPU_KVCACHE_SPACE" in os.environ
+    prefixes = (
+        "ANTHROPIC_",
+        "AZURE_",
+        "GEMINI_",
+        "HF_",
+        "HUGGINGFACE_",
+        "LITELLM_",
+        "OPENAI_",
+        "TRANSFORMERS_",
+        "VLLM_",
+    )
     for name in list(os.environ):
-        if name.upper() in _HUB_AMBIENT_STRIPPED:
+        upper = name.upper()
+        if upper in _HUB_AMBIENT_STRIPPED or upper.startswith(prefixes):
             del os.environ[name]
     for key, value in _VLLM_ENV_PINS.items():
         os.environ[key] = value
@@ -1700,6 +1717,7 @@ def _pin_vllm_environment() -> None:
         and getattr(constants, "ENDPOINT", None) == "https://huggingface.co"
     ):
         raise StackUnavailableError("stack_config_unpinned")
+    return kvcache_present
 
 
 #: The admitted vLLM release (the from-source CPU window the R3
@@ -1736,19 +1754,64 @@ _VLLM_SAMPLING_FIELDS = (
 _VLLM_ENV_DIGEST: str | None = None
 
 
-def _vllm_env_digest() -> str:
+def _vllm_env_digest(kvcache_present: bool) -> str:
     """Digest of the effective vLLM environment: the nine pins as
     read back from ``os.environ``, plus the presence of the legacy
     ``VLLM_CPU_KVCACHE_SPACE`` variable (never a Tier-A input — the
     sizing kwarg is — but its presence changes engine behaviour, so
     it is part of the configuration identity)."""
     payload: dict[str, Any] = {key: os.environ.get(key) for key in _VLLM_ENV_PINS}
-    payload["VLLM_CPU_KVCACHE_SPACE_present"] = "VLLM_CPU_KVCACHE_SPACE" in os.environ
+    payload["VLLM_CPU_KVCACHE_SPACE_present"] = kvcache_present
     return sha256_hex(canonical_json(payload).encode("utf-8"))
 
 
 def _release_segment(version: str) -> str:
     return version.split("+", 1)[0]
+
+
+def _read_declared_document(model_dir: Path, name: str) -> dict[str, Any] | None:
+    """One declaration document as serving reads it, or None absent.
+
+    BH26-16: serving (transformers ``GenerationConfig`` / config
+    construction, and vLLM's engine) reads ``generation_config.json``
+    and ``config.json`` last-duplicate-wins, so a strict-read
+    failure must not silently drop the file from the EOS union or
+    the context-window resolution -- the identity would omit an
+    EOS the engine stops on. Strict first (bounded,
+    duplicate-rejecting, finite-only, BH16-25); on failure fall
+    back to a bounded tolerant plain-JSON reading, the loader's
+    own. A present document neither reading can parse as an
+    object fails closed: serving cannot construct from it either,
+    and skipping it would shrink the declared identity silently.
+    """
+    candidate = model_dir / name
+    if not candidate.exists() and not candidate.is_symlink():
+        return None
+    from .backends import _open_regular_read, _read_json
+
+    try:
+        return _read_json(candidate)
+    except (OSError, ValueError):
+        pass
+    try:
+        fd = _open_regular_read(candidate)
+        try:
+            with os.fdopen(fd, "rb") as handle:
+                fd = -1  # ownership moved to the file object
+                content = handle.read(128 * 1024 * 1024 + 1)
+        finally:
+            if fd != -1:
+                os.close(fd)
+        if len(content) > 128 * 1024 * 1024:
+            raise StackUnavailableError("stack_checkpoint_unavailable")
+        payload = json.loads(content.decode("utf-8"))
+    except StackUnavailableError:
+        raise
+    except Exception:  # noqa: BLE001 -- fixed code, never raw parser text
+        raise StackUnavailableError("stack_checkpoint_unavailable") from None
+    if type(payload) is not dict:
+        raise StackUnavailableError("stack_checkpoint_unavailable")
+    return payload
 
 
 def _read_declared_eos_ids(model_dir: Path) -> tuple[int, ...]:
@@ -1757,14 +1820,8 @@ def _read_declared_eos_ids(model_dir: Path) -> tuple[int, ...]:
     checkpoint declares, from whichever file declares it)."""
     found: set[int] = set()
     for name in ("generation_config.json", "config.json"):
-        # Strict asset-JSON discipline (wave 16, BH16-25):
-        # bounded, duplicate-rejecting, finite-only -- the
-        # sibling HF arm's reader, not a bare json.loads.
-        from .backends import _read_json
-
-        try:
-            payload = _read_json(model_dir / name)
-        except (OSError, ValueError):
+        payload = _read_declared_document(model_dir, name)
+        if payload is None:
             continue
         raw = payload.get("eos_token_id")
         values = raw if type(raw) is list else [raw]
@@ -1783,12 +1840,10 @@ def _resolve_max_model_len(model_dir: Path, explicit: int | None) -> int:
         if type(explicit) is not int or isinstance(explicit, bool) or explicit <= 0:
             raise StackUnavailableError("stack_checkpoint_unavailable")
         return explicit
-    from .backends import _read_json
-
-    try:
-        payload = _read_json(model_dir / "config.json")
-    except (OSError, ValueError):
-        payload = None
+    # BH26-16: same last-wins reading as the EOS union -- a
+    # duplicate ``max_position_embeddings`` resolves to the value
+    # serving constructs, not to a silently dropped file.
+    payload = _read_declared_document(model_dir, "config.json")
     if type(payload) is dict:
         for key in ("max_position_embeddings", "n_positions", "model_max_length"):
             value = payload.get(key)
@@ -1864,14 +1919,25 @@ class VllmOfflineBackend:
             manifest = _manifest(model_dir, names)
         except (OSError, ValueError) as exc:
             raise StackUnavailableError("stack_checkpoint_unavailable") from exc
+        # BH26 lead: the engine loads its own tokenizer from
+        # ``model_dir``, so the backend itself re-guards dropout --
+        # a library caller passing a clean tokenizer object with a
+        # dropout checkpoint directory must not reach a stochastic
+        # engine load just because it bypassed the CLI's
+        # ``_load_hf_tokenizer``. Unservable document shapes stay
+        # admission's refusal (``_load_hf_tokenizer``/doctor): the
+        # backend also serves mocked-engine embeddings over
+        # synthetic directories the engine never loads.
+        from .doctor import _refuse_stochastic_tokenizer
+
+        _refuse_stochastic_tokenizer(model_dir)
         declared_eos_ids = _read_declared_eos_ids(model_dir)
         if not declared_eos_ids:
             raise StackUnavailableError("stack_checkpoint_unavailable")
         resolved_max_model_len = _resolve_max_model_len(model_dir, max_model_len)
         # Pin the environment before anything can import vllm, then
         # apply the A8(iii) guard on the read-back digest.
-        _pin_vllm_environment()
-        digest = _vllm_env_digest()
+        digest = _vllm_env_digest(_pin_vllm_environment())
         if _VLLM_ENV_DIGEST is not None and digest != _VLLM_ENV_DIGEST:
             raise StackUnavailableError("stack_config_unpinned")
         _VLLM_ENV_DIGEST = digest

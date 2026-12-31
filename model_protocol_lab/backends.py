@@ -9,6 +9,7 @@ import math
 import os
 import re
 import stat
+import sys
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from hashlib import sha256
@@ -946,27 +947,36 @@ def emulate_eos_stop(
 
 
 def _pin_hub_offline_env() -> None:
-    """Force hub opt-outs and strip hub credentials before import.
+    """Force hub opt-outs and strip hub/provider credentials pre-import.
 
-    BH25-15 (HF arm): loads are local + ``token=False``, but hub
+    BH25-15/BH26-12: loads are local + ``token=False``, but hub
     constants freeze at import; pinning first means a future hub-id
     regression cannot egress with an ambient credential/endpoint.
+    Every parent-process transformers import site pins first
+    (registry validation included). If hub constants are already
+    frozen and do not prove offline + telemetry-off +
+    implicit-token-off + default endpoint, fail closed -- the pin
+    cannot be honoured retroactively (the vLLM arm's rule, now on
+    the HF/doctor arm too). Provider namespaces are stripped whole
+    (BH26-24); the operator's HOME and proxy configuration are
+    left alone in-process, and no lab code calls ``get_token()``.
     """
+    prefixes = (
+        "ANTHROPIC_",
+        "AZURE_",
+        "GEMINI_",
+        "HF_",
+        "HUGGINGFACE_",
+        "LITELLM_",
+        "OPENAI_",
+        "TRANSFORMERS_",
+    )
     for name in list(os.environ):
-        if name.upper() in {
-            "HF_TOKEN",
-            "HUGGING_FACE_HUB_TOKEN",
-            "HF_HUB_TOKEN",
-            "HUGGINGFACE_HUB_TOKEN",
-            "HF_OIDC_RESOURCE",
-            "HF_OIDC_ID_TOKEN",
-            "HF_TOKEN_PATH",
-            "HF_ENDPOINT",
+        upper = name.upper()
+        if upper.startswith(prefixes) or upper in {
+            "DO_NOT_TRACK",
             "HUGGINGFACE_CO_STAGING",
-            "HF_HUB_CACHE",
-            "HUGGINGFACE_HUB_CACHE",
-            "HF_ASSETS_CACHE",
-            "TRANSFORMERS_CACHE",
+            "SENTENCE_TRANSFORMERS_HOME",
         }:
             del os.environ[name]
     os.environ.update(
@@ -976,8 +986,19 @@ def _pin_hub_offline_env() -> None:
             "HF_HUB_DISABLE_TELEMETRY": "1",
             "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",  # nosec B105 -- env flag
             "DO_NOT_TRACK": "1",
+            "LITELLM_LOCAL_MODEL_COST_MAP": "True",
+            "LITELLM_OFFLINE_MODE": "true",
+            "LITELLM_TELEMETRY": "False",
         }
     )
+    constants = sys.modules.get("huggingface_hub.constants")
+    if constants is not None and not (
+        getattr(constants, "HF_HUB_OFFLINE", None) is True
+        and getattr(constants, "HF_HUB_DISABLE_TELEMETRY", None) is True
+        and getattr(constants, "HF_HUB_DISABLE_IMPLICIT_TOKEN", None) is True
+        and getattr(constants, "ENDPOINT", None) == "https://huggingface.co"
+    ):
+        raise StackUnavailableError("stack_config_unpinned")
 
 
 class TruncatedPromptBackend:

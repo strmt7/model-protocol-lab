@@ -271,10 +271,14 @@ class Wave25WiringTests(unittest.TestCase):
                 ("htmlcov/module.html", "<html></html>\n"),
                 ("out/report.html", "<html></html>\n"),
                 (".venv/pyvenv.cfg", "home = /usr\n"),
-                (".venv/lib/python3.12/site-packages/a1_coverage.pth", "import coverage\n"),
+                (
+                    ".venv/lib/python3.12/site-packages/a1_coverage.pth",
+                    "import sys; exec('import coverage; coverage.process_startup(slug=\"pth\")')\n",
+                ),
                 (
                     ".venv/lib/python3.12/site-packages/distutils-precedence.pth",
-                    "import _distutils_hack\n",
+                    "import os; var = 'SETUPTOOLS_USE_DISTUTILS'; "
+                    "__import__('_distutils_hack').add_shim()\n",
                 ),
             ):
                 target = root / rel

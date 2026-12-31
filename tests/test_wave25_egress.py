@@ -231,7 +231,17 @@ def _seed_snapshot(
     for name in files:
         target = snapshot / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text("x", encoding="utf-8")
+        # BH26-28: content is validated, so seed loadable shapes:
+        # parseable JSON and a safetensors header with in-file offsets.
+        if name.endswith(".json"):
+            target.write_text("{}", encoding="utf-8")
+        elif name == "model.safetensors":
+            header = json.dumps(
+                {"w": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]}}
+            ).encode("utf-8")
+            target.write_bytes(len(header).to_bytes(8, "little") + header + b"\0\0\0\0")
+        else:
+            target.write_text("x", encoding="utf-8")
     if ref is not None:
         (hub / "refs").mkdir(parents=True, exist_ok=True)
         (hub / "refs" / "main").write_text(ref, encoding="utf-8")
@@ -350,7 +360,8 @@ class CrawlReceiptTests(unittest.TestCase):
             directory = root / name
             directory.mkdir(parents=True)
             if fill:
-                (directory / "binary").write_text("x", encoding="utf-8")
+                # BH26-28: payload floor is 512 KiB, not 1 byte.
+                (directory / "binary").write_bytes(b"\0" * (600 * 1024))
         return {"PLAYWRIGHT_BROWSERS_PATH": str(root)}
 
     def test_empty_browser_dirs_do_not_count_as_present(self) -> None:

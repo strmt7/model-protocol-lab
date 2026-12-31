@@ -60,6 +60,7 @@ import threading
 import time
 from collections.abc import Callable
 from importlib import metadata
+from pathlib import Path
 from typing import IO, Any, NamedTuple, NoReturn
 
 from . import platform_caps
@@ -658,6 +659,61 @@ def _auto_map_shape_ok(value: Any) -> bool:
     )
 
 
+def _pin_hub_offline_env() -> None:
+    """Force hub opt-outs and strip hub/provider credentials pre-import.
+
+    BH25-15/BH26-12: loads are local + ``token=False``, but hub
+    constants freeze at import; pinning first means a future hub-id
+    regression cannot egress with an ambient credential/endpoint.
+    Every parent-process transformers import site pins first
+    (registry validation included). If hub constants are already
+    frozen and do not prove offline + telemetry-off +
+    implicit-token-off + default endpoint, fail closed -- the pin
+    cannot be honoured retroactively (the vLLM arm's rule, now on
+    the HF/doctor arm too). Provider namespaces are stripped whole
+    (BH26-24); the operator's HOME and proxy configuration are
+    left alone in-process, and no lab code calls ``get_token()``.
+    """
+    prefixes = (
+        "ANTHROPIC_",
+        "AZURE_",
+        "GEMINI_",
+        "HF_",
+        "HUGGINGFACE_",
+        "LITELLM_",
+        "OPENAI_",
+        "TRANSFORMERS_",
+    )
+    for name in list(os.environ):
+        upper = name.upper()
+        if upper.startswith(prefixes) or upper in {
+            "DO_NOT_TRACK",
+            "HUGGINGFACE_CO_STAGING",
+            "SENTENCE_TRANSFORMERS_HOME",
+        }:
+            del os.environ[name]
+    os.environ.update(
+        {
+            "HF_HUB_OFFLINE": "1",
+            "TRANSFORMERS_OFFLINE": "1",
+            "HF_HUB_DISABLE_TELEMETRY": "1",
+            "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",  # nosec B105 -- env flag
+            "DO_NOT_TRACK": "1",
+            "LITELLM_LOCAL_MODEL_COST_MAP": "True",
+            "LITELLM_OFFLINE_MODE": "true",
+            "LITELLM_TELEMETRY": "False",
+        }
+    )
+    constants = sys.modules.get("huggingface_hub.constants")
+    if constants is not None and not (
+        getattr(constants, "HF_HUB_OFFLINE", None) is True
+        and getattr(constants, "HF_HUB_DISABLE_TELEMETRY", None) is True
+        and getattr(constants, "HF_HUB_DISABLE_IMPLICIT_TOKEN", None) is True
+        and getattr(constants, "ENDPOINT", None) == "https://huggingface.co"
+    ):
+        raise StackUnavailableError("stack_config_unpinned")
+
+
 def validate_tokenizer_class(
     config_doc: dict[str, Any] | None,
     declared: DeclaredSpecials,
@@ -811,6 +867,10 @@ def validate_tokenizer_class(
         and type(model_config.get("model_name")) in (list, dict)
     ):
         refuse()
+    # BH26-12: pin before the registry import freezes hub constants
+    # online/ambient; refuse if they already froze unpinned. The pin
+    # is outside the try so its refusal is never read as "no stack".
+    _pin_hub_offline_env()
     try:
         from transformers.models.auto.configuration_auto import (
             CONFIG_MAPPING,
@@ -1439,6 +1499,8 @@ def plumb_declared_specials(tokenizer: Any, declared: DeclaredSpecials) -> None:
     pre-fix suppress-and-proceed is what let divergent renders
     certify as clean (BH17-21/25).
     """
+    # BH26-12: AddedToken import below must not freeze hub online.
+    _pin_hub_offline_env()
     named_specs = declared.named_specs or {}
     extra_specs = declared.extra_specs or {}
     # BH21-5/C21-4: declared attributes before registration, as in
@@ -1805,12 +1867,18 @@ def _exchange_frame(
     return reply
 
 
-# Wave-25 egress discipline (BH25-30): one credential/opt-out rule for
-# every child-env builder. Ambient credentials -- exact names, case
-# variants, and generic *_TOKEN/*_API_KEY/*_SECRET shapes -- and
-# ambient redirect variables (hub endpoint/cache/token-path,
-# Playwright download host, daemon supervision) never reach a child;
-# the eight proven opt-outs are forced, never inherited.
+# Wave-25/26 egress discipline (BH25-30, BH26-13/23/24/25): one
+# rule for every child-env builder, byte-identical in every copy.
+# Ambient credentials (exact, case-variant, and generic shapes),
+# redirect variables, interpreter/loader/git execution variables
+# (PYTHONPATH/PYTHONHOME/LD_*/DYLD_*/GIT_*/NODE_*), and the HOME
+# family (operator config/token files) never reach a child; the
+# eight proven opt-outs and PYTHONNOUSERSITE are forced, never
+# inherited. Callers that legitimately need a home or a search
+# path set an isolated one explicitly after scrubbing. Proxy and
+# package-index variables pass through: they configure the host's
+# egress, installs are hash-pinned, and the ccc daemon fingerprint
+# binds the full resulting env (BH26-28).
 _EGRESS_OPT_OUTS = {
     "HF_HUB_OFFLINE": "1",
     "TRANSFORMERS_OFFLINE": "1",
@@ -1821,61 +1889,156 @@ _EGRESS_OPT_OUTS = {
     "LITELLM_OFFLINE_MODE": "true",
     "LITELLM_TELEMETRY": "False",
 }
+# Host egress configuration that survives scrubbing (see above).
+_EGRESS_KEPT_NAMES = frozenset(
+    {"PIP_EXTRA_INDEX_URL", "PIP_INDEX_URL", "UV_DEFAULT_INDEX", "UV_INDEX_URL"}
+)
 _CREDENTIAL_NAMES = frozenset(
     {
         "ACTIONS_ID_TOKEN_REQUEST_URL",
+        "APPDATA",
         "AWS_ACCESS_KEY_ID",
-        "HF_HUB_TOKEN",
-        "HF_OIDC_ID_TOKEN",
-        "HF_OIDC_RESOURCE",
-        "HUGGINGFACE_HUB_TOKEN",
+        "AWS_CONFIG_FILE",
+        "BASH_ENV",
+        "BROWSER",
+        "DATABASE_URL",
+        "DOCKER_CONFIG",
+        "DOCKER_HOST",
+        "EDITOR",
+        "ENV",
+        "FCEDIT",
+        "GNUPGHOME",
+        "HOME",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "KUBECONFIG",
+        "LESSCLOSE",
+        "LESSOPEN",
+        "LOCALAPPDATA",
+        "NETRC",
+        "OLDPWD",
+        "PAGER",
+        "PWD",
+        "PYTHONBREAKPOINT",
+        "PYTHONEXECUTABLE",
+        "PYTHONHOME",
+        "PYTHONINSPECT",
+        "PYTHONNOUSERSITE",
+        "PYTHONPATH",
+        "PYTHONSTARTUP",
+        "PYTHONUSERBASE",
+        "PYTHONWARNINGS",
+        "REDIS_URL",
+        "SHELL",
+        "SHLVL",
+        "SSH_ASKPASS",
+        "SSL_CERT_DIR",
+        "SSL_CERT_FILE",
+        "SUDO_ASKPASS",
+        "USERPROFILE",
+        "VISUAL",
+        "XDG_CACHE_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_RUNTIME_DIR",
+        "XDG_STATE_HOME",
+        "ZDOTDIR",
+        "_",
     }
 )
-_CREDENTIAL_SUFFIXES = ("_TOKEN", "_API_KEY", "_SECRET", "_PASSWORD", "_PRIVATE_KEY")
+_CREDENTIAL_SUFFIXES = (
+    "_API_BASE",
+    "_BASE_URL",
+    "_CONFIG_FILE",
+    "_ENDPOINT",
+    "_KEY",
+    "_PASS",
+    "_PWD",
+    "_SESSION",
+)
+_CREDENTIAL_SUBSTRINGS = (
+    "APIKEY",
+    "AUTH",
+    "BEARER",
+    "COOKIE",
+    "CREDENTIAL",
+    "DSN",
+    "ENCRYPTION",
+    "JWT",
+    "PASSWORD",
+    "PASSWD",
+    "PRIVATE",
+    "SECRET",
+    "SIGNING",
+    "TOKEN",
+)
+# Whole provider/tool namespaces are ambient-decided surface: strip
+# the namespace, then force back only the proven opt-outs (and any
+# isolated value a caller sets explicitly after scrubbing).
+_CREDENTIAL_PREFIXES = (
+    "ANTHROPIC_",
+    "AZURE_",
+    "COCOINDEX_",
+    "CONDA_",
+    "DYLD_",
+    "GEMINI_",
+    "GIT_",
+    "HF_",
+    "HUGGINGFACE_",
+    "LD_",
+    "LITELLM_",
+    "NODE_",
+    "OPENAI_",
+    "PLAYWRIGHT_",
+    "SENTENCE_TRANSFORMERS_",
+    "SESSION_",
+    "TRANSFORMERS_",
+    "UV_",
+    "VLLM_",
+)
 _REDIRECT_NAMES = frozenset(
     {
-        "COCOINDEX_CODE_DAEMON_SUPERVISED",
-        "COCOINDEX_CODE_DIR",
-        "COCOINDEX_CODE_RUNTIME_DIR",
-        "HF_ASSETS_CACHE",
-        "HF_ENDPOINT",
-        "HF_HOME",
-        "HF_HUB_CACHE",
-        "HF_TOKEN_PATH",
+        "CURL_CA_BUNDLE",
         "HUGGINGFACE_CO_STAGING",
-        "HUGGINGFACE_HUB_CACHE",
-        "PLAYWRIGHT_BROWSERS_PATH",
-        "PLAYWRIGHT_DOWNLOAD_HOST",
-        "SENTENCE_TRANSFORMERS_HOME",
-        "TRANSFORMERS_CACHE",
+        "PIP_CONFIG_FILE",
+        "REQUESTS_CA_BUNDLE",
+        "UV_CONFIG_FILE",
+        "VIRTUAL_ENV",
     }
 )
 
 
 def _is_credential_or_redirect(name: str) -> bool:
     upper = name.upper()
+    if upper in _EGRESS_KEPT_NAMES:
+        return False
     return (
         upper in _CREDENTIAL_NAMES
         or upper in _REDIRECT_NAMES
         or upper in _EGRESS_OPT_OUTS
+        or upper.startswith(_CREDENTIAL_PREFIXES)
         or upper.endswith(_CREDENTIAL_SUFFIXES)
-        or "SECRET" in upper
-        or "PASSWORD" in upper
-        or "CREDENTIAL" in upper
+        or any(part in upper for part in _CREDENTIAL_SUBSTRINGS)
     )
 
 
 def _scrubbed_child_env(*, offline: bool = True) -> dict[str, str]:
-    """Ambient env minus credentials/redirects, opt-outs forced.
+    """Ambient env minus credentials/redirects/execution surface.
 
     ``offline=False`` is only for the ccc first-download arm: both
     offline spellings are absent (never ambient-decided) while the
-    other six opt-outs stay forced.
+    other six opt-outs stay forced. Matching is case-insensitive,
+    so lowercase spellings of stripped/forced names never survive
+    (BH26 Windows-case lead; on Windows ``os.environ`` itself is
+    case-insensitive, so kept-name duplicates cannot arise from
+    the ambient env there, and on POSIX both spellings are
+    legitimately distinct, e.g. ``no_proxy``/``NO_PROXY``).
     """
     result = {
         key: value for key, value in os.environ.items() if not _is_credential_or_redirect(key)
     }
     result.update(_EGRESS_OPT_OUTS)
+    result["PYTHONNOUSERSITE"] = "1"
     if not offline:
         result.pop("HF_HUB_OFFLINE", None)
         result.pop("TRANSFORMERS_OFFLINE", None)
@@ -1894,7 +2057,15 @@ def _worker_environment() -> dict[str, str]:
     # BH25-30/36: full scrub (GitHub/DeepSource/OpenAI and generic
     # credential shapes included) and all eight opt-outs forced,
     # litellm trio included -- same discipline as every builder.
-    return _scrubbed_child_env()
+    # BH26-13: ambient PYTHONPATH is stripped by the scrub, so the
+    # one legitimate search path -- this package's own root, derived
+    # from __file__, never the shell -- is set explicitly, and
+    # PYTHONSAFEPATH keeps the caller's cwd off sys.path so a
+    # checkpoint directory cannot shadow the worker module.
+    env = _scrubbed_child_env()
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parent.parent)
+    env["PYTHONSAFEPATH"] = "1"
+    return env
 
 
 class RenderSession:

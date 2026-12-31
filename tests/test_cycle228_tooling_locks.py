@@ -214,7 +214,7 @@ class TestWrapperHashEnforcement(unittest.TestCase):
             for name in ("chromium-1234", "chromium_headless_shell-1235", "ffmpeg-1011"):
                 (home / "browsers" / name).mkdir(parents=True)
                 # BH25-31: empty revision dirs are not presence.
-                (home / "browsers" / name / "payload").write_text("x", encoding="utf-8")
+                (home / "browsers" / name / "payload").write_bytes(b"x" * (512 * 1024))  # BH26-28
             directory, expected_python, _identity = crawl_tool.environment_paths(home)
             with (
                 patch.object(crawl_tool.venv, "EnvBuilder") as builder,

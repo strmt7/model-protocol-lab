@@ -1415,8 +1415,111 @@ _CONFIG_NAMES |= {
     "pdm.lock",
     "config.yml",
     "config.yaml",
+    # wave-26 (BH26-29): sibling spellings of censused names plus
+    # live-location config/agent surfaces, any-depth fail-closed
+    # like the tables above. Path-shaped surfaces (agent rule/command
+    # dirs, .husky/, forge CI dirs) are in _is_config_path below.
+    ".justfile",  # just searches it beside justfile
+    "Taskfile.dist.yml",
+    "Taskfile.dist.yaml",
+    "Makefile.toml",  # cargo-make
+    "Earthfile",
+    "Tiltfile",
+    "BUILD.bazel",
+    "WORKSPACE",
+    "WORKSPACE.bazel",
+    "MODULE.bazel",
+    "meson.build",
+    "CMakeLists.txt",
+    "SConstruct",
+    "lefthook.toml",
+    "lefthook.json",
+    ".lefthook.toml",
+    ".lefthook.yml",
+    ".lefthook.json",
+    "mise.local.toml",
+    ".mise.local.toml",
+    "devbox.json",
+    ".prototools",
+    "flake.nix",
+    "shell.nix",
+    "default.nix",
+    "hatch.toml",
+    "poetry.toml",
+    "pdm.toml",
+    ".pdm-python",
+    "tox.toml",
+    "AGENTS.override.md",  # Codex override surface
+    "CONVENTIONS.md",  # aider
+    ".clinerules",
+    "opencode.json",
+    "config.toml",  # .codex/, mise, and generic tool config
+    # Agent exclusion files: BH24-12 exclusion-source class.
+    ".cursorignore",
+    ".claudeignore",
+    ".copilotignore",
+    ".geminiignore",
+    ".aiderignore",
+    ".continueignore",
+    ".codeiumignore",
+    ".windsurfignore",
+    ".rooignore",
+    ".kiroignore",
+    # Forge/other CI live locations.
+    "bitbucket-pipelines.yml",
+    ".woodpecker.yml",
+    ".woodpecker.yaml",
+    ".drone.yml",
+    ".drone.yaml",
+    "appveyor.yml",
+    ".appveyor.yml",
+    # JS bundler configs: .ts forms evaded the script shapes too.
+    "vite.config.ts",
+    "vite.config.mts",
+    "webpack.config.ts",
+    "rollup.config.ts",
+    "esbuild.config.ts",
 }
 _CONFIG_NAMES_LOWER = {name.lower() for name in _CONFIG_NAMES}
+
+
+def _is_config_path(parts: tuple[str, ...]) -> bool:
+    """BH26-29: path-shaped config/agent surfaces.
+
+    Agent tools discover rule/command files by scanning these
+    directories, hook managers execute ``.husky/*`` verbatim, and
+    forge CI reads its own workflows dir -- none is a single
+    filename, so the name table cannot name them. Parts compare
+    lowercased (case-insensitive checkouts).
+    """
+    lowered = tuple(part.rstrip(" .").lower() for part in parts)
+    if len(lowered) >= 2 and lowered[-2] == ".husky":
+        return True
+    if (
+        len(lowered) >= 3
+        and lowered[-3] == ".claude"
+        and lowered[-2]
+        in (
+            "commands",
+            "agents",
+        )
+    ):
+        return True
+    if (
+        len(lowered) >= 3
+        and lowered[-3] in (".windsurf", ".roo", ".continue")
+        and (lowered[-2] == "rules")
+    ):
+        return True
+    if len(lowered) >= 3 and lowered[-3] == ".kiro" and lowered[-2] == "steering":
+        return True
+    if len(lowered) >= 2 and lowered[-2] == ".clinerules":
+        return True
+    return (
+        len(lowered) >= 3 and lowered[-3] in (".gitea", ".forgejo") and lowered[-2] == "workflows"
+    )
+
+
 _MARKER_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("type-ignore", re.compile(r"#\s*type:" + r"\s*ignore(?:\[([^\]]*)\])?")),
     ("pragma", re.compile(r"#\s*pragma:" + r"\s*(no cover|no branch)")),
@@ -1839,6 +1942,19 @@ _DIST_IMPORT_STEMS: dict[str, tuple[str, ...]] = {
     # import stems are shadowable whether or not a lock pins them;
     # _shadow_stems unions the whole table, not only locked names.
     "vllm": ("vllm",),
+    # BH26 lead (vllm transitive stems): serve closure is not in a
+    # lock, so its named transitive distributions join the mapping
+    # table explicitly; the closure itself remains unenumerated.
+    "xformers": ("xformers",),
+    "gguf": ("gguf",),
+    "xgrammar": ("xgrammar",),
+    "compressed-tensors": ("compressed_tensors",),
+    "llguidance": ("llguidance",),
+    "mistral-common": ("mistral_common",),
+    "depyf": ("depyf",),
+    "watchfiles": ("watchfiles",),
+    "ray": ("ray",),
+    "flashinfer": ("flashinfer",),
     "anybadge": ("anybadge", "anybadge_server"),
     "cfgv": ("cfgv",),
     "cosmic-ray": ("cosmic_ray",),
@@ -1929,8 +2045,53 @@ _EXEC_SUFFIXES = (
     ".jse",
     ".wsf",
     ".msi",
+    # BH26-18: shell/WSH/PowerShell/macOS siblings of the above.
+    ".fish",
+    ".ksh",
+    ".csh",
+    ".psm1",
+    ".hta",
+    ".lnk",
+    ".url",
+    ".jar",
+    ".command",
+    ".scpt",
+    ".applescript",
+    ".reg",
+    ".vbe",
+    ".wsh",
+    ".wsc",
+    ".sct",
+    ".cpl",
+    ".msc",
+    ".chm",
+    ".vb",
+    ".application",
+    ".workflow",
 )
-_SCRIPT_SUFFIXES = (".js", ".mjs", ".cjs", ".ipynb", ".html", ".htm")
+_SCRIPT_SUFFIXES = (
+    ".js",
+    ".mjs",
+    ".cjs",
+    ".ipynb",
+    ".html",
+    ".htm",
+    # BH26-18: script-language siblings of the BH25-12 six.
+    ".ts",
+    ".tsx",
+    ".jsx",
+    ".php",
+    ".rb",
+    ".pl",
+    ".lua",
+    ".nix",
+    ".wasm",
+)
+# BH26-33: archives are inert in place (executed disproof: they
+# shadow only as a sys.path entry, which no repo mechanism makes
+# them), but a committed archive is unreviewable executable
+# content one .pth/launcher away from live, so refuse the shape.
+_ARCHIVE_SUFFIXES = (".pyz", ".zip", ".egg", ".whl")
 _SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
 _EXEC_ALLOW = {".clusterfuzzlite/build.sh", "examples/sample-report/report.html"}
 # Generated-output dirs whose .html/.js is the product, not a plant
@@ -1958,7 +2119,13 @@ def _name_suffix(name: str) -> str:
 
 
 def _is_exec_shape(path: pathlib.Path) -> bool:
-    """Exec suffix, exec bit, or extensionless shebang script."""
+    """Exec suffix, exec bit, or shebang script.
+
+    BH26-18: the shebang check no longer requires a dotless name
+    (``evil.tool``/``evil.txt`` evaded); importable Python is the
+    one exemption, since reviewed ``tools/*.py`` carry shebangs
+    and are censused as modules, not shell entry points.
+    """
     if _name_suffix(path.name) in _EXEC_SUFFIXES:
         return True
     try:
@@ -1966,7 +2133,7 @@ def _is_exec_shape(path: pathlib.Path) -> bool:
             return True
     except OSError:
         return False
-    if "." not in _normalised_name(path.name)[1:]:
+    if not _is_importable_name(path.name):
         try:
             with path.open("rb") as handle:
                 return handle.read(2) == b"#!"
@@ -2028,6 +2195,7 @@ def _config_files(root: pathlib.Path) -> list[str]:
         # with the reviewed files named in _CONFIG_ALLOW.
         if (
             _is_config_name(path.name)
+            or _is_config_path(rel.parts)
             or _normalised_name(path.name).lower() == "pyproject.toml"
             or _is_env_name(path.name)
             or rel.as_posix().endswith(".config/mypy/config")
@@ -2072,7 +2240,7 @@ def _entry_census(root: pathlib.Path, sub: str) -> list[str]:
             _is_importable_name(path.name)
             or _is_config_name(path.name)
             or _is_env_name(path.name)
-            or _name_suffix(path.name) in _EXEC_SUFFIXES + _SCRIPT_SUFFIXES
+            or _name_suffix(path.name) in _EXEC_SUFFIXES + _SCRIPT_SUFFIXES + _ARCHIVE_SUFFIXES
             or _is_secret_shape(path.name)
             or (
                 path.is_dir() and path.name.rstrip(" .").lstrip(".").lower() in _shadow_stems(set())
@@ -2260,6 +2428,46 @@ def _entry_points_match(root: pathlib.Path, path: pathlib.Path) -> bool:
     return found == {str(k): str(v) for k, v in declared.items()}
 
 
+def _known_pth_content(path: pathlib.Path) -> bool:
+    """BH26-15: known-name .pth tolerance binds content, not name.
+
+    The coverage/setuptools helpers and this project's editable
+    finder are residue only while every non-empty line is the
+    single known import shape they ship; replacing a helper's
+    content with arbitrary import lines executes at startup via
+    ``site.addsitedir`` and must refuse. The editable name is
+    exact (optional numeric version), not an open prefix.
+    """
+    try:
+        lines = [
+            line.strip()
+            for line in path.read_text(encoding="utf-8", errors="replace").splitlines()
+            if line.strip()
+        ]
+    except OSError:
+        return False
+    if len(lines) != 1:
+        return False
+    line = lines[0]
+    if path.name == "a1_coverage.pth":
+        return line.startswith("import sys; exec(") and "coverage.process_startup" in line
+    if path.name == "distutils-precedence.pth":
+        return line.startswith("import os; var = 'SETUPTOOLS_USE_DISTUTILS'") and (
+            "_distutils_hack" in line and "add_shim" in line
+        )
+    if re.fullmatch(
+        r"__editable__\.model_protocol_lab(?:-\d+(?:\.\d+)*)?\.pth", path.name
+    ) or re.fullmatch(r"__editable___model_protocol_lab(?:_\d+(?:_\d+)*)?\.pth", path.name):
+        return bool(
+            re.fullmatch(
+                r"import __editable___model_protocol_lab[\w]*_finder; "
+                r"__editable___model_protocol_lab[\w]*_finder\.install\(\)",
+                line,
+            )
+        )
+    return False
+
+
 def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
     """Golden-independent raw/census invariants (wave-22).
 
@@ -2359,6 +2567,48 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
                     declared.append((match.group(1), "pyproject.toml"))
                 else:
                     violations.append(f"pyproject.toml: unparsable dependency {dep!r}")
+        # BH26-30: PEP 735 [dependency-groups] and the tool-table
+        # dependency spellings are declared dependencies too; a
+        # regen must not bless an unmapped group dep. Values are
+        # requirement strings, {include-group = ...} tables (not a
+        # distribution), or {name = version} maps (poetry/pdm).
+        tool_tables = pyproject.get("tool", {})
+        if not isinstance(tool_tables, dict):
+            tool_tables = {}
+
+        def _declared_from(value: object) -> None:
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    if key == "include-group":
+                        continue
+                    if isinstance(item, (list, dict)):
+                        _declared_from(item)
+                    elif str(key).lower() != "python":
+                        declared.append((str(key), "pyproject.toml"))
+            elif isinstance(value, list):
+                for item in value:
+                    if isinstance(item, dict):
+                        _declared_from(item)
+                    else:
+                        match = re.match(r"\s*([A-Za-z0-9_.-]+)", str(item))
+                        if match:
+                            declared.append((match.group(1), "pyproject.toml"))
+                        else:
+                            violations.append(f"pyproject.toml: unparsable dependency {item!r}")
+
+        _declared_from(pyproject.get("dependency-groups", {}))
+        for tool_name in ("uv", "pdm", "poetry"):
+            table = tool_tables.get(tool_name, {})
+            if not isinstance(table, dict):
+                continue
+            for key in ("dev-dependencies", "dependencies", "dependency-groups"):
+                if key in table:
+                    _declared_from(table[key])
+            groups = table.get("group", {})
+            if isinstance(groups, dict):
+                for group_table in groups.values():
+                    if isinstance(group_table, dict) and "dependencies" in group_table:
+                        _declared_from(group_table["dependencies"])
     pylock_path = root / "pylock.toml"
     if pylock_path.is_file():
         try:
@@ -2430,7 +2680,11 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
             elif not residue_dir and (
                 _is_config_name(path.name)
                 or _is_importable_name(path.name)
-                or _name_suffix(path.name) in _EXEC_SUFFIXES
+                # BH26-18/33: script/secret/archive dir spellings
+                # refuse like exec ones (evil.js/, evil.pem/).
+                or _name_suffix(path.name)
+                in _EXEC_SUFFIXES + _SCRIPT_SUFFIXES + _SECRET_SUFFIXES + _ARCHIVE_SUFFIXES
+                or _is_secret_shape(path.name)
                 or path.name.rstrip(" .").lower().endswith(".pth")
             ):
                 violations.append(f"config/importable directory: {rel_posix}/")
@@ -2474,10 +2728,11 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
                 continue
             if not (cache_residue or js_residue or bytecode_residue or entry_points_residue) and (
                 _is_config_name(name)
+                or _is_config_path(parts)
                 or normalised.lower().endswith(".pth")
                 or (_is_importable_name(name) and _importable_stem(name) in shadowable)
                 or _is_exec_shape(path)
-                or _name_suffix(name) in _SCRIPT_SUFFIXES
+                or _name_suffix(name) in _SCRIPT_SUFFIXES + _ARCHIVE_SUFFIXES
                 or _is_secret_shape(name)
                 or parts[-2:-1] == (".bin",)
             ):
@@ -2490,12 +2745,18 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
         # known lock locations is a pin source this layer cannot
         # census; refuse the location, not just unmapped pins.
         lowered_name = normalised.lower()
+        # BH26-30: pip-tools .in files are the live input that
+        # generates the locks; a requirements/ directory's .in/.txt
+        # children are the same pin source by location.
         if (
             (
                 lowered_name.startswith(("requirements", "constraints"))
-                or lowered_name.endswith(("requirements.txt", "constraints.txt"))
+                or lowered_name.endswith(
+                    ("requirements.txt", "constraints.txt", "requirements.in", "constraints.in")
+                )
+                or (len(parts) >= 2 and parts[-2].lower() in ("requirements", "constraints"))
             )
-            and lowered_name.endswith(".txt")
+            and lowered_name.endswith((".txt", ".in"))
             and rel_posix not in _known_locks
         ):
             violations.append(f"requirements file outside lock locations: {rel_posix}")
@@ -2515,6 +2776,9 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
         if _is_secret_shape(name):
             violations.append(f"secret-shape plant: {rel_posix}")
             continue
+        if _name_suffix(name) in _ARCHIVE_SUFFIXES:
+            violations.append(f"archive plant: {rel_posix}")
+            continue
         if not _is_importable_name(name):
             continue
         if len(parts) == 1:
@@ -2523,16 +2787,26 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
             violations.append(f"importable in generated-output dir: {rel_posix}")
         elif _importable_stem(name) in shadowable:
             violations.append(f"shadow module: {rel_posix}")
-    # .venv shape (BH25-13): shallow children plus the shapes
-    # inside site-packages that execute at interpreter startup.
-    # Installed package content itself (yaml.py, bin/ruff shims)
-    # is indistinguishable from a plant and stays trusted local
-    # residue; tracked forms are refused by the git-index check.
-    # (.venv/.gitignore is uv's residue shape, tolerated.)
+    # .venv shape (BH25-13, BH26-14/15/17): shallow children plus
+    # the shapes inside site-packages that execute at interpreter
+    # startup. Installed package content itself (yaml.py, bin/ruff
+    # shims) is indistinguishable from a plant and stays trusted
+    # local residue; tracked forms are refused by the git-index
+    # check. (.venv/.gitignore is uv's residue shape, tolerated.)
     venv = root / ".venv"
     if venv.is_dir() and not venv.is_symlink():
         for child in sorted(venv.iterdir()):
             if child.name == ".gitignore":
+                continue
+            # BH26-17: an interior symlink (bin/lib -> elsewhere)
+            # redirects the environment outside the census, the
+            # same hole BH25-13 closed for .venv itself.
+            if child.is_symlink():
+                # Standard venv layout: lib64 -> lib is created by
+                # venv itself on 64-bit Linux; any other top-level
+                # symlink redirects the environment uncensused.
+                if not (child.name == "lib64" and os.readlink(child) == "lib"):
+                    violations.append(f"symlink plant: .venv/{child.name}")
                 continue
             if (
                 _is_config_name(child.name)
@@ -2540,33 +2814,73 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
                 or (_is_importable_name(child.name) and _importable_stem(child.name) in shadowable)
             ):
                 violations.append(f"skip-dir plant: .venv/{child.name}")
-        # Startup-executing site-packages shapes: sitecustomize /
-        # usercustomize are never installed by the locks, and .pth
-        # files are only the known coverage/setuptools helpers and
-        # the editable-install finder for this project.
-        _known_pth = {"a1_coverage.pth", "distutils-precedence.pth"}
-        for site_packages in sorted(venv.glob("lib/python*/site-packages")) + sorted(
-            venv.glob("Lib/site-packages")
-        ):
+        # BH26-17: site-packages discovery is layout- and
+        # case-insensitive -- lib64/, Debian dist-packages/, and
+        # Lib/Site-Packages (live on case-insensitive checkouts)
+        # are the same startup surface as lib/python*/site-packages.
+        # Walk only the shallow layout levels, never package content.
+        site_dirs: list[pathlib.Path] = []
+        frontier = [venv]
+        for _depth in range(4):
+            nxt: list[pathlib.Path] = []
+            for base in frontier:
+                try:
+                    children = sorted(base.iterdir())
+                except OSError:
+                    continue
+                for child in children:
+                    if child.is_symlink() and base != venv:
+                        # Standard venv layout: bin/python* links to
+                        # the base interpreter are venv-created; a
+                        # plant must wear another name or target.
+                        target = os.readlink(child)
+                        venv_python = (
+                            base.name in ("bin", "Scripts")
+                            and re.fullmatch(r"python(\d+(\.\d+)?)?(\.exe)?", child.name)
+                            and re.fullmatch(r"(.*/)?python(\d+(\.\d+)?)?(\.exe)?", target)
+                        )
+                        if not venv_python:
+                            violations.append(
+                                f"symlink plant: {child.relative_to(root).as_posix()}"
+                            )
+                    elif child.is_dir():
+                        if child.name.rstrip(" .").lower() in (
+                            "site-packages",
+                            "dist-packages",
+                        ):
+                            site_dirs.append(child)
+                        else:
+                            nxt.append(child)
+            frontier = nxt
+        for site_packages in sorted(site_dirs):
             for child in sorted(site_packages.iterdir()):
-                if child.name.lower() in ("sitecustomize.py", "usercustomize.py"):
+                # BH26-14: any importable spelling of the startup
+                # names -- .pyc/.so/package-dir execute exactly
+                # like .py (liveness executed, wave-26 lane E).
+                stem = child.name.rstrip(" .").lstrip(".").split(".", 1)[0].lower()
+                if stem in ("sitecustomize", "usercustomize"):
                     violations.append(f"venv startup plant: {child.relative_to(root).as_posix()}")
-                elif child.name.lower().endswith(".pth") and not (
-                    child.name in _known_pth
-                    or child.name.startswith("__editable__.model_protocol_lab")
-                    or child.name.startswith("__editable___model_protocol_lab")
-                ):
+                elif child.name.lower().endswith(".pth") and not _known_pth_content(child):
                     violations.append(f"venv pth plant: {child.relative_to(root).as_posix()}")
-    # BH25-13: .git interior dangerous content. .git/config,
+    # BH25-13/BH26-31: .git interior dangerous content. .git/config,
     # hooks/*.sample and a comment-only info/exclude are every
     # checkout's defaults and stay clean; execution-bearing config
     # keys, non-sample hooks (except the pre-commit-generated
     # template this repo documents installing), and active exclude
-    # patterns -- which blind `git status` -- are refused.
+    # patterns -- which blind `git status` -- are refused. The
+    # same parser reads config.worktree (extensions.worktreeConfig)
+    # and submodule configs under modules/, whose hooks are
+    # censused like the top-level ones.
     git_dir = root / ".git"
     if git_dir.is_dir():
-        config_path = git_dir / "config"
-        if config_path.is_file():
+        config_paths = [git_dir / "config", git_dir / "config.worktree"]
+        modules_dir = git_dir / "modules"
+        if modules_dir.is_dir():
+            config_paths += sorted(modules_dir.rglob("config"))
+            config_paths += sorted(modules_dir.rglob("config.worktree"))
+        for config_path in config_paths:
+            if not config_path.is_file():
+                continue
             section = ""
             for line in config_path.read_text(encoding="utf-8", errors="replace").splitlines():
                 stripped = line.strip()
@@ -2596,27 +2910,65 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
                         "command",
                         "driver",
                         "helper",
+                        # BH26-31: mergetool/difftool cmd, gpg program,
+                        # alternate-refs command execute on use.
+                        "cmd",
+                        "program",
+                        "alternaterefscommand",
                     }
-                    or section in {"filter", "diff", "merge", "credential", "include", "includeif"}
+                    or section
+                    in {
+                        "filter",
+                        "diff",
+                        "merge",
+                        "credential",
+                        "include",
+                        "includeif",
+                        "mergetool",
+                        "difftool",
+                    }
                     or (section == "alias" and value.startswith("!"))
                     or (key == "update" and value.startswith("!"))
+                    or (key == "worktreeconfig" and value.lower() in ("true", "yes", "on", "1"))
+                    # BH26-31: ext::/fd:: transports run the rest of
+                    # the URL as a command on fetch/push.
+                    or (key in ("url", "pushurl") and value.lower().startswith(("ext::", "fd::")))
                 )
                 if dangerous:
                     violations.append(f"git config execution key: {section}.{key}")
-        hooks_dir = git_dir / "hooks"
-        if hooks_dir.is_dir():
+        hook_dirs = [git_dir / "hooks"]
+        if modules_dir.is_dir():
+            hook_dirs += sorted(d for d in modules_dir.rglob("hooks") if d.is_dir())
+        for hooks_dir in hook_dirs:
+            if not hooks_dir.is_dir():
+                continue
             for hook in sorted(hooks_dir.iterdir()):
                 if not hook.is_file() or hook.name.endswith(".sample"):
                     continue
                 text = hook.read_text(encoding="utf-8", errors="replace")
-                if hook.name == "pre-commit" and "File generated by pre-commit" in text:
+                # BH26-31: the generated-template tolerance binds
+                # content shape, not a substring anywhere: marker
+                # comment near the top and every executable line
+                # part of the pre-commit template (assignment,
+                # conditional boilerplate, or naming pre-commit).
+                lines = text.splitlines()
+                marker = any("File generated by pre-commit" in line for line in lines[:5])
+                template_only = all(
+                    not line.strip()
+                    or line.lstrip().startswith(("#", "HERE=", "ARGS=", "PATH="))
+                    or line.strip() in ('if [ -x "$HERE/pre-commit" ]; then', "else", "fi", "then")
+                    or "pre-commit" in line
+                    for line in lines
+                )
+                if hook.name == "pre-commit" and marker and template_only:
                     continue
-                violations.append(f"git hook plant: .git/hooks/{hook.name}")
-        exclude_path = git_dir / "info/exclude"
-        if exclude_path.is_file():
-            for line in exclude_path.read_text(encoding="utf-8", errors="replace").splitlines():
-                if line.strip() and not line.lstrip().startswith("#"):
-                    violations.append(f"git info/exclude active pattern: {line.strip()}")
+                violations.append(f"git hook plant: {hook.relative_to(root).as_posix()}")
+        for info_name in ("exclude", "attributes"):
+            info_path = git_dir / "info" / info_name
+            if info_path.is_file():
+                for line in info_path.read_text(encoding="utf-8", errors="replace").splitlines():
+                    if line.strip() and not line.lstrip().startswith("#"):
+                        violations.append(f"git info/{info_name} active pattern: {line.strip()}")
     # BH24-26: .github/ and .clusterfuzzlite/ allowlists.
     for sub, allow in ((".github", _GITHUB_ALLOW), (".clusterfuzzlite", _CLUSTERFUZZLITE_ALLOW)):
         base = root / sub

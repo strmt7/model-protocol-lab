@@ -746,10 +746,24 @@ def _marker_eval(marker: str, extras: frozenset[str]) -> bool:
     """Evaluate a PEP 508 marker for the declared SBOM environment.
 
     Fail-closed: an unknown variable, operator, or shape raises
-    ManifestFailure rather than guessing reachability. ``extra``
-    compares against the set of extras requested for the package
-    whose requires_dist carries the marker.
+    ManifestFailure rather than guessing reachability. BH26-22:
+    ``extra`` is a single string in packaging semantics, so the
+    marker is evaluated once per requested extra (the empty
+    string when none is requested) and the dependency is
+    reachable when any single-extra evaluation holds. Comparing
+    against the whole set at once made ``"" not in extra`` true
+    at extra=hf (over-inclusion), refused ``extra in "hf"``, and
+    let ``extra == "hf" and extra == "cpu"`` hold for a package
+    requested with both extras, which no single assignment does.
     """
+    # Evaluate every extra first: a refusal in any single-extra
+    # evaluation must not be masked by an earlier True.
+    results = [_marker_eval_one(marker, extra) for extra in (sorted(extras) if extras else [""])]
+    return any(results)
+
+
+def _marker_eval_one(marker: str, extra: str) -> bool:
+    """Evaluate a marker with ``extra`` bound to one string."""
     if not marker.strip():
         return True
     tokens = _marker_tokens(marker)
@@ -768,13 +782,25 @@ def _marker_eval(marker: str, extras: frozenset[str]) -> bool:
 
     def compare(var: str, operator: str, value: str, flipped: bool = False) -> bool:
         if var == "extra":
+            # BH26-22: packaging compares extras PEP 685-normalized
+            # on both sides, equality for ==/!= and substring
+            # containment for in/not in in written operand order
+            # ("" in extra is True; extra in "hf" is True at hf).
+            # Ordering has no string order: only the equality arm
+            # of <=/>= holds, as for other string variables.
+            actual_extra = _normalize(extra)
+            wanted = _normalize(value)
             if operator == "==":
-                return _normalize(value) in {_normalize(e) for e in extras}
+                return actual_extra == wanted
             if operator == "!=":
-                return _normalize(value) not in {_normalize(e) for e in extras}
-            if flipped and operator in ("in", "not in"):
-                found = _normalize(value) in {_normalize(e) for e in extras}
+                return actual_extra != wanted
+            if operator in ("in", "not in"):
+                found = wanted in actual_extra if flipped else actual_extra in wanted
                 return found if operator == "in" else not found
+            if operator in ("<", ">"):
+                return False
+            if operator in ("<=", ">="):
+                return actual_extra == wanted
             raise ManifestFailure(f"unsupported extra marker operator: {operator}")
         if var not in _SBOM_ENV:
             raise ManifestFailure(f"unknown marker variable: {var}")
@@ -1483,12 +1509,18 @@ def _expected_subcommands(source: Path) -> int | None:
     return count or None
 
 
-# Wave-25 egress discipline (BH25-30): one credential/opt-out rule for
-# every child-env builder. Ambient credentials -- exact names, case
-# variants, and generic *_TOKEN/*_API_KEY/*_SECRET shapes -- and
-# ambient redirect variables (hub endpoint/cache/token-path,
-# Playwright download host, daemon supervision) never reach a child;
-# the eight proven opt-outs are forced, never inherited.
+# Wave-25/26 egress discipline (BH25-30, BH26-13/23/24/25): one
+# rule for every child-env builder, byte-identical in every copy.
+# Ambient credentials (exact, case-variant, and generic shapes),
+# redirect variables, interpreter/loader/git execution variables
+# (PYTHONPATH/PYTHONHOME/LD_*/DYLD_*/GIT_*/NODE_*), and the HOME
+# family (operator config/token files) never reach a child; the
+# eight proven opt-outs and PYTHONNOUSERSITE are forced, never
+# inherited. Callers that legitimately need a home or a search
+# path set an isolated one explicitly after scrubbing. Proxy and
+# package-index variables pass through: they configure the host's
+# egress, installs are hash-pinned, and the ccc daemon fingerprint
+# binds the full resulting env (BH26-28).
 _EGRESS_OPT_OUTS = {
     "HF_HUB_OFFLINE": "1",
     "TRANSFORMERS_OFFLINE": "1",
@@ -1499,61 +1531,156 @@ _EGRESS_OPT_OUTS = {
     "LITELLM_OFFLINE_MODE": "true",
     "LITELLM_TELEMETRY": "False",
 }
+# Host egress configuration that survives scrubbing (see above).
+_EGRESS_KEPT_NAMES = frozenset(
+    {"PIP_EXTRA_INDEX_URL", "PIP_INDEX_URL", "UV_DEFAULT_INDEX", "UV_INDEX_URL"}
+)
 _CREDENTIAL_NAMES = frozenset(
     {
         "ACTIONS_ID_TOKEN_REQUEST_URL",
+        "APPDATA",
         "AWS_ACCESS_KEY_ID",
-        "HF_HUB_TOKEN",
-        "HF_OIDC_ID_TOKEN",
-        "HF_OIDC_RESOURCE",
-        "HUGGINGFACE_HUB_TOKEN",
+        "AWS_CONFIG_FILE",
+        "BASH_ENV",
+        "BROWSER",
+        "DATABASE_URL",
+        "DOCKER_CONFIG",
+        "DOCKER_HOST",
+        "EDITOR",
+        "ENV",
+        "FCEDIT",
+        "GNUPGHOME",
+        "HOME",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "KUBECONFIG",
+        "LESSCLOSE",
+        "LESSOPEN",
+        "LOCALAPPDATA",
+        "NETRC",
+        "OLDPWD",
+        "PAGER",
+        "PWD",
+        "PYTHONBREAKPOINT",
+        "PYTHONEXECUTABLE",
+        "PYTHONHOME",
+        "PYTHONINSPECT",
+        "PYTHONNOUSERSITE",
+        "PYTHONPATH",
+        "PYTHONSTARTUP",
+        "PYTHONUSERBASE",
+        "PYTHONWARNINGS",
+        "REDIS_URL",
+        "SHELL",
+        "SHLVL",
+        "SSH_ASKPASS",
+        "SSL_CERT_DIR",
+        "SSL_CERT_FILE",
+        "SUDO_ASKPASS",
+        "USERPROFILE",
+        "VISUAL",
+        "XDG_CACHE_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_RUNTIME_DIR",
+        "XDG_STATE_HOME",
+        "ZDOTDIR",
+        "_",
     }
 )
-_CREDENTIAL_SUFFIXES = ("_TOKEN", "_API_KEY", "_SECRET", "_PASSWORD", "_PRIVATE_KEY")
+_CREDENTIAL_SUFFIXES = (
+    "_API_BASE",
+    "_BASE_URL",
+    "_CONFIG_FILE",
+    "_ENDPOINT",
+    "_KEY",
+    "_PASS",
+    "_PWD",
+    "_SESSION",
+)
+_CREDENTIAL_SUBSTRINGS = (
+    "APIKEY",
+    "AUTH",
+    "BEARER",
+    "COOKIE",
+    "CREDENTIAL",
+    "DSN",
+    "ENCRYPTION",
+    "JWT",
+    "PASSWORD",
+    "PASSWD",
+    "PRIVATE",
+    "SECRET",
+    "SIGNING",
+    "TOKEN",
+)
+# Whole provider/tool namespaces are ambient-decided surface: strip
+# the namespace, then force back only the proven opt-outs (and any
+# isolated value a caller sets explicitly after scrubbing).
+_CREDENTIAL_PREFIXES = (
+    "ANTHROPIC_",
+    "AZURE_",
+    "COCOINDEX_",
+    "CONDA_",
+    "DYLD_",
+    "GEMINI_",
+    "GIT_",
+    "HF_",
+    "HUGGINGFACE_",
+    "LD_",
+    "LITELLM_",
+    "NODE_",
+    "OPENAI_",
+    "PLAYWRIGHT_",
+    "SENTENCE_TRANSFORMERS_",
+    "SESSION_",
+    "TRANSFORMERS_",
+    "UV_",
+    "VLLM_",
+)
 _REDIRECT_NAMES = frozenset(
     {
-        "COCOINDEX_CODE_DAEMON_SUPERVISED",
-        "COCOINDEX_CODE_DIR",
-        "COCOINDEX_CODE_RUNTIME_DIR",
-        "HF_ASSETS_CACHE",
-        "HF_ENDPOINT",
-        "HF_HOME",
-        "HF_HUB_CACHE",
-        "HF_TOKEN_PATH",
+        "CURL_CA_BUNDLE",
         "HUGGINGFACE_CO_STAGING",
-        "HUGGINGFACE_HUB_CACHE",
-        "PLAYWRIGHT_BROWSERS_PATH",
-        "PLAYWRIGHT_DOWNLOAD_HOST",
-        "SENTENCE_TRANSFORMERS_HOME",
-        "TRANSFORMERS_CACHE",
+        "PIP_CONFIG_FILE",
+        "REQUESTS_CA_BUNDLE",
+        "UV_CONFIG_FILE",
+        "VIRTUAL_ENV",
     }
 )
 
 
 def _is_credential_or_redirect(name: str) -> bool:
     upper = name.upper()
+    if upper in _EGRESS_KEPT_NAMES:
+        return False
     return (
         upper in _CREDENTIAL_NAMES
         or upper in _REDIRECT_NAMES
         or upper in _EGRESS_OPT_OUTS
+        or upper.startswith(_CREDENTIAL_PREFIXES)
         or upper.endswith(_CREDENTIAL_SUFFIXES)
-        or "SECRET" in upper
-        or "PASSWORD" in upper
-        or "CREDENTIAL" in upper
+        or any(part in upper for part in _CREDENTIAL_SUBSTRINGS)
     )
 
 
 def _scrubbed_child_env(*, offline: bool = True) -> dict[str, str]:
-    """Ambient env minus credentials/redirects, opt-outs forced.
+    """Ambient env minus credentials/redirects/execution surface.
 
     ``offline=False`` is only for the ccc first-download arm: both
     offline spellings are absent (never ambient-decided) while the
-    other six opt-outs stay forced.
+    other six opt-outs stay forced. Matching is case-insensitive,
+    so lowercase spellings of stripped/forced names never survive
+    (BH26 Windows-case lead; on Windows ``os.environ`` itself is
+    case-insensitive, so kept-name duplicates cannot arise from
+    the ambient env there, and on POSIX both spellings are
+    legitimately distinct, e.g. ``no_proxy``/``NO_PROXY``).
     """
     result = {
         key: value for key, value in os.environ.items() if not _is_credential_or_redirect(key)
     }
     result.update(_EGRESS_OPT_OUTS)
+    result["PYTHONNOUSERSITE"] = "1"
     if not offline:
         result.pop("HF_HUB_OFFLINE", None)
         result.pop("TRANSFORMERS_OFFLINE", None)

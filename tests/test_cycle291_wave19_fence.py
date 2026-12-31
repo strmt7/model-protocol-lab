@@ -1023,11 +1023,12 @@ class LockFilenameTests(unittest.TestCase):
             "info": {"name": "requests", "version": "2.0", "requires_dist": []},
             "urls": [{"filename": filename, "digests": {"sha256": "a" * 64}}],
         }
-        with mock.patch.object(
-            lh.urllib.request,
-            "urlopen",
-            return_value=Response(json.dumps(payload).encode()),
-        ):
+        opener = type(
+            "Opener",
+            (),
+            {"open": lambda self, request, timeout=0: Response(json.dumps(payload).encode())},
+        )()
+        with mock.patch.object(lh.urllib.request, "build_opener", return_value=opener):
             return lh.fetch_release("requests", "2.0")
 
     def test_evil_filename_refused_genuine_names_accepted(self) -> None:

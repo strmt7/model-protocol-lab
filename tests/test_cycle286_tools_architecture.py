@@ -346,7 +346,13 @@ class ReleaseToolPlants(unittest.TestCase):
             }
         ).encode()
         with (
-            patch.object(lock_hash_truth.urllib.request, "urlopen", return_value=Response(payload)),
+            patch.object(
+                lock_hash_truth.urllib.request,
+                "build_opener",
+                return_value=type(
+                    "Opener", (), {"open": lambda self, request, timeout=0: Response(payload)}
+                )(),
+            ),
             self.assertRaisesRegex(ValueError, "malformed file"),
         ):
             lock_hash_truth.fetch_release("demo", "1.0")

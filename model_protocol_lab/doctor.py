@@ -15,6 +15,7 @@ import os
 import re
 import shlex
 import struct
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from threading import Event
@@ -145,14 +146,17 @@ def _resolve_declared_specials(root: Path) -> DeclaredSpecials:
     """
     # BH23-5/12: tokenizer.json's model type/vocab and its
     # truncation/padding directions decide GPT2/Llama admission
-    # and the undeclared sides. Read tolerantly: an absent or
-    # unreadable tokenizer.json is the tokenizer load's own
-    # failure to report, and admission fails closed without the
-    # document rather than guessing a model type.
-    try:
-        tokenizer_doc: dict[str, Any] | None = _read_json(_member(root, "tokenizer.json"))
-    except Exception:  # noqa: BLE001 -- load path reports this failure
-        tokenizer_doc = None
+    # and the undeclared sides. BH26-11: resolve against the
+    # admission document -- the Rust loader's own last-wins
+    # reading -- not the strict reader. BH25-4 kept no-dropout
+    # duplicate-key checkpoints admitted, but the strict read
+    # here swallowed into ``tokenizer_doc=None`` and dropped
+    # the direction inheritance, plumbing right/right over a
+    # Left checkpoint serving keeps left/left. An absent or
+    # unreadable tokenizer.json is still the tokenizer load's
+    # own failure to report, and admission fails closed without
+    # the document rather than guessing a model type.
+    tokenizer_doc = _tokenizer_document_for_admission(root)
     config_doc = _optional_json_doc(root, "tokenizer_config.json")
     if config_doc is not None and "added_tokens_decoder" in config_doc:
         declared = declared_specials_from_docs(config_doc, None, tokenizer_doc=tokenizer_doc)
@@ -1811,27 +1815,36 @@ def _refuse_unservable_tokenizer_document(root: Path) -> None:
 
 
 def _pin_hub_offline_env() -> None:
-    """Force hub opt-outs and strip hub credentials before import.
+    """Force hub opt-outs and strip hub/provider credentials pre-import.
 
-    BH25-15 (HF arm): loads are local + ``token=False``, but hub
+    BH25-15/BH26-12: loads are local + ``token=False``, but hub
     constants freeze at import; pinning first means a future hub-id
     regression cannot egress with an ambient credential/endpoint.
+    Every parent-process transformers import site pins first
+    (registry validation included). If hub constants are already
+    frozen and do not prove offline + telemetry-off +
+    implicit-token-off + default endpoint, fail closed -- the pin
+    cannot be honoured retroactively (the vLLM arm's rule, now on
+    the HF/doctor arm too). Provider namespaces are stripped whole
+    (BH26-24); the operator's HOME and proxy configuration are
+    left alone in-process, and no lab code calls ``get_token()``.
     """
+    prefixes = (
+        "ANTHROPIC_",
+        "AZURE_",
+        "GEMINI_",
+        "HF_",
+        "HUGGINGFACE_",
+        "LITELLM_",
+        "OPENAI_",
+        "TRANSFORMERS_",
+    )
     for name in list(os.environ):
-        if name.upper() in {
-            "HF_TOKEN",
-            "HUGGING_FACE_HUB_TOKEN",
-            "HF_HUB_TOKEN",
-            "HUGGINGFACE_HUB_TOKEN",
-            "HF_OIDC_RESOURCE",
-            "HF_OIDC_ID_TOKEN",
-            "HF_TOKEN_PATH",
-            "HF_ENDPOINT",
+        upper = name.upper()
+        if upper.startswith(prefixes) or upper in {
+            "DO_NOT_TRACK",
             "HUGGINGFACE_CO_STAGING",
-            "HF_HUB_CACHE",
-            "HUGGINGFACE_HUB_CACHE",
-            "HF_ASSETS_CACHE",
-            "TRANSFORMERS_CACHE",
+            "SENTENCE_TRANSFORMERS_HOME",
         }:
             del os.environ[name]
     os.environ.update(
@@ -1841,8 +1854,19 @@ def _pin_hub_offline_env() -> None:
             "HF_HUB_DISABLE_TELEMETRY": "1",
             "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",  # nosec B105 -- env flag
             "DO_NOT_TRACK": "1",
+            "LITELLM_LOCAL_MODEL_COST_MAP": "True",
+            "LITELLM_OFFLINE_MODE": "true",
+            "LITELLM_TELEMETRY": "False",
         }
     )
+    constants = sys.modules.get("huggingface_hub.constants")
+    if constants is not None and not (
+        getattr(constants, "HF_HUB_OFFLINE", None) is True
+        and getattr(constants, "HF_HUB_DISABLE_TELEMETRY", None) is True
+        and getattr(constants, "HF_HUB_DISABLE_IMPLICIT_TOKEN", None) is True
+        and getattr(constants, "ENDPOINT", None) == "https://huggingface.co"
+    ):
+        raise StackUnavailableError("stack_config_unpinned")
 
 
 def _build_primary_tokenizer(root: Path) -> Any:

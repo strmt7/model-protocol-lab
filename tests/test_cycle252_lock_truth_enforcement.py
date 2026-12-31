@@ -242,6 +242,18 @@ class RosterAndCoverageTests(unittest.TestCase):
             self.assertTrue(parse_lock(path), path.name)
 
 
+class _FakeOpener:
+    """BH26-27: fetch routes through a proxy-free opener."""
+
+    def __init__(self, payload: bytes) -> None:
+        self._payload = payload
+
+    def open(self, request: object, timeout: int = 0) -> object:
+        import io
+
+        return io.BytesIO(self._payload)
+
+
 class FetchIdentityTests(unittest.TestCase):
     """BH17-38 lead: fetched metadata must name the requested release."""
 
@@ -273,24 +285,22 @@ class FetchIdentityTests(unittest.TestCase):
         ).encode("utf-8")
 
     def test_identity_mismatch_rejected(self) -> None:
-        import io
 
         for name, version in (("other", "1.0"), ("name", "2.0")):
             with (
                 patch(
-                    "tools.lock_hash_truth.urllib.request.urlopen",
-                    return_value=io.BytesIO(self._payload(name, version)),
+                    "tools.lock_hash_truth.urllib.request.build_opener",
+                    return_value=_FakeOpener(self._payload(name, version)),
                 ),
                 self.assertRaises(ValueError),
             ):
                 fetch_release("name", "1.0")
 
     def test_files_and_yanked_recorded(self) -> None:
-        import io
 
         with patch(
-            "tools.lock_hash_truth.urllib.request.urlopen",
-            return_value=io.BytesIO(self._payload("Name", "1.0")),
+            "tools.lock_hash_truth.urllib.request.build_opener",
+            return_value=_FakeOpener(self._payload("Name", "1.0")),
         ):
             record = fetch_release("name", "1.0")
         self.assertEqual(

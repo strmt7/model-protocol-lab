@@ -230,10 +230,15 @@ def _source_redirection_present(document: dict[str, object]) -> bool:
     if not isinstance(tool, dict):
         return True
     uv = tool.get("uv", {})
-    if isinstance(uv, dict) and uv.get("sources"):
+    if isinstance(uv, dict) and (uv.get("sources") or uv.get("index")):
+        # BH26-21: a [[tool.uv.index]] table redirects resolution
+        # to another index under innocent declared names, exactly
+        # like uv.sources; it must not read excluded.
         return True
     pdm = tool.get("pdm", {})
     if isinstance(pdm, dict):
+        if pdm.get("source"):
+            return True
         resolution = pdm.get("resolution", {})
         if isinstance(resolution, dict) and resolution.get("overrides"):
             return True
@@ -244,6 +249,9 @@ def _source_redirection_present(document: dict[str, object]) -> bool:
             return True
     poetry = tool.get("poetry", {})
     if isinstance(poetry, dict):
+        if poetry.get("source"):
+            # BH26-21: [[tool.poetry.source]] is an index table.
+            return True
         tables = [poetry.get("dependencies", {}), poetry.get("dev-dependencies", {})]
         group = poetry.get("group", {})
         if isinstance(group, dict):
@@ -253,7 +261,9 @@ def _source_redirection_present(document: dict[str, object]) -> bool:
         for table in tables:
             if isinstance(table, dict):
                 for value in table.values():
-                    if isinstance(value, dict) and {"git", "path", "url"} & set(value):
+                    if isinstance(value, dict) and {"git", "path", "url", "source"} & set(value):
+                        # BH26-21: source = "..." selects a non-default
+                        # index for an innocent declared name.
                         return True
         extras = poetry.get("extras", {})
         if isinstance(extras, dict):
@@ -355,6 +365,11 @@ def _native_dependency_scope(text: str | None) -> dict[str, str | None]:
             return _native_scope_record("unqualified")
         if "dependencies" in env:
             groups.append(env["dependencies"])
+        if "extra-dependencies" in env:
+            # BH26-21: hatch extra-dependencies install into the
+            # env exactly like dependencies; unscanned, a native
+            # pin there read excluded.
+            groups.append(env["extra-dependencies"])
     poetry_names: list[str] = []
     poetry = tool.get("poetry", {})
     if type(poetry) is not dict:
@@ -380,6 +395,14 @@ def _native_dependency_scope(text: str | None) -> dict[str, str | None]:
     # downstream by census composition; source-redirection tables
     # likewise never read excluded.
     if any(_PEP508_SHAPE.fullmatch(req) is None for group in groups for req in group):
+        return _native_scope_record("unqualified")
+    if any("@" in req.split(";", 1)[0] for group in groups for req in group):
+        # BH26-21: a direct reference (name @ URL, name (@ URL),
+        # file:// included) installs whatever the URL serves
+        # under the declared name; an innocent name cannot read
+        # excluded, and the URL is not inspected for a native
+        # payload. The marker tail is excluded from the scan so
+        # a marker string containing @ is not a direct reference.
         return _native_scope_record("unqualified")
     if _source_redirection_present(document):
         return _native_scope_record("unqualified")

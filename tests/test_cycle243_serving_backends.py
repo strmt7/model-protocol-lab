@@ -5091,12 +5091,18 @@ class VllmFailureBranchTests(_VllmBackendCase):
         self.assertEqual(str(caught.exception), "stack_checkpoint_unavailable")
 
     def test_eos_union_forms(self) -> None:
-        # List form + bool junk ignored + malformed sibling file.
+        # List form + bool junk ignored; BH26-16: a present but
+        # unparseable sibling declaration fails closed instead of
+        # silently dropping out of the EOS union.
         (self.model_dir / "config.json").write_text(
             json.dumps({"eos_token_id": [0, 50256, True], "n_positions": 256}),
             encoding="utf-8",
         )
         (self.model_dir / "generation_config.json").write_text("{not json", encoding="utf-8")
+        with self.assertRaises(ValueError) as caught:
+            self.make_backend()
+        self.assertEqual(str(caught.exception), "stack_checkpoint_unavailable")
+        (self.model_dir / "generation_config.json").unlink()
         backend = self.make_backend()
         self.assertEqual(backend._declared_eos_ids, (0, 50256))
         self.assertEqual(backend._max_model_len, 256)
@@ -5120,13 +5126,16 @@ class VllmFailureBranchTests(_VllmBackendCase):
             self.make_backend()
         self.assertEqual(str(caught.exception), "stack_checkpoint_unavailable")
 
-    def test_non_dict_config_payload_ignored(self) -> None:
+    def test_non_dict_config_payload_refused(self) -> None:
+        # BH26-16: present-but-non-object declaration documents
+        # fail closed; serving cannot read them either.
         (self.model_dir / "config.json").write_text("[1, 2]", encoding="utf-8")
         (self.model_dir / "generation_config.json").write_text(
             json.dumps({"eos_token_id": [3]}), encoding="utf-8"
         )
-        backend = self.make_backend(max_model_len=64)
-        self.assertEqual(backend._declared_eos_ids, (3,))
+        with self.assertRaises(ValueError) as caught:
+            self.make_backend(max_model_len=64)
+        self.assertEqual(str(caught.exception), "stack_checkpoint_unavailable")
 
     # -- probe gates ------------------------------------------------------
 

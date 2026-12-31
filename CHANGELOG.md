@@ -6,6 +6,35 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 330, wave-26 repairs — 2026-12-31)
+
+- Specials (BH26-11/16): duplicate-key tokenizer documents resolve
+  declared specials through the serving last-wins reading instead of
+  dropping padding/truncation inheritance; declared EOS/max-length
+  documents fail closed when present-but-unparseable;
+  `VllmOfflineBackend` re-guards dropout on its own model dir.
+- Diff-coverage gate (BH26-1..9/19): sibling-clause masking,
+  terminator dominance, header identity, exit aliases and
+  literal-raising terminators, TYPE_CHECKING taint third ring,
+  pack filler/fragmentation and literal-fold forms charge honestly;
+  false charges pruned; wave-25 surviving mutants killed.
+- Wiring census (BH26-14/15/17/18/29/30/31/33): venv startup shapes
+  and content-bound `.pth` tolerance, layout/case-insensitive
+  site-packages discovery, exec/script/config name tails,
+  requirements `.in` and dependency-groups declarations, `.git`
+  interior execution shapes (mergetool/difftool/gpg/ext::/worktree),
+  archive plants at any depth.
+- Egress (BH26-12/13/23..28/32): hub pin before any parent
+  transformers import with frozen-online refusal; one scrub
+  discipline strips interpreter/loader/git execution variables,
+  credential shapes, and the HOME family from every child;
+  findings-guard child allowlisted; ambient proxy refused;
+  daemon fingerprint binds the full scrubbed environment.
+- Fence/discrimination (BH26-10/20/21/22): store-then-use identity
+  carriage in the discrimination and collections censuses; native
+  fence reads direct references and index/source tables; SBOM
+  marker evaluation matches packaging per extra.
+
 ### Fixed (cycle 329, wave-25 diff-coverage repair-forward — 2026-12-31)
 
 - The diff-coverage gate refused cycle 328's own diff at

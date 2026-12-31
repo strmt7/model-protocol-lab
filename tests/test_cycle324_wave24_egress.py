@@ -20,6 +20,7 @@ No network, no litellm/hub import: env-shape and text pins only.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
@@ -87,7 +88,15 @@ def _seed_snapshot(base: Path, *, complete: bool = True) -> None:
             continue
         target = snapshot / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text("{}", encoding="utf-8")
+        if name == "model.safetensors":
+            # BH26-28: snapshot completeness binds parseable
+            # content, not mere presence.
+            header = json.dumps(
+                {"w": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]}}
+            ).encode("utf-8")
+            target.write_bytes(len(header).to_bytes(8, "little") + header + b"\0" * 4)
+        else:
+            target.write_text("{}", encoding="utf-8")
 
 
 class CocoindexOfflineTests(unittest.TestCase):
@@ -191,11 +200,13 @@ class LeadDispositionTests(unittest.TestCase):
             for name in ("chromium-1200", "chromium_headless_shell-1201"):
                 (browsers / name).mkdir()
                 # BH25-31: an empty revision dir is not presence.
-                (browsers / name / "payload").write_text("x", encoding="utf-8")
+                (browsers / name / "payload").write_bytes(
+                    b"x" * (512 * 1024)
+                )  # BH26-28 payload floor
             env = {"PLAYWRIGHT_BROWSERS_PATH": str(browsers)}
             self.assertFalse(crawl4ai._browser_revisions_present(env, "1200", "1201", "1011"))
             (browsers / "ffmpeg-1011").mkdir()
-            (browsers / "ffmpeg-1011" / "payload").write_text("x", encoding="utf-8")
+            (browsers / "ffmpeg-1011" / "payload").write_bytes(b"x" * (512 * 1024))
             self.assertTrue(crawl4ai._browser_revisions_present(env, "1200", "1201", "1011"))
 
 

@@ -121,3 +121,7 @@ test_wave25_diffgate.py | imports tools.diff_coverage_gate, the gate it pins; to
 test_wave25_egress.py | imports tools.cocoindex_agent_search, tools.crawl4ai_tool and other tools/ builders; tools/ is not shipped in the sdist
 test_wave25_fence.py | imports tools.artifact_census, tools.artifact_manifest and tools.lock_hash_truth; tools/ is not shipped in the sdist
 test_wave25_wiring.py | reads .github/, pyproject.toml and tools/ through the wave-21 wiring census; .github/ and tools/ are not shipped in the sdist
+test_wave26_diffgate.py | imports tools.diff_coverage_gate, the gate it pins; tools/ is not shipped in the sdist
+test_wave26_egress.py | imports tools.cocoindex_agent_search, tools.crawl4ai_tool and other tools/ builders; tools/ is not shipped in the sdist
+test_wave26_fence.py | imports tools.artifact_manifest and tools.release_policy; tools/ is not shipped in the sdist
+test_wave26_wiring.py | reads .github/, pyproject.toml and tools/ through the wave-21 wiring census; .github/ and tools/ are not shipped in the sdist

@@ -689,7 +689,13 @@ class LockTruthGridTests(unittest.TestCase):
 
         with (
             mock.patch.object(
-                lh.urllib.request, "urlopen", lambda req, timeout=0: Response(payload)
+                lh.urllib.request,
+                "build_opener",
+                return_value=type(
+                    "Opener",
+                    (),
+                    {"open": lambda self, req, timeout=0: Response(payload)},
+                )(),
             ),
             self.assertRaises(ValueError),
         ):

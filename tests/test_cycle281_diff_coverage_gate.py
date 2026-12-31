@@ -338,12 +338,14 @@ class DenominatorPlantTests(unittest.TestCase):
         # and the line is outside deferred sub-expressions.
         cases = [
             # (before, after, example record, covered, total, excluded)
+            # BH26-3: an unexecuted header default is its own unit
+            # beside the continuation line.
             (
                 "def f(\n    a=1,\n):\n    return a\n",
                 "def f(\n    a=999,\n):\n    return a\n",
                 ([], [1, 4], [], []),
                 0,
-                1,
+                2,
                 0,
             ),
             (

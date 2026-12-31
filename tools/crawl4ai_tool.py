@@ -101,12 +101,18 @@ def environment_paths(home: Path) -> tuple[Path, Path, str]:
     return directory, python, identity
 
 
-# Wave-25 egress discipline (BH25-30): one credential/opt-out rule for
-# every child-env builder. Ambient credentials -- exact names, case
-# variants, and generic *_TOKEN/*_API_KEY/*_SECRET shapes -- and
-# ambient redirect variables (hub endpoint/cache/token-path,
-# Playwright download host, daemon supervision) never reach a child;
-# the eight proven opt-outs are forced, never inherited.
+# Wave-25/26 egress discipline (BH25-30, BH26-13/23/24/25): one
+# rule for every child-env builder, byte-identical in every copy.
+# Ambient credentials (exact, case-variant, and generic shapes),
+# redirect variables, interpreter/loader/git execution variables
+# (PYTHONPATH/PYTHONHOME/LD_*/DYLD_*/GIT_*/NODE_*), and the HOME
+# family (operator config/token files) never reach a child; the
+# eight proven opt-outs and PYTHONNOUSERSITE are forced, never
+# inherited. Callers that legitimately need a home or a search
+# path set an isolated one explicitly after scrubbing. Proxy and
+# package-index variables pass through: they configure the host's
+# egress, installs are hash-pinned, and the ccc daemon fingerprint
+# binds the full resulting env (BH26-28).
 _EGRESS_OPT_OUTS = {
     "HF_HUB_OFFLINE": "1",
     "TRANSFORMERS_OFFLINE": "1",
@@ -117,61 +123,156 @@ _EGRESS_OPT_OUTS = {
     "LITELLM_OFFLINE_MODE": "true",
     "LITELLM_TELEMETRY": "False",
 }
+# Host egress configuration that survives scrubbing (see above).
+_EGRESS_KEPT_NAMES = frozenset(
+    {"PIP_EXTRA_INDEX_URL", "PIP_INDEX_URL", "UV_DEFAULT_INDEX", "UV_INDEX_URL"}
+)
 _CREDENTIAL_NAMES = frozenset(
     {
         "ACTIONS_ID_TOKEN_REQUEST_URL",
+        "APPDATA",
         "AWS_ACCESS_KEY_ID",
-        "HF_HUB_TOKEN",
-        "HF_OIDC_ID_TOKEN",
-        "HF_OIDC_RESOURCE",
-        "HUGGINGFACE_HUB_TOKEN",
+        "AWS_CONFIG_FILE",
+        "BASH_ENV",
+        "BROWSER",
+        "DATABASE_URL",
+        "DOCKER_CONFIG",
+        "DOCKER_HOST",
+        "EDITOR",
+        "ENV",
+        "FCEDIT",
+        "GNUPGHOME",
+        "HOME",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "KUBECONFIG",
+        "LESSCLOSE",
+        "LESSOPEN",
+        "LOCALAPPDATA",
+        "NETRC",
+        "OLDPWD",
+        "PAGER",
+        "PWD",
+        "PYTHONBREAKPOINT",
+        "PYTHONEXECUTABLE",
+        "PYTHONHOME",
+        "PYTHONINSPECT",
+        "PYTHONNOUSERSITE",
+        "PYTHONPATH",
+        "PYTHONSTARTUP",
+        "PYTHONUSERBASE",
+        "PYTHONWARNINGS",
+        "REDIS_URL",
+        "SHELL",
+        "SHLVL",
+        "SSH_ASKPASS",
+        "SSL_CERT_DIR",
+        "SSL_CERT_FILE",
+        "SUDO_ASKPASS",
+        "USERPROFILE",
+        "VISUAL",
+        "XDG_CACHE_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_RUNTIME_DIR",
+        "XDG_STATE_HOME",
+        "ZDOTDIR",
+        "_",
     }
 )
-_CREDENTIAL_SUFFIXES = ("_TOKEN", "_API_KEY", "_SECRET", "_PASSWORD", "_PRIVATE_KEY")
+_CREDENTIAL_SUFFIXES = (
+    "_API_BASE",
+    "_BASE_URL",
+    "_CONFIG_FILE",
+    "_ENDPOINT",
+    "_KEY",
+    "_PASS",
+    "_PWD",
+    "_SESSION",
+)
+_CREDENTIAL_SUBSTRINGS = (
+    "APIKEY",
+    "AUTH",
+    "BEARER",
+    "COOKIE",
+    "CREDENTIAL",
+    "DSN",
+    "ENCRYPTION",
+    "JWT",
+    "PASSWORD",
+    "PASSWD",
+    "PRIVATE",
+    "SECRET",
+    "SIGNING",
+    "TOKEN",
+)
+# Whole provider/tool namespaces are ambient-decided surface: strip
+# the namespace, then force back only the proven opt-outs (and any
+# isolated value a caller sets explicitly after scrubbing).
+_CREDENTIAL_PREFIXES = (
+    "ANTHROPIC_",
+    "AZURE_",
+    "COCOINDEX_",
+    "CONDA_",
+    "DYLD_",
+    "GEMINI_",
+    "GIT_",
+    "HF_",
+    "HUGGINGFACE_",
+    "LD_",
+    "LITELLM_",
+    "NODE_",
+    "OPENAI_",
+    "PLAYWRIGHT_",
+    "SENTENCE_TRANSFORMERS_",
+    "SESSION_",
+    "TRANSFORMERS_",
+    "UV_",
+    "VLLM_",
+)
 _REDIRECT_NAMES = frozenset(
     {
-        "COCOINDEX_CODE_DAEMON_SUPERVISED",
-        "COCOINDEX_CODE_DIR",
-        "COCOINDEX_CODE_RUNTIME_DIR",
-        "HF_ASSETS_CACHE",
-        "HF_ENDPOINT",
-        "HF_HOME",
-        "HF_HUB_CACHE",
-        "HF_TOKEN_PATH",
+        "CURL_CA_BUNDLE",
         "HUGGINGFACE_CO_STAGING",
-        "HUGGINGFACE_HUB_CACHE",
-        "PLAYWRIGHT_BROWSERS_PATH",
-        "PLAYWRIGHT_DOWNLOAD_HOST",
-        "SENTENCE_TRANSFORMERS_HOME",
-        "TRANSFORMERS_CACHE",
+        "PIP_CONFIG_FILE",
+        "REQUESTS_CA_BUNDLE",
+        "UV_CONFIG_FILE",
+        "VIRTUAL_ENV",
     }
 )
 
 
 def _is_credential_or_redirect(name: str) -> bool:
     upper = name.upper()
+    if upper in _EGRESS_KEPT_NAMES:
+        return False
     return (
         upper in _CREDENTIAL_NAMES
         or upper in _REDIRECT_NAMES
         or upper in _EGRESS_OPT_OUTS
+        or upper.startswith(_CREDENTIAL_PREFIXES)
         or upper.endswith(_CREDENTIAL_SUFFIXES)
-        or "SECRET" in upper
-        or "PASSWORD" in upper
-        or "CREDENTIAL" in upper
+        or any(part in upper for part in _CREDENTIAL_SUBSTRINGS)
     )
 
 
 def _scrubbed_child_env(*, offline: bool = True) -> dict[str, str]:
-    """Ambient env minus credentials/redirects, opt-outs forced.
+    """Ambient env minus credentials/redirects/execution surface.
 
     ``offline=False`` is only for the ccc first-download arm: both
     offline spellings are absent (never ambient-decided) while the
-    other six opt-outs stay forced.
+    other six opt-outs stay forced. Matching is case-insensitive,
+    so lowercase spellings of stripped/forced names never survive
+    (BH26 Windows-case lead; on Windows ``os.environ`` itself is
+    case-insensitive, so kept-name duplicates cannot arise from
+    the ambient env there, and on POSIX both spellings are
+    legitimately distinct, e.g. ``no_proxy``/``NO_PROXY``).
     """
     result = {
         key: value for key, value in os.environ.items() if not _is_credential_or_redirect(key)
     }
     result.update(_EGRESS_OPT_OUTS)
+    result["PYTHONNOUSERSITE"] = "1"
     if not offline:
         result.pop("HF_HUB_OFFLINE", None)
         result.pop("TRANSFORMERS_OFFLINE", None)
@@ -201,6 +302,9 @@ def tool_environment(home: Path) -> dict[str, str]:
     # an ambient host) and force the eight opt-outs.
     env = _scrubbed_child_env()
     env.update(
+        # BH26-25: isolated HOME under the crawler cache root.
+        HOME=str(home / "home"),
+        USERPROFILE=str(home / "home"),
         PLAYWRIGHT_BROWSERS_PATH=str(home / "browsers"),
         CRAWL4_AI_BASE_DIRECTORY=str(home / "data"),
         PYTHONUTF8="1",
@@ -273,6 +377,21 @@ def _playwright_platform_key() -> str:
         if major.isdigit():
             suffix = "-arm64" if platform.machine() == "arm64" else ""
             return f"mac{major}{suffix}"
+    if sys.platform.startswith("linux"):
+        # BH26-28: browsers.json keys Linux overrides by Ubuntu
+        # release (ubuntu20.04-x64 / ubuntu22.04-x64), never by the
+        # bare "linux" sys.platform spelling.
+        try:
+            release = Path("/etc/os-release").read_text(encoding="utf-8")
+        except OSError:
+            release = ""
+        fields = dict(line.split("=", 1) for line in release.splitlines() if "=" in line)
+        if fields.get("ID", "").strip('"') == "ubuntu":
+            version = fields.get("VERSION_ID", "").strip('"')
+            arch = "arm64" if platform.machine() in ("aarch64", "arm64") else "x64"
+            if version:
+                return f"ubuntu{version}-{arch}"
+        return "linux"
     return sys.platform
 
 
@@ -358,9 +477,16 @@ def _browser_revisions_present(env: dict[str, str], chromium: str, shell: str, f
     browsers = Path(env["PLAYWRIGHT_BROWSERS_PATH"])
 
     def _populated(directory: Path) -> bool:
-        # BH25-31: an empty directory is not an installed browser.
+        # BH25-31/BH26-28: an empty directory -- or one holding a
+        # single 1-byte file -- is not an installed browser. A real
+        # chromium/headless-shell/ffmpeg payload is megabytes; the
+        # floor is set far below any real binary and far above
+        # placeholder garbage.
         try:
-            return directory.is_dir() and any(entry.is_file() for entry in directory.rglob("*"))
+            return directory.is_dir() and any(
+                entry.is_file() and entry.stat().st_size >= 512 * 1024
+                for entry in directory.rglob("*")
+            )
         except OSError:
             return False
 
@@ -449,6 +575,25 @@ def _write_install_receipt(
             temporary.unlink(missing_ok=True)
 
 
+def _create_venv(directory: Path, env: dict[str, str]) -> None:
+    """Create a venv whose ensurepip child sees only ``env``.
+
+    BH26-32: ``venv.EnvBuilder.create`` spawns ensurepip with the
+    ambient process env (CPython strips PYTHONPATH/PYTHONHOME
+    itself, but credentials/LD_PRELOAD/HOME rode along). The
+    process env is swapped for the scrubbed child env for the
+    duration of the create and restored afterwards.
+    """
+    saved = dict(os.environ)
+    try:
+        os.environ.clear()
+        os.environ.update(env)
+        venv.EnvBuilder(with_pip=True).create(directory)
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+
+
 def install(home: Path) -> Path:
     """Provision or reuse the locked crawler and its Chromium components.
 
@@ -480,7 +625,7 @@ def install(home: Path) -> Path:
         return python
     home.mkdir(parents=True, exist_ok=True)
     if not python.exists():
-        venv.EnvBuilder(with_pip=True).create(directory)
+        _create_venv(directory, env)
     _run(
         [
             str(python),
@@ -572,7 +717,7 @@ def check_lock(home: Path, requirements: Path = LOCK) -> None:
     home.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="lock-validation-", dir=home) as owned:
         directory = Path(owned)
-        venv.EnvBuilder(with_pip=True).create(directory)
+        _create_venv(directory, tool_environment(home))
         python = directory / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         _run(
             [

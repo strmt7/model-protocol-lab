@@ -944,6 +944,18 @@ class VerifyTests(_Fixture):
         self.assertIn("artifact-members", self.failed_claims(self.verify()))
 
 
+class _FakeOpener:
+    """BH26-27: fetch routes through a proxy-free opener."""
+
+    def __init__(self, payload: bytes) -> None:
+        self._payload = payload
+
+    def open(self, request: object, timeout: int = 0) -> object:
+        import io
+
+        return io.BytesIO(self._payload)
+
+
 class SbomTests(_Fixture):
     """The SBOM's closures and license cascade are pinned."""
 
@@ -1031,8 +1043,8 @@ class SbomTests(_Fixture):
             }
             with mock.patch.object(
                 lock_hash_truth.urllib.request,
-                "urlopen",
-                return_value=io.BytesIO(json.dumps(payload).encode("utf-8")),
+                "build_opener",
+                return_value=_FakeOpener(json.dumps(payload).encode("utf-8")),
             ):
                 record = lock_hash_truth.fetch_release(name, info["version"])
             with self.subTest(name=name):
@@ -1050,8 +1062,8 @@ class SbomTests(_Fixture):
         }
         with mock.patch.object(
             lock_hash_truth.urllib.request,
-            "urlopen",
-            return_value=io.BytesIO(json.dumps(payload).encode("utf-8")),
+            "build_opener",
+            return_value=_FakeOpener(json.dumps(payload).encode("utf-8")),
         ):
             record = lock_hash_truth.fetch_release("alpha", "1.0")
         self.assertEqual(record["requires_dist"], _TRUTH["alpha"][3])

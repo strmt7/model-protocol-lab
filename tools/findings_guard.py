@@ -333,6 +333,23 @@ def deepsource_status(
         return "not-configured", None
     output = output_root / f"deepsource-{commit[:12]}"
     tool = Path(__file__).resolve().parent / "deepsource_inventory.py"
+    # BH26-26: the inventory child gets an allowlisted env, never
+    # full ambient inheritance (GITHUB_TOKEN/PYTHONPATH/proxies).
+    # DEEPSOURCE_TOKEN passes only when it is the credential; HOME
+    # passes only in the CLI-login arm, where the child must read
+    # ~/.deepsource/config.toml -- that arm's residual is stated.
+    child_env = {
+        key: os.environ[key]
+        for key in ("PATH", "SystemRoot", "windir", "TEMP", "TMP", "LANG", "LC_ALL", "TZ")
+        if key in os.environ
+    }
+    child_env["PYTHONNOUSERSITE"] = "1"
+    if os.environ.get("DEEPSOURCE_TOKEN"):
+        child_env["DEEPSOURCE_TOKEN"] = os.environ["DEEPSOURCE_TOKEN"]
+    elif os.environ.get("HOME"):
+        child_env["HOME"] = os.environ["HOME"]
+        if os.environ.get("USERPROFILE"):
+            child_env["USERPROFILE"] = os.environ["USERPROFILE"]
     proc = runner(
         [
             sys.executable,
@@ -348,6 +365,7 @@ def deepsource_status(
         text=True,
         timeout=600,
         check=False,
+        env=child_env,
     )
     if proc.returncode != 0:
         # Fail closed on an inventory failure even if a previous run

@@ -127,7 +127,8 @@ class ApiClient:
 
     def __init__(self, token: str):
         self._token = token
-        self.opener = urllib.request.build_opener(NoRedirects())
+        # BH26-27: no ambient proxy for the authenticated request.
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirects())
 
     def __call__(self, variables: dict[str, object], destination: Path) -> bytes:
         """Retain a bounded response and reject failed or credential-echoing requests."""
