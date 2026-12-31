@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 331, wave-26 diff-gate 3.11 repair — 2026-12-31)
+
+- The BH26-9 false-charge plants spelled PEP 695 type-alias syntax
+  unconditionally, which Python 3.11 cannot parse; the two plants
+  now join only on 3.12+, matching the cycle-317 precedent. CI's
+  3.11 leg failed on exactly these two subtests at cycle 330.
+
 ### Fixed (cycle 330, wave-26 repairs — 2026-12-31)
 
 - Specials (BH26-11/16): duplicate-key tokenizer documents resolve

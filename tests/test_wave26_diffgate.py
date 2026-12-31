@@ -15,6 +15,7 @@ import ast
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -626,14 +627,17 @@ class Wave26DiffGateTests(unittest.TestCase):
             "for _ in [1]:\n    break\nelse:\n    exec('x = 1')",
             "while True:\n    break\nelse:\n    exec('x = 1')",
             "x = 1 == 2 == exec('x = 1')",
-            "type Y = Annotated[int, exec('x = 1')]",
-            "def f[T: Annotated[int, exec('x = 1')]]():\n    pass",
             "import typing\ntyping.TYPE_CHECKING: bool",
             "del globals()['TYPE_CHECKING']",
             "class O:\n    pass\no = O()\nobject.__setattr__(o, 'TYPE_CHECKING', True)",
             "Y = [1 for _ in [1] for _ in [1] if False if exec('x = 1')]",
             "while True:\n    break\n    exec('x = 1')",
         ]
+        if sys.version_info >= (3, 12):  # PEP 695 syntax
+            dead_exec += [
+                "type Y = Annotated[int, exec('x = 1')]",
+                "def f[T: Annotated[int, exec('x = 1')]]():\n    pass",
+            ]
         for mutate in dead_exec:
             with self.subTest(form=mutate.splitlines()[0]):
                 source = (
