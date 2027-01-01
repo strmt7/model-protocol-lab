@@ -53,6 +53,7 @@ from model_protocol_lab.render_worker import (
 from model_protocol_lab.servingbackends import (
     VllmOfflineBackend,
     _load_hf_tokenizer,
+    _read_declared_document,
     _read_declared_eos_ids,
 )
 from tests.test_cycle314_wave23_specials import CBPE
@@ -438,6 +439,45 @@ class WorkerInitRefusalTests(_LoaderMixin):
             tokenizer, reply = _init_worker({"tokenizer_file": str(link)})
             self.assertIsNone(tokenizer)
             self.assertEqual(reply, {"status": "init_error", "code": "missing_or_unsafe_asset"})
+
+
+class DeclaredDocumentBranchTests(unittest.TestCase):
+    """Cycle 333: tolerant-reading branches of _read_declared_document.
+
+    The diff-coverage gate refused cycle 332's own diff; these
+    branches (strict-read failure falling back to the bounded
+    tolerant reading, oversize and non-object refusals) are the
+    uncovered units, exercised genuinely rather than charged.
+    """
+
+    def test_duplicate_key_document_reads_tolerantly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "generation_config.json").write_text(
+                '{"eos_token_id": 1, "eos_token_id": 2}', encoding="utf-8"
+            )
+            self.assertEqual(
+                _read_declared_document(root, "generation_config.json"),
+                {"eos_token_id": 2},
+            )
+
+    def test_oversize_declared_document_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with open(root / "generation_config.json", "wb") as handle:
+                handle.truncate(128 * 1024 * 1024 + 1)
+            with self.assertRaises(StackUnavailableError) as caught:
+                _read_declared_document(root, "generation_config.json")
+            self.assertEqual(str(caught.exception), "stack_checkpoint_unavailable")
+
+    def test_non_object_and_malformed_documents_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for payload in ("[1, 2]", "{not json"):
+                (root / "generation_config.json").write_text(payload, encoding="utf-8")
+                with self.assertRaises(StackUnavailableError) as caught:
+                    _read_declared_document(root, "generation_config.json")
+                self.assertEqual(str(caught.exception), "stack_checkpoint_unavailable")
 
 
 if __name__ == "__main__":

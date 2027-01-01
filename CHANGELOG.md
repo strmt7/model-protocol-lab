@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 333, wave-27 diff-coverage repair-forward — 2027-01-01)
+
+- CI's diff-coverage gate refused cycle 332's own diff
+  (154/173 combined units, 89.0% vs the 90% threshold); branch
+  tests now cover `_read_declared_document`'s tolerant-reading
+  fallback, oversize refusal, and non-object/malformed refusals.
+  Gate not weakened.
+
 ### Fixed (cycle 332, wave-27 repairs — 2026-12-31)
 
 - Specials (BH27-11): oversize or unsafe-member `tokenizer.json`

@@ -175,7 +175,7 @@ controls preserve the results and call traces from `c4db250`.
 [Batch audit contract](docs/USAGE.md#821-batch-invariance-audit-batch_invariance)
 
 `python -m pytest --collect-only -q -p no:cacheprovider` collected
-**12,096 tests** with the hashed `dev-hf` lock (re-measured
+**12,099 tests** with the hashed `dev-hf` lock (re-measured
 2026-12-31 after cycle 328 added the wave-25 repair pins).
 
 A controlled December 3 probe reproduced false search flips when only the
