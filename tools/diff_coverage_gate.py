@@ -8605,6 +8605,10 @@ def _external_literals_for(
     changed_by_module: dict[str, dict[str, _Literal]],
     read_module: Any,
     depth: int = 0,
+    cache: dict[
+        tuple[str, int, int, int], tuple[dict[str, _Literal], dict[tuple[str, str], _Literal]]
+    ]
+    | None = None,
 ) -> tuple[dict[str, _Literal], dict[tuple[str, str], _Literal]]:
     """Cross-file constants an importer reads (BH28-2).
 
@@ -8621,6 +8625,24 @@ def _external_literals_for(
     attributes: dict[tuple[str, str], _Literal] = {}
     if source is None or depth > 3:
         return literals, attributes
+    # Keyed on content, never identity: a reused dict id across
+    # calls (mutant plants re-evaluate in one process) must not
+    # serve a stale verdict for different evidence.
+    cache_key = (
+        path,
+        depth,
+        hash(source),
+        hash(
+            tuple(
+                sorted(
+                    (module, tuple(sorted((name, lit[0]) for name, lit in lits.items())))
+                    for module, lits in changed_by_module.items()
+                )
+            )
+        ),
+    )
+    if cache is not None and cache_key in cache:
+        return cache[cache_key]
     tree = _parse_source(source)
     if tree is None:
         return literals, attributes
@@ -8633,14 +8655,27 @@ def _external_literals_for(
         if alias.name != "*"
     }
 
+    _reexport_cache: dict[str, dict[str, _Literal]] = {}
+
     def reexported(module: str) -> dict[str, _Literal]:
-        found = read_module(module)
-        if found is None:
-            return {}
-        module_path, module_source = found
-        return _external_literals_for(
-            module_path, module_source, changed_by_module, read_module, depth + 1
-        )[0]
+        # Memoized per module: without this, every alias re-walks
+        # the whole import graph and the walk is exponential in
+        # the fan-out (cycle 334 CI diff-coverage step).
+        if module not in _reexport_cache:
+            found = read_module(module)
+            if found is None:
+                _reexport_cache[module] = {}
+            else:
+                module_path, module_source = found
+                _reexport_cache[module] = _external_literals_for(
+                    module_path,
+                    module_source,
+                    changed_by_module,
+                    read_module,
+                    depth + 1,
+                    cache,
+                )[0]
+        return _reexport_cache[module]
 
     for node in imports:
         if isinstance(node, ast.ImportFrom):
@@ -8724,6 +8759,8 @@ def _external_literals_for(
         attributes = {
             key: literal for key, literal in attributes.items() if key[0] not in mutated_owners
         }
+    if cache is not None:
+        cache[cache_key] = (literals, attributes)
     return literals, attributes
 
 
@@ -8795,13 +8832,21 @@ def evaluate(repo: Path, base_ref: str, head_ref: str, coverage_raw: bytes) -> D
             _module_source_cache[key] = found
         return _module_source_cache[key]
 
+    _external_cache: dict[
+        tuple[str, int, int, int], tuple[dict[str, _Literal], dict[tuple[str, str], _Literal]]
+    ] = {}
+
     def external_for(
         path: str, source: bytes | None, ref: str, changed: dict[str, dict[str, _Literal]]
     ) -> tuple[dict[str, _Literal], dict[tuple[str, str], _Literal]]:
         if not changed:
             return {}, {}
         return _external_literals_for(
-            path, source, changed, lambda module: read_module(ref, module)
+            path,
+            source,
+            changed,
+            lambda module: read_module(ref, module),
+            cache=_external_cache,
         )
 
     covered_lines = executable_lines = covered_branches = branch_arcs = 0

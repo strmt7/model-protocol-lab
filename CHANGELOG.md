@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 335, wave-28 diff-gate performance — 2027-01-01)
+
+- The BH28-2 cross-file external-literals walk re-walked the
+  whole import graph per alias (exponential fan-out; CI's
+  diff-coverage step on cycle 334 ran past an hour after every
+  test leg and the exact floor had passed). Re-export resolution
+  is memoized per module and cached across files in one
+  evaluation, keyed on source and changed-literal content —
+  never object identity, so in-process re-evaluation (mutant
+  plants) cannot serve stale verdicts. Roster walk measured
+  4.6 s locally, down from over 110 s unfinished.
+
+
 ### Fixed (cycle 334, wave-28 repairs — 2027-01-01)
 
 - Specials (BH28-1/4): GPT2 conditional admission refuses
