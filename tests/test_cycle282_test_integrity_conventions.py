@@ -68,6 +68,12 @@ _DIRECT_COLLECTION_EXCEPTIONS = {
         "__pycache__/diff_coverage_gate*.pyc",
     ): "stale-bytecode unlink; legitimately empty before first import",
     (
+        "test_wave28_diffgate.py",
+        "glob",
+        "Wave28DiffGateTests.test_bh28_mutant_kills.unlink_pyc",
+        "__pycache__/diff_coverage_gate*.pyc",
+    ): "stale-bytecode unlink; legitimately empty before first import",
+    (
         "test_wave21_wiring_pins.py",
         "os.walk",
         "layer_a_raw_violations",
@@ -2419,15 +2425,22 @@ def _dynamic_code_mentions(
                 and func.value.attr == "modules"
             ):
                 return _const_str(expr.args[0], str_env) == "builtins"
-        return (
+        if (
             isinstance(expr, ast.Subscript)
             and isinstance(expr.value, ast.Attribute)
             and expr.value.attr == "modules"
             and _const_str(expr.slice, str_env) == "builtins"
-        )
+        ):
+            return True
+        # BH28-6(c): [importlib.import_module('builtins')][0] is
+        # the same module extracted from a container; storage
+        # cannot launder the route the direct form is refused for.
+        elements = _extraction_elements(expr)
+        return bool(elements) and any(_is_builtins_route(element) for element in elements)
 
     join_names: set[str] = set()
     builtins_route_names: set[str] = set()
+    _route_pairs: list[tuple[str, ast.expr]] = []
     for node in ast.walk(tree):
         value: ast.expr | None = None
         targets: list[ast.expr] = []
@@ -2441,10 +2454,23 @@ def _dynamic_code_mentions(
             continue
         for target in targets:
             if isinstance(target, ast.Name):
-                if _is_join_call(value):
-                    join_names.add(target.id)
-                if _is_builtins_route(value):
-                    builtins_route_names.add(target.id)
+                _route_pairs.append((target.id, value))
+    # BH28-6(c): an alias of a route name (c = b) is the same
+    # module; propagate to a fixpoint like the direct binding.
+    for _ in range(len(_route_pairs) + 2):
+        changed = False
+        for name, value in _route_pairs:
+            if _is_join_call(value) and name not in join_names:
+                join_names.add(name)
+                changed = True
+            if (
+                _is_builtins_route(value)
+                or (isinstance(value, ast.Name) and value.id in builtins_route_names)
+            ) and name not in builtins_route_names:
+                builtins_route_names.add(name)
+                changed = True
+        if not changed:
+            break
     # BH24-6: stored methodcaller constructions, by bound name.
     methodcaller_defs: dict[str, ast.Call] = {}
     for node in ast.walk(tree):
@@ -3746,6 +3772,43 @@ def _third_order_violations(
     def mutates_profile_dict(expr: ast.expr) -> bool:
         return is_alias_expr(expr) or is_profile_dict(expr)
 
+    # BH28-6(a): the mutation verbs one spelling further out --
+    # __setitem__/__delitem__ on the profile dict, the unbound
+    # dict.update(vars(FUZZ), ...) form, getattr(vars(FUZZ),
+    # 'update')(...) selection, and a stored bound mutation
+    # method (u = vars(FUZZ).update; u(...)) all mutate the
+    # live profile dict exactly like vars(FUZZ).update does.
+    _mutation_verbs = frozenset(
+        {"update", "setdefault", "pop", "popitem", "clear", "__setitem__", "__delitem__"}
+    )
+
+    def _is_stored_mutation(expr: ast.expr) -> bool:
+        if isinstance(expr, ast.Attribute) and expr.attr in _mutation_verbs:
+            return mutates_profile_dict(expr.value)
+        if (
+            isinstance(expr, ast.Call)
+            and len(expr.args) >= 2
+            and _callable_is(expr.func, identity, str_env, "builtin.getattr")
+            and _const_str(expr.args[1], str_env) in _mutation_verbs
+        ):
+            return mutates_profile_dict(expr.args[0])
+        elements = _extraction_elements(expr)
+        return bool(elements) and any(_is_stored_mutation(element) for element in elements)
+
+    stored_mutations: set[str] = set()
+    for _ in range(len(_pairs) + 2):
+        changed = False
+        for name, value in _pairs:
+            if "." in name or name in stored_mutations:
+                continue
+            if _is_stored_mutation(value) or (
+                isinstance(value, ast.Name) and value.id in stored_mutations
+            ):
+                stored_mutations.add(name)
+                changed = True
+        if not changed:
+            break
+
     for node in ast.walk(tree):
         targets: list[ast.expr] = []
         if isinstance(node, ast.Assign):
@@ -3776,7 +3839,7 @@ def _third_order_violations(
             if verb == "setitem" and node.args and mutates_profile_dict(node.args[0]):
                 violations.append("setitem: profile settings object mutated after construction")
             if (
-                verb in ("update", "setdefault", "pop", "popitem", "clear")
+                verb in _mutation_verbs
                 and isinstance(func, ast.Attribute)
                 and mutates_profile_dict(func.value)
                 and not (verb == "update" and is_profile_dict(func.value))
@@ -3784,6 +3847,34 @@ def _third_order_violations(
                 # update on the direct vars(FUZZ) form is already
                 # refused as a dynamic write; the alias and the
                 # other mutation verbs are judged here.
+                violations.append(
+                    "profile settings object mutated after construction through a dict alias"
+                )
+            if (
+                verb in _mutation_verbs
+                and isinstance(func, ast.Attribute)
+                and isinstance(func.value, ast.Name)
+                and func.value.id == "dict"
+                and node.args
+                and mutates_profile_dict(node.args[0])
+            ):
+                # BH28-6(a): dict.update(vars(FUZZ), ...) unbound.
+                violations.append(
+                    "profile settings object mutated after construction through a dict alias"
+                )
+            if (
+                isinstance(func, ast.Call)
+                and len(func.args) >= 2
+                and _callable_is(func.func, identity, str_env, "builtin.getattr")
+                and _const_str(func.args[1], str_env) in _mutation_verbs
+                and mutates_profile_dict(func.args[0])
+            ):
+                # BH28-6(a): getattr(vars(FUZZ), 'update')(...).
+                violations.append(
+                    "profile settings object mutated after construction through a dict alias"
+                )
+            if isinstance(func, ast.Name) and func.id in stored_mutations:
+                # BH28-6(a): u = vars(FUZZ).update; u(...).
                 violations.append(
                     "profile settings object mutated after construction through a dict alias"
                 )
@@ -3800,8 +3891,7 @@ def _third_order_violations(
             if (
                 construction is not None
                 and construction.args
-                and _const_str(construction.args[0], str_env)
-                in ("update", "setdefault", "pop", "popitem", "clear")
+                and _const_str(construction.args[0], str_env) in _mutation_verbs
                 and node.args
                 and mutates_profile_dict(node.args[0])
             ):
@@ -4030,6 +4120,12 @@ def _hypothesis_census(
     # evaded. Classify what each local callable returns (direct
     # return, return of a locally bound name, conditional
     # branches, assigned lambda) and judge @factory() by it.
+    # BH28-6(b): the same factory one spelling further out --
+    # container/dict return, factory alias, container-selected
+    # factory, class __call__, staticmethod, annotated lambda,
+    # generator yield -- evaded the denominator again.
+    factory_kinds: dict[str, set[str]] = {}
+
     def _factory_return_kinds(
         expr: ast.expr, local_binds: dict[str, ast.expr], depth: int = 0
     ) -> set[str]:
@@ -4073,32 +4169,57 @@ def _hypothesis_census(
                     local_binds,
                     depth + 1,
                 )
+            if isinstance(expr.func, ast.Name) and expr.func.id in factory_kinds:
+                return set(factory_kinds[expr.func.id])
+        # BH28-6(b): return [given(x=1)][0] / {'g': given(x=1)}['g']
+        # carries the applied given through the container.
+        elements = _extraction_elements(expr)
+        if elements:
+            kinds = set()
+            for element in elements:
+                kinds |= _factory_return_kinds(element, local_binds, depth + 1)
+            return kinds
         return set()
 
-    factory_kinds: dict[str, set[str]] = {}
+    def _function_return_kinds(
+        definition: ast.FunctionDef | ast.AsyncFunctionDef,
+    ) -> set[str]:
+        local_binds: dict[str, ast.expr] = {}
+        returns: list[ast.expr] = []
+
+        def _scan(item, binds, found):
+            for child in ast.iter_child_nodes(item):
+                if isinstance(
+                    child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+                ):
+                    continue
+                if isinstance(child, ast.Assign):
+                    for target in child.targets:
+                        if isinstance(target, ast.Name):
+                            binds[target.id] = child.value
+                elif (
+                    isinstance(child, ast.AnnAssign)
+                    and child.value is not None
+                    and isinstance(child.target, ast.Name)
+                ):
+                    binds[child.target.id] = child.value
+                if isinstance(child, ast.Return) and child.value is not None:
+                    found.append(child.value)
+                if isinstance(child, (ast.Yield, ast.YieldFrom)) and child.value is not None:
+                    # BH28-6(b): a generator factory yields the
+                    # applied given @next(deco()) then applies.
+                    found.append(child.value)
+                _scan(child, binds, found)
+
+        _scan(definition, local_binds, returns)
+        kinds: set[str] = set()
+        for returned in returns:
+            kinds |= _factory_return_kinds(returned, local_binds)
+        return kinds
+
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            local_binds: dict[str, ast.expr] = {}
-            returns: list[ast.expr] = []
-
-            def _scan(item, binds, found):
-                for child in ast.iter_child_nodes(item):
-                    if isinstance(
-                        child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
-                    ):
-                        continue
-                    if isinstance(child, ast.Assign):
-                        for target in child.targets:
-                            if isinstance(target, ast.Name):
-                                binds[target.id] = child.value
-                    if isinstance(child, ast.Return) and child.value is not None:
-                        found.append(child.value)
-                    _scan(child, binds, found)
-
-            _scan(node, local_binds, returns)
-            kinds: set[str] = set()
-            for returned in returns:
-                kinds |= _factory_return_kinds(returned, local_binds)
+            kinds = _function_return_kinds(node)
             if kinds:
                 factory_kinds.setdefault(node.name, set()).update(kinds)
         elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Lambda):
@@ -4107,6 +4228,94 @@ def _hypothesis_census(
                 for target in node.targets:
                     if isinstance(target, ast.Name):
                         factory_kinds.setdefault(target.id, set()).update(kinds)
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.value, ast.Lambda)
+            and isinstance(node.target, ast.Name)
+        ):
+            # BH28-6(b): deco: object = lambda: given(x=1).
+            kinds = _factory_return_kinds(node.value.body, {})
+            if kinds:
+                factory_kinds.setdefault(node.target.id, set()).update(kinds)
+    # BH28-6(b): class-shaped factories -- @C.deco() (a method
+    # returning given) and @Deco()() (__call__ returning given).
+    method_kinds: dict[tuple[str, str], set[str]] = {}
+    class_call_kinds: dict[str, set[str]] = {}
+    instance_class: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    kinds = _function_return_kinds(item)
+                    if kinds:
+                        method_kinds.setdefault((node.name, item.name), set()).update(kinds)
+                        if item.name == "__call__":
+                            class_call_kinds.setdefault(node.name, set()).update(kinds)
+        elif (
+            isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Name)
+        ):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    instance_class[target.id] = node.value.func.id
+    # BH28-6(b): a factory alias (d = deco; @d()) is the factory.
+    _alias_pairs: list[tuple[str, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Name):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    _alias_pairs.append((target.id, node.value.id))
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.value, ast.Name)
+            and isinstance(node.target, ast.Name)
+        ):
+            _alias_pairs.append((node.target.id, node.value.id))
+    for _ in range(len(_alias_pairs) + 2):
+        changed = False
+        for target_name, source_name in _alias_pairs:
+            if source_name in factory_kinds and not factory_kinds[source_name] <= (
+                factory_kinds.get(target_name) or set()
+            ):
+                factory_kinds.setdefault(target_name, set()).update(factory_kinds[source_name])
+                changed = True
+        if not changed:
+            break
+
+    def _call_factory_kinds(call: ast.expr) -> set[str]:
+        """Kinds a factory-invoking call expression applies."""
+        if not isinstance(call, ast.Call):
+            return set()
+        func = call.func
+        if isinstance(func, ast.Name):
+            if func.id in factory_kinds:
+                return set(factory_kinds[func.id])
+            if func.id == "next" and call.args:
+                # BH28-6(b): @next(deco()) over a generator factory.
+                return _call_factory_kinds(call.args[0])
+            return set()
+        if isinstance(func, ast.Attribute):
+            if func.attr == "__next__":
+                return _call_factory_kinds(func.value)
+            if isinstance(func.value, ast.Name):
+                owner = instance_class.get(func.value.id, func.value.id)
+                return set(method_kinds.get((owner, func.attr), set()))
+            return set()
+        if isinstance(func, ast.Call):
+            # BH28-6(b): @Deco()() -- __call__ returns the given.
+            if isinstance(func.func, ast.Name) and func.func.id in class_call_kinds:
+                return set(class_call_kinds[func.func.id])
+            return set()
+        elements = _extraction_elements(func)
+        if elements:
+            # BH28-6(b): @[deco][0]() selects the factory itself.
+            kinds: set[str] = set()
+            for element in elements:
+                if isinstance(element, ast.Name) and element.id in factory_kinds:
+                    kinds |= factory_kinds[element.id]
+            return kinds
+        return set()
 
     for node, scope in scoped_functions:
         decorator_ids.update(id(decorator) for decorator in node.decorator_list)
@@ -4120,12 +4329,8 @@ def _hypothesis_census(
         applied_factory_kinds: set[str] = set()
         factory_given = 0
         for decorator in node.decorator_list:
-            if (
-                isinstance(decorator, ast.Call)
-                and isinstance(decorator.func, ast.Name)
-                and decorator.func.id in factory_kinds
-            ):
-                kinds = factory_kinds[decorator.func.id]
+            kinds = _call_factory_kinds(decorator)
+            if kinds:
                 applied_factory_kinds |= kinds
                 if "given" in kinds:
                     factory_given += 1
@@ -4302,6 +4507,44 @@ def _direct_collections(source: str) -> list[tuple[str, str, str | None]]:
                     and _value.args[0].id in _alias_names["getattr"]
                 ):
                     _selector_defs[_target.id] = ("partial-getattr", _value.args[1])
+
+    # BH28-6(d): a stored __getattribute__ (ga = root.__getattribute__;
+    # ga('glob')('*')) selects the same bound method the direct
+    # spelling does; storage cannot launder the selection.
+    def _getattribute_selector_base(expr: ast.expr) -> ast.expr | None:
+        if isinstance(expr, ast.Attribute) and expr.attr == "__getattribute__":
+            return expr.value
+        if (
+            isinstance(expr, ast.Call)
+            and len(expr.args) >= 2
+            and isinstance(expr.func, ast.Name)
+            and expr.func.id in _alias_names["getattr"]
+            and _const_str(expr.args[1]) == "__getattribute__"
+        ):
+            return expr.args[0]
+        elements = _extraction_elements(expr)
+        if elements:
+            for element in elements:
+                base = _getattribute_selector_base(element)
+                if base is not None:
+                    return base
+        return None
+
+    _getattribute_defs: dict[str, ast.expr] = {}
+    _getattribute_pairs = [(name, value) for name, value in _binding_pairs(tree) if "." not in name]
+    for _ in range(len(_getattribute_pairs) + 2):
+        changed = False
+        for _name, _value in _getattribute_pairs:
+            if _name in _getattribute_defs:
+                continue
+            _base = _getattribute_selector_base(_value)
+            if _base is None and isinstance(_value, ast.Name):
+                _base = _getattribute_defs.get(_value.id)
+            if _base is not None:
+                _getattribute_defs[_name] = _base
+                changed = True
+        if not changed:
+            break
 
     def module_of(node: ast.expr) -> str | None:
         if isinstance(node, ast.Name):
@@ -4532,6 +4775,24 @@ def _direct_collections(source: str) -> list[tuple[str, str, str | None]]:
                 is_getattribute = True
                 getattribute_base = func.args[0]
                 getattribute_selected = _const_str(node.args[0])
+            # BH28-6(d): the stored spelling -- ga('glob') with
+            # ga bound to root.__getattribute__, ga(root, 'glob')
+            # with ga bound to object.__getattribute__, and the
+            # container-extracted selector -- selects identically.
+            if not is_getattribute and node.args:
+                stored_base: ast.expr | None = None
+                if isinstance(func, ast.Name) and func.id in _getattribute_defs:
+                    stored_base = _getattribute_defs[func.id]
+                else:
+                    stored_base = _getattribute_selector_base(func)
+                if stored_base is not None:
+                    is_getattribute = True
+                    if len(node.args) >= 2:
+                        getattribute_base = node.args[0]
+                        getattribute_selected = _const_str(node.args[1])
+                    else:
+                        getattribute_base = stored_base
+                        getattribute_selected = _const_str(node.args[0])
             if is_getattribute:
                 if getattribute_selected in ("glob", "rglob", "iterdir"):
                     return getattribute_selected
@@ -4573,6 +4834,14 @@ def _direct_collections(source: str) -> list[tuple[str, str, str | None]]:
                     return kind_of(ast.Attribute(value=node.args[0], attr=name, ctx=ast.Load()))
                 return name if name in ("glob", "rglob", "iterdir") else None
             if isinstance(func, ast.Name) and func.id == "partial" and node.args:
+                if len(node.args) >= 2 and _getattribute_selector_base(node.args[0]) is not None:
+                    # BH28-6(d): partial(root.__getattribute__, 'glob').
+                    selected = _const_str(node.args[1])
+                    if selected in ("glob", "rglob", "iterdir"):
+                        return selected
+                    if selected in ("listdir", "scandir", "walk"):
+                        return f"os.{selected}"
+                    return None
                 return kind_of(node.args[0])
             # BH24-6: partial(getattr, ROOT)('glob') and stored
             # selectors a = attrgetter('glob'); a(ROOT) /
@@ -5256,8 +5525,9 @@ class GlobConventionTests(unittest.TestCase):
         # Denominator re-derived for widened scope: 25 suite +
         # _mutation_gate glob + the two sanctioned-helper impls +
         # 14 wiring-pin census collections (cycles 308/315/322/328/330/332;
-        # keys counted with multiplicity).
-        self.assertEqual(sum(found.values()), 43)
+        # keys counted with multiplicity) + the wave-28 diffgate
+        # mutant pyc glob.
+        self.assertEqual(sum(found.values()), 44)
 
     def test_census_detects_direct_collection_plants(self) -> None:
         plants = {

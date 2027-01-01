@@ -25,6 +25,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess  # nosec B404 -- CompletedProcess/TimeoutExpired types + runner default
 import sys
 import tempfile
@@ -343,35 +344,53 @@ def deepsource_status(
     # none, so Path.home() cannot fall back to the passwd entry.
     child_env = {
         key: os.environ[key]
-        for key in ("PATH", "SystemRoot", "windir", "TEMP", "TMP", "LANG", "LC_ALL", "TZ")
+        for key in ("PATH", "SystemRoot", "windir", "LANG", "LC_ALL", "TZ")
         if key in os.environ
     }
     child_env["PYTHONNOUSERSITE"] = "1"
+    child_env["PYTHONSAFEPATH"] = "1"
+    child_env["USER"] = "mpl-isolated"
+    child_env["LOGNAME"] = "mpl-isolated"
+    # BH28-18/24: isolated HOME/TMPDIR under the caller's output
+    # root (never ambient TMPDIR/TEMP/TMP), removed after the
+    # child runs; the CLI-login arm keeps the operator HOME by
+    # stated design but still gets an isolated TMPDIR.
+    try:
+        isolated = Path(tempfile.mkdtemp(prefix="mpl-findings-home-", dir=output_root))
+    except OSError:
+        isolated = Path(tempfile.mkdtemp(prefix="mpl-findings-home-"))
+    (isolated / "tmp").mkdir(exist_ok=True)
+    child_env["TMPDIR"] = str(isolated / "tmp")
+    child_env["TEMP"] = child_env["TMPDIR"]
+    child_env["TMP"] = child_env["TMPDIR"]
     if os.environ.get("DEEPSOURCE_TOKEN"):
         child_env["DEEPSOURCE_TOKEN"] = os.environ["DEEPSOURCE_TOKEN"]
-        child_env["HOME"] = tempfile.mkdtemp(prefix="mpl-findings-home-")
+        child_env["HOME"] = str(isolated)
         child_env["USERPROFILE"] = child_env["HOME"]
     elif os.environ.get("HOME"):
         child_env["HOME"] = os.environ["HOME"]
         if os.environ.get("USERPROFILE"):
             child_env["USERPROFILE"] = os.environ["USERPROFILE"]
-    proc = runner(
-        [
-            sys.executable,
-            str(tool),
-            "--repository",
-            repository,
-            "--commit",
-            commit,
-            "--output",
-            str(output),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=600,
-        check=False,
-        env=child_env,
-    )
+    try:
+        proc = runner(
+            [
+                sys.executable,
+                str(tool),
+                "--repository",
+                repository,
+                "--commit",
+                commit,
+                "--output",
+                str(output),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=600,
+            check=False,
+            env=child_env,
+        )
+    finally:
+        shutil.rmtree(isolated, ignore_errors=True)
     if proc.returncode != 0:
         # Fail closed on an inventory failure even if a previous run
         # left a complete-looking manifest in this output directory.

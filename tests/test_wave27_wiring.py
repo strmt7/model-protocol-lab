@@ -106,7 +106,12 @@ class Wave27WiringTests(unittest.TestCase):
                 self.assertEqual(layer_b_violations(root, golden), [], "green control")
                 with (root / "pyproject.toml").open("a", encoding="utf-8") as handle:
                     handle.write(table)
-                self.assertIn("dependency-groups", snapshot(root)["pyproject"])
+                # BH28-8: pyproject snapshot is type-tagged canon;
+                # the table name appears as a tagged key.
+                self.assertIn(
+                    ["str", "dependency-groups"],
+                    [pair[0] for pair in snapshot(root)["pyproject"][1]],
+                )
                 violations = layer_b_violations(root, golden)
                 self.assertTrue(
                     any("pyproject" in v for v in violations),

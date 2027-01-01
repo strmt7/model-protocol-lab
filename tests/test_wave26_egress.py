@@ -382,12 +382,16 @@ class FindingsGuardEnvTests(unittest.TestCase):
 
         def runner(*args: object, **kwargs: object) -> object:
             seen.update(kwargs)
+            # BH28-18: isolated HOME exists during the child run.
+            seen["home_is_dir"] = Path(kwargs["env"]["HOME"]).is_dir()  # type: ignore[index]
             return types.SimpleNamespace(returncode=1)
 
         with patch.dict(os.environ, ambient, clear=True):
             findings_guard.deepsource_status("o/r", "a" * 40, Path(tempfile.gettempdir()), runner)  # type: ignore[arg-type]
         env = seen.get("env")
         self.assertIsInstance(env, dict)
+        assert isinstance(env, dict)
+        env["_home_is_dir_during_run"] = str(seen.get("home_is_dir"))
         return env  # type: ignore[return-value]
 
     def test_token_arm_passes_only_the_token(self) -> None:
@@ -400,7 +404,9 @@ class FindingsGuardEnvTests(unittest.TestCase):
         # BH27 D-2: isolated HOME replaces the absent one (passwd
         # fallback); never the operator's.
         self.assertNotEqual(env.get("HOME"), "/sentinel-home")
-        self.assertTrue(Path(env["HOME"]).is_dir())
+        self.assertEqual(env["_home_is_dir_during_run"], "True")
+        # BH28-18: removed once the child has run.
+        self.assertFalse(Path(env["HOME"]).exists())
 
     def test_config_arm_passes_home_but_no_credentials(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

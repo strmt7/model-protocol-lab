@@ -592,8 +592,8 @@ class Wave27DiffGateTests(unittest.TestCase):
             ),
             (
                 "comp-elt-credit-off",
-                '                    entry[6] == "comp-elt"',
-                '                    entry[6] == "comp-elt-mutant"',
+                '                            (entry[6] == "comp-elt" and not entry[7])',
+                '                            (entry[6] == "comp-elt-mutant" and not entry[7])',
                 "test_bh27_9_false_charges",
             ),
         ]

@@ -603,19 +603,24 @@
    "_EGRESS_KEPT_NAMES": 1,
    "_EGRESS_OPT_OUTS": 1,
    "_ENV_PROBE": 1,
-   "_ISOLATED_HOME": 1,
+   "_ISOLATED_HOME_CLEANUP_REGISTERED": 2,
    "_REDIRECT_NAMES": 1,
+   "_SENSITIVE_QUERY_KEYS": 1,
    "_SUITE_PROBE": 1,
+   "after": 1,
    "args": 1,
    "audit": 1,
-   "base": 1,
+   "authority": 1,
+   "base": 3,
    "bin_dir": 1,
    "binary": 2,
    "build": 1,
    "built": 1,
    "bundle": 1,
+   "candidate": 1,
    "check": 2,
    "clean": 2,
+   "colon": 1,
    "command": 1,
    "conclusion": 1,
    "configured": 1,
@@ -630,6 +635,7 @@
    "digest": 1,
    "digests": 1,
    "display": 1,
+   "end": 2,
    "env": 1,
    "environment": 1,
    "epoch": 1,
@@ -643,8 +649,11 @@
    "git_dirs": 1,
    "healthy": 1,
    "hidden": 1,
+   "home": 3,
    "identity": 1,
+   "index": 1,
    "installation": 1,
+   "isolated_tmp": 1,
    "jobs": 4,
    "lanes": 1,
    "launch": 1,
@@ -658,19 +667,20 @@
    "origin": 1,
    "output": 2,
    "packages": 1,
+   "param": 1,
    "parser": 1,
    "passed": 1,
    "path": 2,
    "paths": 1,
    "payload": 1,
-   "prefix": 2,
+   "prefix": 3,
    "probe": 2,
    "process": 1,
    "pytest": 1,
    "python": 4,
    "ready": 1,
    "reasons": 1,
-   "rebuilt": 1,
+   "rebuilt": 3,
    "receipt": 1,
    "record": 1,
    "relative": 1,
@@ -683,14 +693,19 @@
    "runner": 1,
    "sbom": 1,
    "sbom_digest": 1,
+   "scheme": 1,
    "scope": 2,
    "scope_matches": 1,
    "scope_path": 1,
    "scope_result": 2,
+   "scrubbed_fragment": 1,
+   "scrubbed_query": 1,
    "size": 1,
+   "slashes": 1,
    "smoke": 1,
    "source": 2,
    "status": 4,
+   "system_root": 1,
    "temporary": 1,
    "tests": 1,
    "token": 1,
@@ -704,7 +719,7 @@
    "work": 1,
    "workflow": 1
   },
-  "ast_sha256": "0e4ea5debca054ff20ee3f67648c4d5a81e6fca8c221e227da9d0b49d16710ec",
+  "ast_sha256": "1526d7d1f8189edb2f63fc9187d5e03af663bf4fae906f929bc6efc4aeeecaad",
   "calls": [
    [
     "Path",
@@ -880,6 +895,10 @@
    [
     "_tool_python",
     "STATIC"
+   ],
+   [
+    "after.lstrip",
+    "/\\"
    ],
    [
     "arg.replace",
@@ -1161,6 +1180,18 @@
     "pass"
    ],
    [
+    "main.find",
+    ":"
+   ],
+   [
+    "main.partition",
+    "://"
+   ],
+   [
+    "main.partition",
+    "?"
+   ],
+   [
     "matches[0].get",
     "conclusion"
    ],
@@ -1189,12 +1220,37 @@
     "PATH"
    ],
    [
+    "os.environ.get",
+    "SYSTEMROOT",
+    ""
+   ],
+   [
+    "os.path.isdir",
+    "/tmp"
+   ],
+   [
+    "os.path.join",
+    "Temp"
+   ],
+   [
+    "os.path.join",
+    "tmp"
+   ],
+   [
+    "os.path.join",
+    "tmp"
+   ],
+   [
     "output.glob",
     "*.tar.gz"
    ],
    [
     "output.glob",
     "*.whl"
+   ],
+   [
+    "param.partition",
+    "="
    ],
    [
     "parser.add_argument",
@@ -1275,10 +1331,6 @@
    [
     "release_policy.read_candidate_run",
     "fuzz.yml"
-   ],
-   [
-    "rest.partition",
-    "/"
    ],
    [
     "result.pop",
@@ -1418,23 +1470,29 @@
     "replace"
    ],
    [
+    "text.split",
+    "&"
+   ],
+   [
     "value.partition",
-    "://"
+    "#"
    ],
    [
     "{'success': 'pass', 'failure': 'fail'}.get",
     "missing"
    ]
   ],
-  "comments_sha256": "921f83c82f30b7bce922b87fac65dd8750d101523143a8df64dd3b1125b54141",
+  "comments_sha256": "b3ef71d26bab39fbd34a7c08f9c701e5dced887ec9d7a9c841db28f5073d695f",
   "ifexps": [
    "IfExp(test=Attribute(value=Name(id='diff', ctx=Load()), attr='passes', ctx=Load()), body=Constant(value='pass'), orelse=Constant(value='fail'))",
    "IfExp(test=Attribute(value=Name(id='diff', ctx=Load()), attr='total', ctx=Load()), body=BinOp(left=BinOp(left=Constant(value=100), op=Mult(), right=Attribute(value=Name(id='diff', ctx=Load()), attr='covered', ctx=Load())), op=Div(), right=Attribute(value=Name(id='diff', ctx=Load()), attr='total', ctx=Load())), orelse=Constant(value=None))",
    "IfExp(test=Attribute(value=Name(id='totals', ctx=Load()), attr='passes', ctx=Load()), body=Constant(value='pass'), orelse=Constant(value='fail'))",
+   "IfExp(test=BoolOp(op=And(), values=[Name(id='candidate', ctx=Load()), Call(func=Attribute(value=Attribute(value=Name(id='os', ctx=Load()), attr='path', ctx=Load()), attr='isdir', ctx=Load()), args=[Name(id='candidate', ctx=Load())], keywords=[])]), body=Name(id='candidate', ctx=Load()), orelse=Constant(value=None))",
    "IfExp(test=BoolOp(op=And(), values=[Name(id='run', ctx=Load()), Compare(left=Subscript(value=Name(id='run', ctx=Load()), slice=Constant(value='status'), ctx=Load()), ops=[Eq()], comparators=[Constant(value='completed')])]), body=Call(func=Attribute(value=Name(id='release_policy', ctx=Load()), attr='read_candidate_jobs', ctx=Load()), args=[Name(id='REPOSITORY', ctx=Load()), Name(id='run', ctx=Load()), Name(id='token', ctx=Load())], keywords=[]), orelse=Constant(value=None))",
    "IfExp(test=BoolOp(op=Or(), values=[Name(id='findings', ctx=Load()), Attribute(value=Name(id='result', ctx=Load()), attr='returncode', ctx=Load())]), body=Constant(value='fail'), orelse=Constant(value='pass'))",
    "IfExp(test=Call(func=Name(id='all', ctx=Load()), args=[GeneratorExp(elt=Compare(left=Subscript(value=Call(func=Attribute(value=Name(id='reason', ctx=Load()), attr='partition', ctx=Load()), args=[Constant(value=':')], keywords=[]), slice=Constant(value=0), ctx=Load()), ops=[In()], comparators=[Name(id='missing', ctx=Load())]), generators=[comprehension(target=Name(id='reason', ctx=Store()), iter=Name(id='reasons', ctx=Load()), ifs=[], is_async=0)])], keywords=[]), body=Constant(value='missing'), orelse=Constant(value='fail'))",
    "IfExp(test=Compare(left=Attribute(value=Name(id='args', ctx=Load()), attr='json_out', ctx=Load()), ops=[IsNot()], comparators=[Constant(value=None)]), body=Call(func=Name(id='_receipt_destination', ctx=Load()), args=[Name(id='source', ctx=Load()), Attribute(value=Name(id='args', ctx=Load()), attr='json_out', ctx=Load())], keywords=[]), orelse=Constant(value=None))",
+   "IfExp(test=Compare(left=Constant(value='='), ops=[In()], comparators=[Name(id='fragment', ctx=Load())]), body=Call(func=Name(id='_scrub_query_params', ctx=Load()), args=[Name(id='fragment', ctx=Load())], keywords=[]), orelse=Name(id='fragment', ctx=Load()))",
    "IfExp(test=Compare(left=Name(id='bundle', ctx=Load()), ops=[IsNot()], comparators=[Constant(value=None)]), body=Call(func=Attribute(value=Subscript(value=Name(id='bundle', ctx=Load()), slice=Constant(value='runs'), ctx=Load()), attr='get', ctx=Load()), args=[Constant(value='codeql')], keywords=[]), orelse=Constant(value=None))",
    "IfExp(test=Compare(left=Name(id='bundle', ctx=Load()), ops=[IsNot()], comparators=[Constant(value=None)]), body=Call(func=Attribute(value=Subscript(value=Name(id='bundle', ctx=Load()), slice=Constant(value='workflow_jobs'), ctx=Load()), attr='get', ctx=Load()), args=[Constant(value='codeql')], keywords=[]), orelse=Constant(value=None))",
    "IfExp(test=Compare(left=Name(id='count', ctx=Load()), ops=[LtE()], comparators=[Attribute(value=Name(id='findings_guard', ctx=Load()), attr='CODEQL_LIMIT', ctx=Load())]), body=Constant(value='pass'), orelse=Constant(value='fail'))",
@@ -1449,19 +1507,25 @@
    "IfExp(test=Name(id='healthy', ctx=Load()), body=Constant(value='pass'), orelse=Constant(value='fail'))",
    "IfExp(test=Name(id='passed', ctx=Load()), body=Constant(value='pass'), orelse=Constant(value='fail'))",
    "IfExp(test=Name(id='ready', ctx=Load()), body=Constant(value='ready'), orelse=Constant(value='not-ready'))",
-   "IfExp(test=Name(id='separator', ctx=Load()), body=JoinedStr(values=[FormattedValue(value=Name(id='scheme', ctx=Load()), conversion=-1, format_spec=None), Constant(value='://'), FormattedValue(value=Name(id='rebuilt', ctx=Load()), conversion=-1, format_spec=None)]), orelse=Name(id='rebuilt', ctx=Load()))"
+   "IfExp(test=Name(id='system_root', ctx=Load()), body=Call(func=Attribute(value=Attribute(value=Name(id='os', ctx=Load()), attr='path', ctx=Load()), attr='join', ctx=Load()), args=[Name(id='system_root', ctx=Load()), Constant(value='Temp')], keywords=[]), orelse=Constant(value=''))"
   ],
   "line_endings": {
    "cr": 0,
    "crlf": 0,
    "final_newline": true,
-   "lf": 1673
+   "lf": 1872
   },
   "mutations": [
    "display[display.index('-c') + 1]",
    "identity['run_attempt']",
    "result['HOME']",
+   "result['LOGNAME']",
    "result['PYTHONNOUSERSITE']",
+   "result['PYTHONSAFEPATH']",
+   "result['TEMP']",
+   "result['TMP']",
+   "result['TMPDIR']",
+   "result['USER']",
    "result['USERPROFILE']",
    "result[key]"
   ],
@@ -1469,7 +1533,7 @@
    [
     [
      "",
-     "$value"
+     "$main"
     ],
     1
    ],
@@ -1556,7 +1620,6 @@
    [
     [
      "$authority",
-     "$slash",
      "$tail"
     ],
     1
@@ -1598,6 +1661,14 @@
    [
     [
      "$key",
+     "$separator",
+     "$value"
+    ],
+    1
+   ],
+   [
+    [
+     "$key",
      "$value"
     ],
     3
@@ -1615,6 +1686,22 @@
      "$args"
     ],
     2
+   ],
+   [
+    [
+     "$main",
+     "$hash_separator",
+     "$fragment"
+    ],
+    1
+   ],
+   [
+    [
+     "$main",
+     "$query_separator",
+     "$query"
+    ],
+    1
    ],
    [
     [
@@ -1653,6 +1740,13 @@
    ],
    [
     [
+     "$prefix",
+     "$rest"
+    ],
+    2
+   ],
+   [
+    [
      "$python",
      "-c",
      "$_ENV_PROBE"
@@ -1679,13 +1773,6 @@
      "$python",
      "tools/lock_hash_truth.py",
      "--check"
-    ],
-    1
-   ],
-   [
-    [
-     "$scheme",
-     "$rest"
     ],
     1
    ],
@@ -1777,10 +1864,19 @@
    ],
    [
     [
+     "/",
+     "\\"
+    ],
+    1
+   ],
+   [
+    [
+     "AGE_",
      "ANTHROPIC_",
      "AWS_",
      "AZURE_",
      "CARGO_",
+     "CMAKE_",
      "COCOINDEX_",
      "CONDA_",
      "CONSUL_",
@@ -1788,14 +1884,20 @@
      "DBUS_",
      "DOCKER_",
      "DYLD_",
+     "FONTCONFIG_",
      "GEMINI_",
      "GIT_",
+     "GNUTLS_",
      "GRADLE_",
      "HF_",
      "HUGGINGFACE_",
      "JAVA_",
+     "JUPYTER_",
+     "KRB5",
      "LD_",
      "LITELLM_",
+     "LUA_",
+     "MAVEN_",
      "NODE_",
      "NOMAD_",
      "NPM_",
@@ -1803,6 +1905,7 @@
      "OPENSSL_",
      "PERL",
      "PIP_",
+     "PKG_CONFIG_",
      "PLAYWRIGHT_",
      "PYTEST_",
      "PYTHON",
@@ -1810,6 +1913,7 @@
      "RUSTUP_",
      "SENTENCE_TRANSFORMERS_",
      "SESSION_",
+     "SOPS_",
      "TRANSFORMERS_",
      "UV_",
      "VAULT_",
@@ -1820,15 +1924,21 @@
    [
     [
      "APIKEY",
+     "ASKPASS",
      "AUTH",
      "BEARER",
+     "CONNECTION",
      "COOKIE",
      "CREDENTIAL",
      "DSN",
      "ENCRYPTION",
      "JWT",
-     "PASSWORD",
+     "KEYLOG",
+     "KEYSTORE",
+     "MNEMONIC",
+     "PASSPHRASE",
      "PASSWD",
+     "PASSWORD",
      "PRIVATE",
      "SECRET",
      "SESSION",
@@ -1840,26 +1950,72 @@
    ],
    [
     [
+     "_ACCESS",
+     "_ACCOUNT_ID",
      "_ADDR",
      "_API_BASE",
      "_API_KEYS",
+     "_ASKPASS",
      "_BASE_URL",
+     "_BROWSER",
+     "_CERT",
+     "_CLIENT_ID",
      "_CONFIG_FILE",
+     "_CONNECTION",
      "_CONNECTION_STRING",
+     "_CONNECT_STRING",
+     "_EDITOR",
      "_ENDPOINT",
      "_ENDPOINTS",
+     "_GATEWAY",
      "_HOME",
+     "_HOST",
+     "_INDEX",
      "_KEY",
      "_KEYS",
+     "_KEYSTORE",
      "_KEY_ID",
+     "_LOGIN",
+     "_MIRROR",
+     "_MNEMONIC",
+     "_OTP",
      "_PASS",
+     "_PASSPHRASE",
      "_PASS_ID",
+     "_PEM",
+     "_PIN",
+     "_PROXY",
      "_PWD",
+     "_REFRESH",
+     "_REGISTRY",
+     "_SALT",
+     "_SEED",
+     "_SERVER",
      "_SESSION",
      "_SESSIONS",
      "_SESSION_ID",
+     "_SIGNATURE",
+     "_SUBSCRIPTION_ID",
+     "_TENANT_ID",
      "_URI",
-     "_URL"
+     "_URL",
+     "_VAULT"
+    ],
+    1
+   ],
+   [
+    [
+     "access_token",
+     "api_key",
+     "apikey",
+     "auth",
+     "authorization",
+     "credential",
+     "password",
+     "passwd",
+     "secret",
+     "signature",
+     "token"
     ],
     1
    ],
@@ -5751,6 +5907,20 @@
     "e9dc52bf3963abec"
    ],
    [
+    ":noqa",
+    [
+     "BLE001"
+    ],
+    "e9dc52bf3963abec"
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ],
+    "e9dc52bf3963abec"
+   ],
+   [
     ":nosec",
     [
      "B105"
@@ -6758,6 +6928,20 @@
    [
     ":noqa",
     [
+     "S108"
+    ],
+    "67816dc43a4e0d8c"
+   ],
+   [
+    ":noqa",
+    [
+     "S108"
+    ],
+    "de68b0ff54554298"
+   ],
+   [
+    ":noqa",
+    [
      "S603"
     ],
     "a38ec59d4c00f302"
@@ -6789,6 +6973,20 @@
      "B105"
     ],
     "78dba6b9482caaa0"
+   ],
+   [
+    ":nosec",
+    [
+     "B108"
+    ],
+    "08c7cf5de8707829"
+   ],
+   [
+    ":nosec",
+    [
+     "B108"
+    ],
+    "55018859a9d9a816"
    ],
    [
     ":nosec",
@@ -14045,6 +14243,13 @@
     [
      "index"
     ],
+    "786e0f985453f0cd"
+   ],
+   [
+    "type-ignore",
+    [
+     "index"
+    ],
     "b1d52b02fe3bb6c5"
    ],
    [
@@ -14180,7 +14385,14 @@
     [
      "index"
     ],
-    "84b9fbb34f38253b"
+    "56b239dbde67f025"
+   ],
+   [
+    "type-ignore",
+    [
+     "index"
+    ],
+    "786e0f985453f0cd"
    ],
    [
     "type-ignore",
@@ -14227,13 +14439,190 @@
     "d1a61c01aebde7e6"
    ]
   ],
+  "tests/test_wave28_egress.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "13038e4980a2edda"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "806b4e0f1216b05b"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "83865ad3f572e586"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "a32ce6a5096e3a86"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "b37fb61791ef5f54"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "286a7286448582cd"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "37d2c609e93c4b0c"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "4520d3b2ff5cb066"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "48f94b891dc43b7b"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "ae5ee0090fb0e15e"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "e7865afb9149bade"
+   ],
+   [
+    "type-ignore",
+    [
+     "misc"
+    ],
+    "01d1b1ac1cf5f4f9"
+   ],
+   [
+    "type-ignore",
+    [
+     "misc"
+    ],
+    "17270ae3cf20c3c2"
+   ],
+   [
+    "type-ignore",
+    [
+     "misc"
+    ],
+    "2cd84214a87f7842"
+   ],
+   [
+    "type-ignore",
+    [
+     "misc"
+    ],
+    "3cf6134474286fa0"
+   ],
+   [
+    "type-ignore",
+    [
+     "misc"
+    ],
+    "8b1b0deaf6395135"
+   ],
+   [
+    "type-ignore",
+    [
+     "misc"
+    ],
+    "bbe670f6f441d106"
+   ],
+   [
+    "type-ignore",
+    [
+     "misc"
+    ],
+    "ca69190c47034921"
+   ],
+   [
+    "type-ignore",
+    [
+     "misc"
+    ],
+    "cbaa44d8ebc31e6d"
+   ],
+   [
+    "type-ignore",
+    [
+     "misc"
+    ],
+    "d9b83b4bca7a7ead"
+   ],
+   [
+    "type-ignore",
+    [
+     "misc"
+    ],
+    "f31731b22b74d459"
+   ]
+  ],
   "tools/artifact_manifest.py": [
+   [
+    ":noqa",
+    [
+     "S108"
+    ],
+    "67816dc43a4e0d8c"
+   ],
+   [
+    ":noqa",
+    [
+     "S108"
+    ],
+    "de68b0ff54554298"
+   ],
    [
     ":nosec",
     [
      "B105"
     ],
     "046b398dd6fdfc77"
+   ],
+   [
+    ":nosec",
+    [
+     "B108"
+    ],
+    "08c7cf5de8707829"
+   ],
+   [
+    ":nosec",
+    [
+     "B108"
+    ],
+    "55018859a9d9a816"
    ],
    [
     ":nosec",
@@ -14259,11 +14648,39 @@
   ],
   "tools/artifact_smoke.py": [
    [
+    ":noqa",
+    [
+     "S108"
+    ],
+    "67816dc43a4e0d8c"
+   ],
+   [
+    ":noqa",
+    [
+     "S108"
+    ],
+    "de68b0ff54554298"
+   ],
+   [
     ":nosec",
     [
      "B105"
     ],
     "046b398dd6fdfc77"
+   ],
+   [
+    ":nosec",
+    [
+     "B108"
+    ],
+    "08c7cf5de8707829"
+   ],
+   [
+    ":nosec",
+    [
+     "B108"
+    ],
+    "55018859a9d9a816"
    ],
    [
     ":nosec",
@@ -14289,11 +14706,39 @@
   ],
   "tools/cocoindex_agent_search.py": [
    [
+    ":noqa",
+    [
+     "S108"
+    ],
+    "67816dc43a4e0d8c"
+   ],
+   [
+    ":noqa",
+    [
+     "S108"
+    ],
+    "de68b0ff54554298"
+   ],
+   [
     ":nosec",
     [
      "B105"
     ],
     "046b398dd6fdfc77"
+   ],
+   [
+    ":nosec",
+    [
+     "B108"
+    ],
+    "08c7cf5de8707829"
+   ],
+   [
+    ":nosec",
+    [
+     "B108"
+    ],
+    "55018859a9d9a816"
    ],
    [
     ":nosec",
@@ -14326,11 +14771,39 @@
   ],
   "tools/coverage_gate.py": [
    [
+    ":noqa",
+    [
+     "S108"
+    ],
+    "67816dc43a4e0d8c"
+   ],
+   [
+    ":noqa",
+    [
+     "S108"
+    ],
+    "de68b0ff54554298"
+   ],
+   [
     ":nosec",
     [
      "B105"
     ],
     "046b398dd6fdfc77"
+   ],
+   [
+    ":nosec",
+    [
+     "B108"
+    ],
+    "08c7cf5de8707829"
+   ],
+   [
+    ":nosec",
+    [
+     "B108"
+    ],
+    "55018859a9d9a816"
    ],
    [
     ":nosec",
@@ -14377,11 +14850,39 @@
   ],
   "tools/crawl4ai_tool.py": [
    [
+    ":noqa",
+    [
+     "S108"
+    ],
+    "67816dc43a4e0d8c"
+   ],
+   [
+    ":noqa",
+    [
+     "S108"
+    ],
+    "de68b0ff54554298"
+   ],
+   [
     ":nosec",
     [
      "B105"
     ],
     "046b398dd6fdfc77"
+   ],
+   [
+    ":nosec",
+    [
+     "B108"
+    ],
+    "08c7cf5de8707829"
+   ],
+   [
+    ":nosec",
+    [
+     "B108"
+    ],
+    "55018859a9d9a816"
    ],
    [
     ":nosec",
@@ -14467,6 +14968,20 @@
   ],
   "tools/local_ci.py": [
    [
+    ":noqa",
+    [
+     "S108"
+    ],
+    "67816dc43a4e0d8c"
+   ],
+   [
+    ":noqa",
+    [
+     "S108"
+    ],
+    "de68b0ff54554298"
+   ],
+   [
     ":nosec",
     [
      "B105"
@@ -14486,6 +15001,20 @@
      "B105"
     ],
     "166991d00a40115d"
+   ],
+   [
+    ":nosec",
+    [
+     "B108"
+    ],
+    "08c7cf5de8707829"
+   ],
+   [
+    ":nosec",
+    [
+     "B108"
+    ],
+    "55018859a9d9a816"
    ],
    [
     ":nosec",
@@ -14544,11 +15073,39 @@
   ],
   "tools/release_build.py": [
    [
+    ":noqa",
+    [
+     "S108"
+    ],
+    "67816dc43a4e0d8c"
+   ],
+   [
+    ":noqa",
+    [
+     "S108"
+    ],
+    "de68b0ff54554298"
+   ],
+   [
     ":nosec",
     [
      "B105"
     ],
     "046b398dd6fdfc77"
+   ],
+   [
+    ":nosec",
+    [
+     "B108"
+    ],
+    "08c7cf5de8707829"
+   ],
+   [
+    ":nosec",
+    [
+     "B108"
+    ],
+    "55018859a9d9a816"
    ],
    [
     ":nosec",
@@ -14592,6 +15149,20 @@
    [
     ":noqa",
     [
+     "S108"
+    ],
+    "67816dc43a4e0d8c"
+   ],
+   [
+    ":noqa",
+    [
+     "S108"
+    ],
+    "de68b0ff54554298"
+   ],
+   [
+    ":noqa",
+    [
      "S314"
     ],
     "db040cd4644cb1f5"
@@ -14602,6 +15173,20 @@
      "B105"
     ],
     "046b398dd6fdfc77"
+   ],
+   [
+    ":nosec",
+    [
+     "B108"
+    ],
+    "08c7cf5de8707829"
+   ],
+   [
+    ":nosec",
+    [
+     "B108"
+    ],
+    "55018859a9d9a816"
    ],
    [
     ":nosec",
@@ -14633,171 +15218,933 @@
    ]
   ]
  },
- "pyproject": {
-  "build-system": {
-   "build-backend": "setuptools.build_meta",
-   "requires": [
-    "setuptools==84.2.1"
-   ]
-  },
-  "project": {
-   "classifiers": [
-    "Development Status :: 4 - Beta",
-    "Environment :: Console",
-    "Intended Audience :: Developers",
-    "Intended Audience :: Science/Research",
-    "Operating System :: OS Independent",
-    "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
-    "Topic :: Scientific/Engineering :: Artificial Intelligence",
-    "Typing :: Typed"
-   ],
-   "dependencies": [],
-   "description": "Local conversation protocol experiments with held-out evidence",
-   "keywords": [
-    "llm",
-    "evaluation",
-    "tokenizer",
-    "chat-template",
-    "experiment"
-   ],
-   "license": "MIT",
-   "license-files": [
-    "LICEN[CS]E*"
-   ],
-   "maintainers": [
-    {
-     "name": "Stratos"
-    }
-   ],
-   "name": "model-protocol-lab",
-   "optional-dependencies": {
-    "dev": [
-     "ruff>=0.17.8",
-     "mypy>=2.4.1",
-     "coverage>=7.17.0",
-     "hypothesis>=6.170.14",
-     "pytest>=9.2.0"
+ "pyproject": [
+  "dict",
+  [
+   [
+    [
+     "str",
+     "build-system"
     ],
-    "hf": [
-     "torch>=2.6,<3",
-     "transformers>=4.57.1,<6",
-     "safetensors>=0.6",
-     "jinja2>=3.1.6"
-    ],
-    "serve": [
-     "vllm==0.33.0"
+    [
+     "dict",
+     [
+      [
+       [
+        "str",
+        "build-backend"
+       ],
+       [
+        "str",
+        "setuptools.build_meta"
+       ]
+      ],
+      [
+       [
+        "str",
+        "requires"
+       ],
+       [
+        "list",
+        [
+         [
+          "str",
+          "setuptools==84.2.1"
+         ]
+        ]
+       ]
+      ]
+     ]
     ]
-   },
-   "readme": "README.md",
-   "requires-python": ">=3.11",
-   "scripts": {
-    "model-protocol-lab": "model_protocol_lab.cli:console_main",
-    "model-protocol-lab-mcp": "model_protocol_lab.mcp_server:serve"
-   },
-   "urls": {
-    "Changelog": "https://github.com/strmt7/model-protocol-lab/blob/main/CHANGELOG.md",
-    "Homepage": "https://github.com/strmt7/model-protocol-lab",
-    "Issues": "https://github.com/strmt7/model-protocol-lab/issues",
-    "Repository": "https://github.com/strmt7/model-protocol-lab"
-   },
-   "version": "0.2.0"
-  },
-  "tool": {
-   "coverage": {
-    "report": {
-     "show_missing": true,
-     "skip_covered": false
-    },
-    "run": {
-     "branch": true,
-     "source": [
-      "model_protocol_lab"
-     ]
-    }
-   },
-   "mypy": {
-    "overrides": [
-     {
-      "ignore_missing_imports": true,
-      "module": [
-       "torch",
-       "transformers",
-       "transformers.*",
-       "tokenizers",
-       "tokenizers.*",
-       "jinja2",
-       "vllm",
-       "vllm.*",
-       "crawl4ai"
-      ]
-     }
+   ],
+   [
+    [
+     "str",
+     "project"
     ],
-    "python_version": "3.11",
-    "show_error_codes": true,
-    "strict": true,
-    "warn_redundant_casts": true,
-    "warn_return_any": true,
-    "warn_unused_configs": true
-   },
-   "pytest": {
-    "ini_options": {
-     "markers": [
-      "hf: requires the .[hf] extra (top-level torch/transformers import); see tests/test_layers.json",
-      "posix: requires POSIX (resource/RLIMIT/SIGALRM semantics); see tests/test_layers.json"
-     ]
-    }
-   },
-   "ruff": {
-    "format": {
-     "quote-style": "double"
-    },
-    "line-length": 100,
-    "lint": {
-     "per-file-ignores": {
-      "tests/*": [
-       "S101",
-       "S105",
-       "S106",
-       "S603"
+    [
+     "dict",
+     [
+      [
+       [
+        "str",
+        "classifiers"
+       ],
+       [
+        "list",
+        [
+         [
+          "str",
+          "Development Status :: 4 - Beta"
+         ],
+         [
+          "str",
+          "Environment :: Console"
+         ],
+         [
+          "str",
+          "Intended Audience :: Developers"
+         ],
+         [
+          "str",
+          "Intended Audience :: Science/Research"
+         ],
+         [
+          "str",
+          "Operating System :: OS Independent"
+         ],
+         [
+          "str",
+          "Programming Language :: Python :: 3"
+         ],
+         [
+          "str",
+          "Programming Language :: Python :: 3.11"
+         ],
+         [
+          "str",
+          "Programming Language :: Python :: 3.12"
+         ],
+         [
+          "str",
+          "Programming Language :: Python :: 3.13"
+         ],
+         [
+          "str",
+          "Topic :: Scientific/Engineering :: Artificial Intelligence"
+         ],
+         [
+          "str",
+          "Typing :: Typed"
+         ]
+        ]
+       ]
       ],
-      "tools/*": [
-       "S603",
-       "S607"
-      ]
-     },
-     "select": [
-      "E",
-      "F",
-      "I",
-      "B",
-      "C4",
-      "S",
-      "SIM",
-      "BLE",
-      "UP"
-     ]
-    },
-    "target-version": "py311"
-   },
-   "setuptools": {
-    "packages": {
-     "find": {
-      "exclude": [
-       "tests*",
-       "docs*",
-       "examples*"
+      [
+       [
+        "str",
+        "dependencies"
+       ],
+       [
+        "list",
+        []
+       ]
       ],
-      "include": [
-       "model_protocol_lab*"
+      [
+       [
+        "str",
+        "description"
+       ],
+       [
+        "str",
+        "Local conversation protocol experiments with held-out evidence"
+       ]
+      ],
+      [
+       [
+        "str",
+        "keywords"
+       ],
+       [
+        "list",
+        [
+         [
+          "str",
+          "llm"
+         ],
+         [
+          "str",
+          "evaluation"
+         ],
+         [
+          "str",
+          "tokenizer"
+         ],
+         [
+          "str",
+          "chat-template"
+         ],
+         [
+          "str",
+          "experiment"
+         ]
+        ]
+       ]
+      ],
+      [
+       [
+        "str",
+        "license"
+       ],
+       [
+        "str",
+        "MIT"
+       ]
+      ],
+      [
+       [
+        "str",
+        "license-files"
+       ],
+       [
+        "list",
+        [
+         [
+          "str",
+          "LICEN[CS]E*"
+         ]
+        ]
+       ]
+      ],
+      [
+       [
+        "str",
+        "maintainers"
+       ],
+       [
+        "list",
+        [
+         [
+          "dict",
+          [
+           [
+            [
+             "str",
+             "name"
+            ],
+            [
+             "str",
+             "Stratos"
+            ]
+           ]
+          ]
+         ]
+        ]
+       ]
+      ],
+      [
+       [
+        "str",
+        "name"
+       ],
+       [
+        "str",
+        "model-protocol-lab"
+       ]
+      ],
+      [
+       [
+        "str",
+        "optional-dependencies"
+       ],
+       [
+        "dict",
+        [
+         [
+          [
+           "str",
+           "dev"
+          ],
+          [
+           "list",
+           [
+            [
+             "str",
+             "ruff>=0.17.8"
+            ],
+            [
+             "str",
+             "mypy>=2.4.1"
+            ],
+            [
+             "str",
+             "coverage>=7.17.0"
+            ],
+            [
+             "str",
+             "hypothesis>=6.170.14"
+            ],
+            [
+             "str",
+             "pytest>=9.2.0"
+            ]
+           ]
+          ]
+         ],
+         [
+          [
+           "str",
+           "hf"
+          ],
+          [
+           "list",
+           [
+            [
+             "str",
+             "torch>=2.6,<3"
+            ],
+            [
+             "str",
+             "transformers>=4.57.1,<6"
+            ],
+            [
+             "str",
+             "safetensors>=0.6"
+            ],
+            [
+             "str",
+             "jinja2>=3.1.6"
+            ]
+           ]
+          ]
+         ],
+         [
+          [
+           "str",
+           "serve"
+          ],
+          [
+           "list",
+           [
+            [
+             "str",
+             "vllm==0.33.0"
+            ]
+           ]
+          ]
+         ]
+        ]
+       ]
+      ],
+      [
+       [
+        "str",
+        "readme"
+       ],
+       [
+        "str",
+        "README.md"
+       ]
+      ],
+      [
+       [
+        "str",
+        "requires-python"
+       ],
+       [
+        "str",
+        ">=3.11"
+       ]
+      ],
+      [
+       [
+        "str",
+        "scripts"
+       ],
+       [
+        "dict",
+        [
+         [
+          [
+           "str",
+           "model-protocol-lab"
+          ],
+          [
+           "str",
+           "model_protocol_lab.cli:console_main"
+          ]
+         ],
+         [
+          [
+           "str",
+           "model-protocol-lab-mcp"
+          ],
+          [
+           "str",
+           "model_protocol_lab.mcp_server:serve"
+          ]
+         ]
+        ]
+       ]
+      ],
+      [
+       [
+        "str",
+        "urls"
+       ],
+       [
+        "dict",
+        [
+         [
+          [
+           "str",
+           "Changelog"
+          ],
+          [
+           "str",
+           "https://github.com/strmt7/model-protocol-lab/blob/main/CHANGELOG.md"
+          ]
+         ],
+         [
+          [
+           "str",
+           "Homepage"
+          ],
+          [
+           "str",
+           "https://github.com/strmt7/model-protocol-lab"
+          ]
+         ],
+         [
+          [
+           "str",
+           "Issues"
+          ],
+          [
+           "str",
+           "https://github.com/strmt7/model-protocol-lab/issues"
+          ]
+         ],
+         [
+          [
+           "str",
+           "Repository"
+          ],
+          [
+           "str",
+           "https://github.com/strmt7/model-protocol-lab"
+          ]
+         ]
+        ]
+       ]
+      ],
+      [
+       [
+        "str",
+        "version"
+       ],
+       [
+        "str",
+        "0.2.0"
+       ]
       ]
-     }
-    }
-   }
-  }
- },
+     ]
+    ]
+   ],
+   [
+    [
+     "str",
+     "tool"
+    ],
+    [
+     "dict",
+     [
+      [
+       [
+        "str",
+        "coverage"
+       ],
+       [
+        "dict",
+        [
+         [
+          [
+           "str",
+           "report"
+          ],
+          [
+           "dict",
+           [
+            [
+             [
+              "str",
+              "show_missing"
+             ],
+             [
+              "bool",
+              true
+             ]
+            ],
+            [
+             [
+              "str",
+              "skip_covered"
+             ],
+             [
+              "bool",
+              false
+             ]
+            ]
+           ]
+          ]
+         ],
+         [
+          [
+           "str",
+           "run"
+          ],
+          [
+           "dict",
+           [
+            [
+             [
+              "str",
+              "branch"
+             ],
+             [
+              "bool",
+              true
+             ]
+            ],
+            [
+             [
+              "str",
+              "source"
+             ],
+             [
+              "list",
+              [
+               [
+                "str",
+                "model_protocol_lab"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ]
+         ]
+        ]
+       ]
+      ],
+      [
+       [
+        "str",
+        "mypy"
+       ],
+       [
+        "dict",
+        [
+         [
+          [
+           "str",
+           "overrides"
+          ],
+          [
+           "list",
+           [
+            [
+             "dict",
+             [
+              [
+               [
+                "str",
+                "ignore_missing_imports"
+               ],
+               [
+                "bool",
+                true
+               ]
+              ],
+              [
+               [
+                "str",
+                "module"
+               ],
+               [
+                "list",
+                [
+                 [
+                  "str",
+                  "torch"
+                 ],
+                 [
+                  "str",
+                  "transformers"
+                 ],
+                 [
+                  "str",
+                  "transformers.*"
+                 ],
+                 [
+                  "str",
+                  "tokenizers"
+                 ],
+                 [
+                  "str",
+                  "tokenizers.*"
+                 ],
+                 [
+                  "str",
+                  "jinja2"
+                 ],
+                 [
+                  "str",
+                  "vllm"
+                 ],
+                 [
+                  "str",
+                  "vllm.*"
+                 ],
+                 [
+                  "str",
+                  "crawl4ai"
+                 ]
+                ]
+               ]
+              ]
+             ]
+            ]
+           ]
+          ]
+         ],
+         [
+          [
+           "str",
+           "python_version"
+          ],
+          [
+           "str",
+           "3.11"
+          ]
+         ],
+         [
+          [
+           "str",
+           "show_error_codes"
+          ],
+          [
+           "bool",
+           true
+          ]
+         ],
+         [
+          [
+           "str",
+           "strict"
+          ],
+          [
+           "bool",
+           true
+          ]
+         ],
+         [
+          [
+           "str",
+           "warn_redundant_casts"
+          ],
+          [
+           "bool",
+           true
+          ]
+         ],
+         [
+          [
+           "str",
+           "warn_return_any"
+          ],
+          [
+           "bool",
+           true
+          ]
+         ],
+         [
+          [
+           "str",
+           "warn_unused_configs"
+          ],
+          [
+           "bool",
+           true
+          ]
+         ]
+        ]
+       ]
+      ],
+      [
+       [
+        "str",
+        "pytest"
+       ],
+       [
+        "dict",
+        [
+         [
+          [
+           "str",
+           "ini_options"
+          ],
+          [
+           "dict",
+           [
+            [
+             [
+              "str",
+              "markers"
+             ],
+             [
+              "list",
+              [
+               [
+                "str",
+                "hf: requires the .[hf] extra (top-level torch/transformers import); see tests/test_layers.json"
+               ],
+               [
+                "str",
+                "posix: requires POSIX (resource/RLIMIT/SIGALRM semantics); see tests/test_layers.json"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ]
+         ]
+        ]
+       ]
+      ],
+      [
+       [
+        "str",
+        "ruff"
+       ],
+       [
+        "dict",
+        [
+         [
+          [
+           "str",
+           "format"
+          ],
+          [
+           "dict",
+           [
+            [
+             [
+              "str",
+              "quote-style"
+             ],
+             [
+              "str",
+              "double"
+             ]
+            ]
+           ]
+          ]
+         ],
+         [
+          [
+           "str",
+           "line-length"
+          ],
+          [
+           "int",
+           100
+          ]
+         ],
+         [
+          [
+           "str",
+           "lint"
+          ],
+          [
+           "dict",
+           [
+            [
+             [
+              "str",
+              "per-file-ignores"
+             ],
+             [
+              "dict",
+              [
+               [
+                [
+                 "str",
+                 "tests/*"
+                ],
+                [
+                 "list",
+                 [
+                  [
+                   "str",
+                   "S101"
+                  ],
+                  [
+                   "str",
+                   "S105"
+                  ],
+                  [
+                   "str",
+                   "S106"
+                  ],
+                  [
+                   "str",
+                   "S603"
+                  ]
+                 ]
+                ]
+               ],
+               [
+                [
+                 "str",
+                 "tools/*"
+                ],
+                [
+                 "list",
+                 [
+                  [
+                   "str",
+                   "S603"
+                  ],
+                  [
+                   "str",
+                   "S607"
+                  ]
+                 ]
+                ]
+               ]
+              ]
+             ]
+            ],
+            [
+             [
+              "str",
+              "select"
+             ],
+             [
+              "list",
+              [
+               [
+                "str",
+                "E"
+               ],
+               [
+                "str",
+                "F"
+               ],
+               [
+                "str",
+                "I"
+               ],
+               [
+                "str",
+                "B"
+               ],
+               [
+                "str",
+                "C4"
+               ],
+               [
+                "str",
+                "S"
+               ],
+               [
+                "str",
+                "SIM"
+               ],
+               [
+                "str",
+                "BLE"
+               ],
+               [
+                "str",
+                "UP"
+               ]
+              ]
+             ]
+            ]
+           ]
+          ]
+         ],
+         [
+          [
+           "str",
+           "target-version"
+          ],
+          [
+           "str",
+           "py311"
+          ]
+         ]
+        ]
+       ]
+      ],
+      [
+       [
+        "str",
+        "setuptools"
+       ],
+       [
+        "dict",
+        [
+         [
+          [
+           "str",
+           "packages"
+          ],
+          [
+           "dict",
+           [
+            [
+             [
+              "str",
+              "find"
+             ],
+             [
+              "dict",
+              [
+               [
+                [
+                 "str",
+                 "exclude"
+                ],
+                [
+                 "list",
+                 [
+                  [
+                   "str",
+                   "tests*"
+                  ],
+                  [
+                   "str",
+                   "docs*"
+                  ],
+                  [
+                   "str",
+                   "examples*"
+                  ]
+                 ]
+                ]
+               ],
+               [
+                [
+                 "str",
+                 "include"
+                ],
+                [
+                 "list",
+                 [
+                  [
+                   "str",
+                   "model_protocol_lab*"
+                  ]
+                 ]
+                ]
+               ]
+              ]
+             ]
+            ]
+           ]
+          ]
+         ]
+        ]
+       ]
+      ]
+     ]
+    ]
+   ]
+  ]
+ ],
  "root_entries": [
   ".agents/",
   ".clusterfuzzlite/",

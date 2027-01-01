@@ -152,27 +152,38 @@ class Lane:
         return {"id": self.id, "sha": self.sha, "status": status, "evidence": self.evidence}
 
 
-# Wave-25/26/27 egress discipline (BH25-30, BH26-13/23/24/25,
-# BH27 D-1..D-4/D-7): one rule for every child-env builder,
-# byte-identical in every copy (the wave-27 drift guard pins the
-# whole block, constants and functions, not just the predicate).
-# Ambient credentials (exact, case-variant, and generic shapes),
+# Wave-25/26/27/28 egress discipline (BH25-30, BH26-13/23/24/25,
+# BH27 D-1..D-4/D-7, BH28-7/17/18/19/20/24): one rule for every
+# child-env builder, byte-identical in every copy (the drift
+# guard censuses the tree for copies and pins the whole block,
+# constants and functions, not just the predicate; wrapper and
+# allowlist builders are pinned behaviourally against the same
+# discipline). Ambient credentials (exact, case-variant, and
+# generic shapes -- including the BH28-17 ring: SSLKEYLOGFILE,
+# GCONV_PATH, KRB5*, compiler/build flags, generic *_PROXY /
+# *_PASSPHRASE / *_ASKPASS and identity/redirect shapes),
 # redirect variables, interpreter/loader/git execution variables
 # (the whole PYTHON namespace -- PYTHONPYCACHEPREFIX crafted
 # bytecode and PYTHONOPTIMIZE assert-stripping included --
 # PYTEST_*/COVERAGE_*/LD_*/DYLD_*/GIT_*/NODE_*/PERL*/RUBY*/
 # OPENSSL_*), and the HOME family (operator config/token files)
-# never reach a child; the eight proven opt-outs and
-# PYTHONNOUSERSITE are forced, never inherited, and HOME is
-# replaced with an isolated directory (deleting it alone leaves
-# the passwd-database fallback resolving the operator home).
-# Callers that legitimately need a home or a search path set an
-# isolated one explicitly after scrubbing. Proxy and
-# package-index variables pass through as host egress config,
-# but embedded userinfo credentials are stripped by default:
-# only install/download children that must authenticate to the
-# proxy/index keep them (keep_egress_credentials). This remains
-# a denylist: a credential shape none of the names, prefixes,
+# never reach a child; the eight proven opt-outs,
+# PYTHONNOUSERSITE and PYTHONSAFEPATH are forced, never
+# inherited. HOME is replaced with a fresh isolated directory
+# per scrub call (BH28-18: never shared between children, so one
+# child cannot plant token/config state for the next; never
+# under ambient TMPDIR; removed at process exit), TMPDIR/TEMP/
+# TMP point inside it, and USER/LOGNAME are neutral. Callers
+# that legitimately need a home, temp dir or search path set an
+# isolated one explicitly after scrubbing (fixed roots keep
+# daemon fingerprints stable). Proxy and package-index variables
+# pass through as host egress config, but embedded credentials
+# (userinfo and sensitive query/fragment parameters) are
+# stripped by default: only install/download children that must
+# authenticate to the proxy/index keep them
+# (keep_egress_credentials). NO_PROXY/no_proxy pass as host
+# egress config; they carry no credential. This remains a
+# denylist: a credential shape none of the names, prefixes,
 # suffixes or substrings below recognise still passes, which is
 # why foreign-code children use allowlists instead.
 _EGRESS_OPT_OUTS = {
@@ -197,28 +208,55 @@ _EGRESS_CREDENTIAL_BEARING_NAMES = _EGRESS_KEPT_NAMES | frozenset(
 _CREDENTIAL_NAMES = frozenset(
     {
         "ACTIONS_ID_TOKEN_REQUEST_URL",
+        "ANT_OPTS",
         "APPDATA",
+        "AR",
+        "AWKPATH",
         "AWS_ACCESS_KEY_ID",
         "AWS_CONFIG_FILE",
         "BASH_ENV",
         "BROWSER",
+        "CC",
+        "CFLAGS",
+        "CPP",
+        "CPPFLAGS",
+        "CXX",
+        "CXXFLAGS",
         "DATABASE_URL",
         "DISPLAY",
         "DOCKER_CONFIG",
         "DOCKER_HOST",
         "EDITOR",
         "ENV",
+        "EXINIT",
         "FCEDIT",
+        "FONTCONFIG_FILE",
+        "GCONV_PATH",
         "GNUPGHOME",
+        "GOFLAGS",
+        "GPG_AGENT_INFO",
         "HOME",
         "HOMEDRIVE",
         "HOMEPATH",
+        "HOSTALIASES",
+        "HOSTNAME",
+        "IPYTHONDIR",
         "JDK_JAVA_OPTIONS",
         "KUBECONFIG",
+        "LD",
+        "LDFLAGS",
+        "LESS",
         "LESSCLOSE",
         "LESSOPEN",
         "LOCALAPPDATA",
+        "LOCALDOMAIN",
+        "LOCPATH",
+        "LOGNAME",
+        "MAKEFLAGS",
+        "MANPAGER",
+        "MPLCONFIGDIR",
         "NETRC",
+        "NLSPATH",
         "OLDPWD",
         "PAGER",
         "PGPASSFILE",
@@ -233,14 +271,28 @@ _CREDENTIAL_NAMES = frozenset(
         "PYTHONUSERBASE",
         "PYTHONWARNINGS",
         "REDIS_URL",
+        "RES_OPTIONS",
+        "RUSTFLAGS",
+        "SBT_OPTS",
         "SHELL",
         "SHLVL",
         "SSH_ASKPASS",
+        "SSLKEYLOGFILE",
         "SSL_CERT_DIR",
         "SSL_CERT_FILE",
         "SUDO_ASKPASS",
+        "SUDO_USER",
+        "TCLLIBPATH",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "TZDIR",
+        "USER",
         "USERPROFILE",
+        "VIMINIT",
         "VISUAL",
+        "WAYLAND_DISPLAY",
+        "WGETRC",
         "XDG_CACHE_HOME",
         "XDG_CONFIG_HOME",
         "XDG_DATA_HOME",
@@ -252,38 +304,74 @@ _CREDENTIAL_NAMES = frozenset(
     }
 )
 _CREDENTIAL_SUFFIXES = (
+    "_ACCESS",
+    "_ACCOUNT_ID",
     "_ADDR",
     "_API_BASE",
     "_API_KEYS",
+    "_ASKPASS",
     "_BASE_URL",
+    "_BROWSER",
+    "_CERT",
+    "_CLIENT_ID",
     "_CONFIG_FILE",
+    "_CONNECTION",
     "_CONNECTION_STRING",
+    "_CONNECT_STRING",
+    "_EDITOR",
     "_ENDPOINT",
     "_ENDPOINTS",
+    "_GATEWAY",
     "_HOME",
+    "_HOST",
+    "_INDEX",
     "_KEY",
     "_KEYS",
+    "_KEYSTORE",
     "_KEY_ID",
+    "_LOGIN",
+    "_MIRROR",
+    "_MNEMONIC",
+    "_OTP",
     "_PASS",
+    "_PASSPHRASE",
     "_PASS_ID",
+    "_PEM",
+    "_PIN",
+    "_PROXY",
     "_PWD",
+    "_REFRESH",
+    "_REGISTRY",
+    "_SALT",
+    "_SEED",
+    "_SERVER",
     "_SESSION",
     "_SESSIONS",
     "_SESSION_ID",
+    "_SIGNATURE",
+    "_SUBSCRIPTION_ID",
+    "_TENANT_ID",
     "_URI",
     "_URL",
+    "_VAULT",
 )
 _CREDENTIAL_SUBSTRINGS = (
     "APIKEY",
+    "ASKPASS",
     "AUTH",
     "BEARER",
+    "CONNECTION",
     "COOKIE",
     "CREDENTIAL",
     "DSN",
     "ENCRYPTION",
     "JWT",
-    "PASSWORD",
+    "KEYLOG",
+    "KEYSTORE",
+    "MNEMONIC",
+    "PASSPHRASE",
     "PASSWD",
+    "PASSWORD",
     "PRIVATE",
     "SECRET",
     "SESSION",
@@ -298,10 +386,12 @@ _CREDENTIAL_SUBSTRINGS = (
 # (no underscore) covers every interpreter variable, present and
 # future, including PYTHONPYCACHEPREFIX/PYTHONOPTIMIZE.
 _CREDENTIAL_PREFIXES = (
+    "AGE_",
     "ANTHROPIC_",
     "AWS_",
     "AZURE_",
     "CARGO_",
+    "CMAKE_",
     "COCOINDEX_",
     "CONDA_",
     "CONSUL_",
@@ -309,14 +399,20 @@ _CREDENTIAL_PREFIXES = (
     "DBUS_",
     "DOCKER_",
     "DYLD_",
+    "FONTCONFIG_",
     "GEMINI_",
     "GIT_",
+    "GNUTLS_",
     "GRADLE_",
     "HF_",
     "HUGGINGFACE_",
     "JAVA_",
+    "JUPYTER_",
+    "KRB5",
     "LD_",
     "LITELLM_",
+    "LUA_",
+    "MAVEN_",
     "NODE_",
     "NOMAD_",
     "NPM_",
@@ -324,6 +420,7 @@ _CREDENTIAL_PREFIXES = (
     "OPENSSL_",
     "PERL",
     "PIP_",
+    "PKG_CONFIG_",
     "PLAYWRIGHT_",
     "PYTEST_",
     "PYTHON",
@@ -331,6 +428,7 @@ _CREDENTIAL_PREFIXES = (
     "RUSTUP_",
     "SENTENCE_TRANSFORMERS_",
     "SESSION_",
+    "SOPS_",
     "TRANSFORMERS_",
     "UV_",
     "VAULT_",
@@ -346,16 +444,52 @@ _REDIRECT_NAMES = frozenset(
         "VIRTUAL_ENV",
     }
 )
-# Per-process isolated HOME replacement (BH27 D-2): created once,
-# reused so repeated scrubs in one process agree (daemon
-# fingerprints bind the resulting env). Callers with their own
-# isolated home overwrite it after scrubbing.
-_ISOLATED_HOME: str | None = None
+# Fresh isolated HOME per scrub call (BH28-18). Every created
+# home is registered for removal at process exit; a child that
+# outlives the parent (the ccc daemon) runs under its wrapper's
+# fixed root, never under a scrub home, so exit cleanup cannot
+# pull a live daemon's home away.
+_ISOLATED_HOMES: list[str] = []
+_ISOLATED_HOME_CLEANUP_REGISTERED = False
+
+
+def _cleanup_isolated_homes() -> None:
+    import shutil
+
+    while _ISOLATED_HOMES:
+        shutil.rmtree(_ISOLATED_HOMES.pop(), ignore_errors=True)
+
+
+def _fresh_isolated_home() -> str:
+    """A new 0700 isolated HOME, never under ambient TMPDIR."""
+    global _ISOLATED_HOME_CLEANUP_REGISTERED
+    import atexit
+    import tempfile
+
+    base: str | None = None
+    if os.name == "nt":
+        system_root = os.environ.get("SYSTEMROOT", "")
+        candidate = os.path.join(system_root, "Temp") if system_root else ""
+        base = candidate if candidate and os.path.isdir(candidate) else None
+    elif os.path.isdir("/tmp"):  # noqa: S108 # nosec B108 -- mkdtemp 0700 subdir; ambient TMPDIR must not place it
+        base = "/tmp"  # noqa: S108 # nosec B108 -- see above
+    try:
+        home = tempfile.mkdtemp(prefix="mpl-isolated-home-", dir=base)
+    except OSError:
+        home = tempfile.mkdtemp(prefix="mpl-isolated-home-")
+    os.mkdir(os.path.join(home, "tmp"), 0o700)
+    _ISOLATED_HOMES.append(home)
+    if not _ISOLATED_HOME_CLEANUP_REGISTERED:
+        atexit.register(_cleanup_isolated_homes)
+        _ISOLATED_HOME_CLEANUP_REGISTERED = True
+    return home
 
 
 def _is_credential_or_redirect(name: str) -> bool:
     upper = name.upper()
-    if upper in _EGRESS_KEPT_NAMES:
+    if upper in _EGRESS_KEPT_NAMES or upper in _EGRESS_CREDENTIAL_BEARING_NAMES:
+        return False
+    if upper == "NO_PROXY":
         return False
     return (
         upper in _CREDENTIAL_NAMES
@@ -367,20 +501,77 @@ def _is_credential_or_redirect(name: str) -> bool:
     )
 
 
-def _strip_url_userinfo(value: str) -> str:
-    """Drop ``user:password@`` from a proxy/index URL (BH27 D-4).
+_SENSITIVE_QUERY_KEYS = (
+    "access_token",
+    "api_key",
+    "apikey",
+    "auth",
+    "authorization",
+    "credential",
+    "password",
+    "passwd",
+    "secret",
+    "signature",
+    "token",
+)
 
-    Scheme-less proxy spellings (``user:pass@host:port``) are
-    handled too; a value with no userinfo passes unchanged.
+
+def _scrub_query_params(text: str) -> str:
+    kept: list[str] = []
+    for param in text.split("&"):
+        key, separator, value = param.partition("=")
+        if separator and any(part in key.lower() for part in _SENSITIVE_QUERY_KEYS):
+            continue
+        if separator and "://" in value and "@" in value:
+            param = f"{key}={_strip_url_userinfo(value)}"
+        kept.append(param)
+    return "&".join(kept)
+
+
+def _strip_url_userinfo(value: str) -> str:
+    """Drop credentials from a proxy/index URL (BH27 D-4, BH28-19).
+
+    Only the authority is rewritten: an ``@`` in the path, query,
+    fragment or after a backslash never promotes a new host, and
+    the destination a child would have used is preserved.
+    Scheme-less spellings (``user:pass@host:port``) and backslash
+    scheme spellings (``https:/\\user:pass@host``) are handled;
+    sensitive query/fragment parameters (``?token=...``) are
+    dropped. A credential embedded as a bare path segment cannot
+    be distinguished from a path and is not claimed here.
     """
-    scheme, separator, rest = value.partition("://")
-    if not separator:
-        scheme, rest = "", value
-    authority, slash, tail = rest.partition("/")
-    if "@" not in authority:
-        return value
-    rebuilt = authority.rpartition("@")[2] + slash + tail
-    return f"{scheme}://{rebuilt}" if separator else rebuilt
+    main, hash_separator, fragment = value.partition("#")
+    main, query_separator, query = main.partition("?")
+    if "://" in main:
+        scheme, separator, rest = main.partition("://")
+        prefix = f"{scheme}{separator}"
+    else:
+        prefix, rest = "", main
+        colon = main.find(":")
+        if colon > 0 and main[0].isalpha():
+            scheme = main[:colon]
+            after = main[colon + 1 :]
+            slashes = len(after) - len(after.lstrip("/\\"))
+            if slashes and all(char.isalnum() or char in "+.-" for char in scheme):
+                prefix, rest = main[: colon + 1 + slashes], after[slashes:]
+    end = len(rest)
+    for delimiter in ("/", "\\"):
+        index = rest.find(delimiter)
+        if index != -1:
+            end = min(end, index)
+    authority, tail = rest[:end], rest[end:]
+    if "@" in authority:
+        authority = authority.rpartition("@")[2]
+    rebuilt = prefix + authority + tail
+    if query_separator:
+        scrubbed_query = _scrub_query_params(query)
+        if scrubbed_query:
+            rebuilt = f"{rebuilt}?{scrubbed_query}"
+    if hash_separator:
+        scrubbed_fragment = _scrub_query_params(fragment) if "=" in fragment else fragment
+        if scrubbed_fragment:
+            rebuilt = f"{rebuilt}#{scrubbed_fragment}"
+    return rebuilt
 
 
 def _scrubbed_child_env(
@@ -391,19 +582,20 @@ def _scrubbed_child_env(
     ``offline=False`` is only for the ccc first-download arm: both
     offline spellings are absent (never ambient-decided) while the
     other six opt-outs stay forced. ``keep_egress_credentials``
-    is only for install/download children (ccc/crawl) that must
-    authenticate to the ambient proxy/index; every other child
-    gets the same egress config with userinfo stripped (BH27
-    D-4). HOME/USERPROFILE are replaced with an isolated
-    directory, never merely deleted (BH27 D-2). Matching is
-    case-insensitive, so lowercase spellings of stripped/forced
-    names never survive (BH26 Windows-case lead; on Windows
-    ``os.environ`` itself is case-insensitive, so kept-name
-    duplicates cannot arise from the ambient env there, and on
-    POSIX both spellings are legitimately distinct, e.g.
+    is only for install/download children (ccc/crawl/sdist pip
+    installs) that must authenticate to the ambient proxy/index;
+    every other child gets the same egress config with embedded
+    credentials stripped (BH27 D-4, BH28-7/19). HOME/USERPROFILE
+    are a fresh isolated directory per call, TMPDIR/TEMP/TMP
+    point inside it, USER/LOGNAME are neutral, and
+    PYTHONSAFEPATH/PYTHONNOUSERSITE are forced (BH28-18/24).
+    Matching is case-insensitive, so lowercase spellings of
+    stripped/forced names never survive (BH26 Windows-case lead;
+    on Windows ``os.environ`` itself is case-insensitive, so
+    kept-name duplicates cannot arise from the ambient env there,
+    and on POSIX both spellings are legitimately distinct, e.g.
     ``no_proxy``/``NO_PROXY``).
     """
-    global _ISOLATED_HOME
     result = {
         key: value for key, value in os.environ.items() if not _is_credential_or_redirect(key)
     }
@@ -411,14 +603,18 @@ def _scrubbed_child_env(
         for key in list(result):
             if key.upper() in _EGRESS_CREDENTIAL_BEARING_NAMES:
                 result[key] = _strip_url_userinfo(result[key])
-    if _ISOLATED_HOME is None:
-        import tempfile
-
-        _ISOLATED_HOME = tempfile.mkdtemp(prefix="mpl-isolated-home-")
-    result["HOME"] = _ISOLATED_HOME
-    result["USERPROFILE"] = _ISOLATED_HOME
+    home = _fresh_isolated_home()
+    result["HOME"] = home
+    result["USERPROFILE"] = home
+    isolated_tmp = os.path.join(home, "tmp")
+    result["TMPDIR"] = isolated_tmp
+    result["TEMP"] = isolated_tmp
+    result["TMP"] = isolated_tmp
+    result["USER"] = "mpl-isolated"
+    result["LOGNAME"] = "mpl-isolated"
     result.update(_EGRESS_OPT_OUTS)
     result["PYTHONNOUSERSITE"] = "1"
+    result["PYTHONSAFEPATH"] = "1"
     if not offline:
         result.pop("HF_HUB_OFFLINE", None)
         result.pop("TRANSFORMERS_OFFLINE", None)
@@ -646,10 +842,13 @@ def _environment(source: Path, work: Path) -> dict[str, str]:
         },
         "PYTHONPATH": str(source),
         "PYTHONNOUSERSITE": "1",
+        "PYTHONSAFEPATH": "1",
         "PATH": os.pathsep.join(
             (str(Path(sys.executable).absolute().parent), os.environ.get("PATH", os.defpath))
         ),
         "TMPDIR": str(work / "tmp"),
+        "TEMP": str(work / "tmp"),
+        "TMP": str(work / "tmp"),
         # BH26-25: isolated HOME inside the disposable work dir.
         "HOME": str(work / "home"),
         "USERPROFILE": str(work / "home"),

@@ -14,6 +14,7 @@ import math
 import os
 import re
 import shlex
+import stat
 import struct
 import sys
 from collections.abc import Callable
@@ -65,6 +66,12 @@ _REJECTED_CONFIG_KEYS = (
 # re-checked immediately before handing the path to transformers. Without
 # this a swapped-in oversized tokenizer.json is parsed into memory uncapped.
 _TOKENIZER_JSON_CAP = 128 * 1024 * 1024
+# The same 128 MB bound for the declaration documents the primary
+# loader reads through ``_optional_json_doc`` (tokenizer_config,
+# special_tokens_map, added_tokens): BH28-4 gives the serving/vLLM
+# arm parity with that cap, so it is named once here and passed to
+# ``_read_json`` explicitly instead of relying on its default.
+_DECLARATION_DOC_CAP = 128 * 1024 * 1024
 # Bounds for the checkpoint-controlled Jinja chat template. Real templates
 # are a few KB; a hostile one can render unbounded text (e.g.
 # "{{ 'x' * 10**9 }}"), so the template source and its rendered output are
@@ -124,7 +131,7 @@ def _optional_json_doc(root: Path, name: str) -> dict[str, Any] | None:
     if not candidate.exists() and not candidate.is_symlink():
         return None
     try:
-        return _read_json(_member(root, name))
+        return _read_json(_member(root, name), max_bytes=_DECLARATION_DOC_CAP)
     except Exception:  # noqa: BLE001 -- any read failure is the fixed code
         raise StackUnavailableError("tokenizer_config_unreadable") from None
 
@@ -1802,6 +1809,138 @@ def _refuse_unadmittable_tokenizer_file(root: Path) -> None:
     candidate = root / "tokenizer.json"
     if candidate.exists() or candidate.is_symlink():
         _tokenizer_file(root)
+
+
+def _tolerant_declaration_doc(root: Path, name: str) -> dict[str, Any] | None:
+    """One declaration document as serving reads it, or None.
+
+    Duplicate keys resolve last-wins (the serving reading), so a
+    duplicate-key document the primary loader refuses strict still
+    yields its effective ``added_tokens_decoder`` / ``chat_template``
+    here. Absent, non-regular, oversize, unparseable, and
+    non-object forms are None: the cap/member refusal is
+    :func:`_refuse_oversize_declaration_documents`' own check, and
+    a merely unparseable document stays the load's failure to
+    report, exactly as for ``tokenizer.json`` (BH27-11).
+    """
+    candidate = root / name
+    if not candidate.exists() and not candidate.is_symlink():
+        return None
+    try:
+        fd = _open_regular_read(_member(root, name))
+        try:
+            with os.fdopen(fd, "rb") as handle:
+                fd = -1  # ownership moved to the file object
+                content = handle.read(_DECLARATION_DOC_CAP + 1)
+        finally:
+            if fd != -1:
+                os.close(fd)
+        if len(content) > _DECLARATION_DOC_CAP:
+            return None
+        doc = json.loads(content.decode("utf-8"))
+    except Exception:  # noqa: BLE001 -- load path reports this failure
+        return None
+    return doc if type(doc) is dict else None
+
+
+def _oversize_template_detail(
+    root: Path, config_doc: dict[str, Any] | None, *, decoder_declared: bool
+) -> str:
+    """The chat-template cap detail the primary loader would give.
+
+    Cap shapes only -- ``chat_template_too_large`` for an oversize
+    root/additional ``.jinja`` file or config/map ``chat_template``
+    default, and the additional-templates count/member detail from
+    :func:`_additional_chat_templates` -- with the primary
+    precedence mirrored (BH28-4): template files are read first and
+    refuse even under a map template, a map ``chat_template`` wins
+    over files and config (and is skipped whole under
+    ``added_tokens_decoder``), and the config value is consulted
+    only when no template file declares the template. Non-cap
+    details (no default, unreadable shapes) are not this guard's:
+    they stay the primary loader's refusal and the serving load's
+    own reading, as before.
+    """
+    jinja = root / "chat_template.jinja"
+    root_template = False
+    if jinja.exists() or jinja.is_symlink():
+        try:
+            path = _member(root, "chat_template.jinja")
+        except Exception:  # noqa: BLE001 -- any read failure is the fixed code
+            return "chat_template_unreadable"
+        text, detail = _read_template_file(path)
+        if text is None:
+            return detail
+        root_template = True
+    additional, detail = _additional_chat_templates(root)
+    if additional is None:
+        return detail
+    if not decoder_declared:
+        map_doc = _tolerant_declaration_doc(root, "special_tokens_map.json")
+        if map_doc is not None and "chat_template" in map_doc:
+            value = map_doc["chat_template"]
+            if type(value) is str:
+                return "chat_template_too_large" if len(value) > _CHAT_TEMPLATE_MAX_CHARS else ""
+            if type(value) is list:
+                _template, detail = _template_from_config_value(value)
+                return detail if detail == "chat_template_too_large" else ""
+            return ""
+    if additional or root_template:
+        return ""
+    if config_doc is None or "chat_template" not in config_doc:
+        return ""
+    _template, detail = _template_from_config_value(config_doc["chat_template"])
+    return detail if detail == "chat_template_too_large" else ""
+
+
+def _refuse_oversize_declaration_documents(root: Path) -> None:
+    """Refuse oversize declaration docs/templates (BH28-4).
+
+    BH27-11 gave the serving loader (``_load_hf_tokenizer``) and
+    the vLLM backend re-guard cap parity for ``tokenizer.json``
+    only, so a declaration document over the 128 MB cap
+    (``tokenizer_config.json``, ``special_tokens_map.json``,
+    ``added_tokens.json`` -- duplicate-key forms included) and an
+    oversize chat template still loaded and constructed there
+    while the primary loader refused them. This guard is the
+    serving/vLLM arm's parity check, with the primary codes:
+    ``tokenizer_config_unreadable`` for a present declaration
+    document that is non-regular or over
+    :data:`_DECLARATION_DOC_CAP` (delegated to
+    :func:`_optional_json_doc`, the primary reader, so the code
+    is identical by construction; the size/member pre-check means
+    a within-cap duplicate-key document is never strict-read
+    here and keeps its serving-mirror admission), and the
+    template-cap detail from :func:`_oversize_template_detail`.
+    Absent documents pass (the load reports what it needs), and
+    a config carrying ``added_tokens_decoder`` skips the map and
+    ``added_tokens.json`` exactly as serving and the primary
+    loader skip them. Exactly-at-cap documents and templates
+    admit, as on the primary arm.
+    """
+
+    def refuse_unsafe_or_oversize(name: str) -> None:
+        candidate = root / name
+        if not candidate.exists() and not candidate.is_symlink():
+            return
+        try:
+            info = candidate.lstat()
+        except OSError:
+            info = None
+        if info is None or not stat.S_ISREG(info.st_mode) or info.st_size > _DECLARATION_DOC_CAP:
+            # Raises tokenizer_config_unreadable, the primary code
+            # for every present-but-unreadable declaration form.
+            _optional_json_doc(root, name)
+
+    refuse_unsafe_or_oversize("tokenizer_config.json")
+    config_doc = _tolerant_declaration_doc(root, "tokenizer_config.json")
+    decoder_declared = config_doc is not None and "added_tokens_decoder" in config_doc
+    if not decoder_declared:
+        refuse_unsafe_or_oversize("special_tokens_map.json")
+        refuse_unsafe_or_oversize("added_tokens.json")
+    detail = _oversize_template_detail(root, config_doc, decoder_declared=decoder_declared)
+    if detail:
+        raise StackUnavailableError(detail)
 
 
 def _refuse_stochastic_tokenizer(root: Path) -> None:

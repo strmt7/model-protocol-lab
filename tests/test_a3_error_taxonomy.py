@@ -2009,6 +2009,12 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "InvalidInputError",
         ),
         (
+            "_refuse_oversize_declaration_documents",
+            "name",
+            "detail",
+            "StackUnavailableError",
+        ),
+        (
             "_refuse_stochastic_tokenizer",
             "literal",
             "stochastic_tokenizer_not_supported",

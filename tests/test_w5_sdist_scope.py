@@ -2727,6 +2727,7 @@ class WiringTests(unittest.TestCase):
             },
         ):
             env = scope._clean_env(Path("/work/tmp"))
+            install_env = scope._clean_env(Path("/work/tmp"), keep_egress_credentials=True)
         self.assertNotIn("PYTHONPATH", env)
         self.assertNotIn("PYTHONHOME", env)
         # TMPDIR carries the directory's own path string — platform
@@ -2735,7 +2736,9 @@ class WiringTests(unittest.TestCase):
         # The host's egress configuration is not checkout state: it
         # passes through, or the hashed installs cannot reach an index.
         self.assertEqual(env["https_proxy"], "http://proxy.invalid:3128")
-        self.assertEqual(env["PIP_CACHE_DIR"], "/package-cache")
+        # BH28-7: the ambient pip cache reaches only the install arm.
+        self.assertNotIn("PIP_CACHE_DIR", env)
+        self.assertEqual(install_env["PIP_CACHE_DIR"], "/package-cache")
 
     def test_scoped_failure_receipt_preserves_stage_without_raw_output(self) -> None:
         with tempfile.TemporaryDirectory() as work:

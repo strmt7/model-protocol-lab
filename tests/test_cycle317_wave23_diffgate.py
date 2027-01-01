@@ -231,11 +231,15 @@ class Wave23PlantTests(unittest.TestCase):
                     (False, 1, 2),
                 ),
                 (
+                    # BH28-10: the match subject identity is exact
+                    # (no arc leaves the subject line), so this
+                    # rename now charges context like a handler
+                    # rename; it is no longer a passing control.
                     "7-ctrl-match-rename",
                     "match x:\n    case [1]:\n        Y = evil()\n",
                     "match y:\n    case [1]:\n        Y = evil()\n",
                     ([1, 2], [3], [[2, 3]], [[2, -1]]),
-                    (True, 1, 1),
+                    (False, 1, 2),
                 ),
                 (
                     "7-decorator-add",

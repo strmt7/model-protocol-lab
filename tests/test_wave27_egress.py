@@ -69,7 +69,6 @@ HOSTILE = dict.fromkeys(
     (
         "PYTHONPYCACHEPREFIX",
         "PYTHONOPTIMIZE",
-        "PYTHONSAFEPATH",
         "PYTHONPROFILEIMPORTTIME",
         "PYTHONDEVMODE",
         "PYTHONHASHSEED",
@@ -237,13 +236,15 @@ class ExecutionSurfaceTests(unittest.TestCase):
 class IsolatedHomeTests(unittest.TestCase):
     """BH27 D-2: HOME replaced, never merely deleted."""
 
-    def test_scrub_home_is_isolated_and_stable(self) -> None:
+    def test_scrub_home_is_isolated_and_unique_per_call(self) -> None:
+        # BH28-18 supersedes the wave-27 stable-HOME expectation:
+        # each scrub call gets a fresh isolated HOME.
         with patch.dict(os.environ, {"HOME": "/sentinel-home"}):
             first = render_worker._scrubbed_child_env()
             second = render_worker._scrubbed_child_env()
         self.assertNotEqual(first["HOME"], "/sentinel-home")
         self.assertTrue(Path(first["HOME"]).is_dir())
-        self.assertEqual(first["HOME"], second["HOME"])
+        self.assertNotEqual(first["HOME"], second["HOME"])
         self.assertEqual(first["USERPROFILE"], first["HOME"])
 
     def test_render_and_git_children_resolve_isolated_home(self) -> None:
@@ -276,6 +277,9 @@ class IsolatedHomeTests(unittest.TestCase):
 
         def runner(*args: object, **kwargs: object) -> object:
             seen.update(kwargs)
+            # BH28-18: the isolated HOME exists for the child and
+            # is removed once it has run.
+            seen["home_is_dir"] = Path(kwargs["env"]["HOME"]).is_dir()  # type: ignore[index]
             return types.SimpleNamespace(returncode=1, stdout=b"")
 
         ambient = {
@@ -293,7 +297,8 @@ class IsolatedHomeTests(unittest.TestCase):
         env = seen["env"]
         self.assertIsInstance(env, dict)
         self.assertNotEqual(env.get("HOME"), "/sentinel-home")  # type: ignore[attr-defined]
-        self.assertTrue(Path(env["HOME"]).is_dir())  # type: ignore[index]
+        self.assertTrue(seen["home_is_dir"])
+        self.assertFalse(Path(env["HOME"]).exists())  # type: ignore[index]
 
 
 class EgressCredentialTests(unittest.TestCase):

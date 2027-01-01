@@ -20,6 +20,7 @@ from __future__ import annotations
 import ast
 import collections
 import copy
+import datetime
 import hashlib
 import io
 import json
@@ -1125,7 +1126,16 @@ def _is_config_name(name: str) -> bool:
     config shapes by pattern, not only by exact name.
     """
     lowered = name.rstrip(" .").lower()
-    return lowered in _CONFIG_NAMES_LOWER or _is_env_name(name) or lowered.endswith(".mdc")
+    return (
+        lowered in _CONFIG_NAMES_LOWER
+        or _is_env_name(name)
+        or lowered.endswith(".mdc")
+        # BH28-22: suffixed variants of censused surfaces --
+        # Dockerfile.dev, Containerfile.dev, Procfile.dev -- plus
+        # agent rule/hook file shapes (evil.rules, evil.kiro.hook).
+        or lowered.startswith(("dockerfile.", "containerfile.", "procfile."))
+        or lowered.endswith((".rules", ".hook"))
+    )
 
 
 _WF_NAMES = {
@@ -1479,6 +1489,31 @@ _CONFIG_NAMES |= {
     "webpack.config.ts",
     "rollup.config.ts",
     "esbuild.config.ts",
+    # wave-28 (BH28-22): agent/MCP config tail and adjacent
+    # install/run surfaces, any-depth fail-closed like the tables
+    # above. Agent-directory contents are path-shaped (below);
+    # these are the single-filename forms.
+    ".mcp.json",  # MCP server config (Claude Code et al.)
+    "mcp.json",  # .vscode/mcp.json and friends, any depth
+    ".devcontainer.json",
+    "environment.yml",  # conda env definition (install surface)
+    "environment.yaml",
+    "conda-lock.yml",
+    "conda-lock.yaml",
+    "dodo.py",  # doit task file (executes on `doit`)
+    "fabfile.py",  # Fabric task file
+    "tasks.py",  # invoke task file
+    "Brewfile",  # Homebrew bundle
+    "Gemfile",
+    "compose.override.yml",
+    "compose.override.yaml",
+    "docker-compose.override.yml",
+    "docker-compose.override.yaml",
+    "renovate.json5",
+    ".renovaterc",
+    "runtime.txt",  # Heroku/PythonAnywhere runtime pin
+    "settings.local.json",  # agent local settings (hooks)
+    "hooks.json",  # agent hook definitions
 }
 _CONFIG_NAMES_LOWER = {name.lower() for name in _CONFIG_NAMES}
 
@@ -1493,6 +1528,30 @@ def _is_config_path(parts: tuple[str, ...]) -> bool:
     lowercased (case-insensitive checkouts).
     """
     lowered = tuple(part.rstrip(" .").lower() for part in parts)
+    # BH28-22: whole agent/hook directories are the surface, not
+    # only the rule/command subdirs named below -- settings, hooks,
+    # output styles, workflows and MCP configs all live under them,
+    # at any depth (examples/.claude/... evaded Layer B too).
+    # .husky/_/ and .lefthook/<stage>/ execute verbatim likewise.
+    if any(
+        part
+        in (
+            ".claude",
+            ".codex",
+            ".gemini",
+            ".roo",
+            ".windsurf",
+            ".kiro",
+            ".amazonq",
+            ".cursor",
+            ".vscode",
+            ".continue",
+            ".husky",
+            ".lefthook",
+        )
+        for part in lowered[:-1]
+    ):
+        return True
     if len(lowered) >= 2 and lowered[-2] == ".husky":
         return True
     if (
@@ -1564,6 +1623,16 @@ def _canon_typed(obj: Any) -> Any:
         return ["float", repr(obj)]
     if obj is None:
         return ["null", None]
+    # BH28-8: TOML date/datetime/time (and YAML timestamps) are
+    # their own types -- never equal to their string spelling, and
+    # JSON-serialisable so --regen cannot crash on them. datetime
+    # is a date subclass, so it is checked first.
+    if isinstance(obj, datetime.datetime):
+        return ["datetime", obj.isoformat()]
+    if isinstance(obj, datetime.date):
+        return ["date", obj.isoformat()]
+    if isinstance(obj, datetime.time):
+        return ["time", obj.isoformat()]
     return ["str", str(obj)]
 
 
@@ -2014,6 +2083,11 @@ def _shadow_stems(lock_names: set[str]) -> set[str]:
         "gitleaks",
         "actionlint",
         "google",  # namespace root (protobuf-adjacent, BH24-8)
+        # BH28-12: the self package -- examples/model_protocol_lab.py
+        # wins over the installed package for any script run from
+        # examples/ (script dir precedes sys.path). The reviewed
+        # root package directory is exempted at the walk, below.
+        "model_protocol_lab",
         "material",
         "materialx",
     }
@@ -2447,17 +2521,41 @@ _DISTUTILS_PTH_LINE = (
 )
 
 
+def _editable_pth_finder_stem(name: str) -> str | None:
+    """Finder stem an editable ``.pth`` filename implies, or None.
+
+    BH28-21: the filename version binds the finder stem -- a
+    ``-0.2.0.pth`` importing the ``_9_9_9_finder`` (or a versionless
+    name importing a versioned finder) is not the residue setuptools
+    ships for this project version.
+    """
+    dotted = re.fullmatch(r"__editable__\.model_protocol_lab(?:-(\d+(?:\.\d+)*))?\.pth", name)
+    if dotted:
+        version = (dotted.group(1) or "").replace(".", "_")
+    else:
+        underscored = re.fullmatch(
+            r"__editable___model_protocol_lab(?:_(\d+(?:_\d+)*))?\.pth", name
+        )
+        if not underscored:
+            return None
+        version = underscored.group(1) or ""
+    return "__editable___model_protocol_lab" + (f"_{version}" if version else "") + "_finder"
+
+
 def _known_pth_content(path: pathlib.Path) -> bool:
-    """BH26-15/BH27: known-name .pth tolerance binds content.
+    """BH26-15/BH27/BH28-21: known-name .pth tolerance binds content.
 
     The coverage/setuptools helpers and this project's editable
     finder are residue only while the file is the single exact
     line they ship; any appended or substituted code executes at
     startup via ``site.addsitedir`` and must refuse. The editable
-    name is exact (optional numeric version), not an open prefix,
-    and its finder stem is the numeric-version shape repeated
-    verbatim, not arbitrary word characters.
+    name is exact (optional numeric version) and its version binds
+    the finder stem verbatim. A symlinked known-name file refuses:
+    its target sits outside the census and can change after the
+    verdict (BH28-21).
     """
+    if path.is_symlink():
+        return False
     try:
         lines = [
             line.strip()
@@ -2473,17 +2571,180 @@ def _known_pth_content(path: pathlib.Path) -> bool:
         return line == _COVERAGE_PTH_LINE
     if path.name == "distutils-precedence.pth":
         return line == _DISTUTILS_PTH_LINE
-    if re.fullmatch(
-        r"__editable__\.model_protocol_lab(?:-\d+(?:\.\d+)*)?\.pth", path.name
-    ) or re.fullmatch(r"__editable___model_protocol_lab(?:_\d+(?:_\d+)*)?\.pth", path.name):
-        return bool(
-            re.fullmatch(
-                r"import (__editable___model_protocol_lab(?:_\d+(?:_\d+)*)?_finder); "
-                r"\1\.install\(\)",
-                line,
-            )
-        )
+    stem = _editable_pth_finder_stem(path.name)
+    if stem is not None:
+        return line == f"import {stem}; {stem}.install()"
     return False
+
+
+_FINDER_IMPORT_MODULES = {
+    "__future__",
+    "sys",
+    "importlib.machinery",
+    "importlib.util",
+    "importlib.abc",
+    "itertools",
+    "pathlib",
+    "typing",
+}
+_FINDER_FORBIDDEN_NAMES = {
+    "eval",
+    "exec",
+    "compile",
+    "__import__",
+    "open",
+    "input",
+    "breakpoint",
+    "globals",
+    "locals",
+    "vars",
+    "getattr",
+    "setattr",
+    "delattr",
+}
+_FINDER_FORBIDDEN_ATTRS = {
+    "system",
+    "popen",
+    "fork",
+    "forkpty",
+    "kill",
+    "execv",
+    "execve",
+    "execl",
+    "execle",
+    "spawnl",
+    "spawnle",
+    "spawnv",
+    "spawnve",
+    "remove",
+    "unlink",
+    "rmdir",
+    "removedirs",
+    "rename",
+    "renames",
+    "replace",
+    "mkdir",
+    "makedirs",
+    "write",
+    "write_text",
+    "write_bytes",
+    "urlopen",
+    "connect",
+    "__subclasses__",
+    "__globals__",
+    "__code__",
+    "__builtins__",
+    "__import__",
+    "eval",
+    "exec",
+    "compile",
+    "open",
+}
+
+
+def _literal_value(node: ast.AST) -> Any:
+    """Literal value of an assignment RHS, or raise ValueError."""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _literal_value(node.left), _literal_value(node.right)
+        if isinstance(left, str) and isinstance(right, str):
+            return left + right
+        raise ValueError("non-literal concatenation")
+    return ast.literal_eval(node)
+
+
+def _editable_finder_ok(root: pathlib.Path, path: pathlib.Path) -> bool:
+    """BH28-21: the editable finder module is content-bound.
+
+    The ``.pth`` half was exact-bound while the finder ``.py`` it
+    imports at startup was not censused at all, so arbitrary code
+    in it executed on every interpreter run. Tolerance is the
+    setuptools template shape only: allowlisted imports, literal
+    MAPPING/NAMESPACES/PATH_PLACEHOLDER assignments with MAPPING
+    bound to this checkout's package, the two finder classes and
+    ``install`` -- and no execution-bearing call anywhere in the
+    file. A symlink refuses (target outside the census).
+    """
+    if path.is_symlink():
+        return False
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
+        return False
+    assignments: dict[str, Any] = {}
+    classes: set[str] = set()
+    functions: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            if any(alias.name not in _FINDER_IMPORT_MODULES for alias in node.names):
+                return False
+        elif isinstance(node, ast.ImportFrom):
+            if node.level or node.module not in _FINDER_IMPORT_MODULES:
+                return False
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if (
+                len(targets) != 1
+                or not isinstance(targets[0], ast.Name)
+                or targets[0].id not in ("MAPPING", "NAMESPACES", "PATH_PLACEHOLDER")
+                or node.value is None
+            ):
+                return False
+            try:
+                assignments[targets[0].id] = _literal_value(node.value)
+            except (ValueError, SyntaxError):
+                return False
+        elif isinstance(node, ast.ClassDef):
+            if node.name not in ("_EditableFinder", "_EditableNamespaceFinder"):
+                return False
+            if node.decorator_list or any(not isinstance(base, ast.Name) for base in node.bases):
+                return False
+            classes.add(node.name)
+        elif isinstance(node, ast.FunctionDef):
+            if node.name not in ("install", "_install") or node.decorator_list:
+                return False
+            functions.add(node.name)
+        else:
+            return False
+    if "_EditableFinder" not in classes or not functions:
+        return False
+    mapping = assignments.get("MAPPING")
+    if not isinstance(mapping, dict) or set(mapping) != {"model_protocol_lab"}:
+        return False
+
+    def _normalised(value: object) -> str:
+        text = str(value).replace("\\", "/").rstrip("/")
+        return text.casefold() if os.name == "nt" else text
+
+    expected = {
+        _normalised(f"{base.as_posix()}/model_protocol_lab") for base in (root, root.resolve())
+    }
+    if _normalised(mapping["model_protocol_lab"]) not in expected:
+        return False
+    namespaces = assignments.get("NAMESPACES", {})
+    if not isinstance(namespaces, dict) or not set(namespaces) <= {"model_protocol_lab"}:
+        return False
+    placeholder = assignments.get("PATH_PLACEHOLDER", "__editable__")
+    if not isinstance(placeholder, str) or not placeholder.startswith("__editable__"):
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)) and node not in tree.body:
+            return False
+        if isinstance(node, ast.AsyncFunctionDef):
+            return False
+        if isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Name) and func.id in _FINDER_FORBIDDEN_NAMES:
+                return False
+            if isinstance(func, ast.Attribute) and func.attr in _FINDER_FORBIDDEN_ATTRS:
+                return False
+        if isinstance(node, ast.Attribute) and node.attr in (
+            "__subclasses__",
+            "__globals__",
+            "__code__",
+            "__builtins__",
+        ):
+            return False
+    return True
 
 
 def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
@@ -2505,8 +2766,16 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
             if path.is_file() and path.relative_to(wf_dir).as_posix() not in _WF_NAMES:
                 violations.append(f"unexpected workflow file: {path.relative_to(root).as_posix()}")
     for path in nonempty_glob(root / ".github/workflows", "*.yml"):
-        text = path.read_text(encoding="utf-8")
-        keys = _raw_top_keys(text)
+        # BH28-23: malformed workflow bytes are a named violation,
+        # never a raise -- invalid YAML/UTF-8 crashed this layer
+        # (fail-closed but not total, BH25-23 class). The strict
+        # pass below names the same file again with its problem.
+        try:
+            text = path.read_bytes().decode("utf-8")
+            keys = _raw_top_keys(text)
+        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+            violations.append(f"{path.name}: unreadable:{exc.__class__.__name__}")
+            continue
         spellings = [k[0] for k in keys]
         expected_top = ["concurrency", "jobs", "name", "on", "permissions"]
         # BH24-24: optional workflow-level egress opt-out env block
@@ -2627,6 +2896,64 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
                 for group_table in groups.values():
                     if isinstance(group_table, dict) and "dependencies" in group_table:
                         _declared_from(group_table["dependencies"])
+
+        # BH28-11: install-semantics tables no raw rule read -- a
+        # golden regen could bless an unmapped dependency, a
+        # redirected index, or build-time code in any of them.
+        # None is present in the reviewed pyproject, so presence
+        # refuses raw (adding one is a reviewed-push decision that
+        # updates this table, like _CONFIG_ALLOW). Dependency
+        # spellings the layer already reads (project, extras,
+        # dependency-groups, uv/pdm/poetry dev-dependencies) keep
+        # the mapping floor above; these are the unread remainder.
+        def _table(parent: object, key: str) -> dict[str, Any]:
+            value = parent.get(key, {}) if isinstance(parent, dict) else {}
+            return value if isinstance(value, dict) else {}
+
+        if not isinstance(build_system, dict):
+            build_system = {}
+        install_tables: list[str] = []
+        for key in ("entry-points", "gui-scripts"):
+            if key in project:
+                install_tables.append(f"project.{key}")
+        if "backend-path" in build_system:
+            install_tables.append("build-system.backend-path")
+        backend = build_system.get("build-backend")
+        if backend is not None and backend != "setuptools.build_meta":
+            install_tables.append("build-system.build-backend")
+        uv_table = _table(tool_tables, "uv")
+        for key in (
+            "constraint-dependencies",
+            "override-dependencies",
+            "build-constraint-dependencies",
+            "exclude-dependencies",
+            "sources",
+            "index",
+            "pip",
+            "workspace",
+            # Index-redirection siblings of [tool.uv.pip] index-url.
+            "index-url",
+            "extra-index-url",
+            "find-links",
+        ):
+            if key in uv_table:
+                install_tables.append(f"tool.uv.{key}")
+        for tool_name in ("hatch", "flit", "setuptools_scm"):
+            if tool_name in tool_tables:
+                install_tables.append(f"tool.{tool_name}")
+        pdm_table = _table(tool_tables, "pdm")
+        for key in ("resolution", "source", "build", "scripts"):
+            if key in pdm_table:
+                install_tables.append(f"tool.pdm.{key}")
+        poetry_table = _table(tool_tables, "poetry")
+        for key in ("source", "extras", "requires-plugins"):
+            if key in poetry_table:
+                install_tables.append(f"tool.poetry.{key}")
+        for key in _table(tool_tables, "setuptools"):
+            if key != "packages":
+                install_tables.append(f"tool.setuptools.{key}")
+        for table_name in sorted(install_tables):
+            violations.append(f"pyproject.toml: install-semantics table {table_name}")
     pylock_path = root / "pylock.toml"
     if pylock_path.is_file():
         try:
@@ -2693,6 +3020,9 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
                     and (path / "index.html").is_file()
                 )
             )
+            # BH28-12: the one reviewed self-package directory.
+            if rel_posix == "model_protocol_lab":
+                continue
             if not residue_dir and dir_stem in shadowable:
                 violations.append(f"shadow package: {rel_posix}/")
             elif not residue_dir and (
@@ -2871,6 +3201,8 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
                             nxt.append(child)
             frontier = nxt
         for site_packages in sorted(site_dirs):
+            editable_pth_stems: set[str] = set()
+            editable_finder_stems: set[str] = set()
             for child in sorted(site_packages.iterdir()):
                 # BH26-14: any importable spelling of the startup
                 # names -- .pyc/.so/package-dir execute exactly
@@ -2887,6 +3219,27 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
                     # known-name check above already refuses a
                     # trailing-spelling helper name.
                     violations.append(f"venv pth plant: {child.relative_to(root).as_posix()}")
+                # BH28-21: the finder module the editable .pth
+                # imports is content-bound, and its version must
+                # agree with the .pth beside it (checked below).
+                finder_match = re.fullmatch(
+                    r"(__editable___model_protocol_lab(?:_\d+(?:_\d+)*)?_finder)\.(py|pyc|pyo)",
+                    child.name,
+                )
+                if finder_match:
+                    editable_finder_stems.add(finder_match.group(1))
+                    if finder_match.group(2) != "py" or not _editable_finder_ok(root, child):
+                        violations.append(
+                            f"venv editable finder plant: {child.relative_to(root).as_posix()}"
+                        )
+                pth_stem = _editable_pth_finder_stem(child.name)
+                if pth_stem is not None:
+                    editable_pth_stems.add(pth_stem)
+            if editable_pth_stems and not editable_finder_stems <= editable_pth_stems:
+                violations.append(
+                    "venv editable finder version mismatch: "
+                    f"{site_packages.relative_to(root).as_posix()}"
+                )
             # BH27 lead 2: nested .pth under site-packages refuses
             # fail-closed. site.addsitedir recurses into any
             # directory a top-level .pth path line names, so a
@@ -3458,7 +3811,10 @@ def snapshot(root: pathlib.Path) -> dict[str, Any]:
     # layer while the same spelling under [project] refused here.
     # Any top-level table now enters Layer B; the raw layer's
     # import-stem mapping stays the golden-independent floor.
-    snap["pyproject"] = _canon(pyproject)
+    # BH28-8: type-strict canon, like the YAML binding -- the
+    # untyped _canon left scalars bare, so strict=true->1 and
+    # line-length=100->100.0 compared equal and evaded Layer B.
+    snap["pyproject"] = _canon_typed(pyproject)
     snap["gitignore"] = hashlib.sha256((root / ".gitignore").read_bytes()).hexdigest()
     # Bytes, not read_text: universal newlines would erase CRLF
     # before the census could bind it (BH24-16).

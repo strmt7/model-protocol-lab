@@ -1959,9 +1959,16 @@ class VllmOfflineBackend:
         # admission's refusal (``_load_hf_tokenizer``/doctor): the
         # backend also serves mocked-engine embeddings over
         # synthetic directories the engine never loads.
-        from .doctor import _refuse_stochastic_tokenizer
+        from .doctor import (
+            _refuse_oversize_declaration_documents,
+            _refuse_stochastic_tokenizer,
+        )
 
         _refuse_stochastic_tokenizer(model_dir)
+        # BH28-4: the same re-guard covers oversize declaration
+        # documents and chat templates, which constructed here
+        # while the primary loader refused them.
+        _refuse_oversize_declaration_documents(model_dir)
         declared_eos_ids = _read_declared_eos_ids(model_dir)
         if not declared_eos_ids:
             raise StackUnavailableError("stack_checkpoint_unavailable")
@@ -4189,7 +4196,11 @@ def _load_hf_tokenizer(model_dir: Path) -> Any:
     _pin_vllm_environment()
     from transformers import AutoTokenizer
 
-    from .doctor import _refuse_stochastic_tokenizer, _refuse_unservable_tokenizer_document
+    from .doctor import (
+        _refuse_oversize_declaration_documents,
+        _refuse_stochastic_tokenizer,
+        _refuse_unservable_tokenizer_document,
+    )
 
     # BH24-14: the vLLM arm's lab tokenizer must refuse BPE
     # dropout like every other measurement load. BH25-19/21: the
@@ -4200,6 +4211,10 @@ def _load_hf_tokenizer(model_dir: Path) -> Any:
     # discipline through AutoTokenizer.
     _refuse_stochastic_tokenizer(model_dir)
     _refuse_unservable_tokenizer_document(model_dir)
+    # BH28-4: declaration documents and chat templates get the
+    # same cap parity -- oversize forms refuse here with the
+    # primary codes instead of loading past the primary cap.
+    _refuse_oversize_declaration_documents(model_dir)
     # trust_remote_code=False is explicit: without it, a checkpoint
     # declaring auto_map/tokenizer_class makes transformers prompt
     # to run checkpoint code (BH18 lead) -- the lab never executes

@@ -256,6 +256,17 @@ def _source_redirection_present(document: dict[str, object]) -> bool:
         # to another index under innocent declared names, exactly
         # like uv.sources; it must not read excluded.
         return True
+    if isinstance(uv, dict):
+        # BH28-14: the index-redirection settings are the same
+        # redirection in scalar/list spelling -- index-url,
+        # extra-index-url and find-links, at [tool.uv] and under
+        # [tool.uv.pip] (validity measured against uv itself);
+        # unscanned, they read excluded while [[tool.uv.index]]
+        # read unqualified.
+        pip = uv.get("pip", {})
+        for table in (uv, pip if isinstance(pip, dict) else {}):
+            if any(table.get(key) for key in ("index-url", "extra-index-url", "find-links")):
+                return True
     pdm = tool.get("pdm", {})
     if isinstance(pdm, dict):
         if pdm.get("source"):
@@ -280,7 +291,14 @@ def _source_redirection_present(document: dict[str, object]) -> bool:
         if poetry.get("source"):
             # BH26-21: [[tool.poetry.source]] is an index table.
             return True
-        tables = [poetry.get("dependencies", {}), poetry.get("dev-dependencies", {})]
+        tables = [
+            poetry.get("dependencies", {}),
+            poetry.get("dev-dependencies", {}),
+            # BH28-15: requires-plugins installs on poetry install
+            # with dependency syntax; a git/path/url/source value
+            # there redirects exactly like one in dependencies.
+            poetry.get("requires-plugins", {}),
+        ]
         group = poetry.get("group", {})
         if isinstance(group, dict):
             tables.extend(
@@ -407,11 +425,44 @@ def _native_dependency_scope(text: str | None) -> dict[str, str | None]:
             # env exactly like dependencies; unscanned, a native
             # pin there read excluded.
             groups.append(env["extra-dependencies"])
+    # BH28-15: hatch build-hook and build-target dependencies
+    # are installed into each build environment, exactly like
+    # the env placements above; unscanned, a native pin there
+    # read excluded while its env sibling read blocked.
+    hatch_build = hatch.get("build", {})
+    if type(hatch_build) is not dict:
+        return _native_scope_record("unqualified")
+    hatch_hooks = hatch_build.get("hooks", {})
+    hatch_targets = hatch_build.get("targets", {})
+    if type(hatch_hooks) is not dict or type(hatch_targets) is not dict:
+        return _native_scope_record("unqualified")
+    hatch_build_tables = list(hatch_hooks.values())
+    for target in hatch_targets.values():
+        if type(target) is not dict:
+            return _native_scope_record("unqualified")
+        hatch_build_tables.append(target)
+        target_hooks = target.get("hooks", {})
+        if type(target_hooks) is not dict:
+            return _native_scope_record("unqualified")
+        hatch_build_tables.extend(target_hooks.values())
+    for table in hatch_build_tables:
+        if type(table) is not dict:
+            return _native_scope_record("unqualified")
+        if "dependencies" in table:
+            groups.append(table["dependencies"])
     poetry_names: list[str] = []
     poetry = tool.get("poetry", {})
     if type(poetry) is not dict:
         return _native_scope_record("unqualified")
-    poetry_tables = [poetry.get("dependencies", {}), poetry.get("dev-dependencies", {})]
+    poetry_tables = [
+        poetry.get("dependencies", {}),
+        poetry.get("dev-dependencies", {}),
+        # BH28-15: requires-plugins are installed for the project
+        # on poetry install, in dependency syntax; unscanned, a
+        # native name there read excluded. A non-table spelling
+        # fails the table type check below, never excluded.
+        poetry.get("requires-plugins", {}),
+    ]
     poetry_groups = poetry.get("group", {})
     if type(poetry_groups) is not dict:
         return _native_scope_record("unqualified")

@@ -6,6 +6,40 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 334, wave-28 repairs — 2027-01-01)
+
+- Specials (BH28-1/4): GPT2 conditional admission refuses
+  undeclared bos/eos/unk roles instead of admitting a tokenizer
+  whose serving form registers default specials the lab never
+  plumbed; oversize declaration documents and chat templates
+  refuse fail-closed on the serving/vLLM arm with primary codes,
+  exactly-at-cap documents still admitted.
+- Diff-coverage gate (BH28-2/3/5/9/10/13): literal homes and
+  cross-file constants charge their importers, same-file call-site
+  fingerprints charge masking shapes, terminator aliases and the
+  TYPE_CHECKING taint fifth ring charge honestly, match subjects
+  carry exact identity, and honest single-line shapes stop
+  false-charging. Statically undecidable shapes are bounded and
+  pinned with named compensating controls.
+- Wiring census (BH28-8/11/12/21/22/23): the pyproject snapshot
+  binding is type-strict (temporal values included), 26
+  install-semantics pyproject tables refuse raw, the self-package
+  shadow stem is censused, editable `.pth` finder content is
+  bound, agent/MCP config shapes refuse at any depth, and invalid
+  workflow documents yield named violations instead of crashes.
+- Egress (BH28-7/17/18/19/20/24): sdist children no longer
+  inherit proxy/index credentials, the scrub ring covers the
+  next credential/execution names in all nine byte-identical
+  copies, isolated HOME is per-child and cleaned up, URL userinfo
+  stripping is authority-only, the drift guard censuses every
+  env builder, and `PYTHONSAFEPATH` is forced.
+- Fence/discrimination (BH28-6/14/15/16): discrimination census
+  flags profile-dict mutation, decorator-factory denominator
+  evasion, container builtins, and stored `__getattribute__`
+  routes; uv index-redirection and hatch/poetry dependency
+  placements enter the native fence; SBOM marker evaluation
+  matches packaging on prerelease-glob and tab-in-literal forms.
+
 ### Fixed (cycle 333, wave-27 diff-coverage repair-forward — 2027-01-01)
 
 - CI's diff-coverage gate refused cycle 332's own diff
