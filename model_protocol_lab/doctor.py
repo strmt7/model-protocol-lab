@@ -1777,6 +1777,33 @@ def _tokenizer_document_for_admission(root: Path) -> dict[str, Any] | None:
     return doc if type(doc) is dict else None
 
 
+def _refuse_unadmittable_tokenizer_file(root: Path) -> None:
+    """Refuse a present-but-unsafe/oversize tokenizer.json (BH27-11).
+
+    The admission document is None both when tokenizer.json is
+    absent and when it is present but unadmittable (over the
+    128 MB cap, or a symlink/directory/FIFO member), and the
+    guards below used to pass on either -- so the serving loader
+    (``_load_hf_tokenizer``) and the vLLM backend re-guard loaded
+    an oversize or symlinked dropout tokenizer stochastically
+    while the primary loader refused it. Distinguish the two:
+    absent passes (the load reports it, and a checkpoint may
+    carry another tokenizer form serving reads), present is
+    held to the primary loader's own member + cap discipline
+    via ``_tokenizer_file`` -- ``missing_or_unsafe_asset`` for a
+    non-regular member, ``oversized_tokenizer_file`` over the
+    cap. The cap is an admission rule, not a dropout rule: a
+    clean oversize tokenizer.json is refused identically on
+    every arm, exactly as the primary loader already refused
+    it. A present regular file within the cap passes here even
+    when unparseable; the Rust load itself fails on those
+    shapes, which stays the load's failure to report.
+    """
+    candidate = root / "tokenizer.json"
+    if candidate.exists() or candidate.is_symlink():
+        _tokenizer_file(root)
+
+
 def _refuse_stochastic_tokenizer(root: Path) -> None:
     """Refuse BPE dropout before any measurement load (BH24-14).
 
@@ -1785,11 +1812,13 @@ def _refuse_stochastic_tokenizer(root: Path) -> None:
     loader admitted it, so debug/diff-backends/exec-backends
     measured stochastically with no flag. The guard lives in the
     shared loader path now, so every consumer inherits it. An
-    absent or unreadable tokenizer.json is the load's own failure
-    to report, not this guard's. BH25-4: the document is read the
+    absent tokenizer.json is the load's own failure to report,
+    not this guard's; a present-but-unsafe/oversize one is
+    refused first (BH27-11). BH25-4: the document is read the
     way the Rust loader reads it, so duplicate keys cannot hide a
     dropout declaration from the guard.
     """
+    _refuse_unadmittable_tokenizer_file(root)
     doc = _tokenizer_document_for_admission(root)
     if doc is None:
         return
@@ -1807,8 +1836,12 @@ def _refuse_unservable_tokenizer_document(root: Path) -> None:
     resolve declarations against a strict-readable document get
     the same check from ``declared_specials_from_docs``; this
     guard covers the tolerant-reading case and the serving loader,
-    which resolves no declarations.
+    which resolves no declarations. BH27-11: a present-but-
+    unsafe/oversize tokenizer.json is refused here too, so a
+    caller consulting only this guard cannot load past the cap
+    or the member discipline either.
     """
+    _refuse_unadmittable_tokenizer_file(root)
     doc = _tokenizer_document_for_admission(root)
     if doc is not None:
         validate_tokenizer_document(doc)

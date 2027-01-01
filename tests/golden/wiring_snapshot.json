@@ -599,9 +599,11 @@
    "_CREDENTIAL_PREFIXES": 1,
    "_CREDENTIAL_SUBSTRINGS": 1,
    "_CREDENTIAL_SUFFIXES": 1,
+   "_EGRESS_CREDENTIAL_BEARING_NAMES": 1,
    "_EGRESS_KEPT_NAMES": 1,
    "_EGRESS_OPT_OUTS": 1,
    "_ENV_PROBE": 1,
+   "_ISOLATED_HOME": 1,
    "_REDIRECT_NAMES": 1,
    "_SUITE_PROBE": 1,
    "args": 1,
@@ -668,6 +670,7 @@
    "python": 4,
    "ready": 1,
    "reasons": 1,
+   "rebuilt": 1,
    "receipt": 1,
    "record": 1,
    "relative": 1,
@@ -701,7 +704,7 @@
    "work": 1,
    "workflow": 1
   },
-  "ast_sha256": "73da349f7810749ac2e6a2ae9b9868949e1f133e18c3ce87158f02cb9db8041e",
+  "ast_sha256": "0e4ea5debca054ff20ee3f67648c4d5a81e6fca8c221e227da9d0b49d16710ec",
   "calls": [
    [
     "Path",
@@ -881,6 +884,10 @@
    [
     "arg.replace",
     "$WORK"
+   ],
+   [
+    "authority.rpartition",
+    "@"
    ],
    [
     "bundle.get",
@@ -1270,6 +1277,10 @@
     "fuzz.yml"
    ],
    [
+    "rest.partition",
+    "/"
+   ],
+   [
     "result.pop",
     "HF_HUB_OFFLINE"
    ],
@@ -1407,11 +1418,15 @@
     "replace"
    ],
    [
+    "value.partition",
+    "://"
+   ],
+   [
     "{'success': 'pass', 'failure': 'fail'}.get",
     "missing"
    ]
   ],
-  "comments_sha256": "a6e3505e4d51c13dce23e13ccc4aa9d46ccc7146d01280b9e8fad7695a74a412",
+  "comments_sha256": "921f83c82f30b7bce922b87fac65dd8750d101523143a8df64dd3b1125b54141",
   "ifexps": [
    "IfExp(test=Attribute(value=Name(id='diff', ctx=Load()), attr='passes', ctx=Load()), body=Constant(value='pass'), orelse=Constant(value='fail'))",
    "IfExp(test=Attribute(value=Name(id='diff', ctx=Load()), attr='total', ctx=Load()), body=BinOp(left=BinOp(left=Constant(value=100), op=Mult(), right=Attribute(value=Name(id='diff', ctx=Load()), attr='covered', ctx=Load())), op=Div(), right=Attribute(value=Name(id='diff', ctx=Load()), attr='total', ctx=Load())), orelse=Constant(value=None))",
@@ -1433,20 +1448,31 @@
    "IfExp(test=Name(id='differences', ctx=Load()), body=Constant(value='missing'), orelse=Constant(value='pass'))",
    "IfExp(test=Name(id='healthy', ctx=Load()), body=Constant(value='pass'), orelse=Constant(value='fail'))",
    "IfExp(test=Name(id='passed', ctx=Load()), body=Constant(value='pass'), orelse=Constant(value='fail'))",
-   "IfExp(test=Name(id='ready', ctx=Load()), body=Constant(value='ready'), orelse=Constant(value='not-ready'))"
+   "IfExp(test=Name(id='ready', ctx=Load()), body=Constant(value='ready'), orelse=Constant(value='not-ready'))",
+   "IfExp(test=Name(id='separator', ctx=Load()), body=JoinedStr(values=[FormattedValue(value=Name(id='scheme', ctx=Load()), conversion=-1, format_spec=None), Constant(value='://'), FormattedValue(value=Name(id='rebuilt', ctx=Load()), conversion=-1, format_spec=None)]), orelse=Name(id='rebuilt', ctx=Load()))"
   ],
   "line_endings": {
    "cr": 0,
    "crlf": 0,
    "final_newline": true,
-   "lf": 1578
+   "lf": 1673
   },
   "mutations": [
    "display[display.index('-c') + 1]",
    "identity['run_attempt']",
-   "result['PYTHONNOUSERSITE']"
+   "result['HOME']",
+   "result['PYTHONNOUSERSITE']",
+   "result['USERPROFILE']",
+   "result[key]"
   ],
   "seqs": [
+   [
+    [
+     "",
+     "$value"
+    ],
+    1
+   ],
    [
     [
      "$OSError",
@@ -1524,6 +1550,14 @@
      "-r",
      "tools",
      "-q"
+    ],
+    1
+   ],
+   [
+    [
+     "$authority",
+     "$slash",
+     "$tail"
     ],
     1
    ],
@@ -1650,6 +1684,21 @@
    ],
    [
     [
+     "$scheme",
+     "$rest"
+    ],
+    1
+   ],
+   [
+    [
+     "$scheme",
+     "$separator",
+     "$rest"
+    ],
+    1
+   ],
+   [
+    [
      "$stage",
      "$reason"
     ],
@@ -1729,23 +1778,41 @@
    [
     [
      "ANTHROPIC_",
+     "AWS_",
      "AZURE_",
+     "CARGO_",
      "COCOINDEX_",
      "CONDA_",
+     "CONSUL_",
+     "COVERAGE_",
+     "DBUS_",
+     "DOCKER_",
      "DYLD_",
      "GEMINI_",
      "GIT_",
+     "GRADLE_",
      "HF_",
      "HUGGINGFACE_",
+     "JAVA_",
      "LD_",
      "LITELLM_",
      "NODE_",
+     "NOMAD_",
+     "NPM_",
      "OPENAI_",
+     "OPENSSL_",
+     "PERL",
+     "PIP_",
      "PLAYWRIGHT_",
+     "PYTEST_",
+     "PYTHON",
+     "RUBY",
+     "RUSTUP_",
      "SENTENCE_TRANSFORMERS_",
      "SESSION_",
      "TRANSFORMERS_",
      "UV_",
+     "VAULT_",
      "VLLM_"
     ],
     1
@@ -1764,21 +1831,35 @@
      "PASSWD",
      "PRIVATE",
      "SECRET",
+     "SESSION",
      "SIGNING",
-     "TOKEN"
+     "TOKEN",
+     "WEBHOOK"
     ],
     1
    ],
    [
     [
+     "_ADDR",
      "_API_BASE",
+     "_API_KEYS",
      "_BASE_URL",
      "_CONFIG_FILE",
+     "_CONNECTION_STRING",
      "_ENDPOINT",
+     "_ENDPOINTS",
+     "_HOME",
      "_KEY",
+     "_KEYS",
+     "_KEY_ID",
      "_PASS",
+     "_PASS_ID",
      "_PWD",
-     "_SESSION"
+     "_SESSION",
+     "_SESSIONS",
+     "_SESSION_ID",
+     "_URI",
+     "_URL"
     ],
     1
    ],
@@ -6596,6 +6677,13 @@
      "BLE001"
     ],
     "f0ea563bcce3ecc4"
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ],
+    "e9dc52bf3963abec"
    ],
    [
     ":noqa",
@@ -13887,7 +13975,21 @@
     [
      "arg-type"
     ],
-    "9aff2a9f44a5a85a"
+    "062b131dcf9add4e"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "9d5031ce7233d809"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "d27ab8ecfb9e6ca9"
    ],
    [
     "type-ignore",
@@ -13943,6 +14045,13 @@
     [
      "index"
     ],
+    "b1d52b02fe3bb6c5"
+   ],
+   [
+    "type-ignore",
+    [
+     "index"
+    ],
     "b28619ff4c8f8faf"
    ],
    [
@@ -13951,6 +14060,171 @@
      "return-value"
     ],
     "f31253bae8f4fcab"
+   ]
+  ],
+  "tests/test_wave27_egress.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "83865ad3f572e586"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "a32ce6a5096e3a86"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "b37fb61791ef5f54"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "b87524a85d6f7126"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "130a0966ed077a8e"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "130a0966ed077a8e"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "286a7286448582cd"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "32d095431e3b5784"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "7167cc5dbbcab169"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "ae5ee0090fb0e15e"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "e7865afb9149bade"
+   ],
+   [
+    "type-ignore",
+    [
+     "attr-defined"
+    ],
+    "25fcb2b4567e4ad9"
+   ],
+   [
+    "type-ignore",
+    [
+     "attr-defined"
+    ],
+    "4f2770335590a3be"
+   ],
+   [
+    "type-ignore",
+    [
+     "attr-defined"
+    ],
+    "907f87a7865cb7ed"
+   ],
+   [
+    "type-ignore",
+    [
+     "attr-defined"
+    ],
+    "d7324b9cb49c0a18"
+   ],
+   [
+    "type-ignore",
+    [
+     "attr-defined"
+    ],
+    "d7bfc2df7d8c5e87"
+   ],
+   [
+    "type-ignore",
+    [
+     "index"
+    ],
+    "84b9fbb34f38253b"
+   ],
+   [
+    "type-ignore",
+    [
+     "misc"
+    ],
+    "0d3a77fb28d0720a"
+   ],
+   [
+    "type-ignore",
+    [
+     "misc"
+    ],
+    "18cfa4d2d65fbe8a"
+   ],
+   [
+    "type-ignore",
+    [
+     "misc"
+    ],
+    "1ee9fb12b609c47e"
+   ],
+   [
+    "type-ignore",
+    [
+     "misc"
+    ],
+    "90ac2f547b3a4be8"
+   ]
+  ],
+  "tests/test_wave27_specials.py": [
+   [
+    ":noqa",
+    [
+     "B017"
+    ],
+    "d1a61c01aebde7e6"
+   ],
+   [
+    ":noqa",
+    [
+     "B017"
+    ],
+    "d1a61c01aebde7e6"
    ]
   ],
   "tools/artifact_manifest.py": [

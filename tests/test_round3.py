@@ -374,7 +374,7 @@ class TemplateConformanceTests(unittest.TestCase):
                 outcome = template_conformance(tmp, (CATALOG["llama3"],), (llama_case("hi"),))
             loader.assert_not_called()
         self.assertEqual(outcome["status"], "unavailable")
-        self.assertEqual(outcome["detail"], "tokenizer_load_failed")
+        self.assertEqual(outcome["detail"], "oversized_tokenizer_file")
 
     def test_oversized_template_source_is_unavailable(self):
         """Test oversized template source is unavailable."""

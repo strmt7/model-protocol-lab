@@ -272,13 +272,20 @@ class Wave25WiringTests(unittest.TestCase):
                 ("out/report.html", "<html></html>\n"),
                 (".venv/pyvenv.cfg", "home = /usr\n"),
                 (
+                    # BH27 lead 1: exact shipped lines only; the
+                    # former synthetic marker shapes now refuse.
                     ".venv/lib/python3.12/site-packages/a1_coverage.pth",
-                    "import sys; exec('import coverage; coverage.process_startup(slug=\"pth\")')\n",
+                    "import sys; exec('import os\\n\\n"
+                    'if os.getenv("COVERAGE_PROCESS_START") '
+                    'or os.getenv("COVERAGE_PROCESS_CONFIG"):\\n'
+                    " try:\\n  import coverage\\n except:\\n  pass\\n"
+                    ' else:\\n  coverage.process_startup(slug="pth")\')\n',
                 ),
                 (
                     ".venv/lib/python3.12/site-packages/distutils-precedence.pth",
-                    "import os; var = 'SETUPTOOLS_USE_DISTUTILS'; "
-                    "__import__('_distutils_hack').add_shim()\n",
+                    "import os; var = 'SETUPTOOLS_USE_DISTUTILS'; enabled = "
+                    "os.environ.get(var, 'local') == 'local'; enabled and "
+                    "__import__('_distutils_hack').add_shim(); \n",
                 ),
             ):
                 target = root / rel

@@ -157,6 +157,27 @@ _NATIVE_SCOPE_DETAILS = {
 }
 _REQ_NAME = re.compile(r"^\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)")
 _NATIVE_CANONICAL = frozenset({"vllm", "vllm-cpu", "vllm-gpu", "vllm-cuda"})
+
+
+def _is_native_name(canonical: str | None) -> bool:
+    """True for the blocked closure's declared names (lead L1).
+
+    The ``vllm-*`` namespace is the vLLM ecosystem's own: wrapper
+    and platform-plugin distributions (vllm-metal, vllm-ascend,
+    vllm-omni, vllm-tpu, vllm-rocm, vllm-xpu, ...) pull the
+    blocked closure when declared directly, so any declared
+    ``vllm-*`` name fails closed as unqualified until reviewed,
+    exactly like the enumerated cpu/gpu/cuda spellings. The cost
+    is stated: an unrelated ``vllm-*`` distribution would also
+    need review before it could read excluded. Transitive
+    (undeclared) wrappers stay outside this declared-name fence
+    under the accepted bound in ``_canonical_name``.
+    """
+    return canonical is not None and (
+        canonical in _NATIVE_CANONICAL or canonical.startswith("vllm-")
+    )
+
+
 _NATIVE_PIN = re.compile(r"^\s*==\s*(0\.33\.0|0\.34\.0)\s*$")
 
 
@@ -176,7 +197,7 @@ def _canonical_name(req: str) -> str | None:
 
 
 def _is_native(req: str) -> bool:
-    return _canonical_name(req) in _NATIVE_CANONICAL
+    return _is_native_name(_canonical_name(req))
 
 
 def _native_scope_record(status: str, release: str | None = None) -> dict[str, str | None]:
@@ -245,7 +266,14 @@ def _source_redirection_present(document: dict[str, object]) -> bool:
     flit = tool.get("flit", {})
     if isinstance(flit, dict):
         metadata = flit.get("metadata", {})
-        if isinstance(metadata, dict) and metadata.get("requires"):
+        if isinstance(metadata, dict) and (
+            metadata.get("requires")
+            # B27-1: the sibling placements declare dependencies
+            # into the same flit-resolved environment as requires;
+            # unscanned, a native pin there read excluded.
+            or metadata.get("requires-extra")
+            or metadata.get("dev-requires")
+        ):
             return True
     poetry = tool.get("poetry", {})
     if isinstance(poetry, dict):
@@ -269,7 +297,7 @@ def _source_redirection_present(document: dict[str, object]) -> bool:
         if isinstance(extras, dict):
             for members in extras.values():
                 if isinstance(members, list) and any(
-                    isinstance(member, str) and _canonical_name(member) in _NATIVE_CANONICAL
+                    isinstance(member, str) and _is_native_name(_canonical_name(member))
                     for member in members
                 ):
                     return True
@@ -344,7 +372,16 @@ def _native_dependency_scope(text: str | None) -> dict[str, str | None]:
     uv = tool.get("uv", {})
     if type(uv) is not dict:
         return _native_scope_record("unqualified")
-    for key in ("dev-dependencies", "override-dependencies", "constraint-dependencies"):
+    for key in (
+        "dev-dependencies",
+        "override-dependencies",
+        "constraint-dependencies",
+        # B27-2: build constraints resolve the build environment
+        # exactly like constraint-dependencies resolves the
+        # runtime one; unscanned, a native pin there read
+        # excluded while its sibling read blocked.
+        "build-constraint-dependencies",
+    ):
         if key in uv:
             groups.append(uv[key])
     pdm = tool.get("pdm", {})
@@ -418,7 +455,7 @@ def _native_dependency_scope(text: str | None) -> dict[str, str | None]:
         if any(re.sub(r"[-_.]+", "-", name).lower() == canonical_project for name in poetry_names):
             return _native_scope_record("unqualified")
     native = [req for group in groups for req in group if _is_native(req)]
-    native += [name for name in poetry_names if _canonical_name(name) in _NATIVE_CANONICAL]
+    native += [name for name in poetry_names if _is_native_name(_canonical_name(name))]
     if not native:
         return _native_scope_record("excluded")
     name_match = _REQ_NAME.match(native[0]) if len(native) == 1 else None

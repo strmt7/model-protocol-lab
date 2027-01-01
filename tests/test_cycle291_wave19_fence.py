@@ -129,9 +129,7 @@ class NativeFenceTests(unittest.TestCase):
     def test_blocked_pin_and_excluded_controls(self) -> None:
         blocked = '[project]\nname="x"\nversion="1"\ndependencies=["vllm==0.33.0"]\n'
         self.assertEqual(rp._native_dependency_scope(blocked)["status"], "blocked")
-        excluded = (
-            '[project]\nname="x"\nversion="1"\ndependencies=["vllm-cpu-extra==1","requests==2"]\n'
-        )
+        excluded = '[project]\nname="x"\nversion="1"\ndependencies=["requests==2"]\n'
         self.assertEqual(rp._native_dependency_scope(excluded)["status"], "excluded")
 
 

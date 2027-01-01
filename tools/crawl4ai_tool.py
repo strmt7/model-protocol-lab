@@ -101,18 +101,29 @@ def environment_paths(home: Path) -> tuple[Path, Path, str]:
     return directory, python, identity
 
 
-# Wave-25/26 egress discipline (BH25-30, BH26-13/23/24/25): one
-# rule for every child-env builder, byte-identical in every copy.
+# Wave-25/26/27 egress discipline (BH25-30, BH26-13/23/24/25,
+# BH27 D-1..D-4/D-7): one rule for every child-env builder,
+# byte-identical in every copy (the wave-27 drift guard pins the
+# whole block, constants and functions, not just the predicate).
 # Ambient credentials (exact, case-variant, and generic shapes),
 # redirect variables, interpreter/loader/git execution variables
-# (PYTHONPATH/PYTHONHOME/LD_*/DYLD_*/GIT_*/NODE_*), and the HOME
-# family (operator config/token files) never reach a child; the
-# eight proven opt-outs and PYTHONNOUSERSITE are forced, never
-# inherited. Callers that legitimately need a home or a search
-# path set an isolated one explicitly after scrubbing. Proxy and
-# package-index variables pass through: they configure the host's
-# egress, installs are hash-pinned, and the ccc daemon fingerprint
-# binds the full resulting env (BH26-28).
+# (the whole PYTHON namespace -- PYTHONPYCACHEPREFIX crafted
+# bytecode and PYTHONOPTIMIZE assert-stripping included --
+# PYTEST_*/COVERAGE_*/LD_*/DYLD_*/GIT_*/NODE_*/PERL*/RUBY*/
+# OPENSSL_*), and the HOME family (operator config/token files)
+# never reach a child; the eight proven opt-outs and
+# PYTHONNOUSERSITE are forced, never inherited, and HOME is
+# replaced with an isolated directory (deleting it alone leaves
+# the passwd-database fallback resolving the operator home).
+# Callers that legitimately need a home or a search path set an
+# isolated one explicitly after scrubbing. Proxy and
+# package-index variables pass through as host egress config,
+# but embedded userinfo credentials are stripped by default:
+# only install/download children that must authenticate to the
+# proxy/index keep them (keep_egress_credentials). This remains
+# a denylist: a credential shape none of the names, prefixes,
+# suffixes or substrings below recognise still passes, which is
+# why foreign-code children use allowlists instead.
 _EGRESS_OPT_OUTS = {
     "HF_HUB_OFFLINE": "1",
     "TRANSFORMERS_OFFLINE": "1",
@@ -127,6 +138,11 @@ _EGRESS_OPT_OUTS = {
 _EGRESS_KEPT_NAMES = frozenset(
     {"PIP_EXTRA_INDEX_URL", "PIP_INDEX_URL", "UV_DEFAULT_INDEX", "UV_INDEX_URL"}
 )
+# Retained egress variables that may embed userinfo credentials;
+# scrubbing strips the userinfo unless the caller keeps it.
+_EGRESS_CREDENTIAL_BEARING_NAMES = _EGRESS_KEPT_NAMES | frozenset(
+    {"ALL_PROXY", "FTP_PROXY", "HTTP_PROXY", "HTTPS_PROXY"}
+)
 _CREDENTIAL_NAMES = frozenset(
     {
         "ACTIONS_ID_TOKEN_REQUEST_URL",
@@ -136,6 +152,7 @@ _CREDENTIAL_NAMES = frozenset(
         "BASH_ENV",
         "BROWSER",
         "DATABASE_URL",
+        "DISPLAY",
         "DOCKER_CONFIG",
         "DOCKER_HOST",
         "EDITOR",
@@ -145,6 +162,7 @@ _CREDENTIAL_NAMES = frozenset(
         "HOME",
         "HOMEDRIVE",
         "HOMEPATH",
+        "JDK_JAVA_OPTIONS",
         "KUBECONFIG",
         "LESSCLOSE",
         "LESSOPEN",
@@ -152,6 +170,7 @@ _CREDENTIAL_NAMES = frozenset(
         "NETRC",
         "OLDPWD",
         "PAGER",
+        "PGPASSFILE",
         "PWD",
         "PYTHONBREAKPOINT",
         "PYTHONEXECUTABLE",
@@ -178,17 +197,30 @@ _CREDENTIAL_NAMES = frozenset(
         "XDG_STATE_HOME",
         "ZDOTDIR",
         "_",
+        "_JAVA_OPTIONS",
     }
 )
 _CREDENTIAL_SUFFIXES = (
+    "_ADDR",
     "_API_BASE",
+    "_API_KEYS",
     "_BASE_URL",
     "_CONFIG_FILE",
+    "_CONNECTION_STRING",
     "_ENDPOINT",
+    "_ENDPOINTS",
+    "_HOME",
     "_KEY",
+    "_KEYS",
+    "_KEY_ID",
     "_PASS",
+    "_PASS_ID",
     "_PWD",
     "_SESSION",
+    "_SESSIONS",
+    "_SESSION_ID",
+    "_URI",
+    "_URL",
 )
 _CREDENTIAL_SUBSTRINGS = (
     "APIKEY",
@@ -203,31 +235,54 @@ _CREDENTIAL_SUBSTRINGS = (
     "PASSWD",
     "PRIVATE",
     "SECRET",
+    "SESSION",
     "SIGNING",
     "TOKEN",
+    "WEBHOOK",
 )
 # Whole provider/tool namespaces are ambient-decided surface: strip
 # the namespace, then force back only the proven opt-outs (and any
-# isolated value a caller sets explicitly after scrubbing).
+# isolated value a caller sets explicitly after scrubbing). The
+# PIP_/UV_ namespaces keep only the index names above; PYTHON
+# (no underscore) covers every interpreter variable, present and
+# future, including PYTHONPYCACHEPREFIX/PYTHONOPTIMIZE.
 _CREDENTIAL_PREFIXES = (
     "ANTHROPIC_",
+    "AWS_",
     "AZURE_",
+    "CARGO_",
     "COCOINDEX_",
     "CONDA_",
+    "CONSUL_",
+    "COVERAGE_",
+    "DBUS_",
+    "DOCKER_",
     "DYLD_",
     "GEMINI_",
     "GIT_",
+    "GRADLE_",
     "HF_",
     "HUGGINGFACE_",
+    "JAVA_",
     "LD_",
     "LITELLM_",
     "NODE_",
+    "NOMAD_",
+    "NPM_",
     "OPENAI_",
+    "OPENSSL_",
+    "PERL",
+    "PIP_",
     "PLAYWRIGHT_",
+    "PYTEST_",
+    "PYTHON",
+    "RUBY",
+    "RUSTUP_",
     "SENTENCE_TRANSFORMERS_",
     "SESSION_",
     "TRANSFORMERS_",
     "UV_",
+    "VAULT_",
     "VLLM_",
 )
 _REDIRECT_NAMES = frozenset(
@@ -240,6 +295,11 @@ _REDIRECT_NAMES = frozenset(
         "VIRTUAL_ENV",
     }
 )
+# Per-process isolated HOME replacement (BH27 D-2): created once,
+# reused so repeated scrubs in one process agree (daemon
+# fingerprints bind the resulting env). Callers with their own
+# isolated home overwrite it after scrubbing.
+_ISOLATED_HOME: str | None = None
 
 
 def _is_credential_or_redirect(name: str) -> bool:
@@ -256,21 +316,56 @@ def _is_credential_or_redirect(name: str) -> bool:
     )
 
 
-def _scrubbed_child_env(*, offline: bool = True) -> dict[str, str]:
+def _strip_url_userinfo(value: str) -> str:
+    """Drop ``user:password@`` from a proxy/index URL (BH27 D-4).
+
+    Scheme-less proxy spellings (``user:pass@host:port``) are
+    handled too; a value with no userinfo passes unchanged.
+    """
+    scheme, separator, rest = value.partition("://")
+    if not separator:
+        scheme, rest = "", value
+    authority, slash, tail = rest.partition("/")
+    if "@" not in authority:
+        return value
+    rebuilt = authority.rpartition("@")[2] + slash + tail
+    return f"{scheme}://{rebuilt}" if separator else rebuilt
+
+
+def _scrubbed_child_env(
+    *, offline: bool = True, keep_egress_credentials: bool = False
+) -> dict[str, str]:
     """Ambient env minus credentials/redirects/execution surface.
 
     ``offline=False`` is only for the ccc first-download arm: both
     offline spellings are absent (never ambient-decided) while the
-    other six opt-outs stay forced. Matching is case-insensitive,
-    so lowercase spellings of stripped/forced names never survive
-    (BH26 Windows-case lead; on Windows ``os.environ`` itself is
-    case-insensitive, so kept-name duplicates cannot arise from
-    the ambient env there, and on POSIX both spellings are
-    legitimately distinct, e.g. ``no_proxy``/``NO_PROXY``).
+    other six opt-outs stay forced. ``keep_egress_credentials``
+    is only for install/download children (ccc/crawl) that must
+    authenticate to the ambient proxy/index; every other child
+    gets the same egress config with userinfo stripped (BH27
+    D-4). HOME/USERPROFILE are replaced with an isolated
+    directory, never merely deleted (BH27 D-2). Matching is
+    case-insensitive, so lowercase spellings of stripped/forced
+    names never survive (BH26 Windows-case lead; on Windows
+    ``os.environ`` itself is case-insensitive, so kept-name
+    duplicates cannot arise from the ambient env there, and on
+    POSIX both spellings are legitimately distinct, e.g.
+    ``no_proxy``/``NO_PROXY``).
     """
+    global _ISOLATED_HOME
     result = {
         key: value for key, value in os.environ.items() if not _is_credential_or_redirect(key)
     }
+    if not keep_egress_credentials:
+        for key in list(result):
+            if key.upper() in _EGRESS_CREDENTIAL_BEARING_NAMES:
+                result[key] = _strip_url_userinfo(result[key])
+    if _ISOLATED_HOME is None:
+        import tempfile
+
+        _ISOLATED_HOME = tempfile.mkdtemp(prefix="mpl-isolated-home-")
+    result["HOME"] = _ISOLATED_HOME
+    result["USERPROFILE"] = _ISOLATED_HOME
     result.update(_EGRESS_OPT_OUTS)
     result["PYTHONNOUSERSITE"] = "1"
     if not offline:
@@ -300,7 +395,10 @@ def tool_environment(home: Path) -> dict[str, str]:
     # BH25-20/30: scrub credentials and redirects (including
     # PLAYWRIGHT_DOWNLOAD_HOST, so browser archives cannot come from
     # an ambient host) and force the eight opt-outs.
-    env = _scrubbed_child_env()
+    # BH27 D-4: pip/playwright install and the crawl browser keep
+    # proxy/index userinfo (host egress authentication); no other
+    # scrubbed child does.
+    env = _scrubbed_child_env(keep_egress_credentials=True)
     env.update(
         # BH26-25: isolated HOME under the crawler cache root.
         HOME=str(home / "home"),

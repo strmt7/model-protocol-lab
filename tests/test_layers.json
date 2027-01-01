@@ -479,6 +479,11 @@
       "test_wave26_fence.py",
       "test_wave26_specials.py",
       "test_wave26_wiring.py",
+      "test_wave27_diffgate.py",
+      "test_wave27_egress.py",
+      "test_wave27_fence.py",
+      "test_wave27_specials.py",
+      "test_wave27_wiring.py",
       "test_workflows.py"
     ],
     "hf": [
@@ -500,10 +505,10 @@
     ]
   },
   "module_counts": {
-    "base": 326,
+    "base": 331,
     "hf": 12,
     "posix": 1,
-    "total": 339
+    "total": 344
   },
   "posix_classes": {
     "test_cycle132_security_findings.py": [

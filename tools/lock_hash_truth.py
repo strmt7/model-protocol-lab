@@ -34,6 +34,7 @@ without rewriting it (drift in either direction fails).
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import re
 import sys
@@ -80,6 +81,22 @@ EXPECTED_LOCK_FILES = (
 )
 LOCK_FILES = [ROOT / relative for relative in EXPECTED_LOCK_FILES]
 PYPI_JSON = "https://pypi.org/pypi/{name}/{version}/json"
+
+
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: http.client.HTTPMessage,
+        newurl: str,
+    ) -> None:
+        # urllib reports the redirect as an HTTP error to the caller.
+        return None
+
+
 _HASH_TOKEN_RE = re.compile(r"sha256:([0-9a-f]{64})")
 _DIGEST_RE = re.compile(r"[0-9a-f]{64}")
 
@@ -243,7 +260,10 @@ def fetch_release(name: str, version: str) -> dict[str, Any]:
         url, headers={"User-Agent": "model-protocol-lab lock audit"}
     )
     # BH26-27: fixed endpoint, no ambient proxy routing.
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    # BH27 D-5: no redirects either -- a redirected payload's
+    # digests would be attacker-chosen hash truth (sibling
+    # openers all refuse redirects; this was the exception).
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirects)
     with opener.open(request, timeout=60) as response:
         try:
             payload = json.load(response, object_pairs_hook=_unique_object)

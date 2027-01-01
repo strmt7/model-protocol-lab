@@ -179,7 +179,14 @@ def _f32(value: float) -> float:
 
 
 def _require_torch() -> Any:
-    """Import torch lazily: scoring stays importable without the hf extra."""
+    """Import torch lazily: scoring stays importable without the hf extra.
+
+    BH27 D-6 enumeration: unlike the transformers/hub/litellm
+    import sites, torch performs no hub or cost-map fetch at
+    import, so no pin precedes it; ambient TORCH_HOME in the
+    operator's own process is operator config, and scrubbed
+    children never inherit it (the ``_HOME`` suffix rule).
+    """
     try:
         import torch
     except ImportError as exc:

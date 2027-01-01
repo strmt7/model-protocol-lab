@@ -532,7 +532,7 @@
         "file_noqa_ruff_coded": 0,
         "mypy_disable_error_code": 0,
         "mypy_ignore_errors": 0,
-        "noqa": 12,
+        "noqa": 13,
         "nosec": 6,
         "pragma_no_cover": 0,
         "skipcq": 0,
@@ -2969,7 +2969,33 @@
         "nosec": 0,
         "pragma_no_cover": 0,
         "skipcq": 0,
-        "type_ignore": 10
+        "type_ignore": 13
+      },
+      "tests/test_wave27_egress.py": {
+        "file_noqa_flake8": 0,
+        "file_noqa_flake8_coded": 0,
+        "file_noqa_ruff": 0,
+        "file_noqa_ruff_coded": 0,
+        "mypy_disable_error_code": 0,
+        "mypy_ignore_errors": 0,
+        "noqa": 4,
+        "nosec": 0,
+        "pragma_no_cover": 0,
+        "skipcq": 0,
+        "type_ignore": 17
+      },
+      "tests/test_wave27_specials.py": {
+        "file_noqa_flake8": 0,
+        "file_noqa_flake8_coded": 0,
+        "file_noqa_ruff": 0,
+        "file_noqa_ruff_coded": 0,
+        "mypy_disable_error_code": 0,
+        "mypy_ignore_errors": 0,
+        "noqa": 2,
+        "nosec": 0,
+        "pragma_no_cover": 0,
+        "skipcq": 0,
+        "type_ignore": 0
       }
     },
     "tools": {
@@ -3178,7 +3204,7 @@
       "file_noqa_ruff_coded": 0,
       "mypy_disable_error_code": 0,
       "mypy_ignore_errors": 0,
-      "noqa": 224,
+      "noqa": 225,
       "nosec": 90,
       "pragma_no_cover": 4,
       "skipcq": 0,
@@ -3191,11 +3217,11 @@
       "file_noqa_ruff_coded": 0,
       "mypy_disable_error_code": 0,
       "mypy_ignore_errors": 0,
-      "noqa": 470,
+      "noqa": 476,
       "nosec": 4,
       "pragma_no_cover": 14,
       "skipcq": 0,
-      "type_ignore": 423
+      "type_ignore": 443
     },
     "tools": {
       "file_noqa_flake8": 0,

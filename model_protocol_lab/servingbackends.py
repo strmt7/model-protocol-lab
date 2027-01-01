@@ -1783,32 +1783,44 @@ def _read_declared_document(model_dir: Path, name: str) -> dict[str, Any] | None
     own. A present document neither reading can parse as an
     object fails closed: serving cannot construct from it either,
     and skipping it would shrink the declared identity silently.
+    BH27-11 lead: the member discipline applies here too -- a
+    symlinked config/generation_config is not followed, and a
+    directory/FIFO/dangling form fails closed with the same
+    fixed ``stack_checkpoint_unavailable`` instead of the
+    manifest's ``missing_or_unsafe_asset`` taxonomy.
     """
     candidate = model_dir / name
     if not candidate.exists() and not candidate.is_symlink():
         return None
-    from .backends import _open_regular_read, _read_json
+    from .backends import _member, _open_regular_read, _read_json
 
     try:
-        return _read_json(candidate)
-    except (OSError, ValueError):
-        pass
-    try:
-        fd = _open_regular_read(candidate)
-        try:
-            with os.fdopen(fd, "rb") as handle:
-                fd = -1  # ownership moved to the file object
-                content = handle.read(128 * 1024 * 1024 + 1)
-        finally:
-            if fd != -1:
-                os.close(fd)
-        if len(content) > 128 * 1024 * 1024:
-            raise StackUnavailableError("stack_checkpoint_unavailable")
-        payload = json.loads(content.decode("utf-8"))
+        member: Path | None = _member(model_dir, name)
     except StackUnavailableError:
-        raise
-    except Exception:  # noqa: BLE001 -- fixed code, never raw parser text
-        raise StackUnavailableError("stack_checkpoint_unavailable") from None
+        member = None
+    payload: Any = None
+    if member is not None:
+        try:
+            return _read_json(member)
+        except (OSError, ValueError):
+            pass
+    if member is not None:
+        try:
+            fd = _open_regular_read(member)
+            try:
+                with os.fdopen(fd, "rb") as handle:
+                    fd = -1  # ownership moved to the file object
+                    content = handle.read(128 * 1024 * 1024 + 1)
+            finally:
+                if fd != -1:
+                    os.close(fd)
+            if len(content) > 128 * 1024 * 1024:
+                raise StackUnavailableError("stack_checkpoint_unavailable")
+            payload = json.loads(content.decode("utf-8"))
+        except StackUnavailableError:
+            raise
+        except Exception:  # noqa: BLE001 -- fixed code, never raw parser text
+            raise StackUnavailableError("stack_checkpoint_unavailable") from None
     if type(payload) is not dict:
         raise StackUnavailableError("stack_checkpoint_unavailable")
     return payload
@@ -1912,7 +1924,26 @@ class VllmOfflineBackend:
             raise StackUnavailableError("stack_checkpoint_unavailable")
         from .backends import _manifest
 
-        names = tuple(sorted(entry.name for entry in model_dir.iterdir() if entry.is_file()))
+        # BH27-11 lead: a present tokenizer asset in directory/
+        # FIFO/dangling-symlink form is not a regular file, so a
+        # files-only census silently excluded it and construction
+        # succeeded over a checkpoint the fingerprint (and the
+        # engine) refuse. Census every present tokenizer asset
+        # by name -- the fingerprint's own presence rule -- so
+        # the manifest's member discipline refuses the unsafe
+        # forms (wrapped as stack_checkpoint_unavailable below).
+        # Absent assets stay absent: mocked-engine synthetic
+        # directories without a tokenizer still construct.
+        names = tuple(
+            sorted(
+                {entry.name for entry in model_dir.iterdir() if entry.is_file()}
+                | {
+                    name
+                    for name in _TOKENIZER_ASSETS
+                    if (model_dir / name).exists() or (model_dir / name).is_symlink()
+                }
+            )
+        )
         if not names:
             raise StackUnavailableError("stack_checkpoint_unavailable")
         try:
@@ -4163,6 +4194,10 @@ def _load_hf_tokenizer(model_dir: Path) -> Any:
     # BH24-14: the vLLM arm's lab tokenizer must refuse BPE
     # dropout like every other measurement load. BH25-19/21: the
     # same for document shapes serving cannot reproduce.
+    # BH27-11: the guards also refuse a present-but-oversize or
+    # non-regular tokenizer.json (clean oversize included), so
+    # this arm cannot load past the primary loader's cap/member
+    # discipline through AutoTokenizer.
     _refuse_stochastic_tokenizer(model_dir)
     _refuse_unservable_tokenizer_document(model_dir)
     # trust_remote_code=False is explicit: without it, a checkpoint

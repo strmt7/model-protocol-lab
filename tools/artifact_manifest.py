@@ -827,22 +827,39 @@ def _marker_eval_one(marker: str, extra: str) -> bool:
             # is undefined. Ordering operators arrive already
             # direction-normalised by the flipped-operand swap.
             if operator == "===":
-                return actual == value
+                # B27-4: packaging strips the right operand of an
+                # arbitrary-equality comparison, not the left:
+                # python_version === "3.12 " holds, the flipped
+                # spelling does not.
+                return actual == (value if flipped else value.strip())
             if any(len(part) > 18 for part in re.findall(r"[0-9]+", value)):
                 raise ManifestFailure(f"marker version literal too wide: {value[:40]!r}")
-            if value.endswith(".*"):
+            stripped = value.strip()
+            if stripped.endswith(".*"):
+                if operator == "~=" and not flipped:
+                    # B27-4: a prefix literal is not a compatible-
+                    # release specifier; packaging refuses
+                    # (UndefinedComparison), never silently False.
+                    raise ManifestFailure(f"undefined marker comparison: {var} ~= {value!r}")
                 if flipped or operator not in ("==", "!="):
                     return False
-                if _version_key(value.removesuffix(".*")) is None:
+                if _version_key(stripped.removesuffix(".*")) is None:
                     return operator == "!="
-                return _version_satisfies(actual, ((operator, value),))
+                return _version_satisfies(actual, ((operator, stripped),))
             if _version_key(value) is None:
                 if operator == "~=" and not flipped:
                     raise ManifestFailure(f"undefined marker comparison: {var} ~= {value!r}")
                 return operator == "!=" and not flipped
             if operator == "~=":
+                if not flipped and "+" in stripped:
+                    # B27-4: a local segment is not a compatible-
+                    # release specifier; packaging refuses.
+                    raise ManifestFailure(f"undefined marker comparison: {var} ~= {value!r}")
                 candidate, specifier = (value, actual) if flipped else (actual, value)
-                segments = specifier.split("!")[-1].split("+")[0]
+                # B27-4: judge the width on the normalized spelling
+                # (v3.12, " 3.12 ", 3.12-1 are two-segment forms).
+                normalized = _normalize_version_spelling(specifier) or specifier
+                segments = normalized.split("!")[-1].split("+")[0]
                 release = re.split(r"(?:a|b|c|rc|alpha|beta|pre|preview|\.post|\.dev)", segments)[0]
                 if len(release.split(".")) < 2:
                     if flipped:
@@ -1336,6 +1353,47 @@ _VERSION_PARTS = re.compile(
     r"(?:\+([a-z0-9]+(?:\.[a-z0-9]+)*))?"
 )
 
+# B27-4: the full PEP 440 spelling grammar packaging accepts --
+# surrounding whitespace, a leading v, [-_.] separators around
+# pre/post/dev labels, the implicit post form (3.12-1), r/rev
+# post labels, and [-_.] local separators. Recorded requires_dist
+# markers reach _marker_eval verbatim (canonicalization preserves
+# the literal), so the SBOM derivation must read these spellings
+# as packaging does instead of treating them as unparsable.
+_VERSION_SPELLING = re.compile(
+    r"\s*v?(?:([0-9]+)!)?([0-9]+(?:\.[0-9]+)*)"
+    r"(?:[-_.]?(alpha|a|beta|b|preview|pre|c|rc)[-_.]?([0-9]*))?"
+    r"(?:-([0-9]+)|[-_.]?(?:post|rev|r)[-_.]?([0-9]*))?"
+    r"(?:[-_.]?dev[-_.]?([0-9]*))?"
+    r"(?:\+([a-z0-9]+(?:[-_.][a-z0-9]+)*))?"
+    r"\s*"
+)
+
+
+def _normalize_version_spelling(version: str) -> str | None:
+    """Canonical spelling of a PEP 440 version literal, or None.
+
+    Rewrites every spelling packaging accepts to the plain form
+    ``_VERSION_PARTS`` reads (``v3.12`` -> ``3.12``, ``3.12-1``
+    -> ``3.12.post1``, ``3.12-a1`` -> ``3.12a1``); a spelling
+    packaging rejects (``3.12_1``, ``v``) stays None.
+    """
+    match = _VERSION_SPELLING.fullmatch(version.lower())
+    if match is None:
+        return None
+    epoch, release, pre_label, pre_num, implicit_post, post_num, dev_num, local = match.groups()
+    parts = [f"{epoch}!" if epoch else "", release]
+    if pre_label:
+        parts.append(f"{pre_label}{pre_num or 0}")
+    post = implicit_post if implicit_post is not None else post_num
+    if post is not None:
+        parts.append(f".post{post or 0}")
+    if dev_num is not None:
+        parts.append(f".dev{dev_num or 0}")
+    if local:
+        parts.append("+" + re.sub(r"[-_.]", ".", local))
+    return "".join(parts)
+
 
 def _version_key(version: str) -> tuple[Any, ...] | None:
     """PEP 440-lite ordering key, or None if not a release version.
@@ -1344,7 +1402,10 @@ def _version_key(version: str) -> tuple[Any, ...] | None:
     pre-release of the same release, and a local segment orders
     after the public version it qualifies.
     """
-    match = _VERSION_PARTS.fullmatch(version.lower())
+    normalized = _normalize_version_spelling(version)
+    if normalized is None:
+        return None
+    match = _VERSION_PARTS.fullmatch(normalized)
     if match is None:
         return None
     # BH25-25: a hostile 5,000-digit segment must fail closed as
@@ -1363,8 +1424,8 @@ def _version_key(version: str) -> tuple[Any, ...] | None:
     pre_label = {"alpha": "a", "beta": "b", "c": "rc", "pre": "rc", "preview": "rc"}.get(
         match.group(3) or "", match.group(3)
     )
-    post = int(match.group(5)) if match.group(5) is not None else -1
-    dev = int(match.group(6)) if match.group(6) is not None else 10**9
+    post = int(match.group(5) or 0) if match.group(5) is not None else -1
+    dev = int(match.group(6) or 0) if match.group(6) is not None else 10**9
     if pre_label:
         pre = ({"a": 0, "b": 1, "rc": 2}[pre_label], int(match.group(4) or 0))
     elif post == -1 and match.group(6) is not None:
@@ -1392,10 +1453,22 @@ def _version_satisfies(version: str, specifiers: tuple[tuple[str, str], ...]) ->
     specifier ignores the candidate's local segment while a
     specifier local segment must match exactly (PEP 440).
     """
+    # B27-4: candidate and specifier spellings normalize the same
+    # way _version_key reads them, so segment extraction below
+    # sees the plain form (v3.12.*, " 3.12 ", 3.12-1).
+    normalized_version = _normalize_version_spelling(version)
+    if normalized_version is None:
+        return False
+    version = normalized_version
     key = _version_key(version)
     if key is None:
         return False
     for operator, wanted in specifiers:
+        wanted_prefix = wanted.endswith(".*")
+        normalized_wanted = _normalize_version_spelling(wanted.removesuffix(".*"))
+        if normalized_wanted is None:
+            return False
+        wanted = normalized_wanted + (".*" if wanted_prefix else "")
         wanted_key = _version_key(wanted.removesuffix(".*"))
         if wanted_key is None:
             return False
@@ -1509,18 +1582,29 @@ def _expected_subcommands(source: Path) -> int | None:
     return count or None
 
 
-# Wave-25/26 egress discipline (BH25-30, BH26-13/23/24/25): one
-# rule for every child-env builder, byte-identical in every copy.
+# Wave-25/26/27 egress discipline (BH25-30, BH26-13/23/24/25,
+# BH27 D-1..D-4/D-7): one rule for every child-env builder,
+# byte-identical in every copy (the wave-27 drift guard pins the
+# whole block, constants and functions, not just the predicate).
 # Ambient credentials (exact, case-variant, and generic shapes),
 # redirect variables, interpreter/loader/git execution variables
-# (PYTHONPATH/PYTHONHOME/LD_*/DYLD_*/GIT_*/NODE_*), and the HOME
-# family (operator config/token files) never reach a child; the
-# eight proven opt-outs and PYTHONNOUSERSITE are forced, never
-# inherited. Callers that legitimately need a home or a search
-# path set an isolated one explicitly after scrubbing. Proxy and
-# package-index variables pass through: they configure the host's
-# egress, installs are hash-pinned, and the ccc daemon fingerprint
-# binds the full resulting env (BH26-28).
+# (the whole PYTHON namespace -- PYTHONPYCACHEPREFIX crafted
+# bytecode and PYTHONOPTIMIZE assert-stripping included --
+# PYTEST_*/COVERAGE_*/LD_*/DYLD_*/GIT_*/NODE_*/PERL*/RUBY*/
+# OPENSSL_*), and the HOME family (operator config/token files)
+# never reach a child; the eight proven opt-outs and
+# PYTHONNOUSERSITE are forced, never inherited, and HOME is
+# replaced with an isolated directory (deleting it alone leaves
+# the passwd-database fallback resolving the operator home).
+# Callers that legitimately need a home or a search path set an
+# isolated one explicitly after scrubbing. Proxy and
+# package-index variables pass through as host egress config,
+# but embedded userinfo credentials are stripped by default:
+# only install/download children that must authenticate to the
+# proxy/index keep them (keep_egress_credentials). This remains
+# a denylist: a credential shape none of the names, prefixes,
+# suffixes or substrings below recognise still passes, which is
+# why foreign-code children use allowlists instead.
 _EGRESS_OPT_OUTS = {
     "HF_HUB_OFFLINE": "1",
     "TRANSFORMERS_OFFLINE": "1",
@@ -1535,6 +1619,11 @@ _EGRESS_OPT_OUTS = {
 _EGRESS_KEPT_NAMES = frozenset(
     {"PIP_EXTRA_INDEX_URL", "PIP_INDEX_URL", "UV_DEFAULT_INDEX", "UV_INDEX_URL"}
 )
+# Retained egress variables that may embed userinfo credentials;
+# scrubbing strips the userinfo unless the caller keeps it.
+_EGRESS_CREDENTIAL_BEARING_NAMES = _EGRESS_KEPT_NAMES | frozenset(
+    {"ALL_PROXY", "FTP_PROXY", "HTTP_PROXY", "HTTPS_PROXY"}
+)
 _CREDENTIAL_NAMES = frozenset(
     {
         "ACTIONS_ID_TOKEN_REQUEST_URL",
@@ -1544,6 +1633,7 @@ _CREDENTIAL_NAMES = frozenset(
         "BASH_ENV",
         "BROWSER",
         "DATABASE_URL",
+        "DISPLAY",
         "DOCKER_CONFIG",
         "DOCKER_HOST",
         "EDITOR",
@@ -1553,6 +1643,7 @@ _CREDENTIAL_NAMES = frozenset(
         "HOME",
         "HOMEDRIVE",
         "HOMEPATH",
+        "JDK_JAVA_OPTIONS",
         "KUBECONFIG",
         "LESSCLOSE",
         "LESSOPEN",
@@ -1560,6 +1651,7 @@ _CREDENTIAL_NAMES = frozenset(
         "NETRC",
         "OLDPWD",
         "PAGER",
+        "PGPASSFILE",
         "PWD",
         "PYTHONBREAKPOINT",
         "PYTHONEXECUTABLE",
@@ -1586,17 +1678,30 @@ _CREDENTIAL_NAMES = frozenset(
         "XDG_STATE_HOME",
         "ZDOTDIR",
         "_",
+        "_JAVA_OPTIONS",
     }
 )
 _CREDENTIAL_SUFFIXES = (
+    "_ADDR",
     "_API_BASE",
+    "_API_KEYS",
     "_BASE_URL",
     "_CONFIG_FILE",
+    "_CONNECTION_STRING",
     "_ENDPOINT",
+    "_ENDPOINTS",
+    "_HOME",
     "_KEY",
+    "_KEYS",
+    "_KEY_ID",
     "_PASS",
+    "_PASS_ID",
     "_PWD",
     "_SESSION",
+    "_SESSIONS",
+    "_SESSION_ID",
+    "_URI",
+    "_URL",
 )
 _CREDENTIAL_SUBSTRINGS = (
     "APIKEY",
@@ -1611,31 +1716,54 @@ _CREDENTIAL_SUBSTRINGS = (
     "PASSWD",
     "PRIVATE",
     "SECRET",
+    "SESSION",
     "SIGNING",
     "TOKEN",
+    "WEBHOOK",
 )
 # Whole provider/tool namespaces are ambient-decided surface: strip
 # the namespace, then force back only the proven opt-outs (and any
-# isolated value a caller sets explicitly after scrubbing).
+# isolated value a caller sets explicitly after scrubbing). The
+# PIP_/UV_ namespaces keep only the index names above; PYTHON
+# (no underscore) covers every interpreter variable, present and
+# future, including PYTHONPYCACHEPREFIX/PYTHONOPTIMIZE.
 _CREDENTIAL_PREFIXES = (
     "ANTHROPIC_",
+    "AWS_",
     "AZURE_",
+    "CARGO_",
     "COCOINDEX_",
     "CONDA_",
+    "CONSUL_",
+    "COVERAGE_",
+    "DBUS_",
+    "DOCKER_",
     "DYLD_",
     "GEMINI_",
     "GIT_",
+    "GRADLE_",
     "HF_",
     "HUGGINGFACE_",
+    "JAVA_",
     "LD_",
     "LITELLM_",
     "NODE_",
+    "NOMAD_",
+    "NPM_",
     "OPENAI_",
+    "OPENSSL_",
+    "PERL",
+    "PIP_",
     "PLAYWRIGHT_",
+    "PYTEST_",
+    "PYTHON",
+    "RUBY",
+    "RUSTUP_",
     "SENTENCE_TRANSFORMERS_",
     "SESSION_",
     "TRANSFORMERS_",
     "UV_",
+    "VAULT_",
     "VLLM_",
 )
 _REDIRECT_NAMES = frozenset(
@@ -1648,6 +1776,11 @@ _REDIRECT_NAMES = frozenset(
         "VIRTUAL_ENV",
     }
 )
+# Per-process isolated HOME replacement (BH27 D-2): created once,
+# reused so repeated scrubs in one process agree (daemon
+# fingerprints bind the resulting env). Callers with their own
+# isolated home overwrite it after scrubbing.
+_ISOLATED_HOME: str | None = None
 
 
 def _is_credential_or_redirect(name: str) -> bool:
@@ -1664,21 +1797,56 @@ def _is_credential_or_redirect(name: str) -> bool:
     )
 
 
-def _scrubbed_child_env(*, offline: bool = True) -> dict[str, str]:
+def _strip_url_userinfo(value: str) -> str:
+    """Drop ``user:password@`` from a proxy/index URL (BH27 D-4).
+
+    Scheme-less proxy spellings (``user:pass@host:port``) are
+    handled too; a value with no userinfo passes unchanged.
+    """
+    scheme, separator, rest = value.partition("://")
+    if not separator:
+        scheme, rest = "", value
+    authority, slash, tail = rest.partition("/")
+    if "@" not in authority:
+        return value
+    rebuilt = authority.rpartition("@")[2] + slash + tail
+    return f"{scheme}://{rebuilt}" if separator else rebuilt
+
+
+def _scrubbed_child_env(
+    *, offline: bool = True, keep_egress_credentials: bool = False
+) -> dict[str, str]:
     """Ambient env minus credentials/redirects/execution surface.
 
     ``offline=False`` is only for the ccc first-download arm: both
     offline spellings are absent (never ambient-decided) while the
-    other six opt-outs stay forced. Matching is case-insensitive,
-    so lowercase spellings of stripped/forced names never survive
-    (BH26 Windows-case lead; on Windows ``os.environ`` itself is
-    case-insensitive, so kept-name duplicates cannot arise from
-    the ambient env there, and on POSIX both spellings are
-    legitimately distinct, e.g. ``no_proxy``/``NO_PROXY``).
+    other six opt-outs stay forced. ``keep_egress_credentials``
+    is only for install/download children (ccc/crawl) that must
+    authenticate to the ambient proxy/index; every other child
+    gets the same egress config with userinfo stripped (BH27
+    D-4). HOME/USERPROFILE are replaced with an isolated
+    directory, never merely deleted (BH27 D-2). Matching is
+    case-insensitive, so lowercase spellings of stripped/forced
+    names never survive (BH26 Windows-case lead; on Windows
+    ``os.environ`` itself is case-insensitive, so kept-name
+    duplicates cannot arise from the ambient env there, and on
+    POSIX both spellings are legitimately distinct, e.g.
+    ``no_proxy``/``NO_PROXY``).
     """
+    global _ISOLATED_HOME
     result = {
         key: value for key, value in os.environ.items() if not _is_credential_or_redirect(key)
     }
+    if not keep_egress_credentials:
+        for key in list(result):
+            if key.upper() in _EGRESS_CREDENTIAL_BEARING_NAMES:
+                result[key] = _strip_url_userinfo(result[key])
+    if _ISOLATED_HOME is None:
+        import tempfile
+
+        _ISOLATED_HOME = tempfile.mkdtemp(prefix="mpl-isolated-home-")
+    result["HOME"] = _ISOLATED_HOME
+    result["USERPROFILE"] = _ISOLATED_HOME
     result.update(_EGRESS_OPT_OUTS)
     result["PYTHONNOUSERSITE"] = "1"
     if not offline:

@@ -53,6 +53,7 @@ import os
 import platform
 import queue
 import signal
+import stat
 import struct
 import subprocess  # nosec B404 -- spawning the owned worker is this module's purpose; see the Popen call site
 import sys
@@ -86,6 +87,13 @@ _MAX_FRAME_BYTES = 33_554_432
 #: Address-space headroom for one render inside the worker — the same
 #: 256 MiB the in-process cap used (doctor.py, pre-W4).
 _HEADROOM_BYTES = 256 * 1024 * 1024
+
+#: tokenizer.json admission cap, mirroring
+#: ``doctor._TOKENIZER_JSON_CAP`` (the parent keeps its own check
+#: as well). BH27-11: the worker enforces it itself, so a direct
+#: RenderSession caller cannot load an oversize tokenizer past
+#: the parent's cap.
+_TOKENIZER_JSON_CAP = 128 * 1024 * 1024
 
 #: Consecutive worker deaths that trip the circuit breaker.
 _MAX_CONSECUTIVE_DEATHS = 3
@@ -1867,18 +1875,29 @@ def _exchange_frame(
     return reply
 
 
-# Wave-25/26 egress discipline (BH25-30, BH26-13/23/24/25): one
-# rule for every child-env builder, byte-identical in every copy.
+# Wave-25/26/27 egress discipline (BH25-30, BH26-13/23/24/25,
+# BH27 D-1..D-4/D-7): one rule for every child-env builder,
+# byte-identical in every copy (the wave-27 drift guard pins the
+# whole block, constants and functions, not just the predicate).
 # Ambient credentials (exact, case-variant, and generic shapes),
 # redirect variables, interpreter/loader/git execution variables
-# (PYTHONPATH/PYTHONHOME/LD_*/DYLD_*/GIT_*/NODE_*), and the HOME
-# family (operator config/token files) never reach a child; the
-# eight proven opt-outs and PYTHONNOUSERSITE are forced, never
-# inherited. Callers that legitimately need a home or a search
-# path set an isolated one explicitly after scrubbing. Proxy and
-# package-index variables pass through: they configure the host's
-# egress, installs are hash-pinned, and the ccc daemon fingerprint
-# binds the full resulting env (BH26-28).
+# (the whole PYTHON namespace -- PYTHONPYCACHEPREFIX crafted
+# bytecode and PYTHONOPTIMIZE assert-stripping included --
+# PYTEST_*/COVERAGE_*/LD_*/DYLD_*/GIT_*/NODE_*/PERL*/RUBY*/
+# OPENSSL_*), and the HOME family (operator config/token files)
+# never reach a child; the eight proven opt-outs and
+# PYTHONNOUSERSITE are forced, never inherited, and HOME is
+# replaced with an isolated directory (deleting it alone leaves
+# the passwd-database fallback resolving the operator home).
+# Callers that legitimately need a home or a search path set an
+# isolated one explicitly after scrubbing. Proxy and
+# package-index variables pass through as host egress config,
+# but embedded userinfo credentials are stripped by default:
+# only install/download children that must authenticate to the
+# proxy/index keep them (keep_egress_credentials). This remains
+# a denylist: a credential shape none of the names, prefixes,
+# suffixes or substrings below recognise still passes, which is
+# why foreign-code children use allowlists instead.
 _EGRESS_OPT_OUTS = {
     "HF_HUB_OFFLINE": "1",
     "TRANSFORMERS_OFFLINE": "1",
@@ -1893,6 +1912,11 @@ _EGRESS_OPT_OUTS = {
 _EGRESS_KEPT_NAMES = frozenset(
     {"PIP_EXTRA_INDEX_URL", "PIP_INDEX_URL", "UV_DEFAULT_INDEX", "UV_INDEX_URL"}
 )
+# Retained egress variables that may embed userinfo credentials;
+# scrubbing strips the userinfo unless the caller keeps it.
+_EGRESS_CREDENTIAL_BEARING_NAMES = _EGRESS_KEPT_NAMES | frozenset(
+    {"ALL_PROXY", "FTP_PROXY", "HTTP_PROXY", "HTTPS_PROXY"}
+)
 _CREDENTIAL_NAMES = frozenset(
     {
         "ACTIONS_ID_TOKEN_REQUEST_URL",
@@ -1902,6 +1926,7 @@ _CREDENTIAL_NAMES = frozenset(
         "BASH_ENV",
         "BROWSER",
         "DATABASE_URL",
+        "DISPLAY",
         "DOCKER_CONFIG",
         "DOCKER_HOST",
         "EDITOR",
@@ -1911,6 +1936,7 @@ _CREDENTIAL_NAMES = frozenset(
         "HOME",
         "HOMEDRIVE",
         "HOMEPATH",
+        "JDK_JAVA_OPTIONS",
         "KUBECONFIG",
         "LESSCLOSE",
         "LESSOPEN",
@@ -1918,6 +1944,7 @@ _CREDENTIAL_NAMES = frozenset(
         "NETRC",
         "OLDPWD",
         "PAGER",
+        "PGPASSFILE",
         "PWD",
         "PYTHONBREAKPOINT",
         "PYTHONEXECUTABLE",
@@ -1944,17 +1971,30 @@ _CREDENTIAL_NAMES = frozenset(
         "XDG_STATE_HOME",
         "ZDOTDIR",
         "_",
+        "_JAVA_OPTIONS",
     }
 )
 _CREDENTIAL_SUFFIXES = (
+    "_ADDR",
     "_API_BASE",
+    "_API_KEYS",
     "_BASE_URL",
     "_CONFIG_FILE",
+    "_CONNECTION_STRING",
     "_ENDPOINT",
+    "_ENDPOINTS",
+    "_HOME",
     "_KEY",
+    "_KEYS",
+    "_KEY_ID",
     "_PASS",
+    "_PASS_ID",
     "_PWD",
     "_SESSION",
+    "_SESSIONS",
+    "_SESSION_ID",
+    "_URI",
+    "_URL",
 )
 _CREDENTIAL_SUBSTRINGS = (
     "APIKEY",
@@ -1969,31 +2009,54 @@ _CREDENTIAL_SUBSTRINGS = (
     "PASSWD",
     "PRIVATE",
     "SECRET",
+    "SESSION",
     "SIGNING",
     "TOKEN",
+    "WEBHOOK",
 )
 # Whole provider/tool namespaces are ambient-decided surface: strip
 # the namespace, then force back only the proven opt-outs (and any
-# isolated value a caller sets explicitly after scrubbing).
+# isolated value a caller sets explicitly after scrubbing). The
+# PIP_/UV_ namespaces keep only the index names above; PYTHON
+# (no underscore) covers every interpreter variable, present and
+# future, including PYTHONPYCACHEPREFIX/PYTHONOPTIMIZE.
 _CREDENTIAL_PREFIXES = (
     "ANTHROPIC_",
+    "AWS_",
     "AZURE_",
+    "CARGO_",
     "COCOINDEX_",
     "CONDA_",
+    "CONSUL_",
+    "COVERAGE_",
+    "DBUS_",
+    "DOCKER_",
     "DYLD_",
     "GEMINI_",
     "GIT_",
+    "GRADLE_",
     "HF_",
     "HUGGINGFACE_",
+    "JAVA_",
     "LD_",
     "LITELLM_",
     "NODE_",
+    "NOMAD_",
+    "NPM_",
     "OPENAI_",
+    "OPENSSL_",
+    "PERL",
+    "PIP_",
     "PLAYWRIGHT_",
+    "PYTEST_",
+    "PYTHON",
+    "RUBY",
+    "RUSTUP_",
     "SENTENCE_TRANSFORMERS_",
     "SESSION_",
     "TRANSFORMERS_",
     "UV_",
+    "VAULT_",
     "VLLM_",
 )
 _REDIRECT_NAMES = frozenset(
@@ -2006,6 +2069,11 @@ _REDIRECT_NAMES = frozenset(
         "VIRTUAL_ENV",
     }
 )
+# Per-process isolated HOME replacement (BH27 D-2): created once,
+# reused so repeated scrubs in one process agree (daemon
+# fingerprints bind the resulting env). Callers with their own
+# isolated home overwrite it after scrubbing.
+_ISOLATED_HOME: str | None = None
 
 
 def _is_credential_or_redirect(name: str) -> bool:
@@ -2022,21 +2090,56 @@ def _is_credential_or_redirect(name: str) -> bool:
     )
 
 
-def _scrubbed_child_env(*, offline: bool = True) -> dict[str, str]:
+def _strip_url_userinfo(value: str) -> str:
+    """Drop ``user:password@`` from a proxy/index URL (BH27 D-4).
+
+    Scheme-less proxy spellings (``user:pass@host:port``) are
+    handled too; a value with no userinfo passes unchanged.
+    """
+    scheme, separator, rest = value.partition("://")
+    if not separator:
+        scheme, rest = "", value
+    authority, slash, tail = rest.partition("/")
+    if "@" not in authority:
+        return value
+    rebuilt = authority.rpartition("@")[2] + slash + tail
+    return f"{scheme}://{rebuilt}" if separator else rebuilt
+
+
+def _scrubbed_child_env(
+    *, offline: bool = True, keep_egress_credentials: bool = False
+) -> dict[str, str]:
     """Ambient env minus credentials/redirects/execution surface.
 
     ``offline=False`` is only for the ccc first-download arm: both
     offline spellings are absent (never ambient-decided) while the
-    other six opt-outs stay forced. Matching is case-insensitive,
-    so lowercase spellings of stripped/forced names never survive
-    (BH26 Windows-case lead; on Windows ``os.environ`` itself is
-    case-insensitive, so kept-name duplicates cannot arise from
-    the ambient env there, and on POSIX both spellings are
-    legitimately distinct, e.g. ``no_proxy``/``NO_PROXY``).
+    other six opt-outs stay forced. ``keep_egress_credentials``
+    is only for install/download children (ccc/crawl) that must
+    authenticate to the ambient proxy/index; every other child
+    gets the same egress config with userinfo stripped (BH27
+    D-4). HOME/USERPROFILE are replaced with an isolated
+    directory, never merely deleted (BH27 D-2). Matching is
+    case-insensitive, so lowercase spellings of stripped/forced
+    names never survive (BH26 Windows-case lead; on Windows
+    ``os.environ`` itself is case-insensitive, so kept-name
+    duplicates cannot arise from the ambient env there, and on
+    POSIX both spellings are legitimately distinct, e.g.
+    ``no_proxy``/``NO_PROXY``).
     """
+    global _ISOLATED_HOME
     result = {
         key: value for key, value in os.environ.items() if not _is_credential_or_redirect(key)
     }
+    if not keep_egress_credentials:
+        for key in list(result):
+            if key.upper() in _EGRESS_CREDENTIAL_BEARING_NAMES:
+                result[key] = _strip_url_userinfo(result[key])
+    if _ISOLATED_HOME is None:
+        import tempfile
+
+        _ISOLATED_HOME = tempfile.mkdtemp(prefix="mpl-isolated-home-")
+    result["HOME"] = _ISOLATED_HOME
+    result["USERPROFILE"] = _ISOLATED_HOME
     result.update(_EGRESS_OPT_OUTS)
     result["PYTHONNOUSERSITE"] = "1"
     if not offline:
@@ -2323,6 +2426,8 @@ class RenderSession:
                     "transformers_not_installed",
                     "tokenizer_load_failed",
                     "stochastic_tokenizer_not_supported",
+                    "oversized_tokenizer_file",
+                    "missing_or_unsafe_asset",
                 )
                 else "tokenizer_load_failed"
             )
@@ -2450,38 +2555,74 @@ def _render_once(tokenizer: Any, conversation: list[dict[str, str]]) -> str:
         return rendered
 
 
-def _worker_dropout_refused(path_value: Any) -> bool:
-    """Whether the worker's tokenizer.json declares BPE dropout (BH25-7).
+def _worker_tokenizer_refusal(path_value: Any) -> str | None:
+    """Fixed refusal code for the worker's tokenizer.json, or None.
 
     The worker is a loader surface of its own: template_conformance
     encodes through it, so it must refuse stochastic dropout like
-    every other measurement load (BH24-14). The document is read
-    tolerantly (plain ``json.loads``, last duplicate key wins --
-    the Rust loader's own reading, BH25-4) and bounded by the same
-    128 MB cap the parent enforces; an unreadable document is not
-    refused here, the load below reports it as
+    every other measurement load (BH24-14, BH25-7). The document
+    is read tolerantly (plain ``json.loads``, last duplicate key
+    wins -- the Rust loader's own reading, BH25-4) and bounded by
+    the same 128 MB cap the parent enforces. BH27-11: a present
+    file over the cap (clean or dropout) is refused as
+    ``oversized_tokenizer_file`` and a present non-regular member
+    (symlink/directory/FIFO) as ``missing_or_unsafe_asset`` --
+    the primary loader's codes -- instead of passing to a load
+    that follows the member or parses past the cap; the parent
+    normally pre-validates both, but a direct RenderSession
+    caller is not protected by it. An absent or unreadable
+    document is not refused here; the load below reports it as
     ``tokenizer_load_failed``.
     """
     try:
+        info = os.lstat(str(path_value))
+    except Exception:  # noqa: BLE001 -- the load below reports absent files
+        return None
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        return "missing_or_unsafe_asset"
+    if info.st_size > _TOKENIZER_JSON_CAP:
+        return "oversized_tokenizer_file"
+    try:
         with open(str(path_value), "rb") as handle:  # noqa: PTH123 -- worker-local read
-            content = handle.read(128 * 1024 * 1024 + 1)
-        if len(content) > 128 * 1024 * 1024:
-            return False
+            content = handle.read(_TOKENIZER_JSON_CAP + 1)
+        if len(content) > _TOKENIZER_JSON_CAP:
+            return "oversized_tokenizer_file"
         doc = json.loads(content.decode("utf-8"))
     except Exception:  # noqa: BLE001 -- the load below reports unreadable files
-        return False
+        return None
     model = doc.get("model") if type(doc) is dict else None
-    return type(model) is dict and model.get("dropout") not in (None, 0, 0.0)
+    if type(model) is dict and model.get("dropout") not in (None, 0, 0.0):
+        return "stochastic_tokenizer_not_supported"
+    return None
+
+
+def _worker_dropout_refused(path_value: Any) -> bool:
+    """Whether the worker refuses this tokenizer.json (BH25-7).
+
+    Retained name for the init guard's original dropout check;
+    BH27-11 widened the refusal to oversize/non-regular members
+    as well (see :func:`_worker_tokenizer_refusal`).
+    """
+    return _worker_tokenizer_refusal(path_value) is not None
 
 
 def _init_worker(frame: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
     """Init worker."""
+    # BH27 D-6: pin hub offline before the transformers import
+    # here too -- production workers already run under the
+    # scrubbed env, but an in-process caller must not freeze hub
+    # constants unpinned (BH26-12 shape).
+    try:
+        _pin_hub_offline_env()
+    except StackUnavailableError:
+        return None, {"status": "init_error", "code": "stack_config_unpinned"}
     try:
         from transformers import PreTrainedTokenizerFast
     except ImportError:
         return None, {"status": "init_error", "code": "transformers_not_installed"}
-    if _worker_dropout_refused(frame.get("tokenizer_file")):
-        return None, {"status": "init_error", "code": "stochastic_tokenizer_not_supported"}
+    refusal = _worker_tokenizer_refusal(frame.get("tokenizer_file"))
+    if refusal is not None:
+        return None, {"status": "init_error", "code": refusal}
     try:
         # Untyped transformers boundary: bind through a typed Callable
         # so strict mode stays clean with or without transformers

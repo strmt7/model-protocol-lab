@@ -13,6 +13,7 @@ import asyncio
 import hashlib
 import importlib.metadata
 import json
+import os
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,9 +21,37 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 if TYPE_CHECKING or __package__:
-    from tools.crawl4ai_tool import ATTRIBUTION, ROOT, VERSION, text_identity
+    from tools.crawl4ai_tool import _EGRESS_OPT_OUTS, ATTRIBUTION, ROOT, VERSION, text_identity
 else:
-    from crawl4ai_tool import ATTRIBUTION, ROOT, VERSION, text_identity
+    from crawl4ai_tool import _EGRESS_OPT_OUTS, ATTRIBUTION, ROOT, VERSION, text_identity
+
+
+def _pin_egress_env() -> None:
+    """Force egress opt-outs before any crawl4ai import (BH27 D-6).
+
+    The normal route runs under crawl4ai_tool's scrubbed env, but
+    this module is also a standalone entry
+    (``python -m tools.crawl4ai_research doctor``) inheriting the
+    ambient env: crawl4ai's litellm transitive must not fetch its
+    cost map or see provider credentials. Provider namespaces are
+    stripped whole and the eight opt-outs forced, mirroring the
+    hub pin discipline; proxy/index config (host egress) stays.
+    """
+    prefixes = (
+        "ANTHROPIC_",
+        "AZURE_",
+        "GEMINI_",
+        "HF_",
+        "HUGGINGFACE_",
+        "LITELLM_",
+        "OPENAI_",
+        "TRANSFORMERS_",
+    )
+    for name in list(os.environ):
+        if name.upper().startswith(prefixes) or name.upper() in _EGRESS_OPT_OUTS:
+            del os.environ[name]
+    os.environ.update(_EGRESS_OPT_OUTS)
+
 
 MAX_MARKDOWN_BYTES = 2 * 1024 * 1024
 SITES = ROOT / "tools/crawl4ai_sites.json"
@@ -41,6 +70,7 @@ def crawler() -> Any:
     ValueError
         The installed Crawl4AI version differs from the reviewed pin.
     """
+    _pin_egress_env()
     if importlib.metadata.version("crawl4ai") != VERSION:
         raise ValueError("Crawler version does not match the reviewed integration")
     from crawl4ai import AsyncWebCrawler
@@ -108,6 +138,7 @@ async def fetch(owner: Any, url: str, marker: str = "") -> dict[str, Any]:
         Per-page evidence with source URL, elapsed seconds, and extraction
         metadata or a bounded error. Crawl4AI checks the site's robots rules.
     """
+    _pin_egress_env()
     from crawl4ai import CacheMode, CrawlerRunConfig
 
     started = time.monotonic()
@@ -178,6 +209,7 @@ async def execute(args: argparse.Namespace) -> int:
     Return zero when the selected lane passes and one when it fails. Qualification
     writes one new JSON receipt with the observed outcomes.
     """
+    _pin_egress_env()
     if args.command == "doctor":
         from crawl4ai import CacheMode, CrawlerRunConfig
 

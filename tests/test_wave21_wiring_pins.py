@@ -2428,15 +2428,35 @@ def _entry_points_match(root: pathlib.Path, path: pathlib.Path) -> bool:
     return found == {str(k): str(v) for k, v in declared.items()}
 
 
+# BH27 lead 1: the exact single lines the locked coverage and
+# setuptools ship in their .pth helpers. Tolerance is equality
+# with these lines, never a marker substring: appended code and
+# marker-in-string/comment spellings execute at startup exactly
+# like arbitrary import lines.
+_COVERAGE_PTH_LINE = (
+    "import sys; exec('import os\\n\\n"
+    'if os.getenv("COVERAGE_PROCESS_START") '
+    'or os.getenv("COVERAGE_PROCESS_CONFIG"):\\n'
+    " try:\\n  import coverage\\n except:\\n  pass\\n"
+    ' else:\\n  coverage.process_startup(slug="pth")\')'
+)
+_DISTUTILS_PTH_LINE = (
+    "import os; var = 'SETUPTOOLS_USE_DISTUTILS'; enabled = "
+    "os.environ.get(var, 'local') == 'local'; enabled and "
+    "__import__('_distutils_hack').add_shim();"
+)
+
+
 def _known_pth_content(path: pathlib.Path) -> bool:
-    """BH26-15: known-name .pth tolerance binds content, not name.
+    """BH26-15/BH27: known-name .pth tolerance binds content.
 
     The coverage/setuptools helpers and this project's editable
-    finder are residue only while every non-empty line is the
-    single known import shape they ship; replacing a helper's
-    content with arbitrary import lines executes at startup via
-    ``site.addsitedir`` and must refuse. The editable name is
-    exact (optional numeric version), not an open prefix.
+    finder are residue only while the file is the single exact
+    line they ship; any appended or substituted code executes at
+    startup via ``site.addsitedir`` and must refuse. The editable
+    name is exact (optional numeric version), not an open prefix,
+    and its finder stem is the numeric-version shape repeated
+    verbatim, not arbitrary word characters.
     """
     try:
         lines = [
@@ -2450,18 +2470,16 @@ def _known_pth_content(path: pathlib.Path) -> bool:
         return False
     line = lines[0]
     if path.name == "a1_coverage.pth":
-        return line.startswith("import sys; exec(") and "coverage.process_startup" in line
+        return line == _COVERAGE_PTH_LINE
     if path.name == "distutils-precedence.pth":
-        return line.startswith("import os; var = 'SETUPTOOLS_USE_DISTUTILS'") and (
-            "_distutils_hack" in line and "add_shim" in line
-        )
+        return line == _DISTUTILS_PTH_LINE
     if re.fullmatch(
         r"__editable__\.model_protocol_lab(?:-\d+(?:\.\d+)*)?\.pth", path.name
     ) or re.fullmatch(r"__editable___model_protocol_lab(?:_\d+(?:_\d+)*)?\.pth", path.name):
         return bool(
             re.fullmatch(
-                r"import __editable___model_protocol_lab[\w]*_finder; "
-                r"__editable___model_protocol_lab[\w]*_finder\.install\(\)",
+                r"import (__editable___model_protocol_lab(?:_\d+(?:_\d+)*)?_finder); "
+                r"\1\.install\(\)",
                 line,
             )
         )
@@ -2860,8 +2878,31 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
                 stem = child.name.rstrip(" .").lstrip(".").split(".", 1)[0].lower()
                 if stem in ("sitecustomize", "usercustomize"):
                     violations.append(f"venv startup plant: {child.relative_to(root).as_posix()}")
-                elif child.name.lower().endswith(".pth") and not _known_pth_content(child):
+                elif _normalised_name(child.name).lower().endswith(
+                    ".pth"
+                ) and not _known_pth_content(child):
+                    # BH27 lead 2: trailing dots/spaces normalise
+                    # like everywhere else (Windows materialises
+                    # ``evil.pth.`` as ``evil.pth``); the exact
+                    # known-name check above already refuses a
+                    # trailing-spelling helper name.
                     violations.append(f"venv pth plant: {child.relative_to(root).as_posix()}")
+            # BH27 lead 2: nested .pth under site-packages refuses
+            # fail-closed. site.addsitedir recurses into any
+            # directory a top-level .pth path line names, so a
+            # nested .pth is one path line from live; no locked
+            # package ships one. Symlinked dirs are not followed
+            # (package content stays trusted local residue).
+            for dirpath, dirnames, filenames in os.walk(site_packages):
+                dirnames[:] = [
+                    name for name in dirnames if not (pathlib.Path(dirpath) / name).is_symlink()
+                ]
+                if pathlib.Path(dirpath) == site_packages:
+                    continue
+                for name in sorted(filenames):
+                    if _normalised_name(name).lower().endswith(".pth"):
+                        nested = pathlib.Path(dirpath) / name
+                        violations.append(f"venv pth plant: {nested.relative_to(root).as_posix()}")
     # BH25-13/BH26-31: .git interior dangerous content. .git/config,
     # hooks/*.sample and a comment-only info/exclude are every
     # checkout's defaults and stay clean; execution-bearing config
@@ -3411,13 +3452,13 @@ def snapshot(root: pathlib.Path) -> dict[str, Any]:
     snap["config_content"] = _config_content(root)
     with open(root / "pyproject.toml", "rb") as handle:
         pyproject = tomllib.load(handle)
-    snap["pyproject"] = _canon(
-        {
-            "tool": pyproject.get("tool", {}),
-            "project": pyproject.get("project", {}),
-            "build-system": pyproject.get("build-system", {}),
-        }
-    )
+    # BH27-3: the whole document, not a three-table allowlist.
+    # PEP 735 [dependency-groups] sat outside the snapshot, so a
+    # mapped downgrade/direct-URL group requirement evaded every
+    # layer while the same spelling under [project] refused here.
+    # Any top-level table now enters Layer B; the raw layer's
+    # import-stem mapping stays the golden-independent floor.
+    snap["pyproject"] = _canon(pyproject)
     snap["gitignore"] = hashlib.sha256((root / ".gitignore").read_bytes()).hexdigest()
     # Bytes, not read_text: universal newlines would erase CRLF
     # before the census could bind it (BH24-16).

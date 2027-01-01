@@ -27,6 +27,7 @@ import os
 import re
 import subprocess  # nosec B404 -- CompletedProcess/TimeoutExpired types + runner default
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -338,6 +339,8 @@ def deepsource_status(
     # DEEPSOURCE_TOKEN passes only when it is the credential; HOME
     # passes only in the CLI-login arm, where the child must read
     # ~/.deepsource/config.toml -- that arm's residual is stated.
+    # BH27 D-2: the token arm gets an isolated HOME instead of
+    # none, so Path.home() cannot fall back to the passwd entry.
     child_env = {
         key: os.environ[key]
         for key in ("PATH", "SystemRoot", "windir", "TEMP", "TMP", "LANG", "LC_ALL", "TZ")
@@ -346,6 +349,8 @@ def deepsource_status(
     child_env["PYTHONNOUSERSITE"] = "1"
     if os.environ.get("DEEPSOURCE_TOKEN"):
         child_env["DEEPSOURCE_TOKEN"] = os.environ["DEEPSOURCE_TOKEN"]
+        child_env["HOME"] = tempfile.mkdtemp(prefix="mpl-findings-home-")
+        child_env["USERPROFILE"] = child_env["HOME"]
     elif os.environ.get("HOME"):
         child_env["HOME"] = os.environ["HOME"]
         if os.environ.get("USERPROFILE"):

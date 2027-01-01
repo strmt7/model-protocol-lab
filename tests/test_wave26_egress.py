@@ -136,10 +136,28 @@ class BuilderDisciplineTests(unittest.TestCase):
                     assert_scrubbed(self, module._scrubbed_child_env())
 
     def test_discipline_copies_are_identical(self) -> None:
-        import inspect
+        # BH27 D-7: pin the WHOLE block (comment, constants,
+        # predicate, userinfo strip, scrub function), not just
+        # the predicate source -- constant drift previously left
+        # this test green while one copy retained PYTHONPATH.
+        import ast
 
-        sources = {inspect.getsource(module._is_credential_or_redirect) for module in BUILDERS}
-        self.assertEqual(len(sources), 1)
+        blocks = set()
+        for module in BUILDERS:
+            path = Path(module.__file__)  # type: ignore[arg-type]
+            lines = path.read_text(encoding="utf-8").splitlines(True)
+            start = next(
+                index
+                for index, line in enumerate(lines)
+                if "egress discipline" in line and line.startswith("# Wave")
+            )
+            end = next(
+                node.end_lineno
+                for node in ast.parse("".join(lines)).body
+                if isinstance(node, ast.FunctionDef) and node.name == "_scrubbed_child_env"
+            )
+            blocks.add("".join(lines[start:end]))
+        self.assertEqual(len(blocks), 1)
 
     def test_case_variant_spellings_of_stripped_names_never_survive(self) -> None:
         ambient = {
@@ -379,7 +397,10 @@ class FindingsGuardEnvTests(unittest.TestCase):
         self.assertEqual(env["DEEPSOURCE_TOKEN"], "ds")
         self.assertNotIn("GITHUB_TOKEN", env)
         self.assertNotIn("PYTHONPATH", env)
-        self.assertNotIn("HOME", env)
+        # BH27 D-2: isolated HOME replaces the absent one (passwd
+        # fallback); never the operator's.
+        self.assertNotEqual(env.get("HOME"), "/sentinel-home")
+        self.assertTrue(Path(env["HOME"]).is_dir())
 
     def test_config_arm_passes_home_but_no_credentials(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -447,10 +468,13 @@ class ProxyTests(unittest.TestCase):
         with patch.object(lock_hash_truth.urllib.request, "build_opener", fake_build_opener):
             lock_hash_truth.fetch_release("demo", "1.0")
         handlers = seen["handlers"]
-        self.assertEqual(len(handlers), 1)  # type: ignore[arg-type]
+        # BH27 D-5: proxy-free AND no-redirect, like the siblings.
+        self.assertEqual(len(handlers), 2)  # type: ignore[arg-type]
         handler = handlers[0]  # type: ignore[index]
         self.assertIsInstance(handler, urllib.request.ProxyHandler)
         self.assertEqual(handler.proxies, {})  # type: ignore[attr-defined]
+        redirect = handlers[1]  # type: ignore[index]
+        self.assertTrue(issubclass(redirect, urllib.request.HTTPRedirectHandler))  # type: ignore[arg-type]
 
 
 def _seed_snapshot(base: Path, *, garbage: bool) -> None:

@@ -6,6 +6,42 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 332, wave-27 repairs — 2026-12-31)
+
+- Specials (BH27-11): oversize or unsafe-member `tokenizer.json`
+  refuses fail-closed on every loader arm (primary, serving/vLLM,
+  render worker) with the primary loader's codes; absent still
+  passes guards for the load to report. Declared-document reads
+  apply member discipline; backend manifest refuses unsafe asset
+  forms at construction.
+- Diff-coverage gate (BH27-1/2/4/5/8/9): single-assignment module
+  literal bindings resolve in guard truth and fingerprints;
+  handler fingerprints carry try-body exception surface, match
+  subjects and `with` items carry exact constants; terminator
+  aliases and TYPE_CHECKING taint fourth ring charge honestly;
+  guard-identity swaps charge context; single-line terminating
+  suites and call-free multiline comprehension elements stop
+  false-charging. Rename-to-unproven-name arc-only residual
+  bounded and pinned.
+- Wiring census (BH27-3 + leads): the whole pyproject document
+  is bound, so `[dependency-groups]` declarations enter the same
+  verdict layers as `[project]`; known-name `.pth` tolerance is
+  exact shipped-line equality; trailing-dot/space and nested
+  `.pth` shapes refuse.
+- Egress (BH27-7/14..19): the scrub strips the whole `PYTHON`
+  namespace plus `PYTEST_*`/`COVERAGE_*`, replaces HOME with an
+  isolated directory, strips the next credential/redirect ring
+  and proxy/index userinfo (kept only on install/download arms),
+  `lock_hash_truth` refuses redirects, pin-before-import
+  residuals closed, and the drift guard pins the whole scrub
+  block.
+- Fence/discrimination (BH27-6/10/12/13): discrimination census
+  flags vars-update, decorator-factory, join-built payload,
+  stored `__call__`, builtins-module, and `__getattribute__`
+  routes; Flit sibling placements and uv build constraints enter
+  the native fence, declared `vllm-*` names fail closed; SBOM
+  marker version spellings match packaging.
+
 ### Fixed (cycle 331, wave-26 diff-gate 3.11 repair — 2026-12-31)
 
 - The BH26-9 false-charge plants spelled PEP 695 type-alias syntax
