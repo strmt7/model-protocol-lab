@@ -33,7 +33,9 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from typing import Any
@@ -44,11 +46,12 @@ os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 os.environ.setdefault("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
 
-from model_protocol_lab import doctor
+from model_protocol_lab import backends, doctor, render_worker
 from model_protocol_lab.core import StackUnavailableError
 from model_protocol_lab.doctor import _build_primary_tokenizer
 from model_protocol_lab.render_worker import (
     DeclaredSpecials,
+    declared_specials_from_docs,
     refuse_undeclared_gpt2_default_roles,
 )
 from model_protocol_lab.servingbackends import VllmOfflineBackend, _load_hf_tokenizer
@@ -596,6 +599,329 @@ class OversizeConfigDocumentTests(_Mixin):
                     [262, 267],
                 )
                 _build_primary_tokenizer(root)
+
+
+class Cycle337DirectBranchTests(_Mixin):
+    """Direct in-process branch pins for the cycle-336 surfaces.
+
+    The subprocess/loader arms exercise these helpers only
+    indirectly, so their literal contracts are pinned here:
+    hub-env pinning (strip + force + frozen-constants refusal),
+    declaration merging, the GPT2-defaults refusal precedence,
+    doctor's tolerant/oversize guards, and the backend
+    BaseException boundary.
+    """
+
+    _OPT_OUTS = {
+        "HF_HUB_OFFLINE": "1",
+        "TRANSFORMERS_OFFLINE": "1",
+        "HF_HUB_DISABLE_TELEMETRY": "1",
+        "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",
+        "DO_NOT_TRACK": "1",
+        "LITELLM_LOCAL_MODEL_COST_MAP": "True",
+        "LITELLM_OFFLINE_MODE": "true",
+        "LITELLM_TELEMETRY": "False",
+    }
+
+    def test_pin_hub_offline_env_strips_and_forces(self) -> None:
+        ambient = {
+            "HF_TOKEN": "sentinel",
+            "hf_endpoint": "https://example.invalid",
+            "HUGGINGFACE_CO_STAGING": "1",
+            "SENTENCE_TRANSFORMERS_HOME": "/sentinel",
+            "OPENAI_API_KEY": "sentinel",
+            "anthropic_api_key": "sentinel",
+            "TRANSFORMERS_CACHE": "/sentinel",
+            "DO_NOT_TRACK": "0",
+            "MPL_KEEP_ME": "kept",
+        }
+        good = types.SimpleNamespace(
+            HF_HUB_OFFLINE=True,
+            HF_HUB_DISABLE_TELEMETRY=True,
+            HF_HUB_DISABLE_IMPLICIT_TOKEN=True,
+            ENDPOINT="https://huggingface.co",
+        )
+        with (
+            mock.patch.dict(os.environ, ambient),
+            mock.patch.dict(sys.modules, {"huggingface_hub.constants": good}),
+        ):
+            self.assertIsNone(render_worker._pin_hub_offline_env())
+            for name in ambient:
+                if name not in ("MPL_KEEP_ME", "DO_NOT_TRACK"):
+                    self.assertNotIn(name, os.environ, name)
+            self.assertEqual(os.environ["MPL_KEEP_ME"], "kept")
+            for name, value in self._OPT_OUTS.items():
+                self.assertEqual(os.environ[name], value, name)
+
+    def test_pin_hub_offline_env_refuses_unproven_frozen_constants(self) -> None:
+        variants = (
+            types.SimpleNamespace(
+                HF_HUB_OFFLINE=False,
+                HF_HUB_DISABLE_TELEMETRY=True,
+                HF_HUB_DISABLE_IMPLICIT_TOKEN=True,
+                ENDPOINT="https://huggingface.co",
+            ),
+            types.SimpleNamespace(
+                HF_HUB_OFFLINE=True,
+                HF_HUB_DISABLE_TELEMETRY=True,
+                HF_HUB_DISABLE_IMPLICIT_TOKEN=True,
+                ENDPOINT="https://example.invalid",
+            ),
+            types.SimpleNamespace(HF_HUB_OFFLINE=True),
+        )
+        for constants in variants:
+            with (
+                self.subTest(constants=vars(constants)),
+                mock.patch.dict(os.environ, {"HF_TOKEN": "sentinel"}),
+                mock.patch.dict(sys.modules, {"huggingface_hub.constants": constants}),
+            ):
+                self.assert_code("stack_config_unpinned", render_worker._pin_hub_offline_env)
+                # The env pin itself still landed before the refusal.
+                self.assertNotIn("HF_TOKEN", os.environ)
+                self.assertEqual(os.environ["HF_HUB_OFFLINE"], "1")
+
+    def test_declared_specials_merges_config_map_and_added(self) -> None:
+        declared = declared_specials_from_docs(
+            {"bos_token": "<s>", "custom_token": "<c>", "add_bos_token": True},
+            {
+                "eos_token": {"content": "</s>", "special": True},
+                "map_token": "<m>",
+                "extra_special_tokens": ["<x>"],
+            },
+            {"<s>": 5, "<y>": 3},
+        )
+        self.assertEqual(declared.roles["bos_token"], "<s>")
+        self.assertEqual(declared.roles["eos_token"], "</s>")
+        self.assertIsNone(declared.roles["unk_token"])
+        self.assertEqual(declared.model_specific, {"map_token": "<m>", "custom_token": "<c>"})
+        self.assertEqual(declared.extra, ["<x>"])
+        self.assertIn("eos_token", declared.named_specs)
+        self.assertEqual(
+            [
+                (spec.content, spec.special, spec.normalized, spec.declared_id)
+                for spec in declared.added_tokens
+            ],
+            [("<y>", False, True, 3), ("<s>", True, False, 5)],
+        )
+
+    def test_declared_specials_map_plain_role_clears_config_spec(self) -> None:
+        declared = declared_specials_from_docs(
+            {"eos_token": {"__type": "AddedToken", "content": "</s>"}},
+            {"eos_token": "</s2>"},
+        )
+        self.assertEqual(declared.roles["eos_token"], "</s2>")
+        self.assertEqual(declared.named_specs, {})
+        nulled = declared_specials_from_docs({"bos_token": "<s>"}, {"bos_token": None})
+        self.assertIsNone(nulled.roles["bos_token"])
+
+    def test_declared_specials_extra_and_msst_branches(self) -> None:
+        merged = declared_specials_from_docs(
+            {"extra_special_tokens": ["<a>"]},
+            {"extra_special_tokens": ["<b>"]},
+        )
+        self.assertEqual(merged.extra, ["<a>", "<b>"])
+        cleared = declared_specials_from_docs(
+            {"extra_special_tokens": ["<a>"]}, {"extra_special_tokens": None}
+        )
+        self.assertEqual(cleared.extra, [])
+        msst = declared_specials_from_docs(
+            {"model_specific_special_tokens": {"ms_token": "<ms>"}}, None
+        )
+        self.assertEqual(msst.model_specific, {"ms_token": "<ms>"})
+        empty = declared_specials_from_docs({}, None)
+        self.assertEqual(empty.model_specific, {})
+        self.assertEqual(empty.extra, [])
+        self.assert_code(
+            "special_tokens_unplumbable",
+            declared_specials_from_docs,
+            {"model_specific_special_tokens": ["<ms>"]},
+            None,
+        )
+        self.assert_code(
+            "special_tokens_unplumbable",
+            declared_specials_from_docs,
+            {"unk_token": "", "eos_token": ""},
+            None,
+        )
+        self.assert_code(
+            "special_tokens_unplumbable",
+            declared_specials_from_docs,
+            {"unk_token": "", "bos_token": ""},
+            None,
+        )
+        lone = declared_specials_from_docs({"unk_token": "", "bos_token": "<s>"}, None)
+        self.assertEqual(lone.roles["unk_token"], "")
+
+    def test_refuse_gpt2_defaults_precedence(self) -> None:
+        partial = _declared({"bos_token": "<s>"})
+        # All declared (empty strings included): never refuses.
+        self.assertIsNone(
+            refuse_undeclared_gpt2_default_roles(
+                {"tokenizer_class": "GPT2TokenizerFast"},
+                _declared({"bos_token": "", "eos_token": "</s>", "unk_token": "<u>"}),
+                {"model_type": "gpt2"},
+            )
+        )
+        # Declared GPT2 class via config.json fallback, and via
+        # model_type derivation with no class anywhere.
+        self.assert_code(
+            "special_tokens_unplumbable",
+            refuse_undeclared_gpt2_default_roles,
+            {},
+            partial,
+            {"tokenizer_class": "GPT2Tokenizer", "model_type": "llama"},
+        )
+        self.assert_code(
+            "special_tokens_unplumbable",
+            refuse_undeclared_gpt2_default_roles,
+            None,
+            partial,
+            {"model_type": "gpt2"},
+        )
+        # Non-string declared class and auto_map fail closed.
+        self.assert_code(
+            "special_tokens_unplumbable",
+            refuse_undeclared_gpt2_default_roles,
+            {"tokenizer_class": 7},
+            partial,
+            {"model_type": "llama"},
+        )
+        self.assert_code(
+            "special_tokens_unplumbable",
+            refuse_undeclared_gpt2_default_roles,
+            {"auto_map": {"AutoTokenizer": ["mod.Cls", None]}},
+            partial,
+            {"model_type": "llama"},
+        )
+        # Empty-string class blocks derivation; non-GPT2 model
+        # type with no class derives nothing.
+        self.assertIsNone(
+            refuse_undeclared_gpt2_default_roles(
+                {"tokenizer_class": ""}, partial, {"model_type": "gpt2"}
+            )
+        )
+        self.assertIsNone(
+            refuse_undeclared_gpt2_default_roles(None, partial, {"model_type": "llama"})
+        )
+        self.assertIsNone(
+            refuse_undeclared_gpt2_default_roles(
+                {"tokenizer_class": "LlamaTokenizerFast"},
+                partial,
+                {"model_type": "llama"},
+            )
+        )
+
+    def test_refuse_gpt2_incorrect_hub_override_and_unprovable(self) -> None:
+        partial = _declared({"bos_token": "<s>"})
+        model_config = {"model_type": "gpt2", "model_name": "llava"}
+        # A model_name in transformers' incorrect-hub-class set
+        # overrides the declared non-GPT2 class with GPT2.
+        with mock.patch.dict(os.environ, {}):
+            self.assert_code(
+                "special_tokens_unplumbable",
+                refuse_undeclared_gpt2_default_roles,
+                {"tokenizer_class": "LlamaTokenizerFast"},
+                partial,
+                model_config,
+            )
+        # Without the registry the same shape is unprovable and
+        # fails closed with the same code, never admitted.
+        with (
+            mock.patch.dict(os.environ, {}),
+            mock.patch.dict(
+                sys.modules,
+                {"transformers.models.auto.tokenization_auto": None},
+            ),
+        ):
+            self.assert_code(
+                "special_tokens_unplumbable",
+                refuse_undeclared_gpt2_default_roles,
+                {"tokenizer_class": "LlamaTokenizerFast"},
+                partial,
+                model_config,
+            )
+        # An unknown model_name does not override the declaration.
+        with mock.patch.dict(os.environ, {}):
+            self.assertIsNone(
+                refuse_undeclared_gpt2_default_roles(
+                    {"tokenizer_class": "LlamaTokenizerFast"},
+                    partial,
+                    {"model_type": "gpt2", "model_name": "not-a-real-model-xyz"},
+                )
+            )
+
+    def test_doctor_tolerant_declaration_doc(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tokenizer_config.json").write_text(
+                '{"bos_token": "<a>", "bos_token": "<b>"}', encoding="utf-8"
+            )
+            self.assertEqual(
+                doctor._tolerant_declaration_doc(root, "tokenizer_config.json"),
+                {"bos_token": "<b>"},
+            )
+            self.assertIsNone(doctor._tolerant_declaration_doc(root, "absent.json"))
+            (root / "list.json").write_text("[1, 2]", encoding="utf-8")
+            self.assertIsNone(doctor._tolerant_declaration_doc(root, "list.json"))
+            (root / "broken.json").write_text("{nope", encoding="utf-8")
+            self.assertIsNone(doctor._tolerant_declaration_doc(root, "broken.json"))
+            # A failed fdopen still closes the raw fd and reads as
+            # no declaration, never leaking or raising.
+            with mock.patch("os.fdopen", side_effect=OSError("boom")):
+                self.assertIsNone(doctor._tolerant_declaration_doc(root, "tokenizer_config.json"))
+
+    def test_doctor_oversize_guard_lstat_failure_and_empty_unk(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _write(Path(tmp) / "ckpt", _serving_files())
+            real_lstat = Path.lstat
+            calls = {"count": 0}
+
+            def flaky_lstat(path: Path, *args: Any, **kwargs: Any) -> Any:
+                calls["count"] += 1
+                if calls["count"] == 1:
+                    raise OSError("vanished")
+                return real_lstat(path, *args, **kwargs)
+
+            # A vanished-mid-check declaration document routes to
+            # the primary reader, which reads the valid document
+            # fine: the guard passes rather than crashing.
+            with mock.patch.object(Path, "lstat", flaky_lstat):
+                self.assertIsNone(doctor._refuse_oversize_declaration_documents(root))
+            self.assertGreaterEqual(calls["count"], 1)
+            self.assertIsNone(doctor._refuse_empty_unk_role_combination(root))
+            empty_root = _write(
+                Path(tmp) / "empty",
+                {
+                    "tokenizer_config.json": {
+                        "unk_token": "",
+                        "eos_token": "",
+                        "chat_template": _TEMPLATE,
+                    }
+                },
+            )
+            self.assert_code(
+                "special_tokens_unplumbable",
+                doctor._refuse_empty_unk_role_combination,
+                empty_root,
+            )
+
+    def test_backend_base_exception_boundary(self) -> None:
+        class _Panic(BaseException):
+            pass
+
+        with (
+            mock.patch.object(backends, "_directory", side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            backends.LocalHFBackend("ckpt")
+        with mock.patch.object(backends, "_directory", side_effect=SystemExit(3)):
+            with self.assertRaises(SystemExit) as caught:
+                backends.LocalHFBackend("ckpt")
+            self.assertEqual(caught.exception.code, 3)
+        with mock.patch.object(backends, "_directory", side_effect=_Panic("rust")):
+            with self.assertRaises(RuntimeError) as caught:
+                backends.LocalHFBackend("ckpt")
+            self.assertEqual(str(caught.exception), "local_backend_initialization_failed")
 
 
 if __name__ == "__main__":

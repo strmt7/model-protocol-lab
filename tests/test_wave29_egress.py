@@ -802,5 +802,62 @@ class PythonpathSitecustomizeTests(unittest.TestCase):
             self.assertTrue((marker / "ran").exists())
 
 
+class Cycle337DirectScrubBranchTests(unittest.TestCase):
+    """Direct pins for the isolated-HOME fallback and URL scrub."""
+
+    def test_fresh_isolated_home_fallback_ignores_ambient_tmpdir(self) -> None:
+        real_mkdtemp = tempfile.mkdtemp
+        attempts: list[dict[str, object]] = []
+
+        def flaky_mkdtemp(*args: object, **kwargs: object) -> str:
+            attempts.append(dict(kwargs))
+            if len(attempts) == 1:
+                raise OSError("base unavailable")
+            return real_mkdtemp(*args, **kwargs)  # type: ignore[arg-type]
+
+        with (
+            patch.dict(
+                os.environ,
+                {"TMPDIR": "/sentinel-tmp", "TEMP": "/sentinel-temp", "TMP": "/sentinel-t"},
+            ),
+            patch("tempfile.mkdtemp", flaky_mkdtemp),
+        ):
+            home = render_worker._fresh_isolated_home()
+            # Ambient spellings are restored after the fallback.
+            self.assertEqual(os.environ["TMPDIR"], "/sentinel-tmp")
+            self.assertEqual(os.environ["TEMP"], "/sentinel-temp")
+            self.assertEqual(os.environ["TMP"], "/sentinel-t")
+        self.assertEqual(len(attempts), 2)
+        self.assertIn("dir", attempts[0])
+        self.assertNotIn("dir", attempts[1])
+        self.assertFalse(home.startswith("/sentinel"))
+        self.assertTrue(os.path.isdir(os.path.join(home, "tmp")))
+        self.assertEqual(stat.S_IMODE(os.stat(home).st_mode), 0o700)
+        self.assertIn(home, render_worker._ISOLATED_HOMES)
+
+    def test_sensitive_query_key_spellings(self) -> None:
+        for key in ("%74oken", "api-key", "x-api-key", "auth", "sig", "session_id"):
+            self.assertTrue(render_worker._is_sensitive_query_key(key), key)
+        for key in ("monkey", "signal", "keep", "page"):
+            self.assertFalse(render_worker._is_sensitive_query_key(key), key)
+
+    def test_strip_url_userinfo_shapes(self) -> None:
+        cases = {
+            "https://user:pass@host:8080/p;token=abc;keep=1?q=1&api-key=zz"
+            "#frag=1&token=zz": "https://host:8080/p;keep=1?q=1#frag=1",
+            "//user@host/path": "//host/path",
+            "user:pass@host:3128": "host:3128",
+            "https:/\\\\user:pass@host/p": "https:/\\\\host/p",
+            "https://host/p?next=https://u:p@inner/x&ok=1": (
+                "https://host/p?next=https://inner/x&ok=1"
+            ),
+            "https://host/p?next=%2F%2Fu%40inner&ok=1": "https://host/p?ok=1",
+            "https://host/plain?keep=1#section": "https://host/plain?keep=1#section",
+        }
+        for value, expected in cases.items():
+            with self.subTest(value=value):
+                self.assertEqual(render_worker._strip_url_userinfo(value), expected)
+
+
 if __name__ == "__main__":
     unittest.main()

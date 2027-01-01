@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 337, wave-29 diff-coverage repair-forward — 2027-01-02)
+
+- CI's diff-coverage gate refused cycle 336's own diff
+  (311/369 units, 84.3% against the 90% threshold); repaired
+  forward with genuine in-process branch tests over the
+  render-worker scrub/specials, doctor guard, and backend
+  boundary lines, covering 30 of the listed uncovered units.
+  The gate was not weakened.
+
 ### Fixed (cycle 336, wave-29 repairs — 2027-01-01)
 
 - Specials (BH29-10/11/12): GPT2 undeclared-default checkpoints are
