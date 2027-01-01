@@ -1205,6 +1205,12 @@ def _build_checkpoint(root: Path) -> Path:
     tok.decoder = _BLDec()
     tok.add_special_tokens(["<|eos|>"])
     tok.save(str(root / "tokenizer.json"))
+    # BH29-10: an undeclared-defaults GPT2 checkpoint no longer
+    # constructs; declare the non-GPT2 class serving would load
+    # without registering <|endoftext|> defaults.
+    (root / "tokenizer_config.json").write_text(
+        json.dumps({"tokenizer_class": "PreTrainedTokenizerFast"})
+    )
     (root / "config.json").write_text(
         json.dumps(
             {

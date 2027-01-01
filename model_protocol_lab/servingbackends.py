@@ -1960,11 +1960,16 @@ class VllmOfflineBackend:
         # backend also serves mocked-engine embeddings over
         # synthetic directories the engine never loads.
         from .doctor import (
+            _refuse_empty_unk_role_combination,
             _refuse_oversize_declaration_documents,
             _refuse_stochastic_tokenizer,
         )
 
         _refuse_stochastic_tokenizer(model_dir)
+        # BH29-11: the engine loads its own tokenizer, and the
+        # empty-unk role combination recurses in that load; the
+        # backend re-guards it like dropout above.
+        _refuse_empty_unk_role_combination(model_dir)
         # BH28-4: the same re-guard covers oversize declaration
         # documents and chat templates, which constructed here
         # while the primary loader refused them.
@@ -4197,6 +4202,7 @@ def _load_hf_tokenizer(model_dir: Path) -> Any:
     from transformers import AutoTokenizer
 
     from .doctor import (
+        _refuse_empty_unk_role_combination,
         _refuse_oversize_declaration_documents,
         _refuse_stochastic_tokenizer,
         _refuse_unservable_tokenizer_document,
@@ -4215,6 +4221,10 @@ def _load_hf_tokenizer(model_dir: Path) -> Any:
     # same cap parity -- oversize forms refuse here with the
     # primary codes instead of loading past the primary cap.
     _refuse_oversize_declaration_documents(model_dir)
+    # BH29-11: the empty-unk role combination recurses in the
+    # serving load itself; refuse it with the admission code
+    # instead of surfacing a raw RecursionError.
+    _refuse_empty_unk_role_combination(model_dir)
     # trust_remote_code=False is explicit: without it, a checkpoint
     # declaring auto_map/tokenizer_class makes transformers prompt
     # to run checkpoint code (BH18 lead) -- the lab never executes

@@ -756,7 +756,10 @@ def validate_tokenizer_class(
     installed transformers so the derivation tracks the serving
     stack actually present; without transformers, any config.json
     surface that could derive a class fails closed. Doctor-path
-    only: the generation backend's raw tokenizer policy does not
+    only, except the BH28-1 GPT2-defaults refusal, which
+    ``LocalHFBackend`` construction mirrors through
+    :func:`refuse_undeclared_gpt2_default_roles` (BH29-10): the
+    generation backend's raw tokenizer policy otherwise does not
     consult tokenizer_class and its model_type gate is gpt2/llama.
 
     BH23-1/5/20 (execute-verified, transformers 5.27.1): serving
@@ -1368,6 +1371,21 @@ def declared_specials_from_docs(
             model_specific[name] = content
     if any(_model_specific_name_refused(name) for name in model_specific):
         raise StackUnavailableError("special_tokens_unplumbable")
+    # BH29-11: an empty unk_token combined with an empty bos or
+    # eos makes the serving load recurse to RecursionError
+    # (execute-verified, wave 29 lane C: every such combination,
+    # however declared -- config, map, or dict-form extra -- while
+    # a lone empty role, empty bos+eos with a declared/absent unk,
+    # and empty pad/sep/cls/mask/extra/model-specific values all
+    # load and match). The lab's bare load admitted the shape, so
+    # it measured a checkpoint serving cannot load at all. Refuse
+    # the resolved combination here so every consumer resolving
+    # declarations (primary loader, LocalHFBackend) fails closed
+    # with the admission code instead of certifying it.
+    if roles.get("unk_token") == "" and (
+        roles.get("bos_token") == "" or roles.get("eos_token") == ""
+    ):
+        raise StackUnavailableError("special_tokens_unplumbable")
     extra_specs: dict[str, AddedTokenSpec] = {}
     for content, spec in extra_entries or []:
         if spec is not None:
@@ -1388,6 +1406,81 @@ def declared_specials_from_docs(
             tokenizer_doc=tokenizer_doc,
         ),
     )
+
+
+def refuse_undeclared_gpt2_default_roles(
+    config_doc: dict[str, Any] | None,
+    declared: DeclaredSpecials,
+    model_config_doc: dict[str, Any] | None,
+) -> None:
+    """Refuse GPT2-default specials a bare load cannot reproduce.
+
+    BH29-10: BH28-1 made GPT2 admission refuse undeclared
+    bos/eos/unk on the doctor/render path, but ``LocalHFBackend``
+    construction -- the measuring path behind CLI run/transfer,
+    MCP ``local_hf``, surface-noise, and verify ``--determinism``
+    -- never consulted it, so an undeclared-defaults GPT2
+    checkpoint still measured with the roles unset and
+    ``<|endoftext|>`` encoded byte-wise while serving registers
+    it as the bos/eos/unk default (execute-verified, wave 29
+    lane C). This is the BH28-1 refusal for the generation
+    backend, whose model_type gate admits only gpt2/llama: the
+    effective class is GPT2 when a declared ``tokenizer_class``
+    (tokenizer_config first, then config.json, the serving
+    precedence ``validate_tokenizer_class`` mirrors) names a
+    GPT2 class, or when no class is declared and the model_type
+    derives GPT2. A declared non-GPT2 class (including the
+    empty string, which blocks derivation) loads in serving
+    without the defaults and stays admitted, as does an
+    all-declared GPT2 (empty-string declarations included: they
+    are declarations, and the empty-unk combination is
+    BH29-11's refusal in ``declared_specials_from_docs``). An
+    unprovable effective class -- a non-string declared class,
+    or an ``auto_map`` custom tokenizer class serving would
+    instantiate instead -- fails closed on the same shape rather
+    than guessing that no defaults are registered.
+    """
+    if all(
+        declared.roles.get(role) is not None for role in ("bos_token", "eos_token", "unk_token")
+    ):
+        return
+    config = config_doc if type(config_doc) is dict else {}
+    model_config = model_config_doc if type(model_config_doc) is dict else {}
+    auto_map = config.get("auto_map")
+    if type(auto_map) is dict:
+        auto_map = auto_map.get("AutoTokenizer")
+    if auto_map is not None:
+        raise StackUnavailableError("special_tokens_unplumbable")
+    tok_class = config.get("tokenizer_class")
+    hub = tok_class or model_config.get("tokenizer_class")
+    if hub is not None and type(hub) is not str:
+        raise StackUnavailableError("special_tokens_unplumbable")
+    if hub:
+        effective_gpt2 = hub in _TOKENIZER_CLASS_CONDITIONAL
+        if not effective_gpt2 and model_config.get("model_type") == "gpt2":
+            # The incorrect-hub-class override: a model_name in
+            # transformers' set makes serving instantiate the
+            # registered GPT2 class over the declared one
+            # (validate_tokenizer_class mirrors the same branch),
+            # defaults included. Without the registry the shape
+            # is unprovable and fails closed.
+            model_name = model_config.get("model_name")
+            if type(model_name) is str and model_name:
+                _pin_hub_offline_env()
+                try:
+                    from transformers.models.auto.tokenization_auto import (
+                        MODELS_WITH_INCORRECT_HUB_TOKENIZER_CLASS,
+                    )
+                except Exception:  # noqa: BLE001 -- unprovable: fail closed
+                    raise StackUnavailableError("special_tokens_unplumbable") from None
+                effective_gpt2 = model_name in MODELS_WITH_INCORRECT_HUB_TOKENIZER_CLASS
+    elif "tokenizer_class" in config and tok_class is not None:
+        # The empty string blocks config derivation in serving.
+        effective_gpt2 = False
+    else:
+        effective_gpt2 = model_config.get("model_type") == "gpt2"
+    if effective_gpt2:
+        raise StackUnavailableError("special_tokens_unplumbable")
 
 
 def tokenizer_ctor_kwargs(declared: DeclaredSpecials) -> dict[str, Any]:
@@ -1888,8 +1981,8 @@ def _exchange_frame(
     return reply
 
 
-# Wave-25/26/27/28 egress discipline (BH25-30, BH26-13/23/24/25,
-# BH27 D-1..D-4/D-7, BH28-7/17/18/19/20/24): one rule for every
+# Wave-25/26/27/28/29 egress discipline (BH25-30, BH26-13/23/24/25,
+# BH27 D-1..D-4/D-7, BH28-7/17/18/19/20/24, BH29-13..19): one rule for every
 # child-env builder, byte-identical in every copy (the drift
 # guard censuses the tree for copies and pins the whole block,
 # constants and functions, not just the predicate; wrapper and
@@ -2037,6 +2130,122 @@ _CREDENTIAL_NAMES = frozenset(
         "ZDOTDIR",
         "_",
         "_JAVA_OPTIONS",
+        "ANSIBLE_CONFIG",
+        "ANSIBLE_REMOTE_USER",
+        "ASAN_OPTIONS",
+        "BASHOPTS",
+        "BUN_INSTALL",
+        "CCACHE_DIR",
+        "CDPATH",
+        "CHICKEN_REPOSITORY",
+        "CLASSPATH",
+        "COMPOSE_FILE",
+        "COMPOSE_PROJECT_NAME",
+        "CVSROOT",
+        "DD_ENV",
+        "DENO_DIR",
+        "DISTCC_HOSTS",
+        "DOTNET_ROOT",
+        "FLY_ORG",
+        "FNM_DIR",
+        "GCLOUD_PROJECT",
+        "GCOV_PREFIX",
+        "GLIBC_TUNABLES",
+        "GLOBIGNORE",
+        "GNOME_KEYRING_CONTROL",
+        "GO111MODULE",
+        "GOCACHE",
+        "GOINSECURE",
+        "GOMODCACHE",
+        "GONOSUMCHECK",
+        "GONOSUMDB",
+        "GOOGLE_CLOUD_PROJECT",
+        "GOPATH",
+        "GOPROXY",
+        "GOSUMDB",
+        "GPG_TTY",
+        "GSSAPI_CONFIG",
+        "GUILE_LOAD_PATH",
+        "HATCH_DATA_DIR",
+        "HEIMDAL_CONFIG",
+        "HELM_REGISTRY_CONFIG",
+        "HGRCPATH",
+        "HISTFILE",
+        "HOMEBREW_PREFIX",
+        "ICECC_VERSION",
+        "IFS",
+        "INFOPATH",
+        "INPUTRC",
+        "INVOCATION_ID",
+        "JOURNAL_STREAM",
+        "JULIA_DEPOT_PATH",
+        "KSH_ENV",
+        "KUBECACHEDIR",
+        "LDAPCONF",
+        "LDAPPASS",
+        "LDAPRC",
+        "LISTEN_FDS",
+        "LSAN_OPTIONS",
+        "MALLOC_CHECK_",
+        "MAMBA_ROOT_PREFIX",
+        "MANPATH",
+        "MATLABPATH",
+        "MAXIMA_PREFIX",
+        "MICROMAMBA_EXE",
+        "MSAN_OPTIONS",
+        "MYSQL_USER",
+        "NEW_RELIC_APP_NAME",
+        "NOTIFY_SOCKET",
+        "NSSDB",
+        "NUGET_PACKAGES",
+        "NVM_DIR",
+        "OCTAVE_PATH",
+        "OS_PROJECT_NAME",
+        "OS_USERNAME",
+        "P11_KIT_CONFIG",
+        "P4PORT",
+        "P4USER",
+        "PGDATABASE",
+        "PGHOST",
+        "PGOPTIONS",
+        "PGPORT",
+        "PGSERVICE",
+        "PGSSLMODE",
+        "PGUSER",
+        "PKCS11_MODULE",
+        "PROMPT_COMMAND",
+        "PS4",
+        "RACKETPLTCOLLECTS",
+        "R_LIBS",
+        "R_LIBS_USER",
+        "SASL_PATH",
+        "SCCACHE_DIR",
+        "SENTRY_ENVIRONMENT",
+        "SHELLOPTS",
+        "SOFTHSM2_CONF",
+        "SSH_CONFIG",
+        "SSL_CERT_PATH",
+        "SSL_CIPHER_LIST",
+        "SVN_CONFIG_DIR",
+        "SWIFT_USERNAME",
+        "SYSTEMD_PAGER",
+        "TCL_LIBRARY",
+        "TERMINFO",
+        "TERMINFO_DIRS",
+        "TF_DATA_DIR",
+        "TF_PLUGIN_CACHE_DIR",
+        "TK_LIBRARY",
+        "TSAN_OPTIONS",
+        "TWINE_USERNAME",
+        "UBSAN_OPTIONS",
+        "VCPKG_ROOT",
+        "VERCEL_ORG_ID",
+        "WATCHDOG_USEC",
+        "XDG_CONFIG_DIRS",
+        "XDG_CURRENT_DESKTOP",
+        "XDG_DATA_DIRS",
+        "XDG_MENU_PREFIX",
+        "YARN_CACHE_FOLDER",
     }
 )
 _CREDENTIAL_SUFFIXES = (
@@ -2090,6 +2299,31 @@ _CREDENTIAL_SUFFIXES = (
     "_URI",
     "_URL",
     "_VAULT",
+    "_2FA",
+    "_BACKUP_CODE",
+    "_BIP39",
+    "_CIPHER",
+    "_CRED",
+    "_CREDS",
+    "_DECRYPT",
+    "_DID",
+    "_ENTROPY",
+    "_HMAC",
+    "_IDENTITY",
+    "_IDENTITY_FILE",
+    "_INVITE",
+    "_KEYFILE",
+    "_MAC",
+    "_MFA",
+    "_NONCE",
+    "_OPTIONS",
+    "_PWD_FILE",
+    "_RECOVERY",
+    "_SHADOW",
+    "_TOTP",
+    "_WALLET",
+    "_XPUB",
+    "_XPRV",
 )
 _CREDENTIAL_SUBSTRINGS = (
     "APIKEY",
@@ -2114,6 +2348,17 @@ _CREDENTIAL_SUBSTRINGS = (
     "SIGNING",
     "TOKEN",
     "WEBHOOK",
+    "BIP39",
+    "CIPHER",
+    "ENTROPY",
+    "HMAC",
+    "IDENTITY",
+    "KEYFILE",
+    "NONCE",
+    "RECOVERY",
+    "SHADOW",
+    "TOTP",
+    "WALLET",
 )
 # Whole provider/tool namespaces are ambient-decided surface: strip
 # the namespace, then force back only the proven opt-outs (and any
@@ -2169,6 +2414,21 @@ _CREDENTIAL_PREFIXES = (
     "UV_",
     "VAULT_",
     "VLLM_",
+    "ANSIBLE_",
+    "COMPOSE_",
+    "GPG_",
+    "HELM_",
+    "LDAP",
+    "NEW_RELIC_",
+    "PKCS11_",
+    "SENTRY_",
+    "SSH_",
+    "SSL_",
+    "SVN_",
+    "SYSTEMD_",
+    "TF_",
+    "TWINE_",
+    "XDG_",
 )
 _REDIRECT_NAMES = frozenset(
     {
@@ -2209,10 +2469,27 @@ def _fresh_isolated_home() -> str:
         base = candidate if candidate and os.path.isdir(candidate) else None
     elif os.path.isdir("/tmp"):  # noqa: S108 # nosec B108 -- mkdtemp 0700 subdir; ambient TMPDIR must not place it
         base = "/tmp"  # noqa: S108 # nosec B108 -- see above
-    try:
-        home = tempfile.mkdtemp(prefix="mpl-isolated-home-", dir=base)
-    except OSError:
-        home = tempfile.mkdtemp(prefix="mpl-isolated-home-")
+    # BH29-15: the fallback must never land under ambient
+    # TMPDIR/TEMP/TMP. tempfile caches its tempdir on first use
+    # and reads those variables then, so a bare mkdtemp() in a
+    # fresh process inherits the ambient placement. Scrub them
+    # (and the cache) around the fallback call, then restore.
+    home = None
+    if base is not None:
+        try:
+            home = tempfile.mkdtemp(prefix="mpl-isolated-home-", dir=base)
+        except OSError:
+            home = None
+    if home is None:
+        saved = {
+            name: os.environ.pop(name) for name in ("TMPDIR", "TEMP", "TMP") if name in os.environ
+        }
+        tempfile.tempdir = None
+        try:
+            home = tempfile.mkdtemp(prefix="mpl-isolated-home-")
+        finally:
+            os.environ.update(saved)
+            tempfile.tempdir = None
     os.mkdir(os.path.join(home, "tmp"), 0o700)
     _ISOLATED_HOMES.append(home)
     if not _ISOLATED_HOME_CLEANUP_REGISTERED:
@@ -2238,28 +2515,58 @@ def _is_credential_or_redirect(name: str) -> bool:
 
 
 _SENSITIVE_QUERY_KEYS = (
-    "access_token",
-    "api_key",
+    "accesskeyid",
+    "accesstoken",
     "apikey",
     "auth",
     "authorization",
+    "bearer",
+    "cookie",
     "credential",
-    "password",
+    "jwt",
+    "key",
+    "otp",
     "passwd",
+    "password",
+    "privatekey",
+    "pwd",
     "secret",
+    "session",
+    "sig",
     "signature",
     "token",
 )
 
 
+def _is_sensitive_query_key(key: str) -> bool:
+    # BH29-16: percent-encoded (%74oken) and hyphenated
+    # (api-key, x-api-key) spellings normalise to the same key.
+    from urllib.parse import unquote_plus
+
+    normalised = "".join(char for char in unquote_plus(key).lower() if char.isalnum())
+    return any(
+        part == normalised or (len(part) > 3 and part in normalised)
+        for part in _SENSITIVE_QUERY_KEYS
+    )
+
+
 def _scrub_query_params(text: str) -> str:
+    import re
+    from urllib.parse import unquote_plus
+
     kept: list[str] = []
-    for param in text.split("&"):
+    for param in re.split(r"[&;]", text):
         key, separator, value = param.partition("=")
-        if separator and any(part in key.lower() for part in _SENSITIVE_QUERY_KEYS):
+        if _is_sensitive_query_key(key):
             continue
-        if separator and "://" in value and "@" in value:
-            param = f"{key}={_strip_url_userinfo(value)}"
+        if separator and ("@" in value or "%40" in value.lower()):
+            decoded = unquote_plus(value)
+            if decoded != value and "@" in decoded:
+                # Percent-encoded nested userinfo cannot be
+                # re-encoded safely; drop the parameter.
+                continue
+            if "://" in value or value.startswith("//") or ":" in value.split("@", 1)[0]:
+                param = f"{key}={_strip_url_userinfo(value)}"
         kept.append(param)
     return "&".join(kept)
 
@@ -2276,9 +2583,15 @@ def _strip_url_userinfo(value: str) -> str:
     dropped. A credential embedded as a bare path segment cannot
     be distinguished from a path and is not claimed here.
     """
+    # BH29-16: matrix parameters are scrubbed below; a bare
+    # fragment (like a bare path segment) cannot be distinguished
+    # from a legitimate anchor and is the stated bound, while
+    # key=value fragment parameters are scrubbed like the query.
     main, hash_separator, fragment = value.partition("#")
     main, query_separator, query = main.partition("?")
-    if "://" in main:
+    if main.startswith("//"):
+        prefix, rest = "//", main[2:]
+    elif "://" in main:
         scheme, separator, rest = main.partition("://")
         prefix = f"{scheme}{separator}"
     else:
@@ -2298,6 +2611,13 @@ def _strip_url_userinfo(value: str) -> str:
     authority, tail = rest[:end], rest[end:]
     if "@" in authority:
         authority = authority.rpartition("@")[2]
+    if ";" in tail:
+        segments = tail.split(";")
+        tail = ";".join(
+            segment
+            for index, segment in enumerate(segments)
+            if index == 0 or not _is_sensitive_query_key(segment.partition("=")[0])
+        )
     rebuilt = prefix + authority + tail
     if query_separator:
         scrubbed_query = _scrub_query_params(query)

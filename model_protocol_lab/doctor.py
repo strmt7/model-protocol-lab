@@ -1900,7 +1900,9 @@ def _refuse_oversize_declaration_documents(root: Path) -> None:
     the vLLM backend re-guard cap parity for ``tokenizer.json``
     only, so a declaration document over the 128 MB cap
     (``tokenizer_config.json``, ``special_tokens_map.json``,
-    ``added_tokens.json`` -- duplicate-key forms included) and an
+    ``added_tokens.json`` -- duplicate-key forms included; and,
+    BH29-12, ``config.json``, the derivation surface the primary
+    loader reads capped while serving re-read it uncapped) and an
     oversize chat template still loaded and constructed there
     while the primary loader refused them. This guard is the
     serving/vLLM arm's parity check, with the primary codes:
@@ -1933,6 +1935,17 @@ def _refuse_oversize_declaration_documents(root: Path) -> None:
             _optional_json_doc(root, name)
 
     refuse_unsafe_or_oversize("tokenizer_config.json")
+    # BH29-12: config.json is a declaration document too -- the
+    # primary loader reads it (capped, tokenizer_config_unreadable)
+    # as the effective-class derivation surface, while the
+    # serving loader's AutoTokenizer re-reads it uncapped, so an
+    # oversize config.json loaded and constructed on the
+    # serving/vLLM arm while the primary loader refused it
+    # (execute-verified, wave 29 lane C; every other oversize
+    # declaration-adjacent document -- generation_config, vocab,
+    # merges, tekken, processor configs, sentencepiece models --
+    # measured parity between the arms and stays unguarded).
+    refuse_unsafe_or_oversize("config.json")
     config_doc = _tolerant_declaration_doc(root, "tokenizer_config.json")
     decoder_declared = config_doc is not None and "added_tokens_decoder" in config_doc
     if not decoder_declared:
@@ -1941,6 +1954,35 @@ def _refuse_oversize_declaration_documents(root: Path) -> None:
     detail = _oversize_template_detail(root, config_doc, decoder_declared=decoder_declared)
     if detail:
         raise StackUnavailableError(detail)
+
+
+def _refuse_empty_unk_role_combination(root: Path) -> None:
+    """Refuse the empty-unk role combination on the serving arm.
+
+    BH29-11: ``unk_token == ""`` combined with an empty bos or
+    eos makes the serving ``AutoTokenizer`` load recurse to
+    ``RecursionError`` (execute-verified, wave 29 lane C), while
+    the lab's bare load admitted it. ``declared_specials_from_docs``
+    now refuses the resolved combination for the primary loader
+    and ``LocalHFBackend``; the serving loader and the vLLM
+    backend resolve no declarations, so they consult this guard
+    instead of surfacing a raw ``RecursionError`` (or, for the
+    engine's own load, crashing inside vLLM). Documents are read
+    tolerantly -- duplicate keys last-wins, the serving reading --
+    and a config carrying ``added_tokens_decoder`` skips the map
+    exactly as serving does. Absent, oversize, or unparseable
+    documents resolve to no declaration here: the oversize cap is
+    :func:`_refuse_oversize_declaration_documents`' refusal and a
+    merely unparseable document stays the load's own failure.
+    A present-but-unplumbable declaration shape raises the same
+    ``special_tokens_unplumbable`` the primary loader gives.
+    """
+    config_doc = _tolerant_declaration_doc(root, "tokenizer_config.json")
+    if config_doc is not None and "added_tokens_decoder" in config_doc:
+        declared_specials_from_docs(config_doc, None)
+        return
+    map_doc = _tolerant_declaration_doc(root, "special_tokens_map.json")
+    declared_specials_from_docs(config_doc, map_doc)
 
 
 def _refuse_stochastic_tokenizer(root: Path) -> None:

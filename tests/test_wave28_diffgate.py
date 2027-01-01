@@ -817,14 +817,16 @@ class Wave28DiffGateTests(unittest.TestCase):
             ),
             (
                 "cross-file-unchanged-importer-off",
-                "    if changed_literals_head or changed_literals_base:",
+                "    if changed_literals_head or changed_literals_base or external_callsites_head:",
                 "    if False and (changed_literals_head or changed_literals_base):",
                 "test_bh28_2_cross_file_constants",
             ),
             (
                 "callsite-fingerprint-off",
                 '                f"{kind}:{node.name}{args_fp(node.args, chain)}:{decorators}"\n'
-                '                f":calls[{callsite_fp(id(node))}]",',
+                '                f":calls[{callsite_fp(id(node))}]"\n'
+                '                f":xcalls[{_external_callsite_fp(_method_qualname.get(id(node), '
+                'node.name))}]",',
                 '                f"{kind}:{node.name}{args_fp(node.args, chain)}:{decorators}",',
                 "test_bh28_3_call_site_masking",
             ),

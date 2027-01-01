@@ -133,3 +133,7 @@ test_wave28_diffgate.py | imports tools.diff_coverage_gate, the gate it pins; to
 test_wave28_egress.py | imports tools/ scrub builders; tools/ is not shipped in the sdist
 test_wave28_fence.py | imports tools.artifact_manifest and tools.release_policy; tools/ is not shipped in the sdist
 test_wave28_wiring.py | reads .github/, pyproject.toml and tools/ through the wave-21 wiring census; .github/ and tools/ are not shipped in the sdist
+test_wave29_diffgate.py | imports tools.diff_coverage_gate, the gate it pins; tools/ is not shipped in the sdist
+test_wave29_egress.py | imports tools/ scrub builders; tools/ is not shipped in the sdist
+test_wave29_fence.py | imports tools.release_policy and the cycle282 census; tools/ is not shipped in the sdist
+test_wave29_wiring.py | reads .github/ and tools/ through the wave-21 wiring census; .github/ and tools/ are not shipped in the sdist

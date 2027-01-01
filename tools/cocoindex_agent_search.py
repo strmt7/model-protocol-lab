@@ -379,8 +379,8 @@ def prepare_mirror(mirror: Path, entries: list[tuple[str, Path]]) -> None:
             stale.unlink()
 
 
-# Wave-25/26/27/28 egress discipline (BH25-30, BH26-13/23/24/25,
-# BH27 D-1..D-4/D-7, BH28-7/17/18/19/20/24): one rule for every
+# Wave-25/26/27/28/29 egress discipline (BH25-30, BH26-13/23/24/25,
+# BH27 D-1..D-4/D-7, BH28-7/17/18/19/20/24, BH29-13..19): one rule for every
 # child-env builder, byte-identical in every copy (the drift
 # guard censuses the tree for copies and pins the whole block,
 # constants and functions, not just the predicate; wrapper and
@@ -528,6 +528,122 @@ _CREDENTIAL_NAMES = frozenset(
         "ZDOTDIR",
         "_",
         "_JAVA_OPTIONS",
+        "ANSIBLE_CONFIG",
+        "ANSIBLE_REMOTE_USER",
+        "ASAN_OPTIONS",
+        "BASHOPTS",
+        "BUN_INSTALL",
+        "CCACHE_DIR",
+        "CDPATH",
+        "CHICKEN_REPOSITORY",
+        "CLASSPATH",
+        "COMPOSE_FILE",
+        "COMPOSE_PROJECT_NAME",
+        "CVSROOT",
+        "DD_ENV",
+        "DENO_DIR",
+        "DISTCC_HOSTS",
+        "DOTNET_ROOT",
+        "FLY_ORG",
+        "FNM_DIR",
+        "GCLOUD_PROJECT",
+        "GCOV_PREFIX",
+        "GLIBC_TUNABLES",
+        "GLOBIGNORE",
+        "GNOME_KEYRING_CONTROL",
+        "GO111MODULE",
+        "GOCACHE",
+        "GOINSECURE",
+        "GOMODCACHE",
+        "GONOSUMCHECK",
+        "GONOSUMDB",
+        "GOOGLE_CLOUD_PROJECT",
+        "GOPATH",
+        "GOPROXY",
+        "GOSUMDB",
+        "GPG_TTY",
+        "GSSAPI_CONFIG",
+        "GUILE_LOAD_PATH",
+        "HATCH_DATA_DIR",
+        "HEIMDAL_CONFIG",
+        "HELM_REGISTRY_CONFIG",
+        "HGRCPATH",
+        "HISTFILE",
+        "HOMEBREW_PREFIX",
+        "ICECC_VERSION",
+        "IFS",
+        "INFOPATH",
+        "INPUTRC",
+        "INVOCATION_ID",
+        "JOURNAL_STREAM",
+        "JULIA_DEPOT_PATH",
+        "KSH_ENV",
+        "KUBECACHEDIR",
+        "LDAPCONF",
+        "LDAPPASS",
+        "LDAPRC",
+        "LISTEN_FDS",
+        "LSAN_OPTIONS",
+        "MALLOC_CHECK_",
+        "MAMBA_ROOT_PREFIX",
+        "MANPATH",
+        "MATLABPATH",
+        "MAXIMA_PREFIX",
+        "MICROMAMBA_EXE",
+        "MSAN_OPTIONS",
+        "MYSQL_USER",
+        "NEW_RELIC_APP_NAME",
+        "NOTIFY_SOCKET",
+        "NSSDB",
+        "NUGET_PACKAGES",
+        "NVM_DIR",
+        "OCTAVE_PATH",
+        "OS_PROJECT_NAME",
+        "OS_USERNAME",
+        "P11_KIT_CONFIG",
+        "P4PORT",
+        "P4USER",
+        "PGDATABASE",
+        "PGHOST",
+        "PGOPTIONS",
+        "PGPORT",
+        "PGSERVICE",
+        "PGSSLMODE",
+        "PGUSER",
+        "PKCS11_MODULE",
+        "PROMPT_COMMAND",
+        "PS4",
+        "RACKETPLTCOLLECTS",
+        "R_LIBS",
+        "R_LIBS_USER",
+        "SASL_PATH",
+        "SCCACHE_DIR",
+        "SENTRY_ENVIRONMENT",
+        "SHELLOPTS",
+        "SOFTHSM2_CONF",
+        "SSH_CONFIG",
+        "SSL_CERT_PATH",
+        "SSL_CIPHER_LIST",
+        "SVN_CONFIG_DIR",
+        "SWIFT_USERNAME",
+        "SYSTEMD_PAGER",
+        "TCL_LIBRARY",
+        "TERMINFO",
+        "TERMINFO_DIRS",
+        "TF_DATA_DIR",
+        "TF_PLUGIN_CACHE_DIR",
+        "TK_LIBRARY",
+        "TSAN_OPTIONS",
+        "TWINE_USERNAME",
+        "UBSAN_OPTIONS",
+        "VCPKG_ROOT",
+        "VERCEL_ORG_ID",
+        "WATCHDOG_USEC",
+        "XDG_CONFIG_DIRS",
+        "XDG_CURRENT_DESKTOP",
+        "XDG_DATA_DIRS",
+        "XDG_MENU_PREFIX",
+        "YARN_CACHE_FOLDER",
     }
 )
 _CREDENTIAL_SUFFIXES = (
@@ -581,6 +697,31 @@ _CREDENTIAL_SUFFIXES = (
     "_URI",
     "_URL",
     "_VAULT",
+    "_2FA",
+    "_BACKUP_CODE",
+    "_BIP39",
+    "_CIPHER",
+    "_CRED",
+    "_CREDS",
+    "_DECRYPT",
+    "_DID",
+    "_ENTROPY",
+    "_HMAC",
+    "_IDENTITY",
+    "_IDENTITY_FILE",
+    "_INVITE",
+    "_KEYFILE",
+    "_MAC",
+    "_MFA",
+    "_NONCE",
+    "_OPTIONS",
+    "_PWD_FILE",
+    "_RECOVERY",
+    "_SHADOW",
+    "_TOTP",
+    "_WALLET",
+    "_XPUB",
+    "_XPRV",
 )
 _CREDENTIAL_SUBSTRINGS = (
     "APIKEY",
@@ -605,6 +746,17 @@ _CREDENTIAL_SUBSTRINGS = (
     "SIGNING",
     "TOKEN",
     "WEBHOOK",
+    "BIP39",
+    "CIPHER",
+    "ENTROPY",
+    "HMAC",
+    "IDENTITY",
+    "KEYFILE",
+    "NONCE",
+    "RECOVERY",
+    "SHADOW",
+    "TOTP",
+    "WALLET",
 )
 # Whole provider/tool namespaces are ambient-decided surface: strip
 # the namespace, then force back only the proven opt-outs (and any
@@ -660,6 +812,21 @@ _CREDENTIAL_PREFIXES = (
     "UV_",
     "VAULT_",
     "VLLM_",
+    "ANSIBLE_",
+    "COMPOSE_",
+    "GPG_",
+    "HELM_",
+    "LDAP",
+    "NEW_RELIC_",
+    "PKCS11_",
+    "SENTRY_",
+    "SSH_",
+    "SSL_",
+    "SVN_",
+    "SYSTEMD_",
+    "TF_",
+    "TWINE_",
+    "XDG_",
 )
 _REDIRECT_NAMES = frozenset(
     {
@@ -700,10 +867,27 @@ def _fresh_isolated_home() -> str:
         base = candidate if candidate and os.path.isdir(candidate) else None
     elif os.path.isdir("/tmp"):  # noqa: S108 # nosec B108 -- mkdtemp 0700 subdir; ambient TMPDIR must not place it
         base = "/tmp"  # noqa: S108 # nosec B108 -- see above
-    try:
-        home = tempfile.mkdtemp(prefix="mpl-isolated-home-", dir=base)
-    except OSError:
-        home = tempfile.mkdtemp(prefix="mpl-isolated-home-")
+    # BH29-15: the fallback must never land under ambient
+    # TMPDIR/TEMP/TMP. tempfile caches its tempdir on first use
+    # and reads those variables then, so a bare mkdtemp() in a
+    # fresh process inherits the ambient placement. Scrub them
+    # (and the cache) around the fallback call, then restore.
+    home = None
+    if base is not None:
+        try:
+            home = tempfile.mkdtemp(prefix="mpl-isolated-home-", dir=base)
+        except OSError:
+            home = None
+    if home is None:
+        saved = {
+            name: os.environ.pop(name) for name in ("TMPDIR", "TEMP", "TMP") if name in os.environ
+        }
+        tempfile.tempdir = None
+        try:
+            home = tempfile.mkdtemp(prefix="mpl-isolated-home-")
+        finally:
+            os.environ.update(saved)
+            tempfile.tempdir = None
     os.mkdir(os.path.join(home, "tmp"), 0o700)
     _ISOLATED_HOMES.append(home)
     if not _ISOLATED_HOME_CLEANUP_REGISTERED:
@@ -729,28 +913,58 @@ def _is_credential_or_redirect(name: str) -> bool:
 
 
 _SENSITIVE_QUERY_KEYS = (
-    "access_token",
-    "api_key",
+    "accesskeyid",
+    "accesstoken",
     "apikey",
     "auth",
     "authorization",
+    "bearer",
+    "cookie",
     "credential",
-    "password",
+    "jwt",
+    "key",
+    "otp",
     "passwd",
+    "password",
+    "privatekey",
+    "pwd",
     "secret",
+    "session",
+    "sig",
     "signature",
     "token",
 )
 
 
+def _is_sensitive_query_key(key: str) -> bool:
+    # BH29-16: percent-encoded (%74oken) and hyphenated
+    # (api-key, x-api-key) spellings normalise to the same key.
+    from urllib.parse import unquote_plus
+
+    normalised = "".join(char for char in unquote_plus(key).lower() if char.isalnum())
+    return any(
+        part == normalised or (len(part) > 3 and part in normalised)
+        for part in _SENSITIVE_QUERY_KEYS
+    )
+
+
 def _scrub_query_params(text: str) -> str:
+    import re
+    from urllib.parse import unquote_plus
+
     kept: list[str] = []
-    for param in text.split("&"):
+    for param in re.split(r"[&;]", text):
         key, separator, value = param.partition("=")
-        if separator and any(part in key.lower() for part in _SENSITIVE_QUERY_KEYS):
+        if _is_sensitive_query_key(key):
             continue
-        if separator and "://" in value and "@" in value:
-            param = f"{key}={_strip_url_userinfo(value)}"
+        if separator and ("@" in value or "%40" in value.lower()):
+            decoded = unquote_plus(value)
+            if decoded != value and "@" in decoded:
+                # Percent-encoded nested userinfo cannot be
+                # re-encoded safely; drop the parameter.
+                continue
+            if "://" in value or value.startswith("//") or ":" in value.split("@", 1)[0]:
+                param = f"{key}={_strip_url_userinfo(value)}"
         kept.append(param)
     return "&".join(kept)
 
@@ -767,9 +981,15 @@ def _strip_url_userinfo(value: str) -> str:
     dropped. A credential embedded as a bare path segment cannot
     be distinguished from a path and is not claimed here.
     """
+    # BH29-16: matrix parameters are scrubbed below; a bare
+    # fragment (like a bare path segment) cannot be distinguished
+    # from a legitimate anchor and is the stated bound, while
+    # key=value fragment parameters are scrubbed like the query.
     main, hash_separator, fragment = value.partition("#")
     main, query_separator, query = main.partition("?")
-    if "://" in main:
+    if main.startswith("//"):
+        prefix, rest = "//", main[2:]
+    elif "://" in main:
         scheme, separator, rest = main.partition("://")
         prefix = f"{scheme}{separator}"
     else:
@@ -789,6 +1009,13 @@ def _strip_url_userinfo(value: str) -> str:
     authority, tail = rest[:end], rest[end:]
     if "@" in authority:
         authority = authority.rpartition("@")[2]
+    if ";" in tail:
+        segments = tail.split(";")
+        tail = ";".join(
+            segment
+            for index, segment in enumerate(segments)
+            if index == 0 or not _is_sensitive_query_key(segment.partition("=")[0])
+        )
     rebuilt = prefix + authority + tail
     if query_separator:
         scrubbed_query = _scrub_query_params(query)
@@ -1014,6 +1241,11 @@ def _environment(base: Path, config: Path, runtime: Path) -> dict[str, str]:
     try:
         (base / "home").mkdir(parents=True, exist_ok=True)
         (base / "tmp").mkdir(parents=True, exist_ok=True)
+        # BH29-14: fixed HOME stays stable (daemon fingerprint;
+        # same operator trust domain) but is 0700, repaired if a
+        # permissive umask or earlier run left it wider.
+        (base / "home").chmod(0o700)
+        (base / "tmp").chmod(0o700)
     except OSError:
         pass
     result.update(

@@ -144,6 +144,12 @@ def build_tiny_gpt2(root: Path, vocab_size: int = 64) -> None:
     tokenizer.pre_tokenizer = Whitespace()
     tokenizer.add_special_tokens(["<stop>", "[UNK]"])
     tokenizer.save(str(root / "tokenizer.json"))
+    # BH29-10: an undeclared-defaults GPT2 checkpoint no longer
+    # constructs; declare the non-GPT2 class serving would load
+    # without registering <|endoftext|> defaults.
+    (root / "tokenizer_config.json").write_text(
+        '{"tokenizer_class": "PreTrainedTokenizerFast"}', encoding="utf-8"
+    )
 
 
 def _template_checkpoint(test: Any) -> Path:

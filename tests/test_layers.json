@@ -150,6 +150,9 @@
     ],
     "test_wave22_specials_parity.py": [
       "transformers"
+    ],
+    "test_wave29_specials.py": [
+      "transformers"
     ]
   },
   "layers": {
@@ -489,6 +492,11 @@
       "test_wave28_fence.py",
       "test_wave28_specials.py",
       "test_wave28_wiring.py",
+      "test_wave29_diffgate.py",
+      "test_wave29_egress.py",
+      "test_wave29_fence.py",
+      "test_wave29_specials.py",
+      "test_wave29_wiring.py",
       "test_workflows.py"
     ],
     "hf": [
@@ -510,10 +518,10 @@
     ]
   },
   "module_counts": {
-    "base": 336,
+    "base": 341,
     "hf": 12,
     "posix": 1,
-    "total": 349
+    "total": 354
   },
   "posix_classes": {
     "test_cycle132_security_findings.py": [

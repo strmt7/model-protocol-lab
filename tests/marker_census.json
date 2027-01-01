@@ -532,7 +532,7 @@
         "file_noqa_ruff_coded": 0,
         "mypy_disable_error_code": 0,
         "mypy_ignore_errors": 0,
-        "noqa": 15,
+        "noqa": 16,
         "nosec": 8,
         "pragma_no_cover": 0,
         "skipcq": 0,
@@ -3009,6 +3009,19 @@
         "pragma_no_cover": 0,
         "skipcq": 0,
         "type_ignore": 16
+      },
+      "tests/test_wave29_egress.py": {
+        "file_noqa_flake8": 0,
+        "file_noqa_flake8_coded": 0,
+        "file_noqa_ruff": 0,
+        "file_noqa_ruff_coded": 0,
+        "mypy_disable_error_code": 0,
+        "mypy_ignore_errors": 0,
+        "noqa": 7,
+        "nosec": 0,
+        "pragma_no_cover": 0,
+        "skipcq": 0,
+        "type_ignore": 9
       }
     },
     "tools": {
@@ -3084,8 +3097,8 @@
         "file_noqa_ruff_coded": 0,
         "mypy_disable_error_code": 0,
         "mypy_ignore_errors": 0,
-        "noqa": 1,
-        "nosec": 0,
+        "noqa": 2,
+        "nosec": 2,
         "pragma_no_cover": 0,
         "skipcq": 0,
         "type_ignore": 4
@@ -3098,7 +3111,7 @@
         "mypy_disable_error_code": 0,
         "mypy_ignore_errors": 0,
         "noqa": 0,
-        "nosec": 1,
+        "nosec": 2,
         "pragma_no_cover": 0,
         "skipcq": 0,
         "type_ignore": 0
@@ -3217,7 +3230,7 @@
       "file_noqa_ruff_coded": 0,
       "mypy_disable_error_code": 0,
       "mypy_ignore_errors": 0,
-      "noqa": 229,
+      "noqa": 230,
       "nosec": 92,
       "pragma_no_cover": 4,
       "skipcq": 0,
@@ -3230,11 +3243,11 @@
       "file_noqa_ruff_coded": 0,
       "mypy_disable_error_code": 0,
       "mypy_ignore_errors": 0,
-      "noqa": 481,
+      "noqa": 488,
       "nosec": 4,
       "pragma_no_cover": 14,
       "skipcq": 0,
-      "type_ignore": 461
+      "type_ignore": 470
     },
     "tools": {
       "file_noqa_flake8": 0,
@@ -3243,8 +3256,8 @@
       "file_noqa_ruff_coded": 0,
       "mypy_disable_error_code": 0,
       "mypy_ignore_errors": 0,
-      "noqa": 20,
-      "nosec": 57,
+      "noqa": 21,
+      "nosec": 60,
       "pragma_no_cover": 0,
       "skipcq": 0,
       "type_ignore": 5

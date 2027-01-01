@@ -347,6 +347,22 @@ def deepsource_status(
         for key in ("PATH", "SystemRoot", "windir", "LANG", "LC_ALL", "TZ")
         if key in os.environ
     }
+    # BH29-18: the eight proven egress opt-outs are forced here
+    # too -- this allowlist builder was the one child env without
+    # them, so an ambient disabling value could re-enable hub /
+    # litellm fetches in the inventory child.
+    child_env.update(
+        {
+            "HF_HUB_OFFLINE": "1",
+            "TRANSFORMERS_OFFLINE": "1",
+            "HF_HUB_DISABLE_TELEMETRY": "1",
+            "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",  # nosec B105 -- env flag
+            "DO_NOT_TRACK": "1",
+            "LITELLM_LOCAL_MODEL_COST_MAP": "True",
+            "LITELLM_OFFLINE_MODE": "true",
+            "LITELLM_TELEMETRY": "False",
+        }
+    )
     child_env["PYTHONNOUSERSITE"] = "1"
     child_env["PYTHONSAFEPATH"] = "1"
     child_env["USER"] = "mpl-isolated"

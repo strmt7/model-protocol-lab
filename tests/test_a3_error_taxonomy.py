@@ -1893,6 +1893,36 @@ EXPECTED: dict[str, tuple[tuple[str, str, str, str], ...]] = {
             "StackUnavailableError",
         ),
         (
+            "declared_specials_from_docs",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "refuse_undeclared_gpt2_default_roles",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "refuse_undeclared_gpt2_default_roles",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "refuse_undeclared_gpt2_default_roles",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
+            "refuse_undeclared_gpt2_default_roles",
+            "literal",
+            "special_tokens_unplumbable",
+            "StackUnavailableError",
+        ),
+        (
             "install_add_special_post_processor",
             "literal",
             "special_tokens_unplumbable",

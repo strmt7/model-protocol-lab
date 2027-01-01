@@ -6,6 +6,42 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 336, wave-29 repairs — 2027-01-01)
+
+- Specials (BH29-10/11/12): GPT2 undeclared-default checkpoints are
+  refused at `LocalHFBackend` construction, so every measuring path
+  (CLI run, transfer, MCP local_hf, surface-noise, determinism)
+  inherits the BH28-1 refusal instead of measuring a tokenizer
+  serving never produces; the empty-unk + empty-bos/eos combination
+  that crashes serving with `RecursionError` refuses fail-closed on
+  every arm; oversize `config.json` refuses on the serving/vLLM arm
+  with the primary code.
+- Diff-coverage gate (BH29-1..6): attribute monkeypatch/delete no
+  longer crashes the gate and `main()` fails closed with a named
+  evidence error; cross-file constants resolve through re-export,
+  class/enum/dataclass/namespace homes, star `__all__`, and dynamic
+  consumers; partial/dispatch/globals-monkeypatch call-site masking
+  and cross-file callsites charge; the re-export cache is
+  content-keyed with dependency revalidation; batch git reads and
+  parse caches keep the walk seconds-scale; `dict.get` and
+  `compile()` terminator extraction charge. Undecidable shapes are
+  bounded and pinned with named compensating controls.
+- Discrimination/fence (BH29-7/8/9): profile-mutation store/selector
+  homes and decorator-factory homes are censused; `partial(given)`
+  counts once and no longer false-charges the profiled form;
+  setuptools `cmdclass`/`ext-modules` read unqualified in the
+  native-dependency fence.
+- Egress (BH29-13..19): the scrub-builder census catches nested,
+  class, async, lambda, alias, and inline env-copy builders; fixed
+  wrapper HOMEs are mode 0700; the isolated-home fallback ignores
+  ambient TMPDIR; URL userinfo stripping covers protocol-relative,
+  matrix, nested, and encoded forms; the credential ring strips
+  the retained hostile set in all nine byte-identical scrub copies;
+  findings-guard forces the eight egress opt-outs. Bounds pinned.
+- Wiring (BH29-20): malformed workflow YAML reports a named
+  `malformed workflow` violation instead of crashing the census;
+  the wiring golden does not move.
+
 ### Fixed (cycle 335, wave-28 diff-gate performance — 2027-01-01)
 
 - The BH28-2 cross-file external-literals walk re-walked the

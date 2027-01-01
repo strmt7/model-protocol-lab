@@ -504,6 +504,12 @@ def build_tiny_bpe_gpt2(root: Path) -> None:
         attn_pdrop=0.0,
     )
     GPT2LMHeadModel(config).save_pretrained(str(root))
+    # BH29-10: an undeclared-defaults GPT2 checkpoint no longer
+    # constructs; declare the non-GPT2 class serving would load
+    # without registering <|endoftext|> defaults.
+    (root / "tokenizer_config.json").write_text(
+        '{"tokenizer_class": "PreTrainedTokenizerFast"}', encoding="utf-8"
+    )
 
 
 @unittest.skipUnless(HAS_HF, "the 'hf' extra is not installed")

@@ -74,6 +74,12 @@ _DIRECT_COLLECTION_EXCEPTIONS = {
         "__pycache__/diff_coverage_gate*.pyc",
     ): "stale-bytecode unlink; legitimately empty before first import",
     (
+        "test_wave29_diffgate.py",
+        "glob",
+        "Wave29DiffGateTests.test_bh29_mutant_kills.unlink_pyc",
+        "__pycache__/diff_coverage_gate*.pyc",
+    ): "stale-bytecode unlink; legitimately empty before first import",
+    (
         "test_wave21_wiring_pins.py",
         "os.walk",
         "layer_a_raw_violations",
@@ -3679,6 +3685,30 @@ def _third_order_violations(
             and origin_of(func.args[0]) == "conventions.property_settings"
         ):
             continue
+        # BH29-8: partial(given, ...)() is the direct applied-given
+        # form one spelling out -- the main census counts and
+        # profile-judges it (decorator and applied positions), so
+        # counting it here too inflated the given denominator and
+        # false-charged the profiled spelling.
+        if (
+            isinstance(func, ast.Call)
+            and not node.args
+            and origin_of(func.func) == "functools.partial"
+            and func.args
+            and origin_of(func.args[0]) in ("hypothesis.given", "unbound:given")
+        ):
+            # No-argument creation only: partial(given)(f) applies
+            # the given to f in the same call and the main census
+            # does not see it, so it stays counted here.
+            continue
+        if not node.args and any(
+            isinstance(candidate, ast.Call)
+            and origin_of(candidate.func) == "functools.partial"
+            and candidate.args
+            and origin_of(candidate.args[0]) in ("hypothesis.given", "unbound:given")
+            for candidate in (_extraction_elements(func) or [])
+        ):
+            continue
         if str(origin_of(func)).startswith("applied:"):
             # BH26-10: gs[0](f) with gs.* applied -- the main
             # census counts and profile-judges this call; counting
@@ -4061,6 +4091,175 @@ def _hypothesis_census(
             )
         ):
             violations.append("__dict__.update: profile settings object mutated after construction")
+    # BH29-7(a): the profile-dict mutator extracted through a
+    # store/selector home the alias scan does not model --
+    # attrgetter('update')(vars(FUZZ)), partial(vars(FUZZ).update)
+    # (stored or direct), class/instance-attribute, dict and
+    # globals() stores, list-direct and walrus selection,
+    # partial(setattr, FUZZ, slot, ...), globals()['v'] = vars(FUZZ),
+    # attrgetter('__dict__')(FUZZ).update, and __call__ selection
+    # on the bound update -- mutated the profile census-clean.
+    # Extraction of the mutator (or the live profile dict into a
+    # non-name home) is refused at the extraction node itself,
+    # deduplicated by node so one spelling charges once. A plain
+    # name binding of vars(FUZZ) stays the read-only alias the
+    # earlier layers judge by use; a copy (dict(vars(FUZZ))) is
+    # not the live dict and stays clean.
+    _mutator_verbs = frozenset(
+        {"update", "setdefault", "pop", "clear", "__setitem__", "__delitem__"}
+    )
+    _flagged_mutators: set[int] = set()
+
+    def _flag_mutator(node: ast.expr) -> None:
+        if id(node) not in _flagged_mutators:
+            _flagged_mutators.add(id(node))
+            violations.append(
+                "profile settings object mutated after construction "
+                "through a stored/selected mutator"
+            )
+
+    def _is_profile_dict(expr: ast.expr) -> bool:
+        if isinstance(expr, ast.Attribute) and expr.attr == "__dict__":
+            return _is_profile_base(expr.value)
+        if isinstance(expr, ast.Call) and expr.args:
+            if _callable_is(expr.func, identity, str_env, "builtin.vars"):
+                return _is_profile_base(expr.args[0])
+            if (
+                len(expr.args) >= 2
+                and _callable_is(expr.func, identity, str_env, "builtin.getattr")
+                and _const_str(expr.args[1], str_env) == "__dict__"
+            ):
+                return _is_profile_base(expr.args[0])
+            if (
+                isinstance(expr.func, ast.Call)
+                and expr.func.args
+                and _callable_is(expr.func.func, identity, str_env, "operator.attrgetter")
+                and _const_str(expr.func.args[0], str_env) == "__dict__"
+            ):
+                return _is_profile_base(expr.args[0])
+        return False
+
+    def _mutator_root(expr: ast.expr) -> ast.expr | None:
+        """The extraction node when ``expr`` is a profile mutator."""
+        if isinstance(expr, ast.Attribute):
+            if expr.attr in _mutator_verbs and _is_profile_dict(expr.value):
+                return expr
+            if expr.attr == "__call__":
+                return _mutator_root(expr.value)
+            return None
+        if isinstance(expr, ast.NamedExpr):
+            return _mutator_root(expr.value)
+        if isinstance(expr, ast.Subscript):
+            for element in _extraction_elements(expr) or []:
+                root = _mutator_root(element)
+                if root is not None:
+                    return root
+            return None
+        if isinstance(expr, ast.Call):
+            if (
+                _resolve(expr.func, identity, str_env) == "functools.partial"
+                or _resolve(expr.func, bindings, str_env) == "functools.partial"
+            ) and expr.args:
+                if _mutator_root(expr.args[0]) is not None:
+                    return expr
+                if (
+                    _callable_is(expr.args[0], identity, str_env, "builtin.setattr")
+                    and len(expr.args) >= 2
+                    and _is_profile_base(expr.args[1])
+                    and (
+                        len(expr.args) < 3
+                        or _const_str(expr.args[2], str_env) is None
+                        or _const_str(expr.args[2], str_env) in _settings_slots
+                    )
+                ):
+                    return expr
+                return None
+            if (
+                _callable_is(expr.func, identity, str_env, "builtin.getattr")
+                and len(expr.args) >= 2
+            ):
+                name = _const_str(expr.args[1], str_env)
+                if name in _mutator_verbs and _is_profile_dict(expr.args[0]):
+                    return expr
+                if name == "__call__":
+                    return _mutator_root(expr.args[0])
+                return None
+            if (
+                isinstance(expr.func, ast.Call)
+                and expr.func.args
+                and expr.args
+                and _callable_is(expr.func.func, identity, str_env, "operator.attrgetter")
+                and _const_str(expr.func.args[0], str_env) in _mutator_verbs
+                and _is_profile_dict(expr.args[0])
+            ):
+                return expr
+        return None
+
+    def _dangerous_value_root(expr: ast.expr) -> ast.expr | None:
+        root = _mutator_root(expr)
+        if root is not None:
+            return root
+        return expr if _is_profile_dict(expr) else None
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            # A class-body name binding is an attribute home.
+            for item in node.body:
+                if isinstance(item, (ast.Assign, ast.AnnAssign)) and item.value is not None:
+                    root = _dangerous_value_root(item.value)
+                    if root is not None:
+                        _flag_mutator(root)
+        if isinstance(node, ast.Call):
+            # Application through a selector/container/walrus, and
+            # construction of a partial/attrgetter mutator (stored
+            # or direct) are the same extraction node. The direct
+            # Attribute-verb and getattr-verb spellings are already
+            # judged by the earlier layers and are not re-charged.
+            direct = (
+                isinstance(node.func, ast.Attribute)
+                and node.func.attr in _mutator_verbs
+                and not (
+                    isinstance(node.func.value, ast.Call)
+                    and isinstance(node.func.value.func, ast.Call)
+                )
+            )
+            getattr_verb = (
+                _callable_is(node.func, identity, str_env, "builtin.getattr")
+                and len(node.args) >= 2
+                and _const_str(node.args[1], str_env) in _mutator_verbs
+            ) or (
+                isinstance(node.func, ast.Call)
+                and _callable_is(node.func.func, identity, str_env, "builtin.getattr")
+                and len(node.func.args) >= 2
+                and _const_str(node.func.args[1], str_env) in _mutator_verbs
+            )
+            if not direct and not getattr_verb:
+                for candidate in (node.func, node):
+                    root = _mutator_root(candidate)
+                    if root is not None:
+                        _flag_mutator(root)
+        elif isinstance(node, ast.Dict):
+            for value in node.values:
+                root = _dangerous_value_root(value)
+                if root is not None:
+                    _flag_mutator(root)
+        elif isinstance(node, ast.NamedExpr):
+            root = _dangerous_value_root(node.value)
+            if root is not None:
+                _flag_mutator(root)
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            targets = list(node.targets) if isinstance(node, ast.Assign) else [node.target]
+            if any(isinstance(target, (ast.Attribute, ast.Subscript)) for target in targets):
+                root = _dangerous_value_root(node.value)
+                if root is not None:
+                    _flag_mutator(root)
+            if all(isinstance(target, ast.Name) for target in targets) and isinstance(
+                node.value, (ast.List, ast.Set)
+            ):
+                for element in node.value.elts:
+                    root = _dangerous_value_root(element)
+                    if root is not None:
+                        _flag_mutator(root)
     # Profile-call floor/suppression at every resolved call site,
     # including partial bindings (BH21-12).
     for node in ast.walk(tree):
@@ -4131,6 +4330,10 @@ def _hypothesis_census(
     ) -> set[str]:
         if depth > 4:
             return set()
+        if isinstance(expr, ast.Starred):
+            # BH29-7(b): return *[given(x=1)], carries the applied
+            # given through the starred container.
+            return _factory_return_kinds(expr.value, local_binds, depth + 1)
         if isinstance(expr, (ast.IfExp,)):
             return _factory_return_kinds(expr.body, local_binds, depth + 1) | (
                 _factory_return_kinds(expr.orelse, local_binds, depth + 1)
@@ -4259,6 +4462,77 @@ def _hypothesis_census(
             for target in node.targets:
                 if isinstance(target, ast.Name):
                     instance_class[target.id] = node.value.func.id
+    # BH29-7(b): factory homes one spelling further out -- a
+    # staticmethod/lambda class attribute, an instance-attribute
+    # or dict/globals() store, and partial(factory) all evaded
+    # the denominator while @C.deco() over a method was judged.
+    # A stored partial(given) is already counted as direct given
+    # and is deliberately not reclassified here.
+    home_kinds: dict[tuple[str, str], set[str]] = {}
+
+    def _stored_factory_kinds(value: ast.expr) -> set[str]:
+        if isinstance(value, ast.Lambda):
+            return _factory_return_kinds(value.body, {})
+        if isinstance(value, ast.Name):
+            return set(factory_kinds.get(value.id, set()))
+        if isinstance(value, ast.Call) and value.args:
+            func_name = (
+                value.func.id
+                if isinstance(value.func, ast.Name)
+                else value.func.attr
+                if isinstance(value.func, ast.Attribute)
+                else None
+            )
+            if func_name in ("staticmethod", "classmethod"):
+                return _stored_factory_kinds(value.args[0])
+            if (
+                _resolve(value.func, identity, str_env) == "functools.partial"
+                or _resolve(value.func, bindings, str_env) == "functools.partial"
+            ) and isinstance(value.args[0], ast.Name):
+                return set(factory_kinds.get(value.args[0].id, set()))
+        return set()
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            for item in node.body:
+                if isinstance(item, (ast.Assign, ast.AnnAssign)) and item.value is not None:
+                    kinds = _stored_factory_kinds(item.value)
+                    if kinds:
+                        targets = (
+                            list(item.targets) if isinstance(item, ast.Assign) else [item.target]
+                        )
+                        for target in targets:
+                            if isinstance(target, ast.Name):
+                                home_kinds.setdefault((node.name, target.id), set()).update(kinds)
+            continue
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
+            continue
+        targets = list(node.targets) if isinstance(node, ast.Assign) else [node.target]
+        kinds = _stored_factory_kinds(node.value)
+        for target in targets:
+            if isinstance(target, ast.Name):
+                if kinds and isinstance(node.value, ast.Call):
+                    # deco2 = partial(deco): the partial is the factory.
+                    factory_kinds.setdefault(target.id, set()).update(kinds)
+                if isinstance(node.value, ast.Dict):
+                    for key, value in zip(node.value.keys, node.value.values, strict=True):
+                        key_name = _const_str(key, str_env) if key is not None else None
+                        value_kinds = _stored_factory_kinds(value)
+                        if key_name is not None and value_kinds:
+                            home_kinds.setdefault((target.id, key_name), set()).update(value_kinds)
+            elif isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name):
+                if kinds:
+                    home_kinds.setdefault((target.value.id, target.attr), set()).update(kinds)
+            elif isinstance(target, ast.Subscript):
+                key_name = _const_str(target.slice, str_env)
+                if key_name is None or not kinds:
+                    continue
+                if isinstance(target.value, ast.Name):
+                    home_kinds.setdefault((target.value.id, key_name), set()).update(kinds)
+                elif isinstance(target.value, ast.Call) and _callable_is(
+                    target.value.func, identity, str_env, "builtin.globals"
+                ):
+                    factory_kinds.setdefault(key_name, set()).update(kinds)
     # BH28-6(b): a factory alias (d = deco; @d()) is the factory.
     _alias_pairs: list[tuple[str, str]] = []
     for node in ast.walk(tree):
@@ -4283,8 +4557,21 @@ def _hypothesis_census(
         if not changed:
             break
 
+    def _home_factory_kinds(base: ast.expr, name: str | None) -> set[str]:
+        if name is None or not isinstance(base, ast.Name):
+            return set()
+        owner = instance_class.get(base.id, base.id)
+        return (
+            set(method_kinds.get((owner, name), set()))
+            | set(home_kinds.get((base.id, name), set()))
+            | set(home_kinds.get((owner, name), set()))
+        )
+
     def _call_factory_kinds(call: ast.expr) -> set[str]:
         """Kinds a factory-invoking call expression applies."""
+        if isinstance(call, ast.Subscript) and isinstance(call.value, ast.Call):
+            # BH29-7(b): @deco()[0] over a star/container return.
+            return _call_factory_kinds(call.value)
         if not isinstance(call, ast.Call):
             return set()
         func = call.func
@@ -4298,14 +4585,51 @@ def _hypothesis_census(
         if isinstance(func, ast.Attribute):
             if func.attr == "__next__":
                 return _call_factory_kinds(func.value)
-            if isinstance(func.value, ast.Name):
-                owner = instance_class.get(func.value.id, func.value.id)
-                return set(method_kinds.get((owner, func.attr), set()))
-            return set()
+            return _home_factory_kinds(func.value, func.attr)
+        # BH29-7(b): @d['deco']() selects the stored factory.
+        if isinstance(func, ast.Subscript) and isinstance(func.value, ast.Name):
+            kinds = set(
+                home_kinds.get((func.value.id, _const_str(func.slice, str_env) or ""), set())
+            )
+            if kinds:
+                return kinds
         if isinstance(func, ast.Call):
             # BH28-6(b): @Deco()() -- __call__ returns the given.
             if isinstance(func.func, ast.Name) and func.func.id in class_call_kinds:
                 return set(class_call_kinds[func.func.id])
+            # BH29-7(b): @partial(deco)() is the factory.
+            if (
+                (
+                    _resolve(func.func, identity, str_env) == "functools.partial"
+                    or _resolve(func.func, bindings, str_env) == "functools.partial"
+                )
+                and func.args
+                and isinstance(func.args[0], ast.Name)
+            ):
+                return set(factory_kinds.get(func.args[0].id, set()))
+            # BH29-7(b): @attrgetter('deco')(C)() / @getattr(C, 'deco')()
+            # select the stored factory by name.
+            if (
+                isinstance(func.func, ast.Call)
+                and func.func.args
+                and func.args
+                and _callable_is(func.func.func, identity, str_env, "operator.attrgetter")
+            ):
+                return _home_factory_kinds(func.args[0], _const_str(func.func.args[0], str_env))
+            if (
+                _callable_is(func.func, identity, str_env, "builtin.getattr")
+                and len(func.args) >= 2
+            ):
+                return _home_factory_kinds(func.args[0], _const_str(func.args[1], str_env))
+            # BH29-7(b): @methodcaller('deco')(C) -- the call itself
+            # returns the applied given, with no further invocation.
+            if (
+                isinstance(func, ast.Call)
+                and func.args
+                and call.args
+                and _callable_is(func.func, identity, str_env, "operator.methodcaller")
+            ):
+                return _home_factory_kinds(call.args[0], _const_str(func.args[0], str_env))
             return set()
         elements = _extraction_elements(func)
         if elements:
@@ -4382,6 +4706,29 @@ def _hypothesis_census(
     # a property test with no decorator list to census; count and
     # judge it the same way. Decorator-position applied forms are
     # already counted above.
+    # BH29-8: an applied given inside a decorator expression
+    # (@[lambda f: given(x=1)(f)][0]) is judged by the decorated
+    # function's own profile, not by the lambda parameter it
+    # happens to receive; the profiled spelling false-charged.
+    _decorator_owners: dict[int, ast.FunctionDef | ast.AsyncFunctionDef] = {}
+    for _owner, _scope in scoped_functions:
+        for _decorator in _owner.decorator_list:
+            for _sub in ast.walk(_decorator):
+                _decorator_owners[id(_sub)] = _owner
+
+    def _owner_profiled(owner: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+        for decorator in owner.decorator_list:
+            if isinstance(decorator, ast.Name) and decorator.id in ("FUZZ", "FILE_FUZZ"):
+                return True
+            if _resolve(decorator, bindings, str_env) in (
+                "sanctioned.fuzz",
+                "conventions.property_settings",
+            ):
+                return True
+            if "profile" in _call_factory_kinds(decorator):
+                return True
+        return False
+
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call) or id(node) in decorator_ids:
             continue
@@ -4402,11 +4749,15 @@ def _hypothesis_census(
             continue
         given += 1
         inner = node.args[0] if node.args else None
-        profiled = inner is not None and (
-            _resolve(inner, bindings, str_env) == "sanctioned.fuzz"
-            or (
-                isinstance(inner, ast.Call)
-                and _resolve(inner, bindings, str_env) == "conventions.property_settings"
+        _owner = _decorator_owners.get(id(node))
+        profiled = (_owner is not None and _owner_profiled(_owner)) or (
+            inner is not None
+            and (
+                _resolve(inner, bindings, str_env) == "sanctioned.fuzz"
+                or (
+                    isinstance(inner, ast.Call)
+                    and _resolve(inner, bindings, str_env) == "conventions.property_settings"
+                )
             )
         )
         if not profiled:
@@ -5525,9 +5876,9 @@ class GlobConventionTests(unittest.TestCase):
         # Denominator re-derived for widened scope: 25 suite +
         # _mutation_gate glob + the two sanctioned-helper impls +
         # 14 wiring-pin census collections (cycles 308/315/322/328/330/332;
-        # keys counted with multiplicity) + the wave-28 diffgate
-        # mutant pyc glob.
-        self.assertEqual(sum(found.values()), 44)
+        # keys counted with multiplicity) + the wave-28/29 diffgate
+        # mutant pyc globs.
+        self.assertEqual(sum(found.values()), 45)
 
     def test_census_detects_direct_collection_plants(self) -> None:
         plants = {

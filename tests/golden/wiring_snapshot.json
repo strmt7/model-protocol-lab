@@ -628,6 +628,7 @@
    "count": 1,
    "coverage": 1,
    "data": 3,
+   "decoded": 1,
    "dest": 3,
    "diagnostics": 2,
    "diff": 1,
@@ -649,7 +650,7 @@
    "git_dirs": 1,
    "healthy": 1,
    "hidden": 1,
-   "home": 3,
+   "home": 5,
    "identity": 1,
    "index": 1,
    "installation": 1,
@@ -664,6 +665,7 @@
    "matches": 1,
    "missing": 1,
    "names": 1,
+   "normalised": 1,
    "origin": 1,
    "output": 2,
    "packages": 1,
@@ -691,6 +693,7 @@
    "run": 4,
    "run_id": 1,
    "runner": 1,
+   "saved": 1,
    "sbom": 1,
    "sbom_digest": 1,
    "scheme": 1,
@@ -700,12 +703,14 @@
    "scope_result": 2,
    "scrubbed_fragment": 1,
    "scrubbed_query": 1,
+   "segments": 1,
    "size": 1,
    "slashes": 1,
    "smoke": 1,
    "source": 2,
    "status": 4,
    "system_root": 1,
+   "tail": 1,
    "temporary": 1,
    "tests": 1,
    "token": 1,
@@ -719,7 +724,7 @@
    "work": 1,
    "workflow": 1
   },
-  "ast_sha256": "1526d7d1f8189edb2f63fc9187d5e03af663bf4fae906f929bc6efc4aeeecaad",
+  "ast_sha256": "91af02e6079855ee75ea2033d027b02a8369311264ca9ee8638e93ba112cbce0",
   "calls": [
    [
     "Path",
@@ -1192,6 +1197,10 @@
     "?"
    ],
    [
+    "main.startswith",
+    "//"
+   ],
+   [
     "matches[0].get",
     "conclusion"
    ],
@@ -1319,6 +1328,10 @@
    [
     "re.compile",
     "[0-9a-f]{40}"
+   ],
+   [
+    "re.split",
+    "[&;]"
    ],
    [
     "reason.partition",
@@ -1457,6 +1470,10 @@
     "tool"
    ],
    [
+    "segment.partition",
+    "="
+   ],
+   [
     "shutil.which",
     "git"
    ],
@@ -1470,19 +1487,27 @@
     "replace"
    ],
    [
-    "text.split",
-    "&"
+    "tail.split",
+    ";"
    ],
    [
     "value.partition",
     "#"
    ],
    [
+    "value.split",
+    "@"
+   ],
+   [
+    "value.startswith",
+    "//"
+   ],
+   [
     "{'success': 'pass', 'failure': 'fail'}.get",
     "missing"
    ]
   ],
-  "comments_sha256": "b3ef71d26bab39fbd34a7c08f9c701e5dced887ec9d7a9c841db28f5073d695f",
+  "comments_sha256": "5048b701164099ce055c04dcc71d8e31d37323dd570a6b59e9c2e37dea94c0a8",
   "ifexps": [
    "IfExp(test=Attribute(value=Name(id='diff', ctx=Load()), attr='passes', ctx=Load()), body=Constant(value='pass'), orelse=Constant(value='fail'))",
    "IfExp(test=Attribute(value=Name(id='diff', ctx=Load()), attr='total', ctx=Load()), body=BinOp(left=BinOp(left=Constant(value=100), op=Mult(), right=Attribute(value=Name(id='diff', ctx=Load()), attr='covered', ctx=Load())), op=Div(), right=Attribute(value=Name(id='diff', ctx=Load()), attr='total', ctx=Load())), orelse=Constant(value=None))",
@@ -1513,7 +1538,7 @@
    "cr": 0,
    "crlf": 0,
    "final_newline": true,
-   "lf": 1872
+   "lf": 2105
   },
   "mutations": [
    "display[display.index('-c') + 1]",
@@ -1527,7 +1552,9 @@
    "result['TMPDIR']",
    "result['USER']",
    "result['USERPROFILE']",
-   "result[key]"
+   "result[key]",
+   "tempfile.tempdir",
+   "tempfile.tempdir"
   ],
   "seqs": [
    [
@@ -1639,6 +1666,13 @@
    ],
    [
     [
+     "$index",
+     "$segment"
+    ],
+    1
+   ],
+   [
+    [
      "$k",
      "$path"
     ],
@@ -1743,7 +1777,7 @@
      "$prefix",
      "$rest"
     ],
-    2
+    3
    ],
    [
     [
@@ -1917,7 +1951,22 @@
      "TRANSFORMERS_",
      "UV_",
      "VAULT_",
-     "VLLM_"
+     "VLLM_",
+     "ANSIBLE_",
+     "COMPOSE_",
+     "GPG_",
+     "HELM_",
+     "LDAP",
+     "NEW_RELIC_",
+     "PKCS11_",
+     "SENTRY_",
+     "SSH_",
+     "SSL_",
+     "SVN_",
+     "SYSTEMD_",
+     "TF_",
+     "TWINE_",
+     "XDG_"
     ],
     1
    ],
@@ -1944,7 +1993,26 @@
      "SESSION",
      "SIGNING",
      "TOKEN",
-     "WEBHOOK"
+     "WEBHOOK",
+     "BIP39",
+     "CIPHER",
+     "ENTROPY",
+     "HMAC",
+     "IDENTITY",
+     "KEYFILE",
+     "NONCE",
+     "RECOVERY",
+     "SHADOW",
+     "TOTP",
+     "WALLET"
+    ],
+    1
+   ],
+   [
+    [
+     "TMPDIR",
+     "TEMP",
+     "TMP"
     ],
     1
    ],
@@ -1999,21 +2067,55 @@
      "_TENANT_ID",
      "_URI",
      "_URL",
-     "_VAULT"
+     "_VAULT",
+     "_2FA",
+     "_BACKUP_CODE",
+     "_BIP39",
+     "_CIPHER",
+     "_CRED",
+     "_CREDS",
+     "_DECRYPT",
+     "_DID",
+     "_ENTROPY",
+     "_HMAC",
+     "_IDENTITY",
+     "_IDENTITY_FILE",
+     "_INVITE",
+     "_KEYFILE",
+     "_MAC",
+     "_MFA",
+     "_NONCE",
+     "_OPTIONS",
+     "_PWD_FILE",
+     "_RECOVERY",
+     "_SHADOW",
+     "_TOTP",
+     "_WALLET",
+     "_XPUB",
+     "_XPRV"
     ],
     1
    ],
    [
     [
-     "access_token",
-     "api_key",
+     "accesskeyid",
+     "accesstoken",
      "apikey",
      "auth",
      "authorization",
+     "bearer",
+     "cookie",
      "credential",
-     "password",
+     "jwt",
+     "key",
+     "otp",
      "passwd",
+     "password",
+     "privatekey",
+     "pwd",
      "secret",
+     "session",
+     "sig",
      "signature",
      "token"
     ],
@@ -6847,6 +6949,13 @@
      "BLE001"
     ],
     "f0ea563bcce3ecc4"
+   ],
+   [
+    ":noqa",
+    [
+     "BLE001"
+    ],
+    "e9dc52bf3963abec"
    ],
    [
     ":noqa",
@@ -14588,6 +14697,130 @@
     "f31731b22b74d459"
    ]
   ],
+  "tests/test_wave29_diffgate.py": [
+   [
+    ":noqa",
+    [
+     "BH29",
+     "BLE001"
+    ],
+    "5a038db9b08fc6de"
+   ]
+  ],
+  "tests/test_wave29_egress.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "13038e4980a2edda"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "806b4e0f1216b05b"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "83865ad3f572e586"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "a32ce6a5096e3a86"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "b37fb61791ef5f54"
+   ],
+   [
+    ":noqa",
+    [
+     "S103"
+    ],
+    "740a53105c0a7e49"
+   ],
+   [
+    ":noqa",
+    [
+     "S108"
+    ],
+    "8cee9b3f19b06722"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "0fa45e1d12a2d93e"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "4520d3b2ff5cb066"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "4bcca68e31bb357d"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "ae5ee0090fb0e15e"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "e7865afb9149bade"
+   ],
+   [
+    "type-ignore",
+    [
+     "misc"
+    ],
+    "90ac2f547b3a4be8"
+   ],
+   [
+    "type-ignore",
+    [
+     "misc"
+    ],
+    "cbaa44d8ebc31e6d"
+   ],
+   [
+    "type-ignore",
+    [
+     "misc"
+    ],
+    "de93434b451da11d"
+   ],
+   [
+    "type-ignore",
+    [
+     "misc"
+    ],
+    "f31731b22b74d459"
+   ]
+  ],
   "tools/artifact_manifest.py": [
    [
     ":noqa",
@@ -14924,9 +15157,31 @@
    [
     ":noqa",
     [
+     "BH29",
+     "BLE001"
+    ],
+    "d985c2e7f7969d72"
+   ],
+   [
+    ":noqa",
+    [
      "E731"
     ],
     "b2c9ad3aad90a9c7"
+   ],
+   [
+    ":nosec",
+    [
+     "B404"
+    ],
+    "7d8752c4c7ea34c2"
+   ],
+   [
+    ":nosec",
+    [
+     "B603"
+    ],
+    "65fd8e7b98a2139c"
    ],
    [
     "type-ignore",
@@ -14958,6 +15213,13 @@
    ]
   ],
   "tools/findings_guard.py": [
+   [
+    ":nosec",
+    [
+     "B105"
+    ],
+    "046b398dd6fdfc77"
+   ],
    [
     ":nosec",
     [

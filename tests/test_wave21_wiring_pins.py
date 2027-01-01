@@ -3883,6 +3883,9 @@ def layer_a_violations(docs: dict[str, Any]) -> list[str]:
     if set(docs) != set(_TRIGGERS):
         violations.append(f"workflow set {sorted(set(docs) ^ set(_TRIGGERS))}")
     for name, doc in docs.items():
+        if isinstance(doc, _MalformedWorkflow):
+            violations.append(f"{name}: malformed workflow: {doc.detail}")
+            continue
         if not isinstance(doc, dict):
             violations.append(f"{name}: not a mapping")
             continue
@@ -4003,12 +4006,64 @@ def layer_a_violations(docs: dict[str, Any]) -> list[str]:
     return violations
 
 
+class _MalformedWorkflow:
+    """Sentinel for a workflow file that could not be loaded (BH29-20).
+
+    Carried in the docs mapping in place of the parsed document so
+    ``layer_a_violations`` names it; a YAML document cannot forge
+    this type, so no workflow content can masquerade as (or hide)
+    a load failure.
+    """
+
+    __slots__ = ("detail",)
+
+    def __init__(self, detail: str) -> None:
+        self.detail = detail
+
+    def __repr__(self) -> str:
+        return f"_MalformedWorkflow({self.detail!r})"
+
+
 def _load_docs(root: pathlib.Path) -> dict[str, Any]:
-    docs = {}
+    """Parsed workflow documents by filename; total, never raises.
+
+    BH29-20: malformed workflow bytes crashed this loader with a
+    raw ``yaml``/decode error (BH28-23 had made the raw layer
+    total over the same bytes; this was the unswept sibling).
+    Unreadable bytes, YAML syntax errors, strict-YAML problems
+    (duplicate keys -- which ``safe_load`` silently collapses --
+    anchors, aliases, merge keys, scalar spellings), and
+    non-mapping documents become ``_MalformedWorkflow`` sentinels
+    that ``layer_a_violations`` reports by name, and one bad file
+    never drops its siblings. Valid workflows parse exactly as
+    the previous ``safe_load`` did (strict problems are empty for
+    every reviewed workflow; the golden does not move).
+    """
+    docs: dict[str, Any] = {}
     wf_dir = root / ".github/workflows"
-    for path in sorted(wf_dir.iterdir()):
-        if path.is_file() and path.suffix.lower() in (".yml", ".yaml"):
-            docs[path.name] = yaml.safe_load(path.read_text(encoding="utf-8"))
+    try:
+        paths = sorted(wf_dir.iterdir())
+    except OSError as exc:
+        return {".github/workflows": _MalformedWorkflow(f"unreadable:{exc.__class__.__name__}")}
+    for path in paths:
+        if not (path.is_file() and path.suffix.lower() in (".yml", ".yaml")):
+            continue
+        try:
+            text = path.read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            docs[path.name] = _MalformedWorkflow(f"unreadable:{exc.__class__.__name__}")
+            continue
+        try:
+            doc, problems = _strict_yaml(text)
+        except (yaml.YAMLError, RecursionError) as exc:
+            docs[path.name] = _MalformedWorkflow(f"yaml-error:{exc.__class__.__name__}")
+            continue
+        if problems:
+            docs[path.name] = _MalformedWorkflow(", ".join(dict.fromkeys(problems)))
+        elif not isinstance(doc, dict):
+            docs[path.name] = _MalformedWorkflow(f"not a mapping:{type(doc).__name__}")
+        else:
+            docs[path.name] = doc
     return docs
 
 

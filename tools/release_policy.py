@@ -319,7 +319,15 @@ def _source_redirection_present(document: dict[str, object]) -> bool:
                     for member in members
                 ):
                     return True
-    return False
+    # BH29-9: unlike the other tools' placements, setuptools
+    # cmdclass/ext-modules execute under the enforced setuptools
+    # backend itself -- a cmdclass hook runs at build time and
+    # ext-modules builds native code -- so neither may read
+    # excluded while its sibling placements read unqualified.
+    setuptools = tool.get("setuptools", {})
+    return isinstance(setuptools, dict) and bool(
+        setuptools.get("cmdclass") or setuptools.get("ext-modules")
+    )
 
 
 def _native_dependency_scope(text: str | None) -> dict[str, str | None]:

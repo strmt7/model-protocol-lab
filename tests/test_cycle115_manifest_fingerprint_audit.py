@@ -178,7 +178,17 @@ class TestBackendSingleHash(unittest.TestCase):
             # captured during the single hash pass.
             verified = {names for names, _ in verify_calls}
             # BH23-21: tokenizer identity binds config/generation too.
-            self.assertIn(("tokenizer.json", "config.json", "generation_config.json"), verified)
+            # BH29-10: the fixture declares its tokenizer class,
+            # so tokenizer_config.json joins the bound identity.
+            self.assertIn(
+                (
+                    "tokenizer.json",
+                    "tokenizer_config.json",
+                    "config.json",
+                    "generation_config.json",
+                ),
+                verified,
+            )
             self.assertTrue(
                 any("model.safetensors" in names for names in verified),
                 f"model weights not re-verified: {verified}",
