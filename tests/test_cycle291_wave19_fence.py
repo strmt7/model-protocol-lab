@@ -40,6 +40,7 @@ import tempfile
 import unittest
 import warnings
 import zipfile
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -885,7 +886,9 @@ class DeepSourceBindingTests(unittest.TestCase):
                     "id": "r",
                     "commitOid": "a" * 40,
                     "status": "SUCCESS",
-                    "finishedAt": "2026-01-01T00:00:00Z",
+                    "finishedAt": (datetime.now(UTC) - timedelta(hours=1)).strftime(
+                        "%Y-%m-%dT%H:%M:%SZ"
+                    ),
                 },
                 "repository": {
                     "id": "i",

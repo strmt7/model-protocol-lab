@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 338, CI repair-forward — 2027-01-02)
+
+- Cycle 337's added branch tests moved the marker census and
+  wiring golden; both regenerated deliberately. The DeepSource
+  capture fixture's hardcoded 2026 finishedAt aged past the
+  capture max-age at the year boundary; the fixture now derives
+  a fresh timestamp, so the genuine-capture control cannot
+  expire by calendar.
+
 ### Fixed (cycle 337, wave-29 diff-coverage repair-forward — 2027-01-02)
 
 - CI's diff-coverage gate refused cycle 336's own diff
