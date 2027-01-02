@@ -2726,13 +2726,17 @@ class WiringTests(unittest.TestCase):
                 "PIP_CACHE_DIR": "/package-cache",
             },
         ):
-            env = scope._clean_env(Path("/work/tmp"))
-            install_env = scope._clean_env(Path("/work/tmp"), keep_egress_credentials=True)
+            # BH30-3: the fixed root must be creatable; a root
+            # under an unwritable parent now fails closed instead
+            # of returning an env pointing at a nonexistent HOME.
+            work = Path(tempfile.mkdtemp()) / "tmp"
+            env = scope._clean_env(work)
+            install_env = scope._clean_env(work, keep_egress_credentials=True)
         self.assertNotIn("PYTHONPATH", env)
         self.assertNotIn("PYTHONHOME", env)
         # TMPDIR carries the directory's own path string — platform
         # spelling, not a POSIX literal (RR-18 follow-up).
-        self.assertEqual(env["TMPDIR"], str(Path("/work/tmp")))
+        self.assertEqual(env["TMPDIR"], str(work))
         # The host's egress configuration is not checkout state: it
         # passes through, or the hashed installs cannot reach an index.
         self.assertEqual(env["https_proxy"], "http://proxy.invalid:3128")

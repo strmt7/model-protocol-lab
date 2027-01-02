@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 340, wave-30 CI repair-forward — 2027-01-02)
+
+- CI at cycle 339 failed all three Python legs on two shapes:
+  the deep-nesting pin asserted the RecursionError spelling,
+  but the explicit depth bound names it `nesting-too-deep`
+  whenever compose succeeds (host-limit dependent); the pin
+  accepts either named refusal. The sdist clean-env test built
+  its env under an unwritable `/work/tmp`; BH30-3's fail-closed
+  fixed root now refuses instead of returning an env pointing
+  at a nonexistent HOME, so the test uses a real temporary root.
+
 ### Fixed (cycle 339, wave-30 repairs — 2027-01-02)
 
 - Diff-coverage gate (BH30-1/2/5/6/7/8/9): the package-import prefilter is

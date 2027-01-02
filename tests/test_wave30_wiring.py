@@ -158,7 +158,10 @@ class LoaderTotalityTests(unittest.TestCase):
         deep = "a: " + "[" * 2000 + "]" * 2000 + "\n"
         doc, problems = _strict_yaml(deep)
         self.assertIsNone(doc)
-        self.assertTrue(any("RecursionError" in p for p in problems), problems)
+        self.assertTrue(
+            any("RecursionError" in p or "nesting-too-deep" in p for p in problems),
+            problems,
+        )
         with tempfile.TemporaryDirectory() as tmp:
             root = _minimal_root(pathlib.Path(tmp))
             self.assertEqual(layer_a_raw_violations(root), [], "green control")
@@ -167,7 +170,10 @@ class LoaderTotalityTests(unittest.TestCase):
                 encoding="utf-8",
             )
             violations = layer_a_raw_violations(root)  # must not raise
-            self.assertTrue(any("RecursionError" in v for v in violations), violations)
+            self.assertTrue(
+                any("RecursionError" in v or "nesting-too-deep" in v for v in violations),
+                violations,
+            )
             docs = _load_docs(root)
             self.assertTrue(any("malformed workflow" in v for v in layer_a_violations(docs)))
 
