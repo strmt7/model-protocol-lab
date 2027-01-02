@@ -91,7 +91,7 @@ def _count_tree(tree: str) -> tuple[dict[str, int], dict[str, dict[str, int]]]:
     totals = dict.fromkeys(PATTERNS, 0)
     per_file: dict[str, dict[str, int]] = {}
     base = ROOT / tree
-    for path in sorted(nonempty_rglob(base, "*.py")):
+    for path in sorted(nonempty_rglob(base, "*.py", "*.pyi", "*.pyw")):  # BH30-15
         if "__pycache__" in path.parts:
             continue
         # as_posix: the pinned census keys are POSIX paths, and the
@@ -226,7 +226,7 @@ class NosecFormTests(unittest.TestCase):
     def test_nosec_form_across_trees(self):
         for tree in ("model_protocol_lab", "tools", "tests"):
             base = ROOT / tree
-            for path in sorted(nonempty_rglob(base, "*.py")):
+            for path in sorted(nonempty_rglob(base, "*.py", "*.pyi", "*.pyw")):  # BH30-15
                 if "__pycache__" in path.parts:
                     continue
                 rel = path.relative_to(ROOT).as_posix()

@@ -606,6 +606,7 @@
    "_ISOLATED_HOME_CLEANUP_REGISTERED": 2,
    "_REDIRECT_NAMES": 1,
    "_SENSITIVE_QUERY_KEYS": 1,
+   "_SENSITIVE_QUERY_TOKENS": 1,
    "_SUITE_PROBE": 1,
    "after": 1,
    "args": 1,
@@ -628,7 +629,7 @@
    "count": 1,
    "coverage": 1,
    "data": 3,
-   "decoded": 1,
+   "decoded": 2,
    "dest": 3,
    "diagnostics": 2,
    "diff": 1,
@@ -644,7 +645,9 @@
    "excluded": 1,
    "expected": 3,
    "failure": 1,
+   "fd": 1,
    "findings": 1,
+   "flags": 1,
    "fuzz_job": 1,
    "git_bin": 1,
    "git_dirs": 1,
@@ -653,9 +656,11 @@
    "home": 5,
    "identity": 1,
    "index": 1,
+   "info": 3,
    "installation": 1,
    "isolated_tmp": 1,
    "jobs": 4,
+   "kept_segments": 1,
    "lanes": 1,
    "launch": 1,
    "leftovers": 1,
@@ -670,6 +675,7 @@
    "output": 2,
    "packages": 1,
    "param": 1,
+   "parent": 1,
    "parser": 1,
    "passed": 1,
    "path": 2,
@@ -701,8 +707,10 @@
    "scope_matches": 1,
    "scope_path": 1,
    "scope_result": 2,
+   "scrubbed": 2,
    "scrubbed_fragment": 1,
    "scrubbed_query": 1,
+   "segment": 2,
    "segments": 1,
    "size": 1,
    "slashes": 1,
@@ -714,6 +722,7 @@
    "temporary": 1,
    "tests": 1,
    "token": 1,
+   "tokens": 1,
    "totals": 1,
    "tree": 1,
    "unittest": 1,
@@ -724,7 +733,7 @@
    "work": 1,
    "workflow": 1
   },
-  "ast_sha256": "91af02e6079855ee75ea2033d027b02a8369311264ca9ee8638e93ba112cbce0",
+  "ast_sha256": "29e9244dd2d0448d940a009f9ffbc36c3d97309249396f5206a890c7411dc522",
   "calls": [
    [
     "Path",
@@ -926,9 +935,22 @@
     "codeql"
    ],
    [
+    "chunk.partition",
+    "="
+   ],
+   [
     "data.decode",
     "utf-8",
     "replace"
+   ],
+   [
+    "decoded.replace",
+    ";",
+    "&"
+   ],
+   [
+    "decoded.replace(';', '&').split",
+    "&"
    ],
    [
     "display.index",
@@ -937,6 +959,18 @@
    [
     "env.get",
     "PATH"
+   ],
+   [
+    "getattr",
+    "O_DIRECTORY"
+   ],
+   [
+    "getattr",
+    "O_NOFOLLOW"
+   ],
+   [
+    "hasattr",
+    "fchmod"
    ],
    [
     "installation.get",
@@ -1334,6 +1368,10 @@
     "[&;]"
    ],
    [
+    "re.split",
+    "[^a-z0-9]+"
+   ],
+   [
     "reason.partition",
     ":"
    ],
@@ -1344,6 +1382,10 @@
    [
     "release_policy.read_candidate_run",
     "fuzz.yml"
+   ],
+   [
+    "rest.startswith",
+    "//"
    ],
    [
     "result.pop",
@@ -1474,6 +1516,10 @@
     "="
    ],
    [
+    "segment.split",
+    "@"
+   ],
+   [
     "shutil.which",
     "git"
    ],
@@ -1495,6 +1541,14 @@
     "#"
    ],
    [
+    "value.partition",
+    ";"
+   ],
+   [
+    "value.split",
+    ";"
+   ],
+   [
     "value.split",
     "@"
    ],
@@ -1507,7 +1561,7 @@
     "missing"
    ]
   ],
-  "comments_sha256": "5048b701164099ce055c04dcc71d8e31d37323dd570a6b59e9c2e37dea94c0a8",
+  "comments_sha256": "d1f6300b1db9db7bd138eae077363cbc1edc998481ef9dbd955d32623df10b4c",
   "ifexps": [
    "IfExp(test=Attribute(value=Name(id='diff', ctx=Load()), attr='passes', ctx=Load()), body=Constant(value='pass'), orelse=Constant(value='fail'))",
    "IfExp(test=Attribute(value=Name(id='diff', ctx=Load()), attr='total', ctx=Load()), body=BinOp(left=BinOp(left=Constant(value=100), op=Mult(), right=Attribute(value=Name(id='diff', ctx=Load()), attr='covered', ctx=Load())), op=Div(), right=Attribute(value=Name(id='diff', ctx=Load()), attr='total', ctx=Load())), orelse=Constant(value=None))",
@@ -1529,6 +1583,7 @@
    "IfExp(test=Compare(left=Subscript(value=Name(id='result', ctx=Load()), slice=Constant(value='overall'), ctx=Load()), ops=[Eq()], comparators=[Constant(value='ready')]), body=Constant(value=0), orelse=Constant(value=1))",
    "IfExp(test=Name(id='configured', ctx=Load()), body=Call(func=Name(id='str', ctx=Load()), args=[Call(func=Attribute(value=Call(func=Name(id='Path', ctx=Load()), args=[Name(id='configured', ctx=Load())], keywords=[]), attr='absolute', ctx=Load()), args=[], keywords=[])], keywords=[]), orelse=Attribute(value=Name(id='sys', ctx=Load()), attr='executable', ctx=Load()))",
    "IfExp(test=Name(id='differences', ctx=Load()), body=Constant(value='missing'), orelse=Constant(value='pass'))",
+   "IfExp(test=Name(id='entry', ctx=Load()), body=Call(func=Name(id='_strip_url_userinfo', ctx=Load()), args=[Name(id='entry', ctx=Load())], keywords=[]), orelse=Name(id='entry', ctx=Load()))",
    "IfExp(test=Name(id='healthy', ctx=Load()), body=Constant(value='pass'), orelse=Constant(value='fail'))",
    "IfExp(test=Name(id='passed', ctx=Load()), body=Constant(value='pass'), orelse=Constant(value='fail'))",
    "IfExp(test=Name(id='ready', ctx=Load()), body=Constant(value='ready'), orelse=Constant(value='not-ready'))",
@@ -1538,7 +1593,7 @@
    "cr": 0,
    "crlf": 0,
    "final_newline": true,
-   "lf": 2105
+   "lf": 2302
   },
   "mutations": [
    "display[display.index('-c') + 1]",
@@ -1666,8 +1721,9 @@
    ],
    [
     [
-     "$index",
-     "$segment"
+     "$head",
+     "$_",
+     "$rest"
     ],
     1
    ],
@@ -1689,6 +1745,14 @@
     [
      "$key",
      "$cells"
+    ],
+    1
+   ],
+   [
+    [
+     "$key",
+     "$separator",
+     "$segment_value"
     ],
     1
    ],
@@ -1891,6 +1955,14 @@
    ],
    [
     [
+     ",",
+     " ",
+     "\t"
+    ],
+    1
+   ],
+   [
+    [
      "--version",
      "--self-test"
     ],
@@ -1953,7 +2025,27 @@
      "VAULT_",
      "VLLM_",
      "ANSIBLE_",
+     "BASH_FUNC_",
+     "BUILDKITE_",
+     "CLOUDSDK_",
      "COMPOSE_",
+     "DD_",
+     "GH_",
+     "GITHUB_",
+     "GITLAB_",
+     "GNOME_KEYRING",
+     "JENKINS_",
+     "JOURNALD_",
+     "KUBE",
+     "LANGSMITH_",
+     "LISTEN_",
+     "MLFLOW_",
+     "NOTIFY_",
+     "OTEL_",
+     "PKEXEC_",
+     "SUDO_",
+     "WANDB_",
+     "WATCHDOG_",
      "GPG_",
      "HELM_",
      "LDAP",
@@ -2092,32 +2184,50 @@
      "_TOTP",
      "_WALLET",
      "_XPUB",
-     "_XPRV"
+     "_XPRV",
+     "FLAGS",
+     "_WRAPPER",
+     "_HEADERS",
+     "_PROJECT",
+     "_ENTITY",
+     "_USERNAME",
+     "_USER_ID",
+     "_CONFIG_DIR",
+     "_CONFIG_PATH"
     ],
     1
    ],
    [
     [
+     "accesskey",
      "accesskeyid",
      "accesstoken",
+     "accountkey",
      "apikey",
      "auth",
      "authorization",
      "bearer",
+     "clientsecret",
      "cookie",
      "credential",
+     "csrf",
+     "encryptionkey",
      "jwt",
-     "key",
-     "otp",
+     "masterkey",
+     "nonce",
      "passwd",
      "password",
+     "private",
      "privatekey",
-     "pwd",
+     "refresh",
      "secret",
+     "secretkey",
      "session",
-     "sig",
      "signature",
-     "token"
+     "signingkey",
+     "storagekey",
+     "token",
+     "xsrf"
     ],
     1
    ],
@@ -2171,6 +2281,14 @@
     [
      "mypy",
      "model_protocol_lab"
+    ],
+    1
+   ],
+   [
+    [
+     "pass",
+     "pwd",
+     "sig"
     ],
     1
    ],
@@ -14804,6 +14922,20 @@
     [
      "misc"
     ],
+    "1ee9fb12b609c47e"
+   ],
+   [
+    "type-ignore",
+    [
+     "misc"
+    ],
+    "7cad42064d3a91aa"
+   ],
+   [
+    "type-ignore",
+    [
+     "misc"
+    ],
     "90ac2f547b3a4be8"
    ],
    [
@@ -14826,6 +14958,115 @@
      "misc"
     ],
     "f31731b22b74d459"
+   ]
+  ],
+  "tests/test_wave30_diffgate.py": [
+   [
+    "type-ignore",
+    [
+     "attr-defined"
+    ],
+    "e156e07ecda3ef75"
+   ]
+  ],
+  "tests/test_wave30_egress.py": [
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "13038e4980a2edda"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "83865ad3f572e586"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "a32ce6a5096e3a86"
+   ],
+   [
+    ":noqa",
+    [
+     "E402"
+    ],
+    "b37fb61791ef5f54"
+   ],
+   [
+    ":noqa",
+    [
+     "S103"
+    ],
+    "755ba0cc0088fa2c"
+   ],
+   [
+    ":noqa",
+    [
+     "S103"
+    ],
+    "c211ec283c82cdcb"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "4bcca68e31bb357d"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "ae5ee0090fb0e15e"
+   ],
+   [
+    "type-ignore",
+    [
+     "misc"
+    ],
+    "07981c8471e759ab"
+   ],
+   [
+    "type-ignore",
+    [
+     "misc"
+    ],
+    "1ee9fb12b609c47e"
+   ],
+   [
+    "type-ignore",
+    [
+     "misc"
+    ],
+    "38c77d8debb8a926"
+   ],
+   [
+    "type-ignore",
+    [
+     "misc"
+    ],
+    "7cad42064d3a91aa"
+   ],
+   [
+    "type-ignore",
+    [
+     "operator"
+    ],
+    "6039278e4e5817fa"
+   ],
+   [
+    "type-ignore",
+    [
+     "operator"
+    ],
+    "988ce261b60be025"
    ]
   ],
   "tools/artifact_manifest.py": [
@@ -15193,6 +15434,27 @@
    [
     "type-ignore",
     [
+     "arg-type"
+    ],
+    "41312fb09aed78a2"
+   ],
+   [
+    "type-ignore",
+    [
+     "arg-type"
+    ],
+    "675e0ae1e0bdb693"
+   ],
+   [
+    "type-ignore",
+    [
+     "attr-defined"
+    ],
+    "22a1160bf05ba480"
+   ],
+   [
+    "type-ignore",
+    [
      "index"
     ],
     "60b9b596edd77bac"
@@ -15221,11 +15483,39 @@
   ],
   "tools/findings_guard.py": [
    [
+    ":noqa",
+    [
+     "S108"
+    ],
+    "0bbcb67c507a4fe6"
+   ],
+   [
+    ":noqa",
+    [
+     "S108"
+    ],
+    "de68b0ff54554298"
+   ],
+   [
     ":nosec",
     [
      "B105"
     ],
     "046b398dd6fdfc77"
+   ],
+   [
+    ":nosec",
+    [
+     "B108"
+    ],
+    "08c7cf5de8707829"
+   ],
+   [
+    ":nosec",
+    [
+     "B108"
+    ],
+    "9970cf96ad5ea6a7"
    ],
    [
     ":nosec",

@@ -1692,16 +1692,20 @@ class LocalHFBackend:
             declared = declared_specials_from_docs(
                 _config_doc, _map_doc, _added_doc, tokenizer_doc=_tokenizer_doc
             )
-            # BH29-10: BH28-1's GPT2 undeclared-defaults refusal
-            # was doctor/render only, so this construction -- the
-            # measuring path behind CLI run/transfer, MCP
+            # BH29-10/BH30-4/16: BH28-1's GPT2 undeclared-defaults
+            # refusal was doctor/render only, so this construction
+            # -- the measuring path behind CLI run/transfer, MCP
             # local_hf, surface-noise, and verify --determinism --
             # still measured checkpoints serving loads with
             # <|endoftext|> registered as bos/eos/unk while the
-            # bare load here leaves the roles unset. Refuse the
-            # same shape at construction, with the same code
-            # (wrapped in the fixed initialization failure below,
-            # exactly as the BH25-17 mirror is).
+            # bare load here leaves the roles unset, and likewise
+            # checkpoints declaring a non-allowlist tokenizer class
+            # whose serving defaults diverge (or whose serving
+            # load fails) and falsy non-string classes serving
+            # TypeErrors on. Refuse those shapes at construction,
+            # with the same code (wrapped in the fixed
+            # initialization failure below, exactly as the BH25-17
+            # mirror is).
             from .render_worker import refuse_undeclared_gpt2_default_roles
 
             refuse_undeclared_gpt2_default_roles(_config_doc, declared, raw_config)

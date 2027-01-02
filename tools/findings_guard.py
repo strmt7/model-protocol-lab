@@ -374,8 +374,43 @@ def deepsource_status(
     try:
         isolated = Path(tempfile.mkdtemp(prefix="mpl-findings-home-", dir=output_root))
     except OSError:
-        isolated = Path(tempfile.mkdtemp(prefix="mpl-findings-home-"))
-    (isolated / "tmp").mkdir(exist_ok=True)
+        # BH30-18: the fallback never lands under ambient
+        # TMPDIR/TEMP/TMP (BH29-15 never reached this builder):
+        # name the system temp root explicitly, scrubbing the
+        # ambient spellings around the call for the case where
+        # even that root is unusable, and fail closed ("error")
+        # rather than inherit the ambient placement.
+        system_temp = None
+        if os.name == "nt":
+            system_root = os.environ.get("SYSTEMROOT", "")
+            candidate = os.path.join(system_root, "Temp") if system_root else ""
+            system_temp = candidate if candidate and os.path.isdir(candidate) else None
+        elif os.path.isdir("/tmp"):  # noqa: S108 # nosec B108 -- explicit system temp, ambient TMPDIR refused
+            system_temp = "/tmp"  # noqa: S108 # nosec B108 -- see above
+        try:
+            if system_temp is not None:
+                isolated = Path(tempfile.mkdtemp(prefix="mpl-findings-home-", dir=system_temp))
+            else:
+                saved = {
+                    name: os.environ.pop(name)
+                    for name in ("TMPDIR", "TEMP", "TMP")
+                    if name in os.environ
+                }
+                tempfile.tempdir = None
+                try:
+                    isolated = Path(tempfile.mkdtemp(prefix="mpl-findings-home-"))
+                finally:
+                    os.environ.update(saved)
+                    tempfile.tempdir = None
+        except OSError:
+            return "error", None
+    # BH30-18: tmp is 0700 like every scrub-copy tmp, not the
+    # umask-wide 0755 a bare mkdir left.
+    (isolated / "tmp").mkdir(mode=0o700, exist_ok=True)
+    if (isolated / "tmp").is_symlink() or not (isolated / "tmp").is_dir():
+        shutil.rmtree(isolated, ignore_errors=True)
+        return "error", None
+    os.chmod(isolated / "tmp", 0o700)
     child_env["TMPDIR"] = str(isolated / "tmp")
     child_env["TEMP"] = child_env["TMPDIR"]
     child_env["TMP"] = child_env["TMPDIR"]

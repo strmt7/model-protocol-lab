@@ -6,6 +6,91 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (cycle 339, wave-30 repairs — 2027-01-02)
+
+- Diff-coverage gate (BH30-1/2/5/6/7/8/9): the package-import prefilter is
+  now a sound substring/relative-import check (multi-import and
+  line-continuation spellings resolve); truncated re-export cache entries
+  are marked and never reused by shallower callers; decidable dynamic/alias
+  cross-file calls (`getattr`/`__dict__`/`vars` extraction, exactly-once
+  alias/dispatch/instance, literal `eval`, `sys.modules`, `attrgetter`) and
+  dynamic constant consumers (local-literal `getattr` name, `__dict__.get`,
+  readonly literal `eval`, `attrgetter`/`itemgetter`, `sys.modules`)
+  resolve like plain reads; literal descriptors and wide sibling-argument
+  fingerprints are hash-bounded instead of dropped (sibling shapes computed
+  once per call node, fingerprint volume linear in references); the literal
+  fixpoint is a dependency worklist with no round cap. Stated bounds
+  (computed names, multiply-bound aliases, depth-32 re-export, NFKC-variant
+  package spellings, hash collisions) are pinned in
+  `tests/test_wave30_diffgate.py` with named mutant kills.
+- Specials (BH30-4/16): `LocalHFBackend` construction now allowlist-gates
+  the effective declared `tokenizer_class` (tokenizer_config, then
+  config.json) against doctor's allowlist plus the conditional GPT2 names,
+  so checkpoints declaring GPTNeoX/Qwen2/Bert/etc. — whose serving defaults
+  diverge from the bare load or whose serving load fails — refuse at
+  construction on every measuring path instead of measuring a tokenizer
+  serving never produces; a falsy non-string `tokenizer_class`
+  (0/false/[]/{}/0.0) likewise fails closed instead of slipping the
+  empty-string branch while serving TypeErrors. Declared-allowlist,
+  all-declared GPT2, empty-string, and no-class llama checkpoints are
+  unaffected.
+
+- Fixed wrapper HOME/TMPDIR roots (ccc, crawl, local_ci, sdist,
+  release, artifact-manifest wheel) refuse a pre-planted symlink,
+  dangling link, or file fail-closed instead of following it to
+  the operator home and chmodding the target; normal roots stay
+  stable and 0700.
+- The egress drift-guard census now covers builder bindings in
+  every form, inline environ copies in every scope, fuzz/docs/
+  .github/scripts/root/.pyi/extensionless locations, and spawn
+  sites: an inheriting spawner (no env=, env=None, os.system)
+  fails the census instead of landing green.
+- Credential ring round 2: BASH_FUNC_* code import, systemd
+  spoof siblings, toolchain execution names, OTEL/DD/GitHub
+  carriers and identity variables strip from child envs
+  (79/156 probe names retained → the 6 benign kept names).
+- Proxy/index/NO_PROXY userinfo scrubbing covers sensitive-key
+  token forms (pass, *_key, x-sig, csrf, nonce, pin, sas, …),
+  matrix-parameter nested userinfo, list-valued entries, and
+  encoded-separator smuggling.
+- findings_guard's isolated-HOME fallback never lands under
+  ambient TMPDIR and its tmp dir is 0700 like every other
+  scrub-copy tmp.
+
+- Wiring census: a package `.pyi` stub (preferred by mypy over its
+  sibling `.py`) or `.pyw` file evaded every wiring layer and both
+  marker censuses; both shapes now refuse in the raw layer at any
+  depth and enter both marker censuses. Nested `.github/` trees and
+  Windows ADS spellings (`ruff.toml:evil`) refuse likewise. The
+  wiring golden and marker census do not move.
+- Wiring totality: huge-int scalars, deep nesting, and non-UTF-8
+  lock/pyproject bytes are named violations instead of raw
+  `ValueError`/`RecursionError`/`UnicodeDecodeError` crashes;
+  mixed-type mapping keys render instead of crashing Layer A; the
+  strict duplicate-key pass compares constructed Python keys, so
+  `on:` + `1:` and `true`/`1` collapses are named.
+- Anchor refusal now precedes expansion (billion-laughs workflows
+  refuse in milliseconds, never construct), alias-shared nodes are
+  walked once, and oversize YAML refuses by name before parsing.
+
+- Discrimination census: profile-mutator extraction through
+  set/frozenset/tuple/setdefault/append-pop/deque/reversed/
+  itemgetter/conditional/boolop/lambda/generator/star/
+  enumerate/zip/min selector homes is refused at the extraction
+  node (helper-argument carriage remains the pinned residual,
+  widened to its measured extent including `given` and applied
+  `given`); set-pop, comprehension-applied, property,
+  descriptor and itemgetter given factories now count in the
+  given denominator and are judged by the shared profile.
+- Native-dependency fence: `[[tool.uv.dependency-metadata]]`
+  reads `unqualified` (it injects its `requires-dist` into uv
+  resolution under an innocent declared name) and the wiring
+  raw census refuses the table, so a golden regen cannot bless
+  it. Setuptools `package-data`/`data-files` (prebuilt native
+  code shipped in the wheel) and the
+  `setuptools.finalize_distribution_options` entry point likewise
+  read `unqualified` instead of `excluded`.
+
 ### Fixed (cycle 338, CI repair-forward — 2027-01-02)
 
 - Cycle 337's added branch tests moved the marker census and

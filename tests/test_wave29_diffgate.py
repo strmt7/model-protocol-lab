@@ -520,8 +520,9 @@ class Wave29DiffGateTests(unittest.TestCase):
                     "2-bound-getattr-computed",
                     true_flag,
                     false_flag,
-                    "from model_protocol_lab import constants\n"
-                    "name = 'FL' + 'AG'\nif getattr(constants, name):\n" + _EVIL20,
+                    "from model_protocol_lab import constants\nimport os\n"
+                    "name = os.environ.get('K', 'FLAG')\n"
+                    "if getattr(constants, name):\n" + _EVIL20,
                 ),
             ]
         )
@@ -838,10 +839,13 @@ class Wave29DiffGateTests(unittest.TestCase):
             ),
             (
                 "cache-deps-validation-off",
-                "        if depth + height <= _REEXPORT_MAX_DEPTH and all(\n"
-                "            read_module(module) == found for module, found in cached_deps\n"
+                "        if (\n"
+                "            not truncated\n"
+                "            and depth + height <= _REEXPORT_MAX_DEPTH\n"
+                "            and all(read_module(module) == found "
+                "for module, found in cached_deps)\n"
                 "        ):",
-                "        if depth + height <= _REEXPORT_MAX_DEPTH:",
+                "        if not truncated and depth + height <= _REEXPORT_MAX_DEPTH:",
                 "test_bh29_4_cache_soundness",
             ),
             (

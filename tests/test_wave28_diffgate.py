@@ -811,8 +811,8 @@ class Wave28DiffGateTests(unittest.TestCase):
         mutants = [
             (
                 "attr-literal-resolution-off",
-                "        for key, (value, _line, _priority) in effective_attr.items():",
-                "        for key, (value, _line, _priority) in {}.items():",
+                "    for key, (value, _line, _priority) in effective_attr.items():",
+                "    for key, (value, _line, _priority) in {}.items():",
                 "test_bh28_2_literal_binding_homes",
             ),
             (

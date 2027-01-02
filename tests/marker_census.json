@@ -3021,7 +3021,33 @@
         "nosec": 0,
         "pragma_no_cover": 0,
         "skipcq": 0,
-        "type_ignore": 10
+        "type_ignore": 12
+      },
+      "tests/test_wave30_diffgate.py": {
+        "file_noqa_flake8": 0,
+        "file_noqa_flake8_coded": 0,
+        "file_noqa_ruff": 0,
+        "file_noqa_ruff_coded": 0,
+        "mypy_disable_error_code": 0,
+        "mypy_ignore_errors": 0,
+        "noqa": 0,
+        "nosec": 0,
+        "pragma_no_cover": 0,
+        "skipcq": 0,
+        "type_ignore": 1
+      },
+      "tests/test_wave30_egress.py": {
+        "file_noqa_flake8": 0,
+        "file_noqa_flake8_coded": 0,
+        "file_noqa_ruff": 0,
+        "file_noqa_ruff_coded": 0,
+        "mypy_disable_error_code": 0,
+        "mypy_ignore_errors": 0,
+        "noqa": 6,
+        "nosec": 0,
+        "pragma_no_cover": 0,
+        "skipcq": 0,
+        "type_ignore": 8
       }
     },
     "tools": {
@@ -3101,7 +3127,7 @@
         "nosec": 2,
         "pragma_no_cover": 0,
         "skipcq": 0,
-        "type_ignore": 4
+        "type_ignore": 7
       },
       "tools/findings_guard.py": {
         "file_noqa_flake8": 0,
@@ -3110,8 +3136,8 @@
         "file_noqa_ruff_coded": 0,
         "mypy_disable_error_code": 0,
         "mypy_ignore_errors": 0,
-        "noqa": 0,
-        "nosec": 2,
+        "noqa": 2,
+        "nosec": 4,
         "pragma_no_cover": 0,
         "skipcq": 0,
         "type_ignore": 0
@@ -3243,11 +3269,11 @@
       "file_noqa_ruff_coded": 0,
       "mypy_disable_error_code": 0,
       "mypy_ignore_errors": 0,
-      "noqa": 488,
+      "noqa": 494,
       "nosec": 4,
       "pragma_no_cover": 14,
       "skipcq": 0,
-      "type_ignore": 471
+      "type_ignore": 482
     },
     "tools": {
       "file_noqa_flake8": 0,
@@ -3256,11 +3282,11 @@
       "file_noqa_ruff_coded": 0,
       "mypy_disable_error_code": 0,
       "mypy_ignore_errors": 0,
-      "noqa": 21,
-      "nosec": 60,
+      "noqa": 23,
+      "nosec": 62,
       "pragma_no_cover": 0,
       "skipcq": 0,
-      "type_ignore": 5
+      "type_ignore": 8
     }
   }
 }

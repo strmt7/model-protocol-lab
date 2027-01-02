@@ -1126,6 +1126,14 @@ def _is_config_name(name: str) -> bool:
     config shapes by pattern, not only by exact name.
     """
     lowered = name.rstrip(" .").lower()
+    # BH30-24: Windows ADS spelling -- ``ruff.toml:evil`` is the
+    # ``ruff.toml`` file plus a stream on NTFS, so the base before
+    # the colon decides config-ness (the raw layer refuses every
+    # colon name outright; this binds the shape in Layer B too).
+    if ":" in lowered:
+        base = lowered.split(":", 1)[0].rstrip(" .")
+        if base in _ADS_BASE_NAMES or base.endswith(".mdc"):
+            return True
     return (
         lowered in _CONFIG_NAMES_LOWER
         or _is_env_name(name)
@@ -1516,6 +1524,12 @@ _CONFIG_NAMES |= {
     "hooks.json",  # agent hook definitions
 }
 _CONFIG_NAMES_LOWER = {name.lower() for name in _CONFIG_NAMES}
+# BH30-24: basenames whose ADS spelling is still that config file.
+_ADS_BASE_NAMES = (
+    _CONFIG_NAMES_LOWER
+    | {pathlib.PurePosixPath(name).name.lower() for name in _CONFIG_ALLOW}
+    | {"pyproject.toml", "pylock.toml", "requirements-docs.txt"}
+)
 
 
 def _is_config_path(parts: tuple[str, ...]) -> bool:
@@ -1573,6 +1587,13 @@ def _is_config_path(parts: tuple[str, ...]) -> bool:
     if len(lowered) >= 3 and lowered[-3] == ".kiro" and lowered[-2] == "steering":
         return True
     if len(lowered) >= 2 and lowered[-2] == ".clinerules":
+        return True
+    # BH30-24: a nested .github tree (examples/.github/workflows/)
+    # is the same census shape as nested .gitea/.forgejo -- inert
+    # on GitHub today, refused for consistency so a future reader
+    # of nested trees cannot inherit an uncensused surface. The
+    # root .github is censused by its own allowlists, not here.
+    if ".github" in lowered[1:-1]:
         return True
     return (
         len(lowered) >= 3 and lowered[-3] in (".gitea", ".forgejo") and lowered[-2] == "workflows"
@@ -1672,7 +1693,10 @@ def _scalar_spelling_problems(text: str) -> list[str]:
         pass  # _strict_yaml reports the parse error itself
     try:
         node = yaml.compose(text)
-    except yaml.YAMLError:
+    except (yaml.YAMLError, RecursionError, ValueError) as exc:
+        # BH30-23: deep nesting raises RecursionError out of
+        # compose, not a YAMLError; name it, never raise.
+        problems.append(f"yaml-error:{exc.__class__.__name__}")
         return problems
 
     def check_scalar(n: nodes.ScalarNode, *, is_key: bool, top: bool) -> None:
@@ -1694,21 +1718,28 @@ def _scalar_spelling_problems(text: str) -> list[str]:
         elif tag == "null" and n.value not in ("", "null"):
             problems.append(f"null-spelling:{n.value}")
 
-    def walk(n: Any, *, top: bool = False) -> None:
+    # Iterative with a visited set (BH30-22/23): recursion crashed
+    # on deep nesting, and alias-shared nodes (compose returns the
+    # anchored node object itself) would re-walk exponentially.
+    seen: set[int] = set()
+    stack: list[tuple[Any, bool]] = [(node, True)]
+    while stack:
+        n, top = stack.pop()
+        if isinstance(n, nodes.ScalarNode):
+            check_scalar(n, is_key=False, top=False)
+            continue
+        if n is None or id(n) in seen:
+            continue
+        seen.add(id(n))
         if isinstance(n, nodes.MappingNode):
             for key, value in n.value:
                 if isinstance(key, nodes.ScalarNode):
                     check_scalar(key, is_key=True, top=top)
                 else:
-                    walk(key)
-                walk(value)
+                    stack.append((key, False))
+                stack.append((value, False))
         elif isinstance(n, nodes.SequenceNode):
-            for item in n.value:
-                walk(item)
-        elif isinstance(n, nodes.ScalarNode):
-            check_scalar(n, is_key=False, top=False)
-
-    walk(node, top=True)
+            stack.extend((item, False) for item in n.value)
     return problems
 
 
@@ -2484,7 +2515,9 @@ def _entry_points_match(root: pathlib.Path, path: pathlib.Path) -> bool:
         with (root / "pyproject.toml").open("rb") as handle:
             declared = tomllib.load(handle).get("project", {}).get("scripts", {})
         text = path.read_text(encoding="utf-8", errors="replace")
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        # BH30-23: tomllib surfaces non-UTF-8 as UnicodeDecodeError,
+        # which is not a TOMLDecodeError.
         return False
     if not isinstance(declared, dict):
         return False
@@ -2773,7 +2806,7 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
         try:
             text = path.read_bytes().decode("utf-8")
             keys = _raw_top_keys(text)
-        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        except (OSError, UnicodeDecodeError, yaml.YAMLError, RecursionError, ValueError) as exc:
             violations.append(f"{path.name}: unreadable:{exc.__class__.__name__}")
             continue
         spellings = [k[0] for k in keys]
@@ -2815,11 +2848,29 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
     # packages' IMPORT names (BH24-8), read from every lock incl.
     # requirements-docs.txt. An unmapped pin fails closed.
     lock_names: set[str] = set()
+    # BH30-23: a non-UTF-8 lock crashed every read site below with
+    # raw UnicodeDecodeError. Read each lock once through here:
+    # unreadable bytes are one named violation, never a raise, and
+    # the remaining censuses still run on the readable locks.
+    _lock_texts: dict[pathlib.Path, str | None] = {}
+
+    def _lock_text(lock: pathlib.Path) -> str | None:
+        if lock not in _lock_texts:
+            try:
+                _lock_texts[lock] = lock.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as exc:
+                violations.append(f"{lock.name}: unreadable:{exc.__class__.__name__}")
+                _lock_texts[lock] = None
+        return _lock_texts[lock]
+
     stem_locks = list(nonempty_glob(root / "tools/requirements", "*.txt"))
     if (root / "requirements-docs.txt").is_file():
         stem_locks.append(root / "requirements-docs.txt")
     for lock in stem_locks:
-        for pin in _lock_pins(lock.read_text(encoding="utf-8")):
+        lock_text = _lock_text(lock)
+        if lock_text is None:
+            continue
+        for pin in _lock_pins(lock_text):
             lock_names.add(pin[0].lower())
             if _normalise_dist(pin[0]) not in _DIST_IMPORT_STEMS:
                 violations.append(f"lock pin without import-name mapping: {pin[0]} ({lock.name})")
@@ -2834,7 +2885,7 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
         try:
             with pyproject_path.open("rb") as handle:
                 pyproject = tomllib.load(handle)
-        except (OSError, tomllib.TOMLDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
             violations.append(f"pyproject.toml: unparsable:{exc.__class__.__name__}")
             pyproject = {}
         project = pyproject.get("project", {})
@@ -2928,6 +2979,12 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
             "build-constraint-dependencies",
             "exclude-dependencies",
             "sources",
+            # BH30-14: dependency-metadata overrides another
+            # distribution's metadata and injects its
+            # requires-dist into uv resolution; unscanned, a
+            # golden regen could bless the blocked pin under
+            # an innocent declared name.
+            "dependency-metadata",
             "index",
             "pip",
             "workspace",
@@ -2959,7 +3016,7 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
         try:
             with pylock_path.open("rb") as handle:
                 pylock = tomllib.load(handle)
-        except (OSError, tomllib.TOMLDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
             violations.append(f"pylock.toml: unparsable:{exc.__class__.__name__}")
             pylock = {}
         for package in pylock.get("packages", []):
@@ -3026,7 +3083,8 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
             if not residue_dir and dir_stem in shadowable:
                 violations.append(f"shadow package: {rel_posix}/")
             elif not residue_dir and (
-                _is_config_name(path.name)
+                ":" in path.name
+                or _is_config_name(path.name)
                 or _is_importable_name(path.name)
                 # BH26-18/33: script/secret/archive dir spellings
                 # refuse like exec ones (evil.js/, evil.pem/).
@@ -3075,7 +3133,9 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
                 violations.append(f"skip-dir plant: {rel_posix}")
                 continue
             if not (cache_residue or js_residue or bytecode_residue or entry_points_residue) and (
-                _is_config_name(name)
+                ":" in name
+                or normalised.lower().endswith((".pyi", ".pyw"))
+                or _is_config_name(name)
                 or _is_config_path(parts)
                 or normalised.lower().endswith(".pth")
                 or (_is_importable_name(name) and _importable_stem(name) in shadowable)
@@ -3085,6 +3145,21 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
                 or parts[-2:-1] == (".bin",)
             ):
                 violations.append(f"skip-dir plant: {rel_posix}")
+            continue
+        # BH30-24: a colon in a filename is a Windows ADS spelling
+        # (``ruff.toml:evil`` materialises as a stream on the base
+        # file); the tracked tree carries none, at any depth.
+        if ":" in name:
+            violations.append(f"ads plant: {rel_posix}")
+            continue
+        # BH30-15: a .pyi stub is preferred by mypy over its sibling
+        # .py and a .pyw is importable Python, yet neither entered
+        # any census (all scanned *.py only). The reviewed tree
+        # carries neither; presence refuses golden-independently,
+        # and both marker censuses count them as the second layer.
+        if normalised.lower().endswith((".pyi", ".pyw")):
+            kind = "stub" if normalised.lower().endswith(".pyi") else "pyw"
+            violations.append(f"{kind} plant: {rel_posix}")
             continue
         if normalised.lower().endswith(".pth"):
             violations.append(f"pth plant: {rel_posix}")
@@ -3449,7 +3524,9 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
         if (root / "requirements-docs.txt").is_file():
             lock_paths.append(root / "requirements-docs.txt")
         for lock in lock_paths:
-            text = lock.read_text(encoding="utf-8")
+            text = _lock_text(lock)
+            if text is None:
+                continue
             usage = _lock_usage.get(lock.name)
             lock_cells = (
                 cells
@@ -3492,7 +3569,9 @@ def layer_a_raw_violations(root: pathlib.Path) -> list[str]:
     # BH25-35: the unparsed-line refusal is unconditional -- it
     # must not depend on packaging being importable.
     for lock in stem_locks:
-        text = lock.read_text(encoding="utf-8")
+        text = _lock_text(lock)
+        if text is None:
+            continue
         # Any non-comment, non-hash line the pin census cannot
         # parse is a pip-visible shape this layer cannot see
         # (options, URL/direct references, editable installs):
@@ -3519,33 +3598,79 @@ def _canon(obj: Any) -> Any:
     return obj
 
 
+_YAML_MAX_CHARS = 262_144
+
+
 def _strict_yaml(text: str) -> tuple[Any, list[str]]:
-    """Parse rejecting duplicate keys, anchors, aliases, merge keys."""
+    """Parse rejecting duplicate keys, anchors, aliases, merge keys.
+
+    Total, never raises (BH30-19/22/23): oversize text, huge-int
+    scalars (CPython's int-conversion limit raises ``ValueError``
+    inside construction), deep nesting (``RecursionError``), and
+    YAML syntax errors are named problems. Any problem returns
+    before construction, so refused anchors/aliases are never
+    expanded (billion laughs) and a duplicate-collapsed document
+    is never handed to a caller as if it were the reviewed one.
+    """
+    if len(text) > _YAML_MAX_CHARS:
+        # BH30-22: no size cap meant a 20 MB comment workflow cost
+        # ~51 s across the parse passes. The largest reviewed
+        # document is ~12 KB; 256 Ki chars is >20x headroom.
+        return None, [f"oversize:{len(text)}"]
     problems: list[str] = []
     try:
         node = yaml.compose(text)
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, RecursionError, ValueError) as exc:
         return None, [f"yaml-error:{exc.__class__.__name__}"]
 
-    def walk(n: Any) -> None:
-        if n is None:
-            return
+    # BH30-21: duplicate identity is the constructed Python key --
+    # ``on:``/``true``/``1``/``1.0`` and ``false``/``0`` are one
+    # dict key after construction, however distinct their resolved
+    # (tag, value) ids look. Unconstructible scalars (huge ints,
+    # unknown tags) fall back to their resolved id; construction
+    # of the document itself names those shapes below.
+    loader = yaml.SafeLoader("")
+
+    def key_identity(key: Any) -> Any:
+        try:
+            value = loader.construct_object(key)
+            hash(value)
+        except (yaml.YAMLError, RecursionError, TypeError, ValueError):
+            return ("unconstructible", repr(_resolved_key_id(key)))
+        return value
+
+    # Iterative with a visited set: recursion crashed on deep
+    # nesting (BH30-23) and alias-shared container nodes would
+    # re-walk exponentially before construction even starts
+    # (BH30-22; compose returns the anchored node object itself).
+    seen: set[int] = set()
+    # Explicit depth bound: relying on RecursionError made the
+    # verdict depend on the host recursion limit, which other
+    # tests raise -- deep nesting then constructed silently.
+    stack: list[Any] = [(node, 0)]
+    while stack:
+        n, depth = stack.pop()
+        if depth > 100:
+            problems.append("nesting-too-deep")
+            continue
+        if n is None or isinstance(n, nodes.ScalarNode) or id(n) in seen:
+            continue
+        seen.add(id(n))
         if isinstance(n, nodes.MappingNode):
-            keys = []
+            seen_keys: dict[Any, bool] = {}
             for key, value in n.value:
                 if isinstance(key, nodes.ScalarNode):
                     if key.value == "<<":
                         problems.append("merge-key")
-                    keys.append(repr(_resolved_key_id(key)))
-                walk(key)
-                walk(value)
-            dup = [k for k, c in collections.Counter(keys).items() if c > 1]
-            problems.extend(f"duplicate-key:{k}" for k in dup)
+                    identity = key_identity(key)
+                    if identity in seen_keys:
+                        problems.append(f"duplicate-key:{_resolved_key_id(key)!r}")
+                    else:
+                        seen_keys[identity] = True
+                stack.append((key, depth + 1))
+                stack.append((value, depth + 1))
         elif isinstance(n, nodes.SequenceNode):
-            for item in n.value:
-                walk(item)
-
-    walk(node)
+            stack.extend((child, depth + 1) for child in n.value)
     # compose() drops anchors; the tokenizer does not.
     try:
         for tok in yaml.scan(text):
@@ -3553,14 +3678,20 @@ def _strict_yaml(text: str) -> tuple[Any, list[str]]:
                 problems.append(f"anchor:{tok.value}")
             elif isinstance(tok, yaml.tokens.AliasToken):
                 problems.append(f"alias:{tok.value}")
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, RecursionError, ValueError) as exc:
         problems.append(f"yaml-scan-error:{exc.__class__.__name__}")
     problems.extend(_scalar_spelling_problems(text))
+    if problems:
+        # BH30-22: refusal precedes expansion -- never construct a
+        # document the strict pass has already refused.
+        return None, list(dict.fromkeys(problems))
     try:
         doc = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
-        return None, problems + [f"yaml-error:{exc.__class__.__name__}"]
-    return doc, problems
+    except (yaml.YAMLError, RecursionError, ValueError) as exc:
+        # BH30-19: a >4300-digit int scalar raises ValueError here,
+        # not a YAMLError.
+        return None, [f"yaml-error:{exc.__class__.__name__}"]
+    return doc, []
 
 
 def _comments(text: str) -> dict[str, int]:
@@ -3821,7 +3952,8 @@ def snapshot(root: pathlib.Path) -> dict[str, Any]:
     snap["local_ci_argv"] = _argv_census((root / "tools/local_ci.py").read_bytes().decode("utf-8"))
     markers: dict[str, list[list[Any]]] = {}
     for tree_name in ("model_protocol_lab", "tools", "tests", "examples", "fuzz"):
-        for path in nonempty_rglob(root / tree_name, "*.py"):
+        # BH30-15: stubs/.pyw carry markers too; census them.
+        for path in nonempty_rglob(root / tree_name, "*.py", "*.pyi", "*.pyw"):
             if _SKIP_DIRS & set(path.relative_to(root).parts):
                 continue
             found = _markers(path.read_text(encoding="utf-8", errors="replace"))
@@ -3912,7 +4044,7 @@ def layer_a_violations(docs: dict[str, Any]) -> list[str]:
             continue
         expected_jobs = {key.split(":", 1)[1] for key in _JOBMETA if key.startswith(name + ":")}
         if set(jobs) != expected_jobs:
-            violations.append(f"{name}: job set {sorted(set(jobs) ^ expected_jobs)}")
+            violations.append(f"{name}: job set {sorted(set(jobs) ^ expected_jobs, key=repr)}")
         for jname, job in jobs.items():
             where = f"{name}:{jname}"
             if not isinstance(job, dict):
@@ -3932,7 +4064,7 @@ def layer_a_violations(docs: dict[str, Any]) -> list[str]:
                 "env",
                 "if",
             }:
-                violations.append(f"{where}: job keys {sorted(set(job))}")
+                violations.append(f"{where}: job keys {sorted(set(job), key=repr)}")
             if job.get("name") != _JOB_NAMES.get(where):
                 violations.append(f"{where}: job name")
             meta = {k: _canon(job.get(k)) for k in _JOBMETA.get(where, {})}
@@ -3971,19 +4103,28 @@ def layer_a_violations(docs: dict[str, Any]) -> list[str]:
                     "shell",
                     "continue-on-error",
                 }:
-                    violations.append(f"{where}:{sname}: step keys {sorted(set(step))}")
+                    violations.append(f"{where}:{sname}: step keys {sorted(set(step), key=repr)}")
                 if "id" in step and [name, jname, sname, step["id"]] not in _STEP_IDS:
                     violations.append(f"{where}:{sname}: step id")
                 if "with" in step:
                     action = str(step.get("uses", "")).split("@")[0]
                     with_map = step["with"] if isinstance(step["with"], dict) else {}
-                    if sorted(with_map) != _WITH_KEYS.get(action) and not set(with_map) <= set(
-                        _WITH_KEYS.get(action, [])
-                    ):
-                        violations.append(f"{where}:{sname}: with keys {sorted(with_map)}")
+                    # BH30-20: mixed-type keys (1: beside fetch-depth:)
+                    # crash bare sorted()/json sort_keys; render by
+                    # str/repr and name the value instead of raising.
+                    if sorted(map(str, with_map)) != _WITH_KEYS.get(action) and not set(
+                        with_map
+                    ) <= set(_WITH_KEYS.get(action, [])):
+                        violations.append(
+                            f"{where}:{sname}: with keys {sorted(with_map, key=repr)}"
+                        )
                     for key, value in with_map.items():
                         allowed = _WITH_VALUES.get(f"{action}|{key}", [])
-                        if json.dumps(value, sort_keys=True) not in allowed:
+                        try:
+                            rendered = json.dumps(value, sort_keys=True)
+                        except (TypeError, ValueError):
+                            rendered = None
+                        if rendered not in allowed:
                             violations.append(f"{where}:{sname}: with {key}={value!r}")
                 if "working-directory" in step:
                     violations.append(f"{where}:{sname}: working-directory forbidden")
@@ -4055,7 +4196,7 @@ def _load_docs(root: pathlib.Path) -> dict[str, Any]:
             continue
         try:
             doc, problems = _strict_yaml(text)
-        except (yaml.YAMLError, RecursionError) as exc:
+        except (yaml.YAMLError, RecursionError, ValueError) as exc:
             docs[path.name] = _MalformedWorkflow(f"yaml-error:{exc.__class__.__name__}")
             continue
         if problems:

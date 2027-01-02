@@ -251,10 +251,18 @@ def _source_redirection_present(document: dict[str, object]) -> bool:
     if not isinstance(tool, dict):
         return True
     uv = tool.get("uv", {})
-    if isinstance(uv, dict) and (uv.get("sources") or uv.get("index")):
+    if isinstance(uv, dict) and (
+        uv.get("sources") or uv.get("index") or uv.get("dependency-metadata")
+    ):
         # BH26-21: a [[tool.uv.index]] table redirects resolution
         # to another index under innocent declared names, exactly
         # like uv.sources; it must not read excluded.
+        # BH30-14: [[tool.uv.dependency-metadata]] overrides
+        # another distribution's metadata -- a requires-dist
+        # there injects the blocked pin into uv resolution under
+        # an innocent declared name (proven live offline), so
+        # any non-empty table is unqualified until reviewed,
+        # whatever its requires-dist names today.
         return True
     if isinstance(uv, dict):
         # BH28-14: the index-redirection settings are the same
@@ -324,10 +332,30 @@ def _source_redirection_present(document: dict[str, object]) -> bool:
     # backend itself -- a cmdclass hook runs at build time and
     # ext-modules builds native code -- so neither may read
     # excluded while its sibling placements read unqualified.
+    # BH30-17: package-data/data-files ship prebuilt files
+    # (a native .so proven in a scratch wheel) under the same
+    # backend; presence is the fence, as with cmdclass -- a
+    # pattern-level native-suffix scan would be evaded by
+    # wildcard spellings, and any shipped payload is unreviewed
+    # until qualified. The finalize_distribution_options entry
+    # point is the same class: a hook setuptools runs in
+    # downstream builds.
     setuptools = tool.get("setuptools", {})
-    return isinstance(setuptools, dict) and bool(
-        setuptools.get("cmdclass") or setuptools.get("ext-modules")
-    )
+    if isinstance(setuptools, dict) and (
+        setuptools.get("cmdclass")
+        or setuptools.get("ext-modules")
+        or setuptools.get("package-data")
+        or setuptools.get("data-files")
+    ):
+        return True
+    project = document.get("project", {})
+    if isinstance(project, dict):
+        entry_points = project.get("entry-points", {})
+        if isinstance(entry_points, dict) and entry_points.get(
+            "setuptools.finalize_distribution_options"
+        ):
+            return True
+    return False
 
 
 def _native_dependency_scope(text: str | None) -> dict[str, str | None]:

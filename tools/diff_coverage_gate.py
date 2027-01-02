@@ -223,6 +223,33 @@ definition of the denominator.
   and computed names, a rename of an unproven call argument, a
   function-level or dynamic import, a computed ``getattr``
   name, and a re-export chain past depth 32 do not resolve.
+- Prefilter, cache, and descriptor honesty (BH30-1/2/5/6/7/8/9):
+  the cross-file prefilter is a sound substring/relative-import
+  check, so multi-import and line-continuation spellings
+  resolve like plain imports; a re-export cache entry whose
+  walk was truncated at the depth bound is marked and never
+  reused by a shallower caller; decidable dynamic/alias
+  cross-file calls (``getattr``/``__dict__``/``vars`` extraction,
+  exactly-once alias and dispatch container, literal ``eval``,
+  exactly-once instance, ``sys.modules``/literal
+  ``import_module``, ``attrgetter``) and dynamic constant
+  consumers (local-literal ``getattr`` name, ``__dict__.get`` /
+  ``vars().get``, readonly literal ``eval``, ``attrgetter`` /
+  ``itemgetter``, ``sys.modules``) resolve like plain reads;
+  literal descriptors past 512 chars and wide sibling-argument
+  fingerprints are hash-bounded, never dropped, with sibling
+  shapes computed once per call node so fingerprint volume is
+  linear in references; the literal fixpoint is a dependency
+  worklist with no round cap, so derivation cycles of any
+  length resolve and an oscillating derivation is poisoned,
+  not trusted. Stated bounds, pinned in tests: a computed
+  ``getattr``/consumer name, a multiply-bound alias, a
+  function-level import, a re-export chain past depth 32, a
+  package name spelled with NFKC-variant characters or built
+  dynamically, and a SHA-256 descriptor collision do not
+  resolve -- the changed line itself, execution evidence, and
+  the whole-suite floor are the compensating controls, never a
+  silent pass claimed as proof.
 - Honest-shape evidence (BH28-13): single-line if/else/elif
   suites and wrapped match patterns report genuine arcs (header
   to after for a taken same-line body, case keyword line as arc
@@ -5721,6 +5748,63 @@ def _canonical_const(value: object) -> str:
     return f"{type(value).__name__}:{value!r}"
 
 
+def _bounded_descriptor(descriptor: str) -> str:
+    """Descriptor capped by hashing, never by dropping (BH30-6/9).
+
+    A descriptor longer than 512 chars (a long literal, a wide
+    sibling-argument list) is replaced by its SHA-256, so the
+    fingerprint stays bounded while distinct values still
+    distinguish -- the previous cap returned ``None`` and the
+    name silently never resolved. The residual bound is a
+    SHA-256 collision, stated rather than assumed away.
+    """
+    if len(descriptor) <= 512:
+        return descriptor
+    return f"sha256:{hashlib.sha256(descriptor.encode()).hexdigest()}"
+
+
+def _literal_program_is_readonly(code: str, mode: str) -> bool:
+    """Literal ``eval``/``exec`` program that cannot bind (BH30-8).
+
+    A proven-literal program with no store/delete/import/def/
+    walrus and no namespace-mutating builtin name reads the
+    namespace exactly like the same expression spelled inline,
+    so it must not void every literal in the file the way a
+    computed or assigning program does. A call inside it can
+    still have side effects, exactly like an ordinary call in
+    the file, which the literal maps already tolerate.
+    """
+    try:
+        parsed = ast.parse(code, mode=mode)
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+    for child in ast.walk(parsed):
+        if isinstance(
+            child,
+            (
+                ast.FunctionDef,
+                ast.AsyncFunctionDef,
+                ast.ClassDef,
+                ast.Import,
+                ast.ImportFrom,
+                ast.Global,
+                ast.Nonlocal,
+                ast.NamedExpr,
+                ast.Delete,
+            ),
+        ):
+            return False
+        if isinstance(child, ast.Name) and (
+            isinstance(child.ctx, (ast.Store, ast.Del))
+            or child.id
+            in {"exec", "eval", "setattr", "delattr", "globals", "vars", "locals", "__import__"}
+        ):
+            return False
+        if isinstance(child, ast.Attribute) and child.attr == "__dict__":
+            return False
+    return True
+
+
 # (descriptor, value node or None for a plain reference)
 _Literal = tuple[str, "ast.expr | None"]
 
@@ -5811,15 +5895,37 @@ def _literal_maps(
             count_bindings(child, in_scope, global_names)
 
     count_bindings(tree, False, frozenset())
+    # BH30-8: operator getter bindings proven by a module-level
+    # ``from operator import attrgetter`` (exactly that import).
+    getter_bindings: dict[str, str] = {}
+    for _import_node in _module_level_imports(tree):
+        if (
+            isinstance(_import_node, ast.ImportFrom)
+            and _import_node.level == 0
+            and _import_node.module == "operator"
+        ):
+            for _alias in _import_node.names:
+                if _alias.name in {"attrgetter", "itemgetter"}:
+                    getter_bindings[_alias.asname or _alias.name] = _alias.name
     dynamic_namespace = False
     namespace_key_writes: dict[str, int] = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             func = node.func
-            if (isinstance(func, ast.Name) and func.id in {"exec", "eval"}) or (
-                isinstance(func, ast.Attribute) and func.attr in {"exec", "eval"}
-            ):
+            if isinstance(func, ast.Attribute) and func.attr in {"exec", "eval"}:
                 dynamic_namespace = True
+            elif isinstance(func, ast.Name) and func.id in {"exec", "eval"}:
+                # BH30-8: a readonly literal program (``eval('FLAG')``)
+                # does not void the file's literals; a computed,
+                # assigning, or namespace-carrying one still does.
+                code = _const_eval(node.args[0]) if len(node.args) == 1 else None
+                if not (
+                    isinstance(code, str)
+                    and not node.keywords
+                    and bound_counts.get(func.id, 0) == 0
+                    and _literal_program_is_readonly(code, func.id)
+                ):
+                    dynamic_namespace = True
         if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store):
             container = node.value
             if (
@@ -6036,10 +6142,27 @@ def _literal_maps(
     mutated_mutable_names: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
-            for arg in [*node.args, *(keyword.value for keyword in node.keywords)]:
-                if isinstance(arg, ast.Name):
-                    mutated_mutable_names.add(arg.id)
-            if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
+            # BH30-8: a proven pure consumer (safe builtin,
+            # operator getter extraction) does not mutate a
+            # container passed to it; any other call may.
+            pure_consumer = (
+                isinstance(node.func, ast.Name)
+                and node.func.id in _SAFE_BUILTINS
+                and bound_counts.get(node.func.id, 0) == 0
+            ) or (
+                isinstance(node.func, ast.Call)
+                and isinstance(node.func.func, ast.Name)
+                and node.func.func.id in getter_bindings
+            )
+            if not pure_consumer:
+                for arg in [*node.args, *(keyword.value for keyword in node.keywords)]:
+                    if isinstance(arg, ast.Name):
+                        mutated_mutable_names.add(arg.id)
+            if (
+                isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name)
+                and node.func.attr not in {"get", "keys", "values", "items", "copy"}
+            ):
                 mutated_mutable_names.add(node.func.value.id)
         if isinstance(node, (ast.Attribute, ast.Subscript)) and isinstance(node.ctx, ast.Store):
             base: ast.AST = node
@@ -6153,14 +6276,43 @@ def _literal_maps(
         result: ast.AST = _Substitute().visit(copy.deepcopy(node))
         return result
 
-    def evaluate(value: ast.expr) -> _Literal | None:
+    def dotted_owner(node: ast.AST) -> str | None:
+        parts: list[str] = []
+        cursor: ast.AST = node
+        while isinstance(cursor, ast.Attribute):
+            parts.append(cursor.attr)
+            cursor = cursor.value
+        if isinstance(cursor, ast.Name):
+            return ".".join([cursor.id, *reversed(parts)])
+        return None
+
+    def str_key(node: ast.AST) -> str | None:
+        """Literal string a key expression denotes in these maps."""
+        folded = _const_eval(node)
+        if isinstance(folded, str):
+            return folded
+        if isinstance(node, ast.Name):
+            literal = module_literals.get(node.id)
+            if (
+                literal is not None
+                and isinstance(literal[1], ast.Constant)
+                and isinstance(literal[1].value, str)
+            ):
+                return literal[1].value
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            left, right = str_key(node.left), str_key(node.right)
+            if left is not None and right is not None:
+                return left + right
+        return None
+
+    def evaluate(value: ast.expr, _depth: int = 0) -> _Literal | None:
         """Descriptor/value for a candidate binding, or None."""
+        if _depth > 60:
+            return None
         if isinstance(value, ast.Constant):
             if not _const_bounded(value.value):
                 return None
-            descriptor = _canonical_const(value.value)
-            if len(descriptor) > 512:
-                return None
+            descriptor = _bounded_descriptor(_canonical_const(value.value))
             return (descriptor, ast.Constant(value=value.value))
         if isinstance(value, ast.Name):
             if value.id in module_literals:
@@ -6169,7 +6321,7 @@ def _literal_maps(
                 return None  # pending a later fixpoint round
             return (f"ref:{value.id}", None)
         if isinstance(value, ast.Attribute):
-            owner = value.value.id if isinstance(value.value, ast.Name) else None
+            owner = dotted_owner(value.value)
             if owner is not None and (owner, value.attr) in attr_literals:
                 return attr_literals[(owner, value.attr)]
             if owner is not None and (owner, value.attr) in attr_candidate_keys:
@@ -6188,14 +6340,12 @@ def _literal_maps(
             for elt in value.elts:
                 if isinstance(elt, ast.Starred):
                     return None
-                evaluated = evaluate(elt)
+                evaluated = evaluate(elt, _depth + 1)
                 if evaluated is None:
                     return None
                 descriptors.append(evaluated[0])
             kind = {ast.Tuple: "tuple", ast.List: "list", ast.Set: "set"}[type(value)]
-            descriptor = f"{kind}[{','.join(descriptors)}]"
-            if len(descriptor) > 512:
-                return None
+            descriptor = _bounded_descriptor(f"{kind}[{','.join(descriptors)}]")
             substituted = substitute(value)
             folded = _const_eval(substituted)
             return (
@@ -6211,14 +6361,12 @@ def _literal_maps(
             for key_node, value_node in zip(value.keys, value.values, strict=True):
                 if key_node is None:
                     return None
-                key_eval = evaluate(key_node)
-                value_eval = evaluate(value_node)
+                key_eval = evaluate(key_node, _depth + 1)
+                value_eval = evaluate(value_node, _depth + 1)
                 if key_eval is None or value_eval is None:
                     return None
                 descriptors.append(f"{key_eval[0]}:{value_eval[0]}")
-            descriptor = "dict{" + ",".join(sorted(descriptors)) + "}"
-            if len(descriptor) > 512:
-                return None
+            descriptor = _bounded_descriptor("dict{" + ",".join(sorted(descriptors)) + "}")
             substituted = substitute(value)
             folded = _const_eval(substituted)
             return (
@@ -6229,6 +6377,9 @@ def _literal_maps(
                 and folded is not _RAISES
                 else None,
             )
+        dynamic = _dynamic_evaluate(value, _depth)
+        if dynamic is not None:
+            return dynamic
         substituted = substitute(value)
         remaining = {
             child.id
@@ -6261,12 +6412,117 @@ def _literal_maps(
         )
         if folded is _NO_CONST or folded is _RAISES or not _const_bounded(folded):
             return None
-        descriptor = _canonical_const(folded)
-        if len(descriptor) > 512:
-            return None
+        descriptor = _bounded_descriptor(_canonical_const(folded))
         if isinstance(folded, (bool, int, float, complex, str, bytes, type(None))):
             return (descriptor, ast.Constant(value=folded))
         return (descriptor, substituted if isinstance(substituted, ast.expr) else value)
+
+    def _dynamic_evaluate(value: ast.expr, _depth: int) -> _Literal | None:
+        """BH30-8 decidable dynamic consumers over these maps.
+
+        ``getattr(owner, NAME)`` with a literal/local-literal name,
+        ``owner.__dict__.get('k')`` / ``vars(owner).get('k')`` /
+        ``globals().get('k')``, the subscript spellings,
+        ``attrgetter``/``itemgetter`` extraction, and a readonly
+        literal ``eval`` program resolve exactly like the plain
+        attribute/subscript/name read. A computed name does not.
+        """
+        if isinstance(value, ast.Subscript):
+            key = str_key(value.slice)
+            if key is None:
+                folded_key = _const_eval(value.slice)
+                if isinstance(folded_key, int) and not isinstance(folded_key, bool):
+                    owner = dotted_owner(value.value)
+                    if owner is not None:
+                        return subscript_literals.get((owner, folded_key))
+                return None
+            container = value.value
+            if isinstance(container, ast.Attribute) and container.attr == "__dict__":
+                owner = dotted_owner(container.value)
+                return attr_literals.get((owner, key)) if owner is not None else None
+            if (
+                isinstance(container, ast.Call)
+                and isinstance(container.func, ast.Name)
+                and container.func.id in {"vars", "globals"}
+                and bound_counts.get(container.func.id, 0) == 0
+            ):
+                if container.func.id == "globals" and not container.args:
+                    return module_literals.get(key)
+                if len(container.args) == 1:
+                    owner = dotted_owner(container.args[0])
+                    return attr_literals.get((owner, key)) if owner is not None else None
+                return None
+            owner = dotted_owner(container)
+            return subscript_literals.get((owner, key)) if owner is not None else None
+        if not isinstance(value, ast.Call):
+            return None
+        func = value.func
+        if (
+            isinstance(func, ast.Name)
+            and func.id == "getattr"
+            and len(value.args) >= 2
+            and bound_counts.get("getattr", 0) == 0
+        ):
+            attr = str_key(value.args[1])
+            owner = dotted_owner(value.args[0])
+            if attr is not None and owner is not None:
+                return attr_literals.get((owner, attr))
+            return None
+        if (
+            isinstance(func, ast.Name)
+            and func.id == "eval"
+            and len(value.args) == 1
+            and not value.keywords
+            and bound_counts.get("eval", 0) == 0
+        ):
+            code = _const_eval(value.args[0])
+            if isinstance(code, str) and _literal_program_is_readonly(code, "eval"):
+                try:
+                    inner = ast.parse(code, mode="eval").body
+                except (SyntaxError, ValueError, RecursionError):
+                    return None
+                return evaluate(inner, _depth + 1)
+            return None
+        if isinstance(func, ast.Attribute) and func.attr == "get" and value.args:
+            key = str_key(value.args[0])
+            if key is None:
+                return None
+            receiver = func.value
+            if isinstance(receiver, ast.Attribute) and receiver.attr == "__dict__":
+                owner = dotted_owner(receiver.value)
+                return attr_literals.get((owner, key)) if owner is not None else None
+            if (
+                isinstance(receiver, ast.Call)
+                and isinstance(receiver.func, ast.Name)
+                and receiver.func.id in {"vars", "globals"}
+                and bound_counts.get(receiver.func.id, 0) == 0
+            ):
+                if receiver.func.id == "globals" and not receiver.args:
+                    return module_literals.get(key)
+                if len(receiver.args) == 1:
+                    owner = dotted_owner(receiver.args[0])
+                    return attr_literals.get((owner, key)) if owner is not None else None
+                return None
+            owner = dotted_owner(receiver)
+            return subscript_literals.get((owner, key)) if owner is not None else None
+        if (
+            isinstance(func, ast.Call)
+            and isinstance(func.func, ast.Name)
+            and func.func.id in getter_bindings
+            and bound_counts.get(func.func.id, 0) == 1
+            and len(func.args) == 1
+            and len(value.args) == 1
+        ):
+            kind = getter_bindings[func.func.id]
+            key = str_key(func.args[0])
+            owner = dotted_owner(value.args[0])
+            if key is None or owner is None:
+                return None
+            if kind == "attrgetter":
+                parts = key.split(".")
+                return attr_literals.get((".".join([owner, *parts[:-1]]), parts[-1]))
+            return subscript_literals.get((owner, key))
+        return None
 
     effective_attr: dict[tuple[str, str], tuple[ast.expr, int, int]] = {}
     for key, value, line, priority in attr_candidates:
@@ -6278,55 +6534,202 @@ def _literal_maps(
         current_sub = effective_subscript.get(key)
         if current_sub is None or line >= current_sub[1]:
             effective_subscript[key] = (value, line)
-    # Fixpoint: candidates may read literals bound later in the
-    # file or in another map (``x = 1 if FLAG else 0``).
-    for _round in range(8):
-        grew = False
-        for name, value, _stmt in module_candidates:
-            if name in module_literals:
-                continue
-            if bound_counts.get(name, 0) > 1:
-                continue
-            if bound_counts.get(name, 0) == 0 and namespace_key_writes.get(name, 0) != 1:
-                continue
-            if bound_counts.get(name, 0) == 1 and namespace_key_writes.get(name, 0):
-                continue
-            evaluated = evaluate(value)
-            if evaluated is None:
-                continue
+    # Fixpoint (BH30-7): candidates may read literals bound
+    # later in the file or in another map (``x = 1 if FLAG else
+    # 0``), through derivation cycles of any length
+    # (module -> attribute -> subscript -> module ...). A
+    # dependency worklist replaces the old 8-round cap, which
+    # silently stopped resolving past eight cycles: each
+    # candidate is re-evaluated only when a key it reads
+    # changes, so total evaluations are O(candidates + edges),
+    # never rounds x candidates. A key whose value keeps
+    # changing (an oscillating derivation) is poisoned --
+    # dropped, never trusted -- after a few changes, which
+    # also bounds the worklist.
+    _candidates: list[tuple[tuple[Any, ...], ast.expr]] = []
+    for name, value, _stmt in module_candidates:
+        if name in module_literals:
+            continue
+        if bound_counts.get(name, 0) > 1:
+            continue
+        if bound_counts.get(name, 0) == 0 and namespace_key_writes.get(name, 0) != 1:
+            continue
+        if bound_counts.get(name, 0) == 1 and namespace_key_writes.get(name, 0):
+            continue
+        _candidates.append((("m", name), value))
+    for key, (value, _line, _priority) in effective_attr.items():
+        if bound_counts.get(key[0], 0) > 1 and key[0] not in {"self", "cls"}:
+            continue
+        _candidates.append((("a", key[0], key[1]), value))
+    for key, (value, _line) in effective_subscript.items():
+        if bound_counts.get(key[0], 0) != 1:
+            continue
+        _candidates.append((("s", key[0], key[1]), value))
+
+    def _deps_of(value: ast.AST, _depth: int = 0) -> set[tuple[Any, ...]]:
+        deps: set[tuple[Any, ...]] = set()
+        if _depth > 8:
+            return deps
+        for child in ast.walk(value):
+            if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Load):
+                deps.add(("m", child.id))
+            elif isinstance(child, ast.Attribute):
+                owner = dotted_owner(child.value)
+                if owner is not None:
+                    deps.add(("a", owner, child.attr))
+            elif isinstance(child, ast.Subscript):
+                key = _const_eval(child.slice)
+                owner = dotted_owner(child.value)
+                if owner is not None and isinstance(key, (str, int)) and not isinstance(key, bool):
+                    deps.add(("s", owner, key))
+            elif isinstance(child, ast.Call):
+                func = child.func
+                if isinstance(func, ast.Name) and func.id == "getattr" and len(child.args) >= 2:
+                    attr = _const_eval(child.args[1])
+                    owner = dotted_owner(child.args[0])
+                    if isinstance(attr, str) and owner is not None:
+                        deps.add(("a", owner, attr))
+                elif isinstance(func, ast.Name) and func.id == "eval" and len(child.args) == 1:
+                    code = _const_eval(child.args[0])
+                    if isinstance(code, str) and _literal_program_is_readonly(code, "eval"):
+                        try:
+                            inner = ast.parse(code, mode="eval").body
+                        except (SyntaxError, ValueError, RecursionError):
+                            inner = None
+                        if inner is not None:
+                            deps |= _deps_of(inner, _depth + 1)
+                elif isinstance(func, ast.Attribute) and func.attr == "get" and child.args:
+                    key = _const_eval(child.args[0])
+                    receiver = func.value
+                    if isinstance(receiver, ast.Attribute) and receiver.attr == "__dict__":
+                        owner = dotted_owner(receiver.value)
+                        if isinstance(key, str) and owner is not None:
+                            deps.add(("a", owner, key))
+                    elif (
+                        isinstance(receiver, ast.Call)
+                        and isinstance(receiver.func, ast.Name)
+                        and receiver.func.id == "vars"
+                        and len(receiver.args) == 1
+                    ):
+                        owner = dotted_owner(receiver.args[0])
+                        if isinstance(key, str) and owner is not None:
+                            deps.add(("a", owner, key))
+                    else:
+                        owner = dotted_owner(receiver)
+                        if (
+                            owner is not None
+                            and isinstance(key, (str, int))
+                            and not isinstance(key, bool)
+                        ):
+                            deps.add(("s", owner, key))
+                elif (
+                    isinstance(func, ast.Call)
+                    and isinstance(func.func, ast.Name)
+                    and func.func.id in getter_bindings
+                    and len(func.args) == 1
+                    and len(child.args) == 1
+                ):
+                    key = _const_eval(func.args[0])
+                    owner = dotted_owner(child.args[0])
+                    if isinstance(key, str) and owner is not None:
+                        if getter_bindings[func.func.id] == "attrgetter":
+                            parts = key.split(".")
+                            deps.add(("a", ".".join([owner, *parts[:-1]]), parts[-1]))
+                        else:
+                            deps.add(("s", owner, key))
+        return deps
+
+    _dependents: dict[tuple[Any, ...], list[int]] = {}
+    for _index, (_key, _value) in enumerate(_candidates):
+        for _dep in _deps_of(_value):
+            if _dep != _key:
+                _dependents.setdefault(_dep, []).append(_index)
+
+    def _map_for(key: tuple[Any, ...]) -> dict[Any, _Literal]:
+        if key[0] == "m":
+            return module_literals
+        if key[0] == "a":
+            return attr_literals
+        return subscript_literals
+
+    def _map_key(key: tuple[Any, ...]) -> Any:
+        return key[1] if key[0] == "m" else (key[1], key[2])
+
+    _queue: list[int] = list(range(len(_candidates)))
+    _in_queue: set[int] = set(_queue)
+    _changes: dict[tuple[Any, ...], int] = {}
+    _poisoned: set[tuple[Any, ...]] = set()
+    _head = 0
+    while _head < len(_queue):
+        _index = _queue[_head]
+        _head += 1
+        _in_queue.discard(_index)
+        key, value = _candidates[_index]
+        if key in _poisoned:
+            continue
+        evaluated = evaluate(value)
+        if evaluated is None:
+            continue
+        if key[0] == "m":
             folded = _const_eval(evaluated[1]) if evaluated[1] is not None else None
-            if isinstance(folded, (list, dict, set)) and mutable_mutated(name):
+            if isinstance(folded, (list, dict, set)) and mutable_mutated(key[1]):
                 continue
-            module_literals[name] = evaluated
-            grew = True
-        for key, (value, _line, _priority) in effective_attr.items():
-            owner = key[0]
-            if bound_counts.get(owner, 0) > 1 and owner not in {"self", "cls"}:
-                continue
-            evaluated = evaluate(value)
-            if evaluated is None:
-                continue
-            if attr_literals.get(key) != evaluated:
-                attr_literals[key] = evaluated
-                grew = True
-        for key, (value, _line) in effective_subscript.items():
-            if bound_counts.get(key[0], 0) != 1:
-                continue
-            evaluated = evaluate(value)
-            if evaluated is None:
-                continue
-            if subscript_literals.get(key) != evaluated:
-                subscript_literals[key] = evaluated
-                grew = True
-        if not grew:
-            break
+        target_map = _map_for(key)
+        map_key = _map_key(key)
+        if target_map.get(map_key) == evaluated:
+            continue
+        _changes[key] = _changes.get(key, 0) + 1
+        if _changes[key] > 4:
+            _poisoned.add(key)
+            target_map.pop(map_key, None)
+        else:
+            target_map[map_key] = evaluated
+        for _dependent in _dependents.get(key, ()):
+            if _dependent not in _in_queue:
+                _in_queue.add(_dependent)
+                _queue.append(_dependent)
     return module_literals, attr_literals, subscript_literals
 
 
+_LITERAL_DESCRIPTOR_RE = re.compile(
+    r"=(?:bool|int|float|complex|str|bytes|bytearray|NoneType|sha256|ref|list|dict|set|tuple)"
+    r"[^;,\]\)]*"
+)
+
+
+def _context_without_literals(context: tuple[str, ...]) -> tuple[str, ...]:
+    """Call-site context with literal values abstracted (BH30-5).
+
+    A dynamic/alias reference under ``if FLAG:`` must not make
+    the callee body's signature flip with the literal: the
+    guarded call line already charges as suite context, so
+    carrying the value would double-charge one deadening (and
+    charge an executed body through a ``global`` line coverage
+    never records). The guard's presence and shape stay, so
+    wrapping the call in a condition still changes the
+    fingerprint; swapping one literal guard for another is the
+    stated bound, charged at the call line itself.
+    """
+    return tuple(_LITERAL_DESCRIPTOR_RE.sub("=LIT", entry) for entry in context)
+
+
 def _parent_descriptor_with(
-    parents: list[tuple[ast.AST, str]], node: ast.AST, shape_fn: Any
+    parents: list[tuple[ast.AST, str]],
+    node: ast.AST,
+    shape_fn: Any,
+    cache: dict[Any, str] | None = None,
+    cache_key: tuple[Any, ...] = (),
 ) -> str:
-    """Reference fingerprint from its syntactic parents (BH28-3)."""
+    """Reference fingerprint from its syntactic parents (BH28-3).
+
+    BH30-9: sibling shapes of a wide call are computed once per
+    call node (``cache``, keyed also by the caller's resolver
+    identity) and the retained fingerprint is hash-bounded, so
+    fingerprint volume is linear in references, never
+    O(refs x args) strings. The position stays explicit; a
+    changed sibling changes the cached shape string and hence
+    its hash, exactly like the unbounded spelling.
+    """
     parts: list[str] = []
     current: ast.AST = node
     for parent, field_name in reversed(parents[-3:]):
@@ -6337,25 +6740,33 @@ def _parent_descriptor_with(
                     f"{keyword.arg}={shape_fn(keyword.value, exact_consts=True)}"
                     for keyword in parent.keywords
                 )
-                parts.append(f"call({args};{kwargs})")
+                parts.append(_bounded_descriptor(f"call({args};{kwargs})"))
             else:
                 position = next(
                     (index for index, arg in enumerate(parent.args) if arg is current), -1
                 )
                 keyword_name = next((kw.arg for kw in parent.keywords if kw.value is current), None)
-                siblings = ",".join(
-                    "REF" if arg is current else shape_fn(arg, exact_consts=True)
-                    for arg in parent.args
-                )
-                sibling_kwargs = ",".join(
-                    f"{kw.arg}="
-                    + ("REF" if kw.value is current else shape_fn(kw.value, exact_consts=True))
-                    for kw in parent.keywords
+                sibling_key = (id(parent), cache_key)
+                siblings = cache.get(sibling_key) if cache is not None else None
+                if siblings is None:
+                    siblings = (
+                        ",".join(shape_fn(arg, exact_consts=True) for arg in parent.args)
+                        + ";"
+                        + ",".join(
+                            f"{kw.arg}={shape_fn(kw.value, exact_consts=True)}"
+                            for kw in parent.keywords
+                        )
+                    )
+                    if cache is not None:
+                        cache[sibling_key] = siblings
+                sibling_fp = _bounded_descriptor(siblings)
+                func_fp = _bounded_descriptor(
+                    shape_fn(parent.func, exact_names=True, exact_consts=True)
                 )
                 parts.append(
-                    f"arg:{shape_fn(parent.func, exact_names=True, exact_consts=True)}"
+                    f"arg:{func_fp}"
                     f":{keyword_name if keyword_name is not None else position}"
-                    f"({siblings};{sibling_kwargs})"
+                    f"({sibling_fp})"
                 )
         elif isinstance(parent, ast.Attribute):
             parts.append(f"attr:{parent.attr}")
@@ -6382,12 +6793,19 @@ def _parent_descriptor_with(
                 "assign:" + ",".join(shape_fn(target, exact_names=True) for target in targets)
             )
         elif isinstance(parent, ast.BoolOp):
-            others = ",".join(
-                shape_fn(value, exact_consts=True)
-                for value in parent.values
-                if value is not current
+            boolop_key = (id(parent), cache_key, "boolop")
+            operands = cache.get(boolop_key) if cache is not None else None
+            if operands is None:
+                operands = ",".join(shape_fn(value, exact_consts=True) for value in parent.values)
+                if cache is not None:
+                    cache[boolop_key] = operands
+            operand_position = next(
+                (index for index, value in enumerate(parent.values) if value is current), -1
             )
-            parts.append(f"boolop:{type(parent.op).__name__}:{others}")
+            parts.append(
+                f"boolop:{type(parent.op).__name__}:{operand_position}:"
+                f"{_bounded_descriptor(operands)}"
+            )
         elif isinstance(parent, ast.IfExp):
             branch = "body" if current is parent.body else "orelse"
             parts.append(f"ifexp:{branch}:{shape_fn(parent.test, exact_consts=True)}")
@@ -6708,7 +7126,7 @@ def _classify_added_impl(
                 _folded = _const_eval(_default)
                 if _folded is not _NO_CONST and _folded is not _RAISES and _const_bounded(_folded):
                     _param_literal = (
-                        _canonical_const(_folded),
+                        _bounded_descriptor(_canonical_const(_folded)),
                         ast.Constant(value=_folded)
                         if isinstance(_folded, (bool, int, float, complex, str, bytes, type(None)))
                         else None,
@@ -6734,12 +7152,230 @@ def _classify_added_impl(
             return ".".join([cursor.id, *reversed(parts)])
         return None
 
+    def _dynamic_consumer_literal(
+        node: ast.AST, chain: list[_Scope] | None, _depth: int
+    ) -> _Literal | None:
+        """BH30-8 decidable dynamic constant consumers.
+
+        ``getattr(owner, NAME)`` with an exactly-once local
+        literal name, ``owner.__dict__.get('k')`` /
+        ``vars(owner).get('k')``, a readonly literal
+        ``eval('FLAG')``, ``attrgetter``/``itemgetter``
+        extraction, and ``sys.modules['pkg.mod'].FLAG`` (or the
+        literal ``import_module`` spelling) resolve exactly like
+        the plain read. A computed name does not resolve: that
+        is the stated bound.
+        """
+        if _depth > 8:
+            return None
+
+        def str_key(expr: ast.AST) -> str | None:
+            resolved = _resolve_str_const(expr, chain)
+            if resolved is not None:
+                return resolved
+            folded = _const_eval(expr)
+            return folded if isinstance(folded, str) else None
+
+        def dynamic_module(expr: ast.AST) -> str | None:
+            """Literal package module a dynamic reference names."""
+            if isinstance(expr, ast.Subscript):
+                module = _const_eval(expr.slice)
+                if not isinstance(module, str):
+                    return None
+                container = expr.value
+                if (
+                    isinstance(container, ast.Attribute)
+                    and container.attr == "modules"
+                    and _module_ref(container.value, chain) == "sys"
+                ) or (
+                    isinstance(container, ast.Name)
+                    and _from_import(chain, container.id) == ("sys", "modules")
+                ):
+                    return module
+                return None
+            if isinstance(expr, ast.Call) and expr.args:
+                module = _const_eval(expr.args[0])
+                if not isinstance(module, str):
+                    return None
+                func = expr.func
+                if isinstance(func, ast.Name) and (
+                    _from_import(chain, func.id) == ("importlib", "import_module")
+                    or (
+                        func.id == "__import__"
+                        and (chain is None or _is_unbound_builtin(chain, "__import__"))
+                    )
+                ):
+                    return module
+                if (
+                    isinstance(func, ast.Attribute)
+                    and func.attr == "import_module"
+                    and _module_ref(func.value, chain) == "importlib"
+                ):
+                    return module
+            return None
+
+        def owner_literal(owner: ast.AST, attr: str) -> _Literal | None:
+            module = dynamic_module(owner)
+            if module is not None:
+                return attr_literals.get((module, attr))
+            dotted = _dotted_owner(owner)
+            if dotted is None:
+                return None
+            if dotted in {"self", "cls"}:
+                return generic_attr_literals.get(attr)
+            if _shadowed(dotted.split(".")[0], chain):
+                return None
+            literal = attr_literals.get((dotted, attr))
+            if literal is not None:
+                return literal
+            if dotted in instance_class:
+                return attr_literals.get((instance_class[dotted], attr))
+            return None
+
+        def container_element(dotted: str, key: str) -> _Literal | None:
+            """``CFG['on']`` over a proven container literal."""
+            literal = subscript_literals.get((dotted, key))
+            if literal is not None:
+                return literal
+            if "." in dotted:
+                return None
+            container = module_literals.get(dotted)
+            if container is None or not isinstance(container[1], ast.Dict):
+                return None
+            for key_node, value_node in zip(container[1].keys, container[1].values, strict=True):
+                if key_node is not None and _const_eval(key_node) == key:
+                    resolved = resolve_value(value_node, chain, _depth + 1)
+                    if resolved is not None:
+                        return resolved
+                    folded = _const_eval(value_node)
+                    if folded is not _NO_CONST and folded is not _RAISES:
+                        return (_bounded_descriptor(_canonical_const(folded)), None)
+            return None
+
+        if isinstance(node, ast.Attribute):
+            # ``sys.modules['pkg.mod'].C.FLAG``: collect the
+            # attribute chain down to the dynamic module root.
+            parts = [node.attr]
+            cursor: ast.AST = node.value
+            while isinstance(cursor, ast.Attribute):
+                parts.append(cursor.attr)
+                cursor = cursor.value
+            module = dynamic_module(cursor)
+            if module is not None:
+                parts.reverse()
+                return attr_literals.get((".".join([module, *parts[:-1]]), parts[-1]))
+            return None
+        if isinstance(node, ast.Subscript):
+            key = str_key(node.slice)
+            if key is None:
+                return None
+            container = node.value
+            if isinstance(container, ast.Attribute) and container.attr == "__dict__":
+                return owner_literal(container.value, key)
+            if (
+                isinstance(container, ast.Call)
+                and isinstance(container.func, ast.Name)
+                and container.func.id in {"vars", "globals"}
+                and (chain is None or _is_unbound_builtin(chain, container.func.id))
+            ):
+                if container.func.id == "globals" and not container.args:
+                    return module_literals.get(key)
+                if len(container.args) == 1:
+                    return owner_literal(container.args[0], key)
+                return None
+            dotted = _dotted_owner(container)
+            if dotted is not None and not _shadowed(dotted.split(".")[0], chain):
+                return container_element(dotted, key)
+            return None
+        if not isinstance(node, ast.Call):
+            return None
+        func = node.func
+        if (
+            isinstance(func, ast.Name)
+            and func.id == "getattr"
+            and len(node.args) >= 2
+            and (chain is None or _is_unbound_builtin(chain, "getattr"))
+        ):
+            attr = str_key(node.args[1])
+            return owner_literal(node.args[0], attr) if attr is not None else None
+        if (
+            isinstance(func, ast.Name)
+            and func.id == "eval"
+            and len(node.args) == 1
+            and not node.keywords
+            and (chain is None or _is_unbound_builtin(chain, "eval"))
+        ):
+            code = _const_eval(node.args[0])
+            if isinstance(code, str) and _literal_program_is_readonly(code, "eval"):
+                try:
+                    inner = ast.parse(code, mode="eval").body
+                except (SyntaxError, ValueError, RecursionError):
+                    return None
+                for child in ast.walk(inner):
+                    if hasattr(child, "lineno"):
+                        child.lineno = node.lineno
+                return resolve_value(inner, chain, _depth + 1)
+            return None
+        if isinstance(func, ast.Attribute) and func.attr == "get" and node.args:
+            key = str_key(node.args[0])
+            if key is None:
+                return None
+            receiver = func.value
+            if isinstance(receiver, ast.Attribute) and receiver.attr == "__dict__":
+                return owner_literal(receiver.value, key)
+            if (
+                isinstance(receiver, ast.Call)
+                and isinstance(receiver.func, ast.Name)
+                and receiver.func.id in {"vars", "globals"}
+                and (chain is None or _is_unbound_builtin(chain, receiver.func.id))
+            ):
+                if receiver.func.id == "globals" and not receiver.args:
+                    return module_literals.get(key)
+                if len(receiver.args) == 1:
+                    return owner_literal(receiver.args[0], key)
+                return None
+            dotted = _dotted_owner(receiver)
+            if dotted is not None and not _shadowed(dotted.split(".")[0], chain):
+                return container_element(dotted, key)
+            return None
+        if isinstance(func, ast.Call) and len(func.args) == 1 and len(node.args) == 1:
+            getter: str | None = None
+            factory = func.func
+            if isinstance(factory, ast.Name):
+                imported = _from_import(chain, factory.id)
+                if imported is not None and imported[0] == "operator":
+                    getter = imported[1]
+            elif (
+                isinstance(factory, ast.Attribute)
+                and _module_ref(factory.value, chain) == "operator"
+            ):
+                getter = factory.attr
+            if getter in {"attrgetter", "itemgetter"}:
+                key = str_key(func.args[0])
+                if key is None:
+                    return None
+                if getter == "attrgetter":
+                    parts = key.split(".")
+                    owner: ast.AST = node.args[0]
+                    for part in parts[:-1]:
+                        owner = ast.Attribute(
+                            value=cast(ast.expr, owner), attr=part, ctx=ast.Load()
+                        )
+                    return owner_literal(owner, parts[-1])
+                dotted = _dotted_owner(node.args[0])
+                if dotted is not None and not _shadowed(dotted.split(".")[0], chain):
+                    return container_element(dotted, key)
+        return None
+
     def resolve_value(
         node: ast.AST, chain: list[_Scope] | None, _depth: int = 0
     ) -> _Literal | None:
         """Resolved literal for a name/attribute/subscript use."""
         if _depth > 8:
             return None
+        dynamic = _dynamic_consumer_literal(node, chain, _depth)
+        if dynamic is not None:
+            return dynamic
         if isinstance(node, ast.Name):
             if not isinstance(node.ctx, ast.Load):
                 return None
@@ -6786,7 +7422,7 @@ def _classify_added_impl(
                             and _const_bounded(folded)
                         ):
                             return (
-                                _canonical_const(folded),
+                                _bounded_descriptor(_canonical_const(folded)),
                                 ast.Constant(value=folded)
                                 if isinstance(
                                     folded, (bool, int, float, complex, str, bytes, type(None))
@@ -7493,6 +8129,8 @@ def _classify_added_impl(
             self.callables = callables
             self.class_name = class_name
 
+    _sibling_cache: dict[Any, str] = {}
+
     def _parent_descriptor(
         parents: list[tuple[ast.AST, str]], node: ast.AST, chain: list[_Scope]
     ) -> str:
@@ -7502,6 +8140,8 @@ def _classify_added_impl(
             lambda expr, exact_names=False, exact_consts=False: shape(
                 expr, chain, exact_names=exact_names, exact_consts=exact_consts
             ),
+            cache=_sibling_cache,
+            cache_key=tuple(id(scope) for scope in chain),
         )
 
     def _note_callsite(
@@ -7563,6 +8203,48 @@ def _classify_added_impl(
                 defining = _defining_class(receiver_class, expr.attr)
                 if defining is not None:
                     return id(_class_methods[defining][expr.attr])
+        return None
+
+    # BH30-5: exactly-once module-level callable aliases
+    # (``g = f`` / ``g = C.m``); a load of the alias notes the
+    # aliased body exactly like a load of the callable itself.
+    # A multiply-bound alias does not resolve (stated bound).
+    _module_callable_aliases: dict[str, ast.expr] = {}
+    for _stmt in tree.body:
+        _alias_target: ast.expr | None = None
+        _alias_value: ast.expr | None = None
+        if isinstance(_stmt, ast.Assign) and len(_stmt.targets) == 1:
+            _alias_target, _alias_value = _stmt.targets[0], _stmt.value
+        elif isinstance(_stmt, ast.AnnAssign):
+            _alias_target, _alias_value = _stmt.target, _stmt.value
+        if (
+            isinstance(_alias_target, ast.Name)
+            and _alias_value is not None
+            and isinstance(_alias_value, (ast.Name, ast.Attribute))
+            and _top_level_bindings.get(_alias_target.id, 0) == 1
+        ):
+            _module_callable_aliases[_alias_target.id] = _alias_value
+
+    def _module_alias_key(name: str, frames: list[_Frame]) -> int | None:
+        if name not in _module_callable_aliases:
+            return None
+        for frame in frames[1:]:
+            if name in frame.scope.global_names:
+                break
+            if name in frame.scope.bound_other or frame.scope.star_other:
+                return None
+        seen: set[str] = set()
+        current = name
+        while current in _module_callable_aliases and current not in seen:
+            seen.add(current)
+            value = _module_callable_aliases[current]
+            if isinstance(value, ast.Name):
+                resolved = _resolve_callable(value.id, frames)
+                if resolved is not None:
+                    return resolved
+                current = value.id
+                continue
+            return _callable_key_of_expr(value, frames)
         return None
 
     def _is_self_module_expr(node: ast.AST, chain: list[_Scope]) -> bool:
@@ -7965,8 +8647,13 @@ def _classify_added_impl(
         _note_dynamic_callsite(node, frames, context, parents, current_function)
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
             key = _resolve_callable(node.id, frames)
+            note_context = context
+            if key is None:
+                alias_key = _module_alias_key(node.id, frames)
+                key = alias_key
+                note_context = _context_without_literals(context)
             if key is not None and key != current_function:
-                _note_callsite(key, parents, node, frames, context)
+                _note_callsite(key, parents, node, frames, note_context)
             elif node.id in _class_bases and parents and isinstance(parents[-1][0], ast.Call):
                 defining = _defining_class(node.id, "__init__")
                 if defining is not None:
@@ -9244,10 +9931,36 @@ def _module_name_for_path(path: str) -> str:
 
 _PARSE_CACHE: dict[bytes, ast.Module | None] = {}
 _TAINT_CACHE: dict[int, tuple[ast.Module, Any]] = {}
-_PACKAGE_IMPORT = re.compile(
-    rb"(?:^|[;:\n])[ \t]*(?:from[ \t]+(?:\.|model_protocol_lab(?:[ \t.]|$))"
-    rb"|import[ \t]+model_protocol_lab(?:[ \t.,]|$))"
-)
+_RELATIVE_IMPORT = re.compile(rb"from[ \t\f]*(?:\\\r?\n[ \t\f]*)*\.")
+
+
+def _has_package_reference(source: bytes) -> bool:
+    """Cheap sound prefilter for cross-file resolution (BH30-1).
+
+    The previous byte regex required the package name to
+    immediately follow ``import``/``from`` at a line start, so
+    ordinary spellings -- ``import sys, model_protocol_lab.x``,
+    a line-continuation import -- silently skipped resolution.
+    A file can read a changed package constant or call a
+    package callable only by naming the package (absolute
+    import, ``sys.modules['model_protocol_lab...']``, a literal
+    ``import_module`` name) or by a relative import, which
+    always stays inside the package; both are substring/regex
+    checks at C speed. An encoding cookie or BOM bypasses the
+    prefilter outright (the bytes need not be ASCII). Stated
+    bound: a package name spelled with NFKC-variant identifier
+    characters or built dynamically does not match -- the
+    changed line itself, execution evidence, and the
+    whole-suite floor are the compensating controls.
+    """
+    if b"model_protocol_lab" in source:
+        return True
+    head = source[:200]
+    if b"coding" in head or source[:2] in {b"\xff\xfe", b"\xfe\xff"}:
+        return True
+    return _RELATIVE_IMPORT.search(source) is not None
+
+
 # Stated re-export depth bound (BH29-2): chains longer than this
 # do not resolve; the changed constants line itself is measured
 # and execution evidence plus the whole-suite floor are the
@@ -9504,12 +10217,20 @@ def _external_literals_for(
     read and are revalidated against the current ``read_module``
     on a hit, so a changed intermediate can never serve a stale
     verdict; returned dicts are copies, never aliases of the
-    cached entry.
+    cached entry. BH30-2: an entry whose walk was truncated by
+    the depth bound is marked truncated and never reused -- a
+    shallower caller recomputes instead of inheriting the
+    truncated (empty) result of a deeper walk.
     """
     literals: dict[str, _Literal] = {}
     attributes: dict[tuple[str, str], _Literal] = {}
     subscripts: dict[tuple[str, object], _Literal] = {}
-    if source is None or depth > _REEXPORT_MAX_DEPTH:
+    if _depth_tracker is None:
+        _depth_tracker = [depth, 0]
+    if source is None:
+        return literals, attributes, subscripts
+    if depth > _REEXPORT_MAX_DEPTH:
+        _depth_tracker[1] += 1  # BH30-2: this walk was truncated
         return literals, attributes, subscripts
     changed_attributes = changed_attributes_by_module or {}
     changed_subscripts = changed_subscripts_by_module or {}
@@ -9519,25 +10240,32 @@ def _external_literals_for(
         )
     # BH29-5: a file with no package import cannot read a changed
     # package constant; do not parse it at either ref.
-    if _PACKAGE_IMPORT.search(source) is None:
+    if not _has_package_reference(source):
         return literals, attributes, subscripts
     # BH29-5: the cache key omits depth; each entry records the
     # height its walk reached, and a hit is reused only when
     # this call's depth plus that height stays within the cap,
     # so a diamond intermediate is computed once, not per depth.
-    if _depth_tracker is None:
-        _depth_tracker = [depth]
+    # BH30-2: a truncated entry is never reused at any depth.
     _depth_tracker[0] = max(_depth_tracker[0], depth)
     cache_key = (path, hashlib.sha256(source).hexdigest(), changed_fingerprint)
     if cache is not None and cache_key in cache:
-        cached_literals, cached_attributes, cached_subscripts, cached_deps, height = cache[
-            cache_key
-        ]
-        if depth + height <= _REEXPORT_MAX_DEPTH and all(
-            read_module(module) == found for module, found in cached_deps
+        (
+            cached_literals,
+            cached_attributes,
+            cached_subscripts,
+            cached_deps,
+            height,
+            truncated,
+        ) = cache[cache_key]
+        if (
+            not truncated
+            and depth + height <= _REEXPORT_MAX_DEPTH
+            and all(read_module(module) == found for module, found in cached_deps)
         ):
             _depth_tracker[0] = max(_depth_tracker[0], depth + height)
             return dict(cached_literals), dict(cached_attributes), dict(cached_subscripts)
+    _truncations_at_entry = _depth_tracker[1]
     deps: dict[str, tuple[str, bytes] | None] = {}
 
     def recording_read(module: str) -> tuple[str, bytes] | None:
@@ -9596,7 +10324,9 @@ def _external_literals_for(
                         and target.id in imported_here
                         and other_bound_counts.get(target.id, 0) == 1
                     ):
-                        fallback_descriptors[target.id] = _canonical_const(folded)
+                        fallback_descriptors[target.id] = _bounded_descriptor(
+                            _canonical_const(folded)
+                        )
     other_bound = {name for name in other_bound_counts if name not in fallback_descriptors}
 
     _reexport_cache: dict[
@@ -9768,6 +10498,82 @@ def _external_literals_for(
                         if module == alias.name or module.startswith(alias.name + "."):
                             note_module_surface(module, module)
                     note_module_surface(alias.name, alias.name)
+    # BH30-8: decidable dynamic module references -- a literal
+    # ``sys.modules['model_protocol_lab.constants']``,
+    # ``importlib.import_module('...')``, or ``__import__('...')``
+    # names its module exactly, so its surface resolves like a
+    # plain import (including ``C = import_module(...)``).
+    _sys_names: set[str] = set()
+    _importlib_names: set[str] = set()
+    _import_module_names: set[str] = set()
+    _modules_names: set[str] = set()
+    for _node in imports:
+        if isinstance(_node, ast.Import):
+            for _alias in _node.names:
+                if _alias.name == "sys":
+                    _sys_names.add(_alias.asname or "sys")
+                elif _alias.name == "importlib":
+                    _importlib_names.add(_alias.asname or "importlib")
+        elif _node.level == 0 and _node.module == "importlib":
+            for _alias in _node.names:
+                if _alias.name == "import_module":
+                    _import_module_names.add(_alias.asname or "import_module")
+        elif _node.level == 0 and _node.module == "sys":
+            for _alias in _node.names:
+                if _alias.name == "modules":
+                    _modules_names.add(_alias.asname or "modules")
+
+    def _dynamic_module_name(node: ast.AST) -> str | None:
+        if isinstance(node, ast.Subscript):
+            module = _const_eval(node.slice)
+            if not isinstance(module, str):
+                return None
+            container = node.value
+            if (
+                isinstance(container, ast.Attribute)
+                and container.attr == "modules"
+                and isinstance(container.value, ast.Name)
+                and container.value.id in _sys_names
+            ) or (isinstance(container, ast.Name) and container.id in _modules_names):
+                return module
+            return None
+        if isinstance(node, ast.Call) and node.args:
+            module = _const_eval(node.args[0])
+            if not isinstance(module, str):
+                return None
+            func = node.func
+            if isinstance(func, ast.Name) and (
+                func.id in _import_module_names
+                or (func.id == "__import__" and "__import__" not in other_bound)
+            ):
+                return module
+            if (
+                isinstance(func, ast.Attribute)
+                and func.attr == "import_module"
+                and isinstance(func.value, ast.Name)
+                and func.value.id in _importlib_names
+            ):
+                return module
+        return None
+
+    for _walk_node in ast.walk(tree):
+        _module = _dynamic_module_name(_walk_node)
+        if _module is not None and (_module == PACKAGE or _module.startswith(PACKAGE + ".")):
+            note_module_surface(_module, _module)
+        if (
+            isinstance(_walk_node, ast.Assign)
+            and len(_walk_node.targets) == 1
+            and isinstance(_walk_node.targets[0], ast.Name)
+        ):
+            _bound_module = _dynamic_module_name(_walk_node.value)
+            _target = _walk_node.targets[0].id
+            if (
+                _bound_module is not None
+                and (_bound_module == PACKAGE or _bound_module.startswith(PACKAGE + "."))
+                and other_bound_counts.get(_target, 0) == 1
+                and _target not in explicit_bound
+            ):
+                note_module_surface(_target, _bound_module)
     # An attribute store/delete or setattr on the imported module
     # object in the importer defeats attribute resolution for it.
     mutated_owners: set[str] = set()
@@ -9823,6 +10629,7 @@ def _external_literals_for(
             dict(subscripts),
             tuple(sorted(deps.items())),
             _depth_tracker[0] - depth,
+            _depth_tracker[1] > _truncations_at_entry,
         )
     return literals, attributes, subscripts
 
@@ -9923,10 +10730,17 @@ def _imported_callsite_fingerprints(
     so an import-alias rename pays nothing. Removing or
     re-arguing the only cross-file call therefore changes the
     callee body's signature exactly like a same-file call.
-    Function-level and dynamic imports are the stated residual.
+    Function-level imports are the stated residual. BH30-5:
+    decidable dynamic/alias references carry fingerprints too --
+    ``getattr(worker, 'f')``, ``worker.__dict__['f']``,
+    ``vars(worker).get('f')``, an exactly-once alias or dispatch
+    container, a literal ``eval('f()')``, an exactly-once
+    instance ``c.m()``, ``sys.modules['pkg.worker'].f``, and
+    ``attrgetter('f')(worker)`` -- while a computed name or a
+    multiply-bound alias stays the stated bound.
     """
     fingerprints: dict[tuple[str, str], list[str]] = {}
-    if source is None or _PACKAGE_IMPORT.search(source) is None:
+    if source is None or not _has_package_reference(source):
         return fingerprints
     tree = _parse_source(source)
     if tree is None:
@@ -9937,8 +10751,26 @@ def _imported_callsite_fingerprints(
         module_literals, attr_literals, subscript_literals = {}, {}, {}
     name_bindings: dict[str, tuple[str, str]] = {}
     module_bindings: dict[str, str] = {}
+    sys_names: set[str] = set()
+    importlib_names: set[str] = set()
+    operator_names: set[str] = set()
+    getter_bindings: dict[str, str] = {}
+    import_module_names: set[str] = set()
+    modules_names: set[str] = set()
     for node in _module_level_imports(tree):
         if isinstance(node, ast.ImportFrom):
+            if node.level == 0 and node.module in {"operator", "importlib", "sys"}:
+                for alias in node.names:
+                    bound = alias.asname or alias.name
+                    if node.module == "operator" and alias.name in {
+                        "attrgetter",
+                        "itemgetter",
+                    }:
+                        getter_bindings[bound] = alias.name
+                    elif node.module == "importlib" and alias.name == "import_module":
+                        import_module_names.add(bound)
+                    elif node.module == "sys" and alias.name == "modules":
+                        modules_names.add(bound)
             module = _resolve_import_module(path, node.level, node.module)
             if module is None or not (module == PACKAGE or module.startswith(PACKAGE + ".")):
                 continue
@@ -9956,6 +10788,15 @@ def _imported_callsite_fingerprints(
                 module_bindings[bound] = submodule
         else:
             for alias in node.names:
+                if alias.name in {"sys", "importlib", "operator"}:
+                    bound = alias.asname or alias.name
+                    if alias.name == "sys":
+                        sys_names.add(bound)
+                    elif alias.name == "importlib":
+                        importlib_names.add(bound)
+                    else:
+                        operator_names.add(bound)
+                    continue
                 if not (alias.name == PACKAGE or alias.name.startswith(PACKAGE + ".")):
                     continue
                 if alias.asname is not None:
@@ -9963,8 +10804,6 @@ def _imported_callsite_fingerprints(
                 else:
                     module_bindings[alias.name] = alias.name
                     module_bindings[alias.name.split(".")[0]] = alias.name.split(".")[0]
-    if not name_bindings and not module_bindings:
-        return fingerprints
     own_module = _module_name_for_path(path)
 
     def resolver(node: ast.AST) -> str | None:
@@ -10007,6 +10846,8 @@ def _imported_callsite_fingerprints(
             stack.extend(ast.iter_child_nodes(child))
         return bound
 
+    _sibling_cache: dict[Any, str] = {}
+
     def note(
         key: tuple[str, str],
         parents: list[tuple[ast.AST, str]],
@@ -10027,10 +10868,416 @@ def _imported_callsite_fingerprints(
                 resolver=resolver,
             )
 
-        descriptor = "|".join(context) + "#" + _parent_descriptor_with(parents, node, shape_fn)
+        descriptor = (
+            "|".join(context)
+            + "#"
+            + _parent_descriptor_with(parents, node, shape_fn, cache=_sibling_cache)
+        )
         if extra:
             descriptor += "#" + extra
         fingerprints.setdefault(key, []).append(descriptor)
+
+    # BH30-5: exactly-once alias / dispatch-container / instance
+    # bindings at module level. A multiply-bound or mutated
+    # binding does not resolve (stated bound).
+    other_bound = _module_other_bindings(tree)
+    for _names in (sys_names, importlib_names, operator_names, import_module_names, modules_names):
+        _names.difference_update(name for name in list(_names) if other_bound.get(name, 0) > 0)
+    getter_bindings = {
+        name: kind for name, kind in getter_bindings.items() if other_bound.get(name, 0) == 0
+    }
+    alias_values: dict[str, ast.expr] = {}
+    container_values: dict[str, ast.expr] = {}
+    instance_values: dict[str, ast.expr] = {}
+    for stmt in tree.body:
+        target: ast.expr | None = None
+        value: ast.expr | None = None
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+            target, value = stmt.targets[0], stmt.value
+        elif isinstance(stmt, ast.AnnAssign):
+            target, value = stmt.target, stmt.value
+        if not isinstance(target, ast.Name) or value is None:
+            continue
+        if other_bound.get(target.id, 0) != 1:
+            continue
+        if target.id in name_bindings or target.id in module_bindings:
+            continue
+        if isinstance(value, (ast.Dict, ast.List, ast.Tuple)):
+            container_values[target.id] = value
+        elif isinstance(value, ast.Call) and not isinstance(value.func, ast.Lambda):
+            instance_values[target.id] = value
+            alias_values[target.id] = value
+        elif not isinstance(value, ast.Lambda):
+            alias_values[target.id] = value
+    # Mutation defeats for containers and instances.
+    for mut_node in ast.walk(tree):
+        if isinstance(mut_node, (ast.Attribute, ast.Subscript)) and isinstance(
+            mut_node.ctx, (ast.Store, ast.Del)
+        ):
+            base: ast.AST = mut_node
+            while isinstance(base, (ast.Attribute, ast.Subscript)):
+                base = base.value
+            if isinstance(base, ast.Name):
+                container_values.pop(base.id, None)
+                if isinstance(mut_node, ast.Attribute):
+                    instance_values.pop(base.id, None)
+        if isinstance(mut_node, ast.Call):
+            if (
+                isinstance(mut_node.func, ast.Attribute)
+                and isinstance(mut_node.func.value, ast.Name)
+                and mut_node.func.attr not in {"get", "keys", "values", "items", "copy"}
+            ):
+                container_values.pop(mut_node.func.value.id, None)
+            pure = (
+                isinstance(mut_node.func, ast.Call)
+                and isinstance(mut_node.func.func, ast.Name)
+                and mut_node.func.func.id in getter_bindings
+            ) or (
+                isinstance(mut_node.func, ast.Name)
+                and mut_node.func.id in _SAFE_BUILTINS
+                and other_bound.get(mut_node.func.id, 0) == 0
+            )
+            if not pure:
+                for arg in [*mut_node.args, *(kw.value for kw in mut_node.keywords)]:
+                    if isinstance(arg, ast.Name):
+                        container_values.pop(arg.id, None)
+            if (
+                isinstance(mut_node.func, ast.Name)
+                and mut_node.func.id == "setattr"
+                and mut_node.args
+                and isinstance(mut_node.args[0], ast.Name)
+            ):
+                instance_values.pop(mut_node.args[0].id, None)
+
+    def _str_key(expr: ast.AST) -> str | None:
+        folded = _const_eval(expr)
+        if isinstance(folded, str):
+            return folded
+        if isinstance(expr, ast.Name):
+            literal = module_literals.get(expr.id)
+            if (
+                literal is not None
+                and isinstance(literal[1], ast.Constant)
+                and isinstance(literal[1].value, str)
+            ):
+                return literal[1].value
+        if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
+            left, right = _str_key(expr.left), _str_key(expr.right)
+            if left is not None and right is not None:
+                return left + right
+        return None
+
+    def _dynamic_module(expr: ast.AST, shadowed: Any) -> str | None:
+        if isinstance(expr, ast.Subscript):
+            module = _const_eval(expr.slice)
+            if not isinstance(module, str):
+                return None
+            container = expr.value
+            if (
+                isinstance(container, ast.Attribute)
+                and container.attr == "modules"
+                and isinstance(container.value, ast.Name)
+                and container.value.id in sys_names
+                and not shadowed(container.value.id)
+            ) or (
+                isinstance(container, ast.Name)
+                and container.id in modules_names
+                and not shadowed(container.id)
+            ):
+                return module
+            return None
+        if isinstance(expr, ast.Call) and expr.args:
+            module = _const_eval(expr.args[0])
+            if not isinstance(module, str):
+                return None
+            func = expr.func
+            if (
+                isinstance(func, ast.Name)
+                and not shadowed(func.id)
+                and (
+                    func.id in import_module_names
+                    or (func.id == "__import__" and other_bound.get("__import__", 0) == 0)
+                )
+            ):
+                return module
+            if (
+                isinstance(func, ast.Attribute)
+                and func.attr == "import_module"
+                and isinstance(func.value, ast.Name)
+                and func.value.id in importlib_names
+                and not shadowed(func.value.id)
+            ):
+                return module
+        return None
+
+    def _key_of_expr(
+        expr: ast.AST, shadowed: Any, _seen: frozenset[str] = frozenset()
+    ) -> tuple[str, str] | None:
+        """Package callable ``expr`` denotes, if decidable."""
+        if isinstance(expr, ast.Name):
+            if shadowed(expr.id):
+                return None
+            if expr.id in name_bindings:
+                return name_bindings[expr.id]
+            if expr.id in alias_values and expr.id not in _seen:
+                return _key_of_expr(alias_values[expr.id], shadowed, _seen | {expr.id})
+            return None
+        if isinstance(expr, ast.Attribute):
+            parts = [expr.attr]
+            cursor: ast.AST = expr.value
+            while isinstance(cursor, ast.Attribute):
+                parts.append(cursor.attr)
+                cursor = cursor.value
+            parts.reverse()
+            module = _dynamic_module(cursor, shadowed)
+            if module is not None:
+                return (module, ".".join(parts))
+            if isinstance(cursor, ast.Call):
+                ctor = _key_of_expr(cursor.func, shadowed, _seen)
+                return (ctor[0], ".".join([ctor[1], *parts])) if ctor else None
+            if not isinstance(cursor, ast.Name) or shadowed(cursor.id):
+                return None
+            dotted = ".".join([cursor.id, *parts])
+            segments = dotted.split(".")
+            for split in range(len(segments) - 1, 0, -1):
+                prefix = ".".join(segments[:split])
+                if prefix in module_bindings:
+                    return (module_bindings[prefix], ".".join(segments[split:]))
+            if cursor.id in name_bindings:
+                base_module, qualname = name_bindings[cursor.id]
+                return (base_module, ".".join([qualname, *parts]))
+            if cursor.id in instance_values and cursor.id not in _seen:
+                ctor = _key_of_expr(instance_values[cursor.id].func, shadowed, _seen)  # type: ignore[attr-defined]
+                if ctor is not None:
+                    return (ctor[0], ".".join([ctor[1], *parts]))
+            if cursor.id in alias_values and cursor.id not in _seen:
+                base = _key_of_expr(alias_values[cursor.id], shadowed, _seen | {cursor.id})
+                if base is not None:
+                    return (base[0], ".".join([base[1], *parts]))
+            return None
+        if isinstance(expr, ast.Subscript):
+            return _element_key(expr.value, expr.slice, shadowed, _seen)
+        if isinstance(expr, ast.Call):
+            return _extraction_key(expr, shadowed, _seen)
+        return None
+
+    def _element_key(
+        container: ast.AST, slice_expr: ast.AST, shadowed: Any, _seen: frozenset[str]
+    ) -> tuple[str, str] | None:
+        key: str | int | None = _str_key(slice_expr)
+        if key is None:
+            folded = _const_eval(slice_expr)
+            key = folded if isinstance(folded, int) and not isinstance(folded, bool) else None
+        if key is None:
+            return None
+        if isinstance(container, ast.Attribute) and container.attr == "__dict__":
+            return (
+                _owner_key(container.value, key, shadowed, _seen) if isinstance(key, str) else None
+            )
+        if (
+            isinstance(container, ast.Call)
+            and isinstance(container.func, ast.Name)
+            and container.func.id == "vars"
+            and len(container.args) == 1
+            and other_bound.get("vars", 0) == 0
+            and not shadowed("vars")
+        ):
+            return (
+                _owner_key(container.args[0], key, shadowed, _seen)
+                if isinstance(key, str)
+                else None
+            )
+        value: ast.expr | None = None
+        if isinstance(container, ast.Name) and not shadowed(container.id):
+            value = container_values.get(container.id)
+        elif isinstance(container, (ast.Dict, ast.List, ast.Tuple)):
+            value = container
+        if value is None:
+            return None
+        if isinstance(value, ast.Dict):
+            for key_node, value_node in zip(value.keys, value.values, strict=True):
+                if key_node is not None and _const_eval(key_node) == key:
+                    return _key_of_expr(value_node, shadowed, _seen)
+            return None
+        if (
+            isinstance(value, (ast.List, ast.Tuple))
+            and type(key) is int
+            and -len(value.elts) <= key < len(value.elts)
+        ):
+            return _key_of_expr(value.elts[key], shadowed, _seen)
+        return None
+
+    def _owner_key(
+        owner: ast.AST, attr: str, shadowed: Any, _seen: frozenset[str] = frozenset()
+    ) -> tuple[str, str] | None:
+        module = _dynamic_module(owner, shadowed)
+        if module is not None:
+            return (module, attr)
+        synthetic = ast.Attribute(value=owner, attr=attr, ctx=ast.Load())  # type: ignore[arg-type]
+        return _key_of_expr(synthetic, shadowed, _seen)
+
+    def _extraction_key(
+        expr: ast.Call, shadowed: Any, _seen: frozenset[str] = frozenset()
+    ) -> tuple[str, str] | None:
+        func = expr.func
+        if (
+            isinstance(func, ast.Name)
+            and func.id == "getattr"
+            and len(expr.args) >= 2
+            and other_bound.get("getattr", 0) == 0
+            and not shadowed("getattr")
+        ):
+            attr = _str_key(expr.args[1])
+            return _owner_key(expr.args[0], attr, shadowed, _seen) if attr else None
+        if isinstance(func, ast.Attribute) and func.attr == "get" and expr.args:
+            key: str | int | None = _str_key(expr.args[0])
+            if key is None:
+                folded = _const_eval(expr.args[0])
+                key = folded if isinstance(folded, int) and not isinstance(folded, bool) else None
+            if key is None:
+                return None
+            receiver = func.value
+            if isinstance(receiver, ast.Attribute) and receiver.attr == "__dict__":
+                return (
+                    _owner_key(receiver.value, key, shadowed, _seen)
+                    if isinstance(key, str)
+                    else None
+                )
+            if (
+                isinstance(receiver, ast.Call)
+                and isinstance(receiver.func, ast.Name)
+                and receiver.func.id == "vars"
+                and len(receiver.args) == 1
+                and other_bound.get("vars", 0) == 0
+                and not shadowed("vars")
+            ):
+                return (
+                    _owner_key(receiver.args[0], key, shadowed, _seen)
+                    if isinstance(key, str)
+                    else None
+                )
+            return _element_key(receiver, expr.args[0], shadowed, _seen)
+        if isinstance(func, ast.Call) and len(func.args) == 1 and len(expr.args) == 1:
+            getter: str | None = None
+            factory = func.func
+            if isinstance(factory, ast.Name) and not shadowed(factory.id):
+                getter = getter_bindings.get(factory.id)
+            elif (
+                isinstance(factory, ast.Attribute)
+                and isinstance(factory.value, ast.Name)
+                and factory.value.id in operator_names
+                and not shadowed(factory.value.id)
+            ):
+                getter = factory.attr
+            if getter == "attrgetter":
+                attr = _str_key(func.args[0])
+                if attr is None:
+                    return None
+                parts = attr.split(".")
+                owner: ast.AST = expr.args[0]
+                for part in parts[:-1]:
+                    owner = ast.Attribute(value=owner, attr=part, ctx=ast.Load())  # type: ignore[arg-type]
+                return _owner_key(owner, parts[-1], shadowed, _seen)
+            if getter == "itemgetter":
+                return _element_key(expr.args[0], func.args[0], shadowed, _seen)
+        return None
+
+    def _note_dynamic_reference(
+        node: ast.AST,
+        parents: list[tuple[ast.AST, str]],
+        context: tuple[str, ...],
+        shadowed: Any,
+    ) -> None:
+        """BH30-5 dynamic/alias reference fingerprints."""
+        context = _context_without_literals(context)
+        parent = parents[-1][0] if parents else None
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            if node.id in alias_values and node.id not in name_bindings and not shadowed(node.id):
+                # The alias definition's own value reference is
+                # noted by the generic walk; a load of the alias
+                # itself is the call that must not vanish.
+                if isinstance(parent, (ast.Assign, ast.AnnAssign)) and parent.value is node:
+                    return
+                key = _key_of_expr(node, shadowed)
+                if key is not None:
+                    note(key, parents, node, context, extra="alias")
+            return
+        if isinstance(node, ast.Attribute) and isinstance(node.ctx, (ast.Load, ast.Store, ast.Del)):
+            if isinstance(parent, ast.Attribute) and parent.value is node:
+                return
+            key = _key_of_expr(node, shadowed)
+            if key is None:
+                return
+            # Generic walk already notes module/name-binding
+            # attributes; only dynamic/instance roots are new.
+            cursor: ast.AST = node
+            while isinstance(cursor, ast.Attribute):
+                cursor = cursor.value
+            if isinstance(cursor, ast.Call):
+                return  # generic walk notes ``C().m()``
+            if isinstance(cursor, ast.Name) and (
+                cursor.id in name_bindings
+                or any(
+                    ".".join([cursor.id, *node.attr.split(".")[:0]]) == prefix
+                    for prefix in module_bindings
+                )
+            ):
+                return
+            extra = "dynamic-attr"
+            if isinstance(node.ctx, (ast.Store, ast.Del)):
+                value_shape = ""
+                if isinstance(parent, (ast.Assign, ast.AnnAssign)) and parent.value is not None:
+                    value_shape = _shape(
+                        parent.value, exact_names=True, exact_consts=True, resolver=resolver
+                    )
+                extra = f"rebind:{value_shape}"
+            note(key, parents, node, context, extra=extra)
+            return
+        if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
+            key = _element_key(node.value, node.slice, shadowed, frozenset())
+            if key is not None:
+                note(key, parents, node, context, extra="dynamic-subscript")
+            return
+        if not isinstance(node, ast.Call):
+            return
+        func = node.func
+        if (
+            isinstance(func, ast.Name)
+            and func.id in {"eval", "exec"}
+            and node.args
+            and other_bound.get(func.id, 0) == 0
+            and not shadowed(func.id)
+        ):
+            code = _const_eval(node.args[0])
+            if isinstance(code, str) and _literal_program_is_readonly(code, func.id):
+                try:
+                    parsed = ast.parse(code, mode=func.id)
+                except (SyntaxError, ValueError, RecursionError):
+                    return
+                _inner_attrs = {
+                    id(other.value)
+                    for other in ast.walk(parsed)
+                    if isinstance(other, ast.Attribute)
+                }
+                for child in ast.walk(parsed):
+                    if isinstance(child, (ast.Name, ast.Attribute)) and isinstance(
+                        child.ctx, ast.Load
+                    ):
+                        if isinstance(child, ast.Attribute) and id(child) in _inner_attrs:
+                            continue
+                        key = _key_of_expr(child, shadowed)
+                        if key is not None:
+                            note(
+                                key,
+                                parents,
+                                node,
+                                context,
+                                extra=f"dynamic:{func.id}:{code}",
+                            )
+            return
+        key = _extraction_key(node, shadowed)
+        if key is not None:
+            note(key, parents, node, context, extra="dynamic-extraction")
 
     def walk(
         node: ast.AST,
@@ -10133,6 +11380,7 @@ def _imported_callsite_fingerprints(
             )
         elif isinstance(node, ast.ExceptHandler):
             inner_context = (*context, f"except:{header_shape(node.type)}")
+        _note_dynamic_reference(node, parents, context, shadowed)
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
             if node.id in name_bindings and not shadowed(node.id):
                 note(name_bindings[node.id], parents, node, context)

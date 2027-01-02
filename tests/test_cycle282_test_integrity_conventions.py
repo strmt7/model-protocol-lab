@@ -74,6 +74,24 @@ _DIRECT_COLLECTION_EXCEPTIONS = {
         "__pycache__/diff_coverage_gate*.pyc",
     ): "stale-bytecode unlink; legitimately empty before first import",
     (
+        "test_wave30_diffgate.py",
+        "glob",
+        "Wave30DiffGateTests.test_bh30_mutant_kills.unlink_pyc",
+        "__pycache__/diff_coverage_gate*.pyc",
+    ): "stale-bytecode unlink; legitimately empty before first import",
+    (
+        "test_wave30_egress.py",
+        "rglob",
+        "_discover30",
+        "*",
+    ): "drift-guard census walk; registry exactness pins denominator",
+    (
+        "test_wave30_egress.py",
+        "iterdir",
+        "_discover30",
+        None,
+    ): "drift-guard census walk; registry exactness pins denominator",
+    (
         "test_wave29_diffgate.py",
         "glob",
         "Wave29DiffGateTests.test_bh29_mutant_kills.unlink_pyc",
@@ -4260,6 +4278,89 @@ def _hypothesis_census(
                     root = _dangerous_value_root(element)
                     if root is not None:
                         _flag_mutator(root)
+    # BH30-13(a): the mutator extracted through a selector home
+    # the store scan does not model -- next(iter({M})),
+    # frozenset/tuple/setdefault/append-pop/deque/reversed/
+    # itemgetter-list/conditional/boolop/lambda-returned/
+    # generator-yield/star/enumerate/zip/min selection -- mutated
+    # the profile census-clean. Extraction of the bound mutator
+    # is refused at the extraction node itself, wherever it
+    # appears, with one stated exemption: carriage as an
+    # argument to a non-selector call is the pinned
+    # helper-argument residual (register(M), partial(reg, M),
+    # map(lambda ..., [M])), a syntactic bound, not dataflow.
+    # Known selector/store calls (next/iter/min/enumerate/zip/
+    # reversed/container constructors, append/setdefault and
+    # sibling store verbs, itemgetter/attrgetter/getattr result
+    # application) are not helper carriage. The direct
+    # vars(FUZZ).update(...) spelling stays charged once by the
+    # __dict__.update layer above.
+    _parents: dict[int, ast.AST] = {
+        id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
+    }
+    _selector_names = frozenset(
+        {
+            "next",
+            "iter",
+            "reversed",
+            "sorted",
+            "list",
+            "tuple",
+            "set",
+            "frozenset",
+            "min",
+            "max",
+            "enumerate",
+            "zip",
+            "deque",
+        }
+    )
+    _store_verbs = frozenset({"append", "extend", "insert", "add", "setdefault", "update", "deque"})
+
+    def _is_selector_call(call: ast.Call) -> bool:
+        func = call.func
+        if isinstance(func, ast.Name):
+            return func.id in _selector_names
+        if isinstance(func, ast.Attribute):
+            return func.attr in _store_verbs
+        if isinstance(func, ast.Call):
+            inner = func.func
+            if isinstance(inner, ast.Attribute) and inner.attr in (
+                "itemgetter",
+                "attrgetter",
+            ):
+                return True
+            return _callable_is(inner, identity, str_env, "builtin.getattr")
+        return False
+
+    def _helper_carriage(root: ast.expr) -> bool:
+        current: ast.AST = root
+        while id(current) in _parents:
+            parent = _parents[id(current)]
+            if isinstance(parent, ast.Call) and (
+                current in parent.args or current in parent.keywords
+            ):
+                return not _is_selector_call(parent)
+            current = parent
+        return False
+
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.expr):
+            continue
+        root = _mutator_root(node)
+        if root is not node:
+            continue
+        parent = _parents.get(id(node))
+        if (
+            isinstance(parent, ast.Call)
+            and parent.func is node
+            and isinstance(node, ast.Attribute)
+            and node.attr in _mutator_verbs
+        ):
+            continue
+        if _helper_carriage(node):
+            continue
+        _flag_mutator(node)
     # Profile-call floor/suppression at every resolved call site,
     # including partial bindings (BH21-12).
     for node in ast.walk(tree):
@@ -4557,6 +4658,179 @@ def _hypothesis_census(
         if not changed:
             break
 
+    # BH30-13(b): given/factory carriage through selector homes
+    # the factory census does not model -- set-pop given and
+    # set-pop factory, comprehension-applied given, a property
+    # or descriptor returning the applied given, and an
+    # itemgetter-selected factory -- evaded the denominator
+    # while their dict/list siblings were judged. Classify what
+    # a selector expression may yield (the given callable, a
+    # factory returning the applied given, or the applied given
+    # itself) through containers, container-name stores,
+    # pop/next/iter/reversed/min/enumerate/zip/itemgetter
+    # selection, comprehension application, lambda return, and
+    # property/descriptor attribute access. Carriage through a
+    # helper call argument stays the pinned residual: a call
+    # whose func carries nothing tracked yields nothing here.
+    property_kinds: dict[tuple[str, str], set[str]] = {}
+    descriptor_kinds: dict[tuple[str, str], set[str]] = {}
+    container_elements: dict[str, list[ast.expr]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(
+                    (isinstance(deco, ast.Name) and deco.id == "property")
+                    or (isinstance(deco, ast.Attribute) and deco.attr == "property")
+                    for deco in item.decorator_list
+                ):
+                    kinds = _function_return_kinds(item)
+                    if kinds:
+                        property_kinds.setdefault((node.name, item.name), set()).update(kinds)
+                elif (
+                    isinstance(item, (ast.Assign, ast.AnnAssign))
+                    and isinstance(item.value, ast.Call)
+                    and isinstance(item.value.func, ast.Name)
+                ):
+                    kinds = method_kinds.get((item.value.func.id, "__get__"), set())
+                    if kinds:
+                        targets = (
+                            list(item.targets) if isinstance(item, ast.Assign) else [item.target]
+                        )
+                        for target in targets:
+                            if isinstance(target, ast.Name):
+                                descriptor_kinds.setdefault((node.name, target.id), set()).update(
+                                    kinds
+                                )
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            if isinstance(node.value, (ast.List, ast.Tuple, ast.Set)):
+                targets = list(node.targets) if isinstance(node, ast.Assign) else [node.target]
+                for target in targets:
+                    if isinstance(target, ast.Name):
+                        container_elements.setdefault(target.id, []).extend(node.value.elts)
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "append"
+            and isinstance(node.func.value, ast.Name)
+            and node.args
+        ):
+            container_elements.setdefault(node.func.value.id, []).append(node.args[0])
+
+    def _carried_kinds(expr: ast.expr, depth: int = 0) -> set[str]:
+        """What a selector expression may yield, BH30-13(b)."""
+        if depth > 6:
+            return set()
+        if isinstance(expr, ast.Starred):
+            return _carried_kinds(expr.value, depth + 1)
+        if isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
+            kinds: set[str] = set()
+            for element in expr.elts:
+                kinds |= _carried_kinds(element, depth + 1)
+            return kinds
+        if isinstance(expr, ast.Dict):
+            kinds = set()
+            for value in expr.values:
+                kinds |= _carried_kinds(value, depth + 1)
+            return kinds
+        if isinstance(expr, ast.IfExp):
+            return _carried_kinds(expr.body, depth + 1) | _carried_kinds(expr.orelse, depth + 1)
+        if isinstance(expr, ast.BoolOp):
+            kinds = set()
+            for value in expr.values:
+                kinds |= _carried_kinds(value, depth + 1)
+            return kinds
+        if isinstance(expr, ast.Name):
+            if "given" in factory_kinds.get(expr.id, set()):
+                # A local factory name also resolves applied:given
+                # in identity; the factory reading is the precise
+                # one (it must be called to apply the given).
+                return {"factory_given"}
+            origin = _resolve(expr, identity, str_env) or _resolve(expr, bindings, str_env)
+            if origin in ("hypothesis.given", "unbound:given"):
+                return {"given_callable"}
+            if origin in ("applied:hypothesis.given", "applied:unbound:given"):
+                return {"given"}
+            kinds = set()
+            for element in container_elements.get(expr.id, []):
+                kinds |= _carried_kinds(element, depth + 1)
+            return kinds
+        if isinstance(expr, ast.Lambda):
+            return {"factory_given"} if "given" in _factory_return_kinds(expr.body, {}) else set()
+        if isinstance(expr, ast.Subscript):
+            return _carried_kinds(expr.value, depth + 1)
+        if isinstance(expr, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
+            if len(expr.generators) == 1 and isinstance(expr.generators[0].target, ast.Name):
+                target = expr.generators[0].target.id
+                carried = _carried_kinds(expr.generators[0].iter, depth + 1)
+                if isinstance(expr.elt, ast.Name) and expr.elt.id == target:
+                    return carried
+                if (
+                    isinstance(expr.elt, ast.Call)
+                    and isinstance(expr.elt.func, ast.Name)
+                    and expr.elt.func.id == target
+                    and carried & {"given_callable", "factory_given"}
+                ):
+                    return {"given"}
+            return _carried_kinds(expr.elt, depth + 1)
+        if isinstance(expr, ast.Attribute):
+            base = expr.value
+            owner: str | None = None
+            instance = False
+            if isinstance(base, ast.Call) and isinstance(base.func, ast.Name):
+                owner, instance = base.func.id, True
+            elif isinstance(base, ast.Name):
+                owner = instance_class.get(base.id, base.id)
+                instance = base.id in instance_class
+            if owner is None:
+                return set()
+            kinds = set(descriptor_kinds.get((owner, expr.attr), set()))
+            if instance:
+                kinds |= property_kinds.get((owner, expr.attr), set())
+            return kinds
+        if isinstance(expr, ast.Call):
+            func = expr.func
+            if isinstance(func, ast.Lambda):
+                return _carried_kinds(func.body, depth + 1)
+            if isinstance(func, ast.Name) and func.id in (
+                "next",
+                "iter",
+                "reversed",
+                "sorted",
+                "list",
+                "tuple",
+                "set",
+                "frozenset",
+                "min",
+                "max",
+                "enumerate",
+                "zip",
+            ):
+                return _carried_kinds(expr.args[0], depth + 1) if expr.args else set()
+            if isinstance(func, ast.Attribute) and func.attr in ("pop", "popleft"):
+                return _carried_kinds(func.value, depth + 1)
+            if (
+                isinstance(func, ast.Call)
+                and isinstance(func.func, ast.Attribute)
+                and func.func.attr == "itemgetter"
+                and func.args
+                and expr.args
+            ):
+                key = _const_str(func.args[0], str_env)
+                container = expr.args[0]
+                if key is not None and isinstance(container, ast.Name):
+                    home = home_kinds.get((container.id, key), set())
+                    if home:
+                        return {"factory_given"} if "given" in home else set()
+                if key is not None and isinstance(container, ast.Dict):
+                    for dict_key, dict_value in zip(container.keys, container.values, strict=True):
+                        if dict_key is not None and _const_str(dict_key, str_env) == key:
+                            return _carried_kinds(dict_value, depth + 1)
+                return _carried_kinds(container, depth + 1)
+            origin = _resolve(func, identity, str_env) or _resolve(func, bindings, str_env)
+            if origin in ("hypothesis.given", "unbound:given"):
+                return {"given"}
+        return set()
+
     def _home_factory_kinds(base: ast.expr, name: str | None) -> set[str]:
         if name is None or not isinstance(base, ast.Name):
             return set()
@@ -4569,6 +4843,22 @@ def _hypothesis_census(
 
     def _call_factory_kinds(call: ast.expr) -> set[str]:
         """Kinds a factory-invoking call expression applies."""
+        # BH30-13(b): selector-carried given/factory (set-pop,
+        # comprehension, property/descriptor, itemgetter). A
+        # plain @given(...) decorator is the direct layer's, not
+        # reclassified here.
+        if not (
+            isinstance(call, ast.Call)
+            and (_resolve(call.func, identity, str_env) or _resolve(call.func, bindings, str_env))
+            in ("hypothesis.given", "unbound:given")
+        ):
+            carried = _carried_kinds(call)
+            if "given" in carried:
+                return {"given"}
+            if isinstance(call, ast.Call):
+                func_carried = _carried_kinds(call.func)
+                if func_carried & {"given_callable", "factory_given"}:
+                    return {"given"}
         if isinstance(call, ast.Subscript) and isinstance(call.value, ast.Call):
             # BH29-7(b): @deco()[0] over a star/container return.
             return _call_factory_kinds(call.value)
@@ -4682,7 +4972,10 @@ def _hypothesis_census(
             )
             if not poisoned_given and not factory_given:
                 continue
-        given += (1 if direct_given else 0) + factory_given
+        # BH30-13(b): one applied given judged once -- a
+        # selector-carried spelling the direct layer also
+        # resolves is the same denominator unit.
+        given += 1 if direct_given else factory_given
         profiled = (
             "sanctioned.fuzz" in origins
             or "profile" in applied_factory_kinds
@@ -5877,8 +6170,9 @@ class GlobConventionTests(unittest.TestCase):
         # _mutation_gate glob + the two sanctioned-helper impls +
         # 14 wiring-pin census collections (cycles 308/315/322/328/330/332;
         # keys counted with multiplicity) + the wave-28/29 diffgate
-        # mutant pyc globs.
-        self.assertEqual(sum(found.values()), 45)
+        # mutant pyc globs + wave-30 diffgate pyc glob and the two
+        # wave-30 egress drift-census walks.
+        self.assertEqual(sum(found.values()), 48)
 
     def test_census_detects_direct_collection_plants(self) -> None:
         plants = {

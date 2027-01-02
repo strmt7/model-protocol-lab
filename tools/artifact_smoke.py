@@ -96,8 +96,9 @@ class SmokeFailure(Exception):
     """The smoke ran and the artifact (or the setup) failed it."""
 
 
-# Wave-25/26/27/28/29 egress discipline (BH25-30, BH26-13/23/24/25,
-# BH27 D-1..D-4/D-7, BH28-7/17/18/19/20/24, BH29-13..19): one rule for every
+# Wave-25/26/27/28/29/30 egress discipline (BH25-30, BH26-13/23/24/25,
+# BH27 D-1..D-4/D-7, BH28-7/17/18/19/20/24, BH29-13..19,
+# BH30-3/11/12): one rule for every
 # child-env builder, byte-identical in every copy (the drift
 # guard censuses the tree for copies and pins the whole block,
 # constants and functions, not just the predicate; wrapper and
@@ -126,7 +127,9 @@ class SmokeFailure(Exception):
 # stripped by default: only install/download children that must
 # authenticate to the proxy/index keep them
 # (keep_egress_credentials). NO_PROXY/no_proxy pass as host
-# egress config; they carry no credential. This remains a
+# egress config with any embedded userinfo stripped the same
+# way (BH30-12: a bypass-list entry can carry u:pass@host).
+# This remains a
 # denylist: a credential shape none of the names, prefixes,
 # suffixes or substrings below recognise still passes, which is
 # why foreign-code children use allowlists instead.
@@ -147,7 +150,7 @@ _EGRESS_KEPT_NAMES = frozenset(
 # Retained egress variables that may embed userinfo credentials;
 # scrubbing strips the userinfo unless the caller keeps it.
 _EGRESS_CREDENTIAL_BEARING_NAMES = _EGRESS_KEPT_NAMES | frozenset(
-    {"ALL_PROXY", "FTP_PROXY", "HTTP_PROXY", "HTTPS_PROXY"}
+    {"ALL_PROXY", "FTP_PROXY", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"}
 )
 _CREDENTIAL_NAMES = frozenset(
     {
@@ -361,6 +364,46 @@ _CREDENTIAL_NAMES = frozenset(
         "XDG_DATA_DIRS",
         "XDG_MENU_PREFIX",
         "YARN_CACHE_FOLDER",
+        # BH30-11 ring round 2: systemd spoof siblings, toolchain
+        # execution names, credential/config carriers, identity.
+        "AT_SPI_BUS_ADDRESS",
+        "CLIENTNAME",
+        "COMSPEC",
+        "COMPUTERNAME",
+        "FIGNORE",
+        "GCP_PROJECT",
+        "GOOGLE_PROJECT",
+        "GONOSUMDB2",
+        "GSSAPI_MECH",
+        "HATCH_ENV",
+        "HOMESHARE",
+        "HOSTFILE",
+        "HOSTNAME2",
+        "KIND_EXPERIMENTAL_PROVIDER",
+        "LDR_CNTRL",
+        "LIBPATH",
+        "LINKER",
+        "LOGONSERVER",
+        "MAIL",
+        "MAILPATH",
+        "MFLAGS",
+        "NETRC_FILE",
+        "NM",
+        "OBJCOPY",
+        "PATHEXT",
+        "PIPEWIRE_REMOTE",
+        "PS0",
+        "PS1",
+        "PS2",
+        "RANLIB",
+        "RUSTC",
+        "SHLIB_PATH",
+        "STRIP",
+        "TMOUT",
+        "USERDOMAIN",
+        "USERNAME",
+        "WINDOWID",
+        "_RLD_LIST",
     }
 )
 _CREDENTIAL_SUFFIXES = (
@@ -439,6 +482,15 @@ _CREDENTIAL_SUFFIXES = (
     "_WALLET",
     "_XPUB",
     "_XPRV",
+    "FLAGS",
+    "_WRAPPER",
+    "_HEADERS",
+    "_PROJECT",
+    "_ENTITY",
+    "_USERNAME",
+    "_USER_ID",
+    "_CONFIG_DIR",
+    "_CONFIG_PATH",
 )
 _CREDENTIAL_SUBSTRINGS = (
     "APIKEY",
@@ -530,7 +582,27 @@ _CREDENTIAL_PREFIXES = (
     "VAULT_",
     "VLLM_",
     "ANSIBLE_",
+    "BASH_FUNC_",
+    "BUILDKITE_",
+    "CLOUDSDK_",
     "COMPOSE_",
+    "DD_",
+    "GH_",
+    "GITHUB_",
+    "GITLAB_",
+    "GNOME_KEYRING",
+    "JENKINS_",
+    "JOURNALD_",
+    "KUBE",
+    "LANGSMITH_",
+    "LISTEN_",
+    "MLFLOW_",
+    "NOTIFY_",
+    "OTEL_",
+    "PKEXEC_",
+    "SUDO_",
+    "WANDB_",
+    "WATCHDOG_",
     "GPG_",
     "HELM_",
     "LDAP",
@@ -630,58 +702,103 @@ def _is_credential_or_redirect(name: str) -> bool:
 
 
 _SENSITIVE_QUERY_KEYS = (
+    "accesskey",
     "accesskeyid",
     "accesstoken",
+    "accountkey",
     "apikey",
     "auth",
     "authorization",
     "bearer",
+    "clientsecret",
     "cookie",
     "credential",
+    "csrf",
+    "encryptionkey",
     "jwt",
-    "key",
-    "otp",
+    "masterkey",
+    "nonce",
     "passwd",
     "password",
+    "private",
     "privatekey",
-    "pwd",
+    "refresh",
     "secret",
+    "secretkey",
     "session",
-    "sig",
     "signature",
+    "signingkey",
+    "storagekey",
     "token",
+    "xsrf",
+)
+# Short sensitive spellings match as a whole key token
+# (user_pwd, access_key, x-sig, otp_code) or as a key suffix
+# (mysig, userpwd), never as a bare substring: monkey/signal
+# stay benign (BH29-16), BH30-12 closes the token forms.
+_SENSITIVE_QUERY_TOKENS = frozenset(
+    {"code", "csrf", "key", "otp", "pass", "pin", "pwd", "sas", "sig", "xsrf"}
 )
 
 
 def _is_sensitive_query_key(key: str) -> bool:
     # BH29-16: percent-encoded (%74oken) and hyphenated
     # (api-key, x-api-key) spellings normalise to the same key.
+    import re
     from urllib.parse import unquote_plus
 
-    normalised = "".join(char for char in unquote_plus(key).lower() if char.isalnum())
+    decoded = unquote_plus(key).lower()
+    normalised = "".join(char for char in decoded if char.isalnum())
+    tokens = [token for token in re.split(r"[^a-z0-9]+", decoded) if token]
+    if any(token in _SENSITIVE_QUERY_TOKENS for token in tokens):
+        return True
+    if normalised in _SENSITIVE_QUERY_TOKENS:
+        return True
+    if normalised.endswith(("pass", "pwd", "sig")) and len(normalised) > 4:
+        return True
     return any(
         part == normalised or (len(part) > 3 and part in normalised)
         for part in _SENSITIVE_QUERY_KEYS
     )
 
 
+def _scrub_nested_value(value: str) -> str | None:
+    """Scrub a parameter value carrying nested userinfo.
+
+    Returns None when the value must be dropped whole
+    (percent-encoded nested userinfo or an encoded separator
+    smuggling a sensitive parameter, BH30-12).
+    """
+    from urllib.parse import unquote_plus
+
+    decoded = unquote_plus(value)
+    if decoded != value:
+        # ?x=1%26token%3D<secret>: the decoded form carries a
+        # second, sensitive parameter behind an encoded
+        # separator; it cannot be re-encoded safely, drop it.
+        for chunk in decoded.replace(";", "&").split("&")[1:]:
+            if _is_sensitive_query_key(chunk.partition("=")[0]):
+                return None
+        if "@" in decoded and "@" not in value:
+            return None
+    if "@" in value and ("://" in value or value.startswith("//") or ":" in value.split("@", 1)[0]):
+        return _strip_url_userinfo(value)
+    return value
+
+
 def _scrub_query_params(text: str) -> str:
     import re
-    from urllib.parse import unquote_plus
 
     kept: list[str] = []
     for param in re.split(r"[&;]", text):
         key, separator, value = param.partition("=")
         if _is_sensitive_query_key(key):
             continue
-        if separator and ("@" in value or "%40" in value.lower()):
-            decoded = unquote_plus(value)
-            if decoded != value and "@" in decoded:
-                # Percent-encoded nested userinfo cannot be
-                # re-encoded safely; drop the parameter.
+        if separator and ("@" in value or "%40" in value.lower() or "%26" in value.lower()):
+            scrubbed = _scrub_nested_value(value)
+            if scrubbed is None:
                 continue
-            if "://" in value or value.startswith("//") or ":" in value.split("@", 1)[0]:
-                param = f"{key}={_strip_url_userinfo(value)}"
+            param = f"{key}={scrubbed}"
         kept.append(param)
     return "&".join(kept)
 
@@ -693,11 +810,31 @@ def _strip_url_userinfo(value: str) -> str:
     fragment or after a backslash never promotes a new host, and
     the destination a child would have used is preserved.
     Scheme-less spellings (``user:pass@host:port``) and backslash
-    scheme spellings (``https:/\\user:pass@host``) are handled;
+    scheme spellings (``https:/\\\\user:pass@host``) are handled;
     sensitive query/fragment parameters (``?token=...``) are
-    dropped. A credential embedded as a bare path segment cannot
-    be distinguished from a path and is not claimed here.
+    dropped. List-valued spellings (comma, semicolon or
+    whitespace separated, BH30-12) scrub every entry, and matrix
+    parameter values carrying nested userinfo are scrubbed like
+    query values. A credential embedded as a bare path segment
+    cannot be distinguished from a path and is not claimed here.
     """
+    # BH30-12: list-valued proxy/index/NO_PROXY spellings: every
+    # entry is scrubbed, not just the first authority. A comma
+    # or whitespace inside a single URL's path/query scrubs to
+    # itself unless an entry carries userinfo, which is exactly
+    # the credential being removed.
+    for separator in (",", " ", "\t"):
+        if separator in value:
+            return separator.join(
+                _strip_url_userinfo(entry) if entry else entry for entry in value.split(separator)
+            )
+    if ";" in value:
+        head, _, rest = value.partition(";")
+        # A semicolon list (proxy;proxy) has a scheme or userinfo
+        # in a later entry; a matrix parameter (path;key=value)
+        # is handled below, where values are scrubbed too.
+        if "://" in rest or rest.startswith("//"):
+            return ";".join(_strip_url_userinfo(entry) for entry in value.split(";"))
     # BH29-16: matrix parameters are scrubbed below; a bare
     # fragment (like a bare path segment) cannot be distinguished
     # from a legitimate anchor and is the stated bound, while
@@ -728,11 +865,26 @@ def _strip_url_userinfo(value: str) -> str:
         authority = authority.rpartition("@")[2]
     if ";" in tail:
         segments = tail.split(";")
-        tail = ";".join(
-            segment
-            for index, segment in enumerate(segments)
-            if index == 0 or not _is_sensitive_query_key(segment.partition("=")[0])
-        )
+        kept_segments = [segments[0]]
+        for segment in segments[1:]:
+            key, separator, segment_value = segment.partition("=")
+            if _is_sensitive_query_key(key):
+                continue
+            if separator and (
+                "@" in segment_value
+                or "%40" in segment_value.lower()
+                or "%26" in segment_value.lower()
+            ):
+                # BH30-12: matrix values get the query treatment;
+                # nested userinfo there retained whole before.
+                scrubbed = _scrub_nested_value(segment_value)
+                if scrubbed is None:
+                    continue
+                segment = f"{key}={scrubbed}"
+            elif "@" in segment and ":" in segment.split("@", 1)[0]:
+                segment = _strip_url_userinfo(segment)
+            kept_segments.append(segment)
+        tail = ";".join(kept_segments)
     rebuilt = prefix + authority + tail
     if query_separator:
         scrubbed_query = _scrub_query_params(query)
@@ -743,6 +895,52 @@ def _strip_url_userinfo(value: str) -> str:
         if scrubbed_fragment:
             rebuilt = f"{rebuilt}#{scrubbed_fragment}"
     return rebuilt
+
+
+def _ensure_fixed_root(path: str) -> str:
+    """Create/repair a fixed HOME/TMP root, refusing symlinks.
+
+    BH30-3: a prior child sharing a fixed root can replace the
+    root itself with a symlink to the operator home; the old
+    mkdir(exist_ok=True)+chmod(0700) then handed the next child
+    the operator home as its "isolated" HOME and chmodded the
+    target. Fail closed instead: a symlink, a regular file, a
+    dangling link, or any non-directory at the root raises
+    OSError and no child env is built. The mode repair goes
+    through a no-follow directory fd where the platform has
+    one, so chmod can never follow a swapped-in link. The
+    parent chain is the operator-supplied root (cache/work
+    dir); only the final component is the fixed root a prior
+    child can replace, and that is the component refused here.
+    """
+    import stat as _stat
+
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        try:
+            os.mkdir(path, 0o700)
+        except FileExistsError:
+            info = os.lstat(path)
+        else:
+            info = os.lstat(path)
+    if _stat.S_ISLNK(info.st_mode) or not _stat.S_ISDIR(info.st_mode):
+        raise OSError(f"fixed isolated root is not a real directory: {path}")
+    flags = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_DIRECTORY", 0)
+    if flags and hasattr(os, "fchmod"):
+        fd = os.open(path, os.O_RDONLY | flags)
+        try:
+            if not _stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError(f"fixed isolated root is not a real directory: {path}")
+            os.fchmod(fd, 0o700)
+        finally:
+            os.close(fd)
+    else:  # Windows: no no-follow fd; the lstat above refused links.
+        os.chmod(path, 0o700)
+    return path
 
 
 def _scrubbed_child_env(

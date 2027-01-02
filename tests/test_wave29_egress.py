@@ -275,17 +275,25 @@ class CredentialRing29Tests(unittest.TestCase):
         self.assertIn("NOTIFY_SOCKET", mutant)
 
     def test_mutant_notify_ring_removed_is_killed(self) -> None:
+        # BH30-11 added the NOTIFY_ prefix, so the mutant must
+        # remove both the exact name and the prefix to retain.
         names = render_worker._CREDENTIAL_NAMES
+        prefixes = render_worker._CREDENTIAL_PREFIXES
         self.assertIn("NOTIFY_SOCKET", names)
+        self.assertIn("NOTIFY_", prefixes)
         with patch.dict(os.environ, {"NOTIFY_SOCKET": "/sentinel.sock"}):
             self.assertNotIn("NOTIFY_SOCKET", render_worker._scrubbed_child_env())
             try:
                 render_worker._CREDENTIAL_NAMES = frozenset(  # type: ignore[misc]
                     n for n in names if n != "NOTIFY_SOCKET"
                 )
+                render_worker._CREDENTIAL_PREFIXES = tuple(  # type: ignore[misc]
+                    p for p in prefixes if p != "NOTIFY_"
+                )
                 mutant = render_worker._scrubbed_child_env()
             finally:
                 render_worker._CREDENTIAL_NAMES = names  # type: ignore[misc]
+                render_worker._CREDENTIAL_PREFIXES = prefixes  # type: ignore[misc]
         self.assertEqual(mutant.get("NOTIFY_SOCKET"), "/sentinel.sock")
         self.assertIs(render_worker._CREDENTIAL_NAMES, names)
 
